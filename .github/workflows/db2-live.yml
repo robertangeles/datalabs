@@ -1,0 +1,49 @@
+name: db2-live
+# The live Db2 reader against a real Db2 LUW server: the Community image in Docker on an ubuntu runner (test/db2.live.engine.js).
+on:
+  workflow_dispatch:
+  push:
+    branches: [db2-live]
+jobs:
+  db2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci
+      - name: Start Db2
+        run: |
+          PW="Aa1$(openssl rand -hex 12)"; echo "::add-mask::$PW"; echo "DB2_PASSWORD=$PW" >> "$GITHUB_ENV"
+          for i in 1 2 3 4 5 6; do docker pull icr.io/db2_community/db2:12.1.5.0 && break; echo "pull failed, retry $i"; sleep 30; done
+          docker run -d --name db2 --privileged -p 127.0.0.1:50000:50000 -p 127.0.0.1:50001:50001 -e LICENSE=accept -e DB2INSTANCE=db2inst1 -e DB2INST1_PASSWORD="$PW" -e DBNAME=testdb icr.io/db2_community/db2:12.1.5.0
+          for i in $(seq 1 240); do docker logs db2 2>&1 | grep -q "Setup has completed" && break; sleep 5; done
+          docker logs db2 2>&1 | tail -3
+      - name: Turn on TLS in Db2 (a self-signed certificate for 127.0.0.1 and localhost, port 50001)
+        run: |
+          D="$RUNNER_TEMP/db2tls"; mkdir -p "$D"; cd "$D"
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout server.key -out server.crt -days 3 -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1,DNS:localhost"
+          openssl pkcs12 -export -inkey server.key -in server.crt -out server.p12 -name dbsrv -passout pass:KeyPw123x -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -macalg sha1
+          docker exec -u root db2 bash -c 'if command -v microdnf >/dev/null; then microdnf install -y libicu; elif command -v dnf >/dev/null; then dnf install -y libicu; else yum install -y libicu; fi' 2>&1 | tail -3 || true
+          docker exec db2 mkdir -p /tmp/ssl && docker cp server.p12 db2:/tmp/ssl/server.p12 && docker exec db2 chown -R db2inst1 /tmp/ssl
+          docker exec db2 su - db2inst1 -c '
+            set -e; G=/opt/ibm/db2/V12.1/gskit/bin/gsk9certutil_64; export LD_LIBRARY_PATH=/opt/ibm/db2/V12.1/lib64/gskit_db2:/opt/ibm/db2/V12.1/lib64:$LD_LIBRARY_PATH;
+            $G -keydb -create -db /tmp/ssl/server.kdb -pw KeyPw123x -type cms -stash
+            $G -cert -import -file /tmp/ssl/server.p12 -type pkcs12 -pw KeyPw123x -target /tmp/ssl/server.kdb -target_pw KeyPw123x -target_type cms -label dbsrv
+            $G -cert -list -db /tmp/ssl/server.kdb -pw KeyPw123x
+            db2 update dbm cfg using SSL_SVR_KEYDB /tmp/ssl/server.kdb SSL_SVR_STASH /tmp/ssl/server.sth SSL_SVR_LABEL dbsrv SSL_SVCENAME 50001 SSL_VERSIONS TLSV12
+            db2set DB2COMM=SSL,TCPIP
+            db2stop force; db2start' 
+          for i in $(seq 1 30); do (echo > /dev/tcp/127.0.0.1/50001) 2>/dev/null && break; sleep 2; done
+          echo "127.0.0.1 db2.mismatch.test" | sudo tee -a /etc/hosts >/dev/null; echo "DB2_MISMATCH_HOST=db2.mismatch.test" >> "$GITHUB_ENV" # a name for the same address that is not in the certificate
+          echo "DB2_TLS_PORT=50001" >> "$GITHUB_ENV"; echo "NODE_EXTRA_CA_CERTS=$D/server.crt" >> "$GITHUB_ENV"
+      - name: Live reader
+        run: node test/db2.live.engine.js
+        env: { DB2_HOST: 127.0.0.1, DB2_PORT: '50000', DB2_USER: db2inst1, DB2_DATABASE: testdb }
+      - name: The Reverse Engineer and Compare wizards on the same server (Electron under a virtual display)
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apt-get update && sudo apt-get install -y xvfb libxml2-utils fonts-noto-core
+          xvfb-run -a node test/e2e.js live-db2
+        env: { DB2_HOST: 127.0.0.1, DB2_PORT: '50000', DB2_USER: db2inst1, DB2_DATABASE: testdb }

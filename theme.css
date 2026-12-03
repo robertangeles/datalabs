@@ -1,0 +1,43 @@
+/* Visual theme: a warm, restrained look (cream surfaces, charcoal text, hairline borders, small radii, one calm accent). Loaded after app.css, so it only
+   restyles colours, borders, radii and focus; layout stays in app.css. The palette follows the published pattern of cream #f7f4ed / charcoal #1c1c1c
+   (the public "DESIGN.md" idea); no third-party fonts, logos or assets are used. */
+:root{--bg:#f7f4ed;--surface:#fcfbf8;--ink:#1c1c1c;--muted:#5f5f5d;--line:#e4e0d4;--line-strong:rgba(28,28,28,.4);--hover:rgba(28,28,28,.05);--sel:rgba(28,28,28,.09);--accent:#1c1c1c;--focus:rgba(59,130,246,.5);--r-s:4px;--r-m:6px;--r-l:12px;--head:#ece6d6;
+  font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+html,body{background:var(--bg);color:var(--ink);font-family:inherit}
+*:focus-visible{outline:2px solid var(--focus)!important;outline-offset:1px}
+/* ribbon */
+#ribbon,#bar{background:var(--bg);border-bottom-color:var(--line)}#rtop{background:#efebe1}#qat{border-right-color:var(--line)}
+.qb,.rb{color:var(--ink);border-radius:var(--r-m)}.qb:hover:not(:disabled),.rb:hover:not(:disabled){background:var(--hover);border-color:var(--line)}.rb:active:not(:disabled){background:var(--sel)}
+.rb.on,.rb[aria-expanded=true]{background:var(--sel);border-color:var(--line-strong)}.rb .lb{color:var(--ink)}
+.rt{font-family:inherit;color:var(--muted);border-radius:var(--r-m) var(--r-m) 0 0}.rt:hover{background:var(--hover)}.rt.on{background:var(--bg);border-color:var(--line);color:var(--ink);box-shadow:inset 0 2px 0 var(--accent)}
+.rg{border-right-color:var(--line)}.rgt{color:var(--muted)}
+#docbar{background:var(--surface);border-bottom-color:var(--line);color:var(--muted)}#docbar select{background:var(--surface);border-color:var(--line);border-radius:var(--r-m);font-family:inherit}
+#status{background:#efebe1;border-top-color:var(--line);color:var(--muted)}#status .st{border-left-color:var(--line)}
+/* explorer and panel */
+#explorer{background:var(--surface);border-right-color:var(--line)}.ex-tabs{background:#efebe1;border-bottom-color:var(--line)}.ex-tabs button{color:var(--muted);border-right-color:var(--line);font-family:inherit}
+.ex-tabs button.on{background:var(--surface);color:var(--ink);box-shadow:inset 0 -2px 0 var(--accent)}#ex-filter{background:var(--bg);border-color:var(--line);border-radius:var(--r-m)}
+.ex-row:hover{background:var(--hover)}.ex-row.on{background:var(--sel)}.ex-h:hover{background:var(--hover)}.ex-root{color:var(--ink)}
+/* menus */
+.menu{background:var(--surface);border-color:var(--line);border-radius:var(--r-l);box-shadow:0 8px 24px rgba(28,28,28,.14);padding:6px;font-family:inherit}.menu .mi{border-radius:var(--r-m);color:var(--ink)}
+.menu .mi:hover,.menu .mi:focus{background:var(--sel)}.menu .mi.off{color:#a3a29c}.menu .msep{background:var(--line)}.menu .mk{color:var(--ink)}.menu .mkey{color:var(--muted)}
+/* dialogs, forms, buttons */
+dialog{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:var(--r-l);box-shadow:0 16px 48px rgba(28,28,28,.2)}dialog::backdrop{background:rgba(28,28,28,.36)}
+dialog h3{letter-spacing:-.2px}.hint,.muted{color:var(--muted)}
+input:not([type=checkbox]):not([type=radio]):not([type=color]),textarea,select{background:var(--bg);border:1px solid var(--line);border-radius:var(--r-m);font-family:inherit;color:var(--ink)}
+input:not([type=checkbox]):not([type=radio]):not([type=color]):focus,textarea:focus,select:focus{border-color:var(--line-strong)}
+button:not(.qb):not(.rb):not(.rt):not(.tab):not([role=tab]):not(.mi){background:transparent;color:var(--ink);border:1px solid var(--line-strong);border-radius:var(--r-m);padding:4px 12px;font:inherit;cursor:pointer}
+button:not(.qb):not(.rb):not(.rt):not(.tab):not([role=tab]):not(.mi):hover:not(:disabled){background:var(--hover)}button:disabled{opacity:.45;cursor:default}
+dialog button[id$="-ok"],button.primary{background:var(--accent);color:#fcfbf8;border-color:var(--accent);box-shadow:inset 0 1px 0 rgba(255,255,255,.2)}button[id$="-ok"]:hover:not(:disabled),button.primary:hover:not(:disabled){background:#000}
+.chk-error,.err{color:#a11d1d}
+/* tabs inside dialogs */
+.ee-tabs{border-bottom-color:var(--line)}.ee-tabs button{background:transparent!important;border:1px solid transparent!important;border-radius:var(--r-m)!important;color:var(--muted);padding:5px 11px}
+.ee-tabs button:hover{background:var(--hover)!important}.ee-tabs button.on{color:var(--ink);background:var(--sel)!important;box-shadow:none;font-weight:600}.ee-tabs button.ph{color:#7a5c1e}.ee-tabs button.ph.on{color:var(--ink)}
+#ee-body th,#ae-body th,.atbl th{background:#efebe1}#ee-body td,.atbl td{border-bottom-color:var(--line)}.atbl tr:hover td{background:var(--hover)}
+#ee-body .attr,.plist,#bd-members{border-color:var(--line)}.plist li.on{background:var(--sel)}.plist li:hover{background:var(--hover)}.plist li{border-bottom-color:var(--line)}
+/* diagram surface */
+.hd{fill:var(--head)}
+/* User Wizard (Oracle): privilege grids and the selected role / cell */
+.uw-grid{border-collapse:collapse;width:100%}.uw-grid th,.uw-grid td{border:1px solid var(--line);padding:2px 6px;text-align:left}.uw-grid td[data-cell]{text-align:center;cursor:pointer;min-width:2.5em}.uw-grid td.on{background:var(--sel);outline:2px solid var(--accent)}
+.dob-ents li.on{background:var(--sel)}
+#where-tree li.cur{font-weight:700}
+.un-tree ul{list-style:none;margin:0;padding-left:18px}.un-tree>ul{padding-left:0}

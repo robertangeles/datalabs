@@ -1,0 +1,206 @@
+{
+  "name": "archos-datalabs",
+  "version": "1.3.4",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test:fuzz": "node test/fuzz/ops.test.js && node test/fuzz/roundtrip.test.js && node test/fuzz/hostile.test.js",
+    "test": "node test.js && node test/page.test.js && node test/automation.test.js && node test/lineage.test.js && node test/dataflow.test.js && node test/ddl-leftovers.test.js && node test/ddl-layout.test.js && node test/fk-order.test.js && node test/bigmodel.test.js && node test/platforms-cloud.test.js && node test/platform-guards.test.js &&node test/modeljson.test.js && node test/cloud-dialects.test.js && node test/physical.test.js && node test/physical-accessor.test.js && node test/physical-owned.test.js && node test/physical-owned-edit.test.js && node test/physical-wizard.test.js && node test/platforms.test.js && node test/compare-logical-physical.test.js && node test/glossary.test.js && node test/tools.test.js && node test/usage.test.js && node test/concept.test.js && node test/diagram.test.js && node test/entities.test.js && node test/entity-display.test.js && node test/relationship.test.js && node test/subtypes.test.js && node test/reverse.test.js && node test/db-mysql.test.js && node test/db-mssql.test.js && node test/db-oracle.test.js && node test/db-db2.test.js && node test/db.tls.test.js && node test/db-conn.test.js &&node test/dialects.test.js && node test/ddl-gen.test.js && node test/compare.test.js && node test/naming.test.js && node test/dictionary.test.js && node test/layout.test.js && node test/report.test.js && node test/entityx.test.js && node test/repo.test.js && node test/git.test.js && node test/git.sync.test.js && node test/compare-wizard.test.js && node test/compare-logical.test.js && node test/infer.test.js && node test/denormalize.test.js && node test/sqldiff.test.js && node test/dictimport.test.js && node test/ri-views.test.js && node test/relationship-options.test.js && node test/model-tools.test.js && node test/draw-objects.test.js && node test/options.test.js && node test/strlit.test.js && node test/doc-state.test.js && node test/platforms-relflags.test.js && node test/diagram-props.test.js && node test/submodel-sync.test.js && node test/attrmove.test.js && node test/attr-order.test.js && node test/mappings.test.js && node test/quicklaunch.test.js && node test/rdf.test.js && node test/regressions-5.test.js && node test/submodel-options.test.js && node test/dtd.test.js && node test/oracle-storage.test.js && node test/fuzz/ops.test.js && node test/fuzz/roundtrip.test.js && node test/fuzz/hostile.test.js",
+    "test:e2e": "xvfb-run -a node test/e2e.js",
+    "dist": "electron-builder",
+    "dist:linux": "electron-builder --linux deb AppImage",
+    "test:engines": "node test/engines.js"
+  },
+  "devDependencies": {
+    "@electron/fuses": "^2.1.3",
+    "electron": "^45.4.1",
+    "electron-builder": "^26.18.1",
+    "playwright-core": "^1.49.1"
+  },
+  "dependencies": {
+    "@justybase/db2": "0.1.0-alpha.4",
+    "mysql2": "^3.24.6",
+    "oracledb": "26.0.0",
+    "pg": "^8.23.1",
+    "sql.js": "^1.12.0",
+    "tedious": "20.4.1"
+  },
+  "description": "A desktop tool for designing and documenting databases.",
+  "author": {
+    "name": "Rob Angeles",
+    "email": "houseofbakunawa@gmail.com"
+  },
+  "license": "Apache-2.0",
+  "build": {
+    "appId": "local.archos-datalabs",
+    "productName": "Archos DataLabs",
+    "afterPack": "./afterpack-fuses.js",
+    "files": [
+      "main.js",
+      "preload.js",
+      "index.html",
+      "app.js",
+      "docstate.js",
+      "entityeditor.js",
+      "dictionary.js",
+      "namingstd.js",
+      "options-store.js",
+      "options-dialog.js",
+      "dictionary-dialogs.js",
+      "relationship-editor.js",
+      "displayoptions.js",
+      "subtype-editor.js",
+      "view-editor.js",
+      "generate-db.js",
+      "physical-wizard.js",
+      "physical-generate.js",
+      "compare-wizard.js",
+      "import-wizard.js",
+      "tools-ui.js",
+      "xsd-wizard.js",
+      "export-image.js",
+      "rdf.js",
+      "rdf-ui.js",
+      "imagecodec.js",
+      "naming-utility.js",
+      "naming-utility-dialog.js",
+      "reverse-wizard.js",
+      "denormalize-dialogs.js",
+      "submodel-hide.js",
+      "submodel-editor.js",
+      "model-props.js",
+      "submodel-sync.js",
+      "submodel-sync-ui.js",
+      "infer.js",
+      "objects.js",
+      "help.js",
+      "helpcentre.js",
+      "shell.js",
+      "inspector.js",
+      "sqlpane.js",
+      "app.css",
+      "theme.css",
+      "platforms.js",
+      "platforms/bigquery.js",
+      "platforms/databricks.js",
+      "platforms/db2.js",
+      "platforms/firebird.js",
+      "platforms/generic.js",
+      "platforms/greenplum.js",
+      "platforms/hive.js",
+      "platforms/json.js",
+      "platforms/mongodb.js",
+      "platforms/mysql.js",
+      "platforms/oracle.js",
+      "platforms/postgres.js",
+      "platforms/redshift.js",
+      "platforms/snowflake.js",
+      "platforms/sqlite.js",
+      "platforms/sqlserver.js",
+      "platforms/sybase-asa.js",
+      "platforms/sybase-ase.js",
+      "platforms/teradata.js",
+      "model.js",
+      "denormalize.js",
+      "typemap.js",
+      "ddl.js",
+      "capacity.js",
+      "ddlparse.js",
+      "ddlworker.js",
+      "reverse.js",
+      "layout.js",
+      "layout-ui.js",
+      "report-wizard.js",
+      "automation-ui.js",
+      "compare.js",
+      "naming.js",
+      "diagram-objects.js",
+      "diagram-objects-dialogs.js",
+      "diagram.js",
+      "report.js",
+      "repo.js",
+      "git.js",
+      "db.js",
+      "db-mssql.js",
+      "db-oracle.js",
+      "db-db2.js",
+      "lineage.js",
+      "data-flow.js",
+      "data-flow-dialogs.js",
+      "data-flow.css",
+      "usage.js",
+      "attrmove.js",
+      "mappings.js",
+      "mappings-ui.js",
+      "quicklaunch.js",
+      "quicklaunch-ui.js",
+      "xsd.js",
+      "dict.js",
+      "glossary.js",
+      "modeljson.js",
+      "examples.js",
+      "automation.js",
+      "automation-examples.js",
+      "automation-host.html",
+      "automation-host.js",
+      "build/icon.png",
+      "!test",
+      "!dist",
+      "!**/node_modules/oracledb/build/Release/*.node",
+      "!**/node_modules/oracledb/{examples,package,plugins}/**",
+      "!**/node_modules/@azure/msal-browser/**",
+      "!**/node_modules/**/*.map",
+      "!**/node_modules/**/*.d.ts",
+      "!**/node_modules/@types/**",
+      "!**/node_modules/undici-types/**"
+    ],
+    "fileAssociations": [
+      {
+        "ext": "adlproj",
+        "name": "Archos DataLabs project",
+        "description": "Archos DataLabs project",
+        "mimeType": "application/x-archos-datalabs-project",
+        "role": "Editor"
+      }
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "linux": {
+      "target": [
+        "deb",
+        "AppImage"
+      ],
+      "category": "Development",
+      "desktop": {
+        "entry": {
+          "StartupWMClass": "archos-datalabs"
+        }
+      },
+      "maintainer": "Rob Angeles <houseofbakunawa@gmail.com>"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "portable": {
+      "artifactName": "Archos-DataLabs-${version}_windows-portable.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Archos-DataLabs-${version}_windows-client.${ext}"
+    },
+    "deb": {
+      "artifactName": "Archos-DataLabs-${version}_linux-client.${ext}"
+    },
+    "appImage": {
+      "artifactName": "Archos-DataLabs-${version}_linux-client.${ext}"
+    }
+  },
+  "homepage": "https://example.invalid/archos-datalabs"
+}

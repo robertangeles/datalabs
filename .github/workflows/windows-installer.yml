@@ -1,0 +1,134 @@
+name: windows-installer
+# Real-Windows check of the NSIS installer and the portable .exe (docs/WINDOWS-CHECK.md steps 1-3, 12, 13, as far as a headless runner allows).
+on: workflow_dispatch
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci
+      - run: npx electron-builder --win nsis portable --publish never
+
+      - name: Install, launch, uninstall, custom folder
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $results = New-Object System.Collections.Generic.List[string]
+          $failed = $false
+          function Step($name, [scriptblock]$body) {
+            try { $detail = & $body; $script:results.Add("PASS  $name  $detail") }
+            catch { $script:failed = $true; $script:results.Add("FAIL  $name  $($_.Exception.Message)") }
+          }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $exe = (Get-Item 'dist/Archos-DataLabs-*_windows-client.exe' | Select-Object -First 1).FullName
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Archos DataLabs'
+          $uninst = 'Uninstall Archos DataLabs.exe'
+          $uninstallKeys = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+          function UninstallEntry { Get-ChildItem $uninstallKeys | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -like 'Archos DataLabs*' } }
+          function WaitGone($path) { for ($i = 0; $i -lt 60 -and (Test-Path $path); $i++) { Start-Sleep 1 }; -not (Test-Path $path) }
+
+          Step 'installer file' { $f = Get-Item $exe; "$($f.Length) bytes, sha256 $((Get-FileHash $exe).Hash)" }
+
+          Step 'silent install (/S) exits 0' {
+            $p = Start-Process $exe -ArgumentList '/S' -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "exit code $($p.ExitCode)" }; 'exit 0'
+          }
+          Step 'installed files' {
+            $asar = Get-Item "$dir\resources\app.asar"
+            if (-not (Test-Path "$dir\Archos DataLabs.exe")) { throw 'exe missing' }
+            if (-not (Test-Path "$dir\$uninst")) { throw 'uninstaller missing' }
+            "app.asar $($asar.Length) bytes"
+          }
+          Step 'uninstall registry entry' {
+            $e = UninstallEntry; if (-not $e) { throw 'no entry' }
+            if ($e.DisplayVersion -ne $version) { throw "DisplayVersion $($e.DisplayVersion)" }
+            "DisplayVersion $($e.DisplayVersion), InstallLocation $($e.InstallLocation)"
+          }
+          Step '.adlproj association' {
+            $ext = Get-ItemProperty 'HKCU:\Software\Classes\.adlproj'
+            $cmd = (Get-ItemProperty 'HKCU:\Software\Classes\Archos DataLabs project\shell\open\command' -ErrorAction SilentlyContinue).'(default)'
+            if (-not $cmd) { $cmd = (Get-ChildItem 'HKCU:\Software\Classes' | Where-Object { (Get-ItemProperty $_.PSPath).'(default)' -eq 'Archos DataLabs project' } | Select-Object -First 1 | ForEach-Object { (Get-ItemProperty "$($_.PSPath)\shell\open\command").'(default)' }) }
+            if (-not $cmd) { throw "no open command (ext default: $($ext.'(default)'))" }
+            $cmd
+          }
+          Step 'Start-menu shortcut' {
+            $lnk = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Filter 'Archos DataLabs*.lnk' -Recurse
+            if (-not $lnk) { throw 'no shortcut' }; $lnk[0].FullName
+          }
+          Step "first launch shows Version $version" {
+            $app = Start-Process "$dir\Archos DataLabs.exe" -ArgumentList '--remote-debugging-port=9333', '--disable-gpu' -PassThru
+            try {
+              $ver = $null
+              for ($i = 0; $i -lt 40 -and -not $ver; $i++) { Start-Sleep 1; try { $ver = Invoke-RestMethod http://127.0.0.1:9333/json/version } catch {} }
+              if (-not $ver) { throw 'no debugging port' }
+              @'
+          const { chromium } = require('playwright-core');
+          (async () => {
+            const b = await chromium.connectOverCDP('http://127.0.0.1:9333');
+            const page = b.contexts()[0].pages()[0];
+            await page.waitForSelector('#about-v', { state: 'attached' });
+            console.log(await page.title() + ' | ' + await page.locator('#about-v').textContent());
+            process.exit(0);
+          })().catch(e => { console.error(e.message); process.exit(1); });
+          '@ | Set-Content probe.js
+              $out = node probe.js
+              if ($LASTEXITCODE -ne 0) { throw "probe failed: $out" }
+              if ($out -notmatch "Version $([regex]::Escape($version))") { throw "unexpected: $out" }
+              "$($ver.Browser); $out"
+            } finally { Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue; Get-Process 'Archos DataLabs' -ErrorAction SilentlyContinue | Stop-Process -Force }
+          }
+          Step "portable exe runs without installing and shows Version $version" {
+            $portable = (Get-Item 'dist/Archos-DataLabs-*_windows-portable.exe' | Select-Object -First 1).FullName
+            $app = Start-Process $portable -ArgumentList '--remote-debugging-port=9333', '--disable-gpu' -PassThru
+            try {
+              $ver = $null
+              for ($i = 0; $i -lt 90 -and -not $ver; $i++) { Start-Sleep 1; try { $ver = Invoke-RestMethod http://127.0.0.1:9333/json/version } catch {} }
+              if (-not $ver) { throw 'no debugging port' }
+              $out = node probe.js
+              if ($LASTEXITCODE -ne 0) { throw "probe failed: $out" }
+              if ($out -notmatch "Version $([regex]::Escape($version))") { throw "unexpected: $out" }
+              "$((Get-Item $portable).Length) bytes; $out"
+            } finally { Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue; Get-Process 'Archos DataLabs' -ErrorAction SilentlyContinue | Stop-Process -Force }
+          }
+          Step 'double-clicking a .adlproj file opens that project' {
+            $proj = node test/win/make-project.js "$env:RUNNER_TEMP\DoubleClickShop"
+            if ($LASTEXITCODE -ne 0) { throw "could not make the project: $proj" }
+            Start-Process $proj
+            try {
+              $title = ''
+              for ($i = 0; $i -lt 40 -and $title -notmatch 'DoubleClickShop'; $i++) { Start-Sleep 1; $title = (Get-Process 'Archos DataLabs' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1).MainWindowTitle }
+              if ($title -notmatch 'DoubleClickShop') { throw "window title was '$title'" }
+              "window title: $title"
+            } finally { Get-Process 'Archos DataLabs' -ErrorAction SilentlyContinue | Stop-Process -Force }
+          }
+          Step 'saved password: the real Windows key store (DPAPI), two runs of the app (source tree, stock Electron)' {
+            $out = node test/win/keyring.js 2>&1
+            if ($LASTEXITCODE -ne 0) { throw ($out -join ' ') }
+            $out -join ' '
+          }
+          Step 'silent uninstall removes the program' {
+            Start-Process "$dir\$uninst" -ArgumentList '/S', '/currentuser' -Wait | Out-Null
+            if (-not (WaitGone $dir)) { throw 'folder still there after 60 s' }
+            if (UninstallEntry) { throw 'uninstall entry still there' }
+            if (Test-Path 'HKCU:\Software\Classes\.adlproj') { throw '.adlproj registry key left behind' }
+            if (Test-Path "$env:LOCALAPPDATA\archos-datalabs-updater") { throw 'updater folder left behind' }
+            'folder, entry, .adlproj key and updater folder gone'
+          }
+          Step 'custom folder (/D=C:\Archos) install and uninstall' {
+            $p = Start-Process $exe -ArgumentList '/S', '/D=C:\Archos' -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "exit code $($p.ExitCode)" }
+            if (-not (Test-Path 'C:\Archos\Archos DataLabs.exe')) { throw 'exe not in C:\Archos' }
+            Start-Process "C:\Archos\$uninst" -ArgumentList '/S', '/currentuser' -Wait | Out-Null
+            if (-not (WaitGone 'C:\Archos')) { throw 'C:\Archos still there after 60 s' }
+            'installed to and removed from C:\Archos'
+          }
+
+          $results | ForEach-Object { Write-Host $_ }
+          "### Windows installer check ($((Get-CimInstance Win32_OperatingSystem).Caption))`n" + (($results | ForEach-Object { '- ' + $_ }) -join "`n") | Out-File $env:GITHUB_STEP_SUMMARY -Append
+          if ($failed) { exit 1 }

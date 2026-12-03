@@ -1,0 +1,772 @@
+{
+ "sample | postgres": {
+  "schema": "ad6c84d13e22e063ce5b9c949e893969a0c7a02c4afac3f008fb4955b4868e9a",
+  "sql": "d6cb070ca7adb6bfab3880f4cc7b3877a628f0959f6392400ab7ca87fe9fc6cd"
+ },
+ "sample | mysql": {
+  "schema": "07267c3f790b1b0f3cb68901af46c991fceaf689ad132152f3bda32774dcae92",
+  "sql": "d8b1cb3e6c258a08598ff005e19c0ba5ac5a4739df1ec33d3cf9419dd9f151e5"
+ },
+ "sample | sqlite": {
+  "schema": "609affa2bd1632c7e469466055dc5db41511e9777fcded6f4fc6a2cabd8cc238",
+  "sql": "03e2bd7a46f2e8ce1670464bead8f8e640c560fd0c8ab665903d6c83afa4dd0c"
+ },
+ "sample | oracle": {
+  "schema": "d418f61c3d9e39ef56595642964d4bb04fe23e926c6287e451c7c94a6ef20268",
+  "sql": "a033bb994a706ea70fdca95d52c32ab93bfa7ee3352ac0b6149bb583ad27e789"
+ },
+ "sample | sqlserver": {
+  "schema": "f012d2c2607cb768b8524d7d2f862ae7cc685c5c636be1667230769e7506a99a",
+  "sql": "dbf70d7356b4c9d81710ad0c45c710fb5fcebb35843cec1d7d11504b3361a94a"
+ },
+ "sample | db2": {
+  "schema": "fdfbfa1fa4de987a6ec1b3471c55084e67dbd980ff4b7823f36dc41c6179f158",
+  "sql": "691f4558dd9761322deba3c9cebc31e8c8283bc965eed8373573d68b057505e8"
+ },
+ "sample | databricks": {
+  "schema": "99733f46a8dbe36765845f39c425f74a5496b8454b649359700f17cb1d2886a0",
+  "sql": "9ffc0941275c8002b2deaf91359dce1f9c331239f9a943f5bbb8b776c776fdb8"
+ },
+ "sample | snowflake": {
+  "schema": "aef9bb571c5a3b046d5ddd90515ae9e7993f7eca0adc235af9ecf43504e7d6a8",
+  "sql": "5e7762dfa5d79267607d6e3a0674dc2653258645f1590cc79311e5014d7ceab7"
+ },
+ "sample | model": {
+  "model": "a33be817d391c8ee9d2ced81b4f43037f85b48c31e58c2ffcdf59820a352ba58"
+ },
+ "sample+schema+catalog+sfx | postgres": {
+  "schema": "938f84bbaa565deac76d528a6cc4f1d9a849ba69fc91c94f817ac0fdb8f4c807",
+  "sql": "d6cb070ca7adb6bfab3880f4cc7b3877a628f0959f6392400ab7ca87fe9fc6cd"
+ },
+ "sample+schema+catalog+sfx | mysql": {
+  "schema": "d52ee8f1d2d8041adab29278e11cfe2c88e143aa821218140442726da4eac74f",
+  "sql": "d8b1cb3e6c258a08598ff005e19c0ba5ac5a4739df1ec33d3cf9419dd9f151e5"
+ },
+ "sample+schema+catalog+sfx | sqlite": {
+  "schema": "8389650a961f14e4ac548beaf86c80315a87456544e335fbcdca27e3b2ac6755",
+  "sql": "03e2bd7a46f2e8ce1670464bead8f8e640c560fd0c8ab665903d6c83afa4dd0c"
+ },
+ "sample+schema+catalog+sfx | oracle": {
+  "schema": "9b232e9fa03de066370cab3d6081d394e238b54c9b7e00667b9242a946b367a5",
+  "sql": "a033bb994a706ea70fdca95d52c32ab93bfa7ee3352ac0b6149bb583ad27e789"
+ },
+ "sample+schema+catalog+sfx | sqlserver": {
+  "schema": "1a713ad9cc88a2cf6d743b363465a407847ffc0407326a6dfe3caa94b6ec3ec9",
+  "sql": "dbf70d7356b4c9d81710ad0c45c710fb5fcebb35843cec1d7d11504b3361a94a"
+ },
+ "sample+schema+catalog+sfx | db2": {
+  "schema": "9795a924e0ef6f39ee869d48cf0a7770adf55212d95d57d607eff4d8daf12850",
+  "sql": "691f4558dd9761322deba3c9cebc31e8c8283bc965eed8373573d68b057505e8"
+ },
+ "sample+schema+catalog+sfx | databricks": {
+  "schema": "de65e4aa5dfde01078687b8c52e92fa91b19b37586b1914ae78b32200e9e8682",
+  "sql": "efa2efc7c5f2971228de5bd47eab1bb7f6c818ae248770e87c4ca19444ceda31"
+ },
+ "sample+schema+catalog+sfx | snowflake": {
+  "schema": "c9ad67e76a65e2fb095be1a1397cd65a4079f60ee473c0c712fe45401be85771",
+  "sql": "be1493d78d54bcfab5323cd88fc423adf826cef6d9359312e46f8178512a917c"
+ },
+ "sample+schema+catalog+sfx | model": {
+  "model": "352686097e16964ed2def8e7c129104e8c122ed97d7fe8fa4be7076bdecf4e26"
+ },
+ "sample+typemap+gen | postgres": {
+  "schema": "45a0c7f76f3604f5415788d0038ea0a89ab000e5f5aacc9baeacb4993c00fb0f",
+  "sql": "cbdfe6b1055412550096ce417594b5cec93ecd9e0b4d711071cbad226e77a4b4"
+ },
+ "sample+typemap+gen | mysql": {
+  "schema": "f349c44d99019988dc9c4d6844b0cfa890adfa17b223c8a1f65628ba17870434",
+  "sql": "5f9f227e2d20755964f79bd47e56e4a409e1e4e6794149e855357d4736216d5c"
+ },
+ "sample+typemap+gen | sqlite": {
+  "schema": "609affa2bd1632c7e469466055dc5db41511e9777fcded6f4fc6a2cabd8cc238",
+  "sql": "03e2bd7a46f2e8ce1670464bead8f8e640c560fd0c8ab665903d6c83afa4dd0c"
+ },
+ "sample+typemap+gen | oracle": {
+  "schema": "d418f61c3d9e39ef56595642964d4bb04fe23e926c6287e451c7c94a6ef20268",
+  "sql": "a033bb994a706ea70fdca95d52c32ab93bfa7ee3352ac0b6149bb583ad27e789"
+ },
+ "sample+typemap+gen | sqlserver": {
+  "schema": "f012d2c2607cb768b8524d7d2f862ae7cc685c5c636be1667230769e7506a99a",
+  "sql": "dbf70d7356b4c9d81710ad0c45c710fb5fcebb35843cec1d7d11504b3361a94a"
+ },
+ "sample+typemap+gen | db2": {
+  "schema": "fdfbfa1fa4de987a6ec1b3471c55084e67dbd980ff4b7823f36dc41c6179f158",
+  "sql": "691f4558dd9761322deba3c9cebc31e8c8283bc965eed8373573d68b057505e8"
+ },
+ "sample+typemap+gen | databricks": {
+  "schema": "99733f46a8dbe36765845f39c425f74a5496b8454b649359700f17cb1d2886a0",
+  "sql": "9ffc0941275c8002b2deaf91359dce1f9c331239f9a943f5bbb8b776c776fdb8"
+ },
+ "sample+typemap+gen | snowflake": {
+  "schema": "aef9bb571c5a3b046d5ddd90515ae9e7993f7eca0adc235af9ecf43504e7d6a8",
+  "sql": "5e7762dfa5d79267607d6e3a0674dc2653258645f1590cc79311e5014d7ceab7"
+ },
+ "sample+typemap+gen | model": {
+  "model": "4ebc237ba41aa6c46cd6ec6264b831ec3c87a980232db40130be5786d9779b3d"
+ },
+ "sample+subinh | postgres": {
+  "schema": "f3d3ff8387a3fafdec92f0f6da3e8fcebf44b66697dc7a7124906c797562f39b",
+  "sql": "7cd433313c2957cf67e50c5672ec00cfa8f19e4bea4279f33d189a9581a21614"
+ },
+ "sample+subinh | mysql": {
+  "schema": "07267c3f790b1b0f3cb68901af46c991fceaf689ad132152f3bda32774dcae92",
+  "sql": "d8b1cb3e6c258a08598ff005e19c0ba5ac5a4739df1ec33d3cf9419dd9f151e5"
+ },
+ "sample+subinh | sqlite": {
+  "schema": "609affa2bd1632c7e469466055dc5db41511e9777fcded6f4fc6a2cabd8cc238",
+  "sql": "03e2bd7a46f2e8ce1670464bead8f8e640c560fd0c8ab665903d6c83afa4dd0c"
+ },
+ "sample+subinh | oracle": {
+  "schema": "d418f61c3d9e39ef56595642964d4bb04fe23e926c6287e451c7c94a6ef20268",
+  "sql": "a033bb994a706ea70fdca95d52c32ab93bfa7ee3352ac0b6149bb583ad27e789"
+ },
+ "sample+subinh | sqlserver": {
+  "schema": "f012d2c2607cb768b8524d7d2f862ae7cc685c5c636be1667230769e7506a99a",
+  "sql": "dbf70d7356b4c9d81710ad0c45c710fb5fcebb35843cec1d7d11504b3361a94a"
+ },
+ "sample+subinh | db2": {
+  "schema": "fdfbfa1fa4de987a6ec1b3471c55084e67dbd980ff4b7823f36dc41c6179f158",
+  "sql": "691f4558dd9761322deba3c9cebc31e8c8283bc965eed8373573d68b057505e8"
+ },
+ "sample+subinh | databricks": {
+  "schema": "99733f46a8dbe36765845f39c425f74a5496b8454b649359700f17cb1d2886a0",
+  "sql": "9ffc0941275c8002b2deaf91359dce1f9c331239f9a943f5bbb8b776c776fdb8"
+ },
+ "sample+subinh | snowflake": {
+  "schema": "aef9bb571c5a3b046d5ddd90515ae9e7993f7eca0adc235af9ecf43504e7d6a8",
+  "sql": "5e7762dfa5d79267607d6e3a0674dc2653258645f1590cc79311e5014d7ceab7"
+ },
+ "sample+subinh | model": {
+  "model": "14411e1f82c86c9bbaedcd69dc58f40638bc2587156692ccffa9ac19c9c70bf3"
+ },
+ "sample/physical active | postgres": {
+  "schema": "7c15b94636515cc3e669e98af3fc50ee92e1a1545e4a9c2fb5dc94c74c6fb846",
+  "sql": "d6cb070ca7adb6bfab3880f4cc7b3877a628f0959f6392400ab7ca87fe9fc6cd"
+ },
+ "sample/physical active | mysql": {
+  "schema": "55f3010a8be474b53c749f785797bf1cb6b9b2f8b842ac84ee0ec4c21b5cb146",
+  "sql": "d8b1cb3e6c258a08598ff005e19c0ba5ac5a4739df1ec33d3cf9419dd9f151e5"
+ },
+ "sample/physical active | sqlite": {
+  "schema": "df8e0dbd1a3489cf7dc94fd1bba19cae682460737842f9668f0d080d0af7541a",
+  "sql": "03e2bd7a46f2e8ce1670464bead8f8e640c560fd0c8ab665903d6c83afa4dd0c"
+ },
+ "sample/physical active | oracle": {
+  "schema": "e7d131b917052cbbefbb937b65f64a08245d16af5599e2c198133535f95bb177",
+  "sql": "a033bb994a706ea70fdca95d52c32ab93bfa7ee3352ac0b6149bb583ad27e789"
+ },
+ "sample/physical active | sqlserver": {
+  "schema": "3ffb39871c600dbd79441af38403698bf49d3cd2f8b29fd47768e6297a4d956f",
+  "sql": "dbf70d7356b4c9d81710ad0c45c710fb5fcebb35843cec1d7d11504b3361a94a"
+ },
+ "sample/physical active | db2": {
+  "schema": "bccdce7da3372e569d88a7cdf210019ad13351522f72a25ac97420eccd636f36",
+  "sql": "691f4558dd9761322deba3c9cebc31e8c8283bc965eed8373573d68b057505e8"
+ },
+ "sample/physical active | databricks": {
+  "schema": "dc7deebeddea6bfcce5faf2574a168018a557aa4cf22af1df2d1650e56ce4bf1",
+  "sql": "9ffc0941275c8002b2deaf91359dce1f9c331239f9a943f5bbb8b776c776fdb8"
+ },
+ "sample/physical active | snowflake": {
+  "schema": "d1a5a120bab9b97c0d7ce43dad898690fd4237181e8709bcbdacd01e0e9dc446",
+  "sql": "5e7762dfa5d79267607d6e3a0674dc2653258645f1590cc79311e5014d7ceab7"
+ },
+ "sample/physical active | model": {
+  "model": "35a009b0faf8eb1c4b7460a12c35ef6852cba41486612cb45f5e1700e1f6fce1"
+ },
+ "sample/physical dev | postgres": {
+  "schema": "68f1ce91d439349674caffdfcab833188508d7c5d2b697525da51c39c05910b2",
+  "sql": "d6cb070ca7adb6bfab3880f4cc7b3877a628f0959f6392400ab7ca87fe9fc6cd"
+ },
+ "sample/physical dev | mysql": {
+  "schema": "839771d78ef03de4ad665002011c27451de2d4fce74923e54212fb36f103affb",
+  "sql": "d8b1cb3e6c258a08598ff005e19c0ba5ac5a4739df1ec33d3cf9419dd9f151e5"
+ },
+ "sample/physical dev | sqlite": {
+  "schema": "8389650a961f14e4ac548beaf86c80315a87456544e335fbcdca27e3b2ac6755",
+  "sql": "03e2bd7a46f2e8ce1670464bead8f8e640c560fd0c8ab665903d6c83afa4dd0c"
+ },
+ "sample/physical dev | oracle": {
+  "schema": "4b11a3c8267577fed07d262219e2889729b07a6987fc8dc239c1ee1ac879085d",
+  "sql": "a033bb994a706ea70fdca95d52c32ab93bfa7ee3352ac0b6149bb583ad27e789"
+ },
+ "sample/physical dev | sqlserver": {
+  "schema": "bb4abbec0afa061cef804c779a5ecce24bddd635cdda42aa935958b3e7531fe8",
+  "sql": "dbf70d7356b4c9d81710ad0c45c710fb5fcebb35843cec1d7d11504b3361a94a"
+ },
+ "sample/physical dev | db2": {
+  "schema": "e2214ec658b1c08860500088cb2a4c92664b999f1ebee1220600227038d83b34",
+  "sql": "691f4558dd9761322deba3c9cebc31e8c8283bc965eed8373573d68b057505e8"
+ },
+ "sample/physical dev | databricks": {
+  "schema": "9dea7e0446127ff1d02d1e3ee90461fd22ad5364f71528eb7f82147ceab90a47",
+  "sql": "d8ecae223e2135089f201666146afc055758bec05c832bd82c7e0e6f270ad63b"
+ },
+ "sample/physical dev | snowflake": {
+  "schema": "597278b2ba6291e0b27e1218f32e4360baa399ae6902de5db3d7dcc69b6274c2",
+  "sql": "4801dad947b1a9a561f47eecfd54ec4e95c2719956f222e594199227b31ed6e2"
+ },
+ "sample/physical dev | model": {
+  "model": "7406eb3971b8a363598a72d677eabac94e40dd92f55e89145f0513eaba83ed91"
+ },
+ "sample/physical snow | postgres": {
+  "schema": "5f4e0642584ae6fd6d61383b99fe775ab461acf2855888b4f0be148dc116f79a",
+  "sql": "d6cb070ca7adb6bfab3880f4cc7b3877a628f0959f6392400ab7ca87fe9fc6cd"
+ },
+ "sample/physical snow | mysql": {
+  "schema": "db9fd49900369cd63ffc8cc42863a63afe9639495884cf4f08b2f2fea6c47768",
+  "sql": "d8b1cb3e6c258a08598ff005e19c0ba5ac5a4739df1ec33d3cf9419dd9f151e5"
+ },
+ "sample/physical snow | sqlite": {
+  "schema": "fdeb2f89e18e743e26b5c96db6bb6213ba3150bc33427adbdefd8ff9e4cfd7ef",
+  "sql": "03e2bd7a46f2e8ce1670464bead8f8e640c560fd0c8ab665903d6c83afa4dd0c"
+ },
+ "sample/physical snow | oracle": {
+  "schema": "8a771197ddab0e1121a383c1e21f6757247e1b48561043947273c62cbf8119b5",
+  "sql": "a033bb994a706ea70fdca95d52c32ab93bfa7ee3352ac0b6149bb583ad27e789"
+ },
+ "sample/physical snow | sqlserver": {
+  "schema": "93faafdf19e698f60767493cc0b2dca964b3f5847640edca9461d9cad92b6142",
+  "sql": "dbf70d7356b4c9d81710ad0c45c710fb5fcebb35843cec1d7d11504b3361a94a"
+ },
+ "sample/physical snow | db2": {
+  "schema": "e31f80ec661497f20e751110b906048357b2ed08cef2ecace403a10a9f0340f5",
+  "sql": "691f4558dd9761322deba3c9cebc31e8c8283bc965eed8373573d68b057505e8"
+ },
+ "sample/physical snow | databricks": {
+  "schema": "91d1e0d39cd81451ba9aba14bd647b401ff08df8b74ce509de9494f2b23039ca",
+  "sql": "532eae9cbf8e04b86a0f911c5ec6afb740b5ff5d90f2002fd0054d3e6225caa1"
+ },
+ "sample/physical snow | snowflake": {
+  "schema": "8e23d5fe592767db92bbae6e02112a680c13b36d1234cff447c3ef8edc5c6b89",
+  "sql": "9c04cd95e654c1aad2c3da99f060f7084264fbb5d8ab22338c6ee01fd498def2"
+ },
+ "sample/physical snow | model": {
+  "model": "5cf7b78ce50c48e11f54706b128131d1192e4a8d21b0cb0217a0b9de53f96d50"
+ },
+ "retail/active | postgres": {
+  "schema": "9db2d489a04c5e7de33b76fedc80c038ecf189e880c2fcf58f22bb366e620d4a",
+  "sql": "77bbff0ed350885f929c99ddf8dd83ecae1ea5849ff3d8a654a209c4c49ca5c9"
+ },
+ "retail/active | mysql": {
+  "schema": "1aff68c5255afaabc8705fd88818e8ff977cc503e6ab47311d5bc25bfb1737be",
+  "sql": "175a341ae7649364e7d7273bd2099c4e2c879edb39c19c97fffafc53d87a7631"
+ },
+ "retail/active | sqlite": {
+  "schema": "e869bdcc711efeb0d53f7932f81f32a0201ba99b488268b978b196cec50bb498",
+  "sql": "9c94bf9a619f9d32c116e0be4deed96d74230079063d3d7c8b5fd9f82338ad40"
+ },
+ "retail/active | oracle": {
+  "schema": "5ca46cd8cd1c87a24b91533be448418a694b2a01cbbe375a6fff86e9b24a1eba",
+  "sql": "78d8e50b4c01bb991f54e2de3f52d14873ab4195bb4ccd9ad9ca66ea8182aea7"
+ },
+ "retail/active | sqlserver": {
+  "schema": "3a596dd0b290ef2c3bdd7abd79577e3ca4e05f9a29edaed3cba594a3ab689030",
+  "sql": "5e9f2fda1d223c1cd3806e5f527875e4986bee160d08a3b76649e3a44e996bbc"
+ },
+ "retail/active | db2": {
+  "schema": "1c2e6272c6950671733a13ff5c786f49a570dd159b2712a408424f09478c54de",
+  "sql": "85279d7368d5365b4add59d60b50204c14b1e8075997e8faa2d7bd702903071b"
+ },
+ "retail/active | databricks": {
+  "schema": "5a12865e071455cc50996050efd07cbfbef1b4c388eabc3dc11087c558b47f73",
+  "sql": "5f7837be39567b66b05a9e390943074e821ac81e616162dc02480e287766570e"
+ },
+ "retail/active | snowflake": {
+  "schema": "21a13775bf696dfdcf537b98c210aa7a768343b52dc100e5dccfa5e2232a20c5",
+  "sql": "7eba4235426d285ef09f74b0ac112624e7611d77482f55d27d223dae3402ef05"
+ },
+ "retail/active | model": {
+  "model": "b7670eb2bd2d9364bdeeb8379426c25096d2456b0f50828706c494e4e6e83899"
+ },
+ "retail/Databricks | postgres": {
+  "schema": "9db2d489a04c5e7de33b76fedc80c038ecf189e880c2fcf58f22bb366e620d4a",
+  "sql": "77bbff0ed350885f929c99ddf8dd83ecae1ea5849ff3d8a654a209c4c49ca5c9"
+ },
+ "retail/Databricks | mysql": {
+  "schema": "1aff68c5255afaabc8705fd88818e8ff977cc503e6ab47311d5bc25bfb1737be",
+  "sql": "175a341ae7649364e7d7273bd2099c4e2c879edb39c19c97fffafc53d87a7631"
+ },
+ "retail/Databricks | sqlite": {
+  "schema": "e869bdcc711efeb0d53f7932f81f32a0201ba99b488268b978b196cec50bb498",
+  "sql": "9c94bf9a619f9d32c116e0be4deed96d74230079063d3d7c8b5fd9f82338ad40"
+ },
+ "retail/Databricks | oracle": {
+  "schema": "5ca46cd8cd1c87a24b91533be448418a694b2a01cbbe375a6fff86e9b24a1eba",
+  "sql": "78d8e50b4c01bb991f54e2de3f52d14873ab4195bb4ccd9ad9ca66ea8182aea7"
+ },
+ "retail/Databricks | sqlserver": {
+  "schema": "3a596dd0b290ef2c3bdd7abd79577e3ca4e05f9a29edaed3cba594a3ab689030",
+  "sql": "5e9f2fda1d223c1cd3806e5f527875e4986bee160d08a3b76649e3a44e996bbc"
+ },
+ "retail/Databricks | db2": {
+  "schema": "1c2e6272c6950671733a13ff5c786f49a570dd159b2712a408424f09478c54de",
+  "sql": "85279d7368d5365b4add59d60b50204c14b1e8075997e8faa2d7bd702903071b"
+ },
+ "retail/Databricks | databricks": {
+  "schema": "5a12865e071455cc50996050efd07cbfbef1b4c388eabc3dc11087c558b47f73",
+  "sql": "5f7837be39567b66b05a9e390943074e821ac81e616162dc02480e287766570e"
+ },
+ "retail/Databricks | snowflake": {
+  "schema": "21a13775bf696dfdcf537b98c210aa7a768343b52dc100e5dccfa5e2232a20c5",
+  "sql": "7eba4235426d285ef09f74b0ac112624e7611d77482f55d27d223dae3402ef05"
+ },
+ "retail/Databricks | model": {
+  "model": "b7670eb2bd2d9364bdeeb8379426c25096d2456b0f50828706c494e4e6e83899"
+ },
+ "retail/Snowflake | postgres": {
+  "schema": "9db2d489a04c5e7de33b76fedc80c038ecf189e880c2fcf58f22bb366e620d4a",
+  "sql": "77bbff0ed350885f929c99ddf8dd83ecae1ea5849ff3d8a654a209c4c49ca5c9"
+ },
+ "retail/Snowflake | mysql": {
+  "schema": "1aff68c5255afaabc8705fd88818e8ff977cc503e6ab47311d5bc25bfb1737be",
+  "sql": "175a341ae7649364e7d7273bd2099c4e2c879edb39c19c97fffafc53d87a7631"
+ },
+ "retail/Snowflake | sqlite": {
+  "schema": "e869bdcc711efeb0d53f7932f81f32a0201ba99b488268b978b196cec50bb498",
+  "sql": "9c94bf9a619f9d32c116e0be4deed96d74230079063d3d7c8b5fd9f82338ad40"
+ },
+ "retail/Snowflake | oracle": {
+  "schema": "5ca46cd8cd1c87a24b91533be448418a694b2a01cbbe375a6fff86e9b24a1eba",
+  "sql": "78d8e50b4c01bb991f54e2de3f52d14873ab4195bb4ccd9ad9ca66ea8182aea7"
+ },
+ "retail/Snowflake | sqlserver": {
+  "schema": "3a596dd0b290ef2c3bdd7abd79577e3ca4e05f9a29edaed3cba594a3ab689030",
+  "sql": "5e9f2fda1d223c1cd3806e5f527875e4986bee160d08a3b76649e3a44e996bbc"
+ },
+ "retail/Snowflake | db2": {
+  "schema": "1c2e6272c6950671733a13ff5c786f49a570dd159b2712a408424f09478c54de",
+  "sql": "85279d7368d5365b4add59d60b50204c14b1e8075997e8faa2d7bd702903071b"
+ },
+ "retail/Snowflake | databricks": {
+  "schema": "5a12865e071455cc50996050efd07cbfbef1b4c388eabc3dc11087c558b47f73",
+  "sql": "5f7837be39567b66b05a9e390943074e821ac81e616162dc02480e287766570e"
+ },
+ "retail/Snowflake | snowflake": {
+  "schema": "21a13775bf696dfdcf537b98c210aa7a768343b52dc100e5dccfa5e2232a20c5",
+  "sql": "7eba4235426d285ef09f74b0ac112624e7611d77482f55d27d223dae3402ef05"
+ },
+ "retail/Snowflake | model": {
+  "model": "38ed82ffa51eb32599a7ac3cb370f8c7c836f8a26a05fe3cbad581b493bc04ef"
+ },
+ "dn/rollup | postgres": {
+  "schema": "68022d2d7ee5bd28290d8f6f6e7f620e32ccc586d18a4358d536aea9a37ea894",
+  "sql": "4e3aa1d4c8a0d8e5071766c6d86bc21bdd216b9945b971fcd472260e6a16c921"
+ },
+ "dn/rollup | mysql": {
+  "schema": "6e93943c78266787594b85a88fd75b4ea97c7bff280318aac34bce5838f1c17b",
+  "sql": "c9cd54f28398303cc9f9beebd2bd1aa38170b7d430774fb910cae31a1adc32f3"
+ },
+ "dn/rollup | sqlite": {
+  "schema": "ee5451df26256875c8676322f2efb2d8e094aa945a8d80b030c9d2fa9f8b8de6",
+  "sql": "86836d9fd69cb7c0eddf67046da8e57b676ac3909b08fe3f44fab721baddc87e"
+ },
+ "dn/rollup | oracle": {
+  "schema": "6e93943c78266787594b85a88fd75b4ea97c7bff280318aac34bce5838f1c17b",
+  "sql": "19b1d54f85185463520202cd728068bddaa0e788871943189138e2b193909f67"
+ },
+ "dn/rollup | sqlserver": {
+  "schema": "3af4d8ad6627b013a23e14d426e966d175d15c6cd4681f42e4413d0ad51267fd",
+  "sql": "33a0a20b74c425f2c098923ccab0faef4e263c422a33932da66bfb55fc6a9045"
+ },
+ "dn/rollup | db2": {
+  "schema": "6e93943c78266787594b85a88fd75b4ea97c7bff280318aac34bce5838f1c17b",
+  "sql": "19b1d54f85185463520202cd728068bddaa0e788871943189138e2b193909f67"
+ },
+ "dn/rollup | databricks": {
+  "schema": "6408ee7620bac0c3e225eeba4363421958d0a5cd910b28a91ef6d8a6f33b8e44",
+  "sql": "f29483dddfc1416e42be77d32d0d8b72d3f97c2efd4e5be6d04890801aae9d92"
+ },
+ "dn/rollup | snowflake": {
+  "schema": "f604ac594b474c17d21dd3e2a651d00d79010dd8a6e15917b62bb49c151f5170",
+  "sql": "f6c7665224290acb39d6d67d7314ec92b857df38f55724ac52dfca0b489793d7"
+ },
+ "dn/rollup | model": {
+  "model": "63ed876bb7727968ff87808b38756c30ae9dec1dd021c7ad87f285c0b3473268"
+ },
+ "dn/rollup on a non-active physical model | postgres": {
+  "schema": "68022d2d7ee5bd28290d8f6f6e7f620e32ccc586d18a4358d536aea9a37ea894",
+  "sql": "4e3aa1d4c8a0d8e5071766c6d86bc21bdd216b9945b971fcd472260e6a16c921"
+ },
+ "dn/rollup on a non-active physical model | mysql": {
+  "schema": "6e93943c78266787594b85a88fd75b4ea97c7bff280318aac34bce5838f1c17b",
+  "sql": "c9cd54f28398303cc9f9beebd2bd1aa38170b7d430774fb910cae31a1adc32f3"
+ },
+ "dn/rollup on a non-active physical model | sqlite": {
+  "schema": "ee5451df26256875c8676322f2efb2d8e094aa945a8d80b030c9d2fa9f8b8de6",
+  "sql": "86836d9fd69cb7c0eddf67046da8e57b676ac3909b08fe3f44fab721baddc87e"
+ },
+ "dn/rollup on a non-active physical model | oracle": {
+  "schema": "6e93943c78266787594b85a88fd75b4ea97c7bff280318aac34bce5838f1c17b",
+  "sql": "19b1d54f85185463520202cd728068bddaa0e788871943189138e2b193909f67"
+ },
+ "dn/rollup on a non-active physical model | sqlserver": {
+  "schema": "3af4d8ad6627b013a23e14d426e966d175d15c6cd4681f42e4413d0ad51267fd",
+  "sql": "33a0a20b74c425f2c098923ccab0faef4e263c422a33932da66bfb55fc6a9045"
+ },
+ "dn/rollup on a non-active physical model | db2": {
+  "schema": "6e93943c78266787594b85a88fd75b4ea97c7bff280318aac34bce5838f1c17b",
+  "sql": "19b1d54f85185463520202cd728068bddaa0e788871943189138e2b193909f67"
+ },
+ "dn/rollup on a non-active physical model | databricks": {
+  "schema": "6408ee7620bac0c3e225eeba4363421958d0a5cd910b28a91ef6d8a6f33b8e44",
+  "sql": "f29483dddfc1416e42be77d32d0d8b72d3f97c2efd4e5be6d04890801aae9d92"
+ },
+ "dn/rollup on a non-active physical model | snowflake": {
+  "schema": "f604ac594b474c17d21dd3e2a651d00d79010dd8a6e15917b62bb49c151f5170",
+  "sql": "f6c7665224290acb39d6d67d7314ec92b857df38f55724ac52dfca0b489793d7"
+ },
+ "dn/rollup on a non-active physical model | model": {
+  "model": "94cac04150226de15e825bda8da2b43d805bcae1d6be20c1f1a9facd41624fe6"
+ },
+ "dn/rolldown | postgres": {
+  "schema": "a8e5c38d39c6689ac8c1eb732f5a89e9f79ae43dc196b73ef4ac48ff8e3e1d4f",
+  "sql": "9db16631aa72eadbb78da0f831dada43af30b5309fe944e092d1078b45029bba"
+ },
+ "dn/rolldown | mysql": {
+  "schema": "f1d13e75ca08c1b3dcebb44ddc3db7000a495957106fcdc2160a7b7fd8af3e73",
+  "sql": "51eb8ef545c75eebafd8838f40940d7bd5d86d4f45e34a07cb0b9b3414865154"
+ },
+ "dn/rolldown | sqlite": {
+  "schema": "e3c1decf11ce036e7e7227cce03f46232858ecdc6591a629a88686c06dd17c56",
+  "sql": "c7a7cef6fad1da167f8eb46b4a536b58fa6bce8b6299fd24b131c675a46c9b5d"
+ },
+ "dn/rolldown | oracle": {
+  "schema": "f1d13e75ca08c1b3dcebb44ddc3db7000a495957106fcdc2160a7b7fd8af3e73",
+  "sql": "18ecfbec1f57759d9948c1254fbf758509fe4a8f07bbfca2f5860f5297cb7ce5"
+ },
+ "dn/rolldown | sqlserver": {
+  "schema": "6da8e06e3b7b32dc67cebaeebea4c833eb48ee77a871f38e2d81211157637e6f",
+  "sql": "27aca99709818c68bbca8b9d18c86dbf50a77421d6ec2185788671f08210d393"
+ },
+ "dn/rolldown | db2": {
+  "schema": "f1d13e75ca08c1b3dcebb44ddc3db7000a495957106fcdc2160a7b7fd8af3e73",
+  "sql": "18ecfbec1f57759d9948c1254fbf758509fe4a8f07bbfca2f5860f5297cb7ce5"
+ },
+ "dn/rolldown | databricks": {
+  "schema": "552d2caec25e269a22d0c5a1afee96d447b5e36f544cb34fb6e84aeb24f620cc",
+  "sql": "6df4f9e72dc4775be9ad59a01a0a2fb96713a7055a8487f8975cff90dad32be5"
+ },
+ "dn/rolldown | snowflake": {
+  "schema": "3b1423ef1efc2428596d9977e667baccde318f13eaecbb983edbc8f34b6e514f",
+  "sql": "1112ff8cca06588c21e2902554363795d5fc15e7e8a04e55c9de07480ba7a368"
+ },
+ "dn/rolldown | model": {
+  "model": "fab3ef4eac51273612006401c49f8e173688973da78cd71f85062487f651c8eb"
+ },
+ "dn/rolldown on a non-active physical model | postgres": {
+  "schema": "a8e5c38d39c6689ac8c1eb732f5a89e9f79ae43dc196b73ef4ac48ff8e3e1d4f",
+  "sql": "9db16631aa72eadbb78da0f831dada43af30b5309fe944e092d1078b45029bba"
+ },
+ "dn/rolldown on a non-active physical model | mysql": {
+  "schema": "f1d13e75ca08c1b3dcebb44ddc3db7000a495957106fcdc2160a7b7fd8af3e73",
+  "sql": "51eb8ef545c75eebafd8838f40940d7bd5d86d4f45e34a07cb0b9b3414865154"
+ },
+ "dn/rolldown on a non-active physical model | sqlite": {
+  "schema": "e3c1decf11ce036e7e7227cce03f46232858ecdc6591a629a88686c06dd17c56",
+  "sql": "c7a7cef6fad1da167f8eb46b4a536b58fa6bce8b6299fd24b131c675a46c9b5d"
+ },
+ "dn/rolldown on a non-active physical model | oracle": {
+  "schema": "f1d13e75ca08c1b3dcebb44ddc3db7000a495957106fcdc2160a7b7fd8af3e73",
+  "sql": "18ecfbec1f57759d9948c1254fbf758509fe4a8f07bbfca2f5860f5297cb7ce5"
+ },
+ "dn/rolldown on a non-active physical model | sqlserver": {
+  "schema": "6da8e06e3b7b32dc67cebaeebea4c833eb48ee77a871f38e2d81211157637e6f",
+  "sql": "27aca99709818c68bbca8b9d18c86dbf50a77421d6ec2185788671f08210d393"
+ },
+ "dn/rolldown on a non-active physical model | db2": {
+  "schema": "f1d13e75ca08c1b3dcebb44ddc3db7000a495957106fcdc2160a7b7fd8af3e73",
+  "sql": "18ecfbec1f57759d9948c1254fbf758509fe4a8f07bbfca2f5860f5297cb7ce5"
+ },
+ "dn/rolldown on a non-active physical model | databricks": {
+  "schema": "552d2caec25e269a22d0c5a1afee96d447b5e36f544cb34fb6e84aeb24f620cc",
+  "sql": "6df4f9e72dc4775be9ad59a01a0a2fb96713a7055a8487f8975cff90dad32be5"
+ },
+ "dn/rolldown on a non-active physical model | snowflake": {
+  "schema": "3b1423ef1efc2428596d9977e667baccde318f13eaecbb983edbc8f34b6e514f",
+  "sql": "1112ff8cca06588c21e2902554363795d5fc15e7e8a04e55c9de07480ba7a368"
+ },
+ "dn/rolldown on a non-active physical model | model": {
+  "model": "b0a97d0a51852aad300b13a065198d6ee851ced968ca5309c01cc981566ed9f0"
+ },
+ "dn/hsplit | postgres": {
+  "schema": "701335d488596ef228263ea36606fa1b8a42e09de670ee860d45fcd56dd73040",
+  "sql": "5895ec1baa1c6046741f1b56b4fd4200eddbac9972855fa97da9e3fb261f20bd"
+ },
+ "dn/hsplit | mysql": {
+  "schema": "a7b80e97f108aa340591db5a77b8f416eb2a24c6e99d2b6c87dcdb6cddd68175",
+  "sql": "0e27c1f7c40b826ec3f2bc90086ca09d8a68e860d876691625ddf1e500d68793"
+ },
+ "dn/hsplit | sqlite": {
+  "schema": "9ab5c60a6f5309ed831c58a9349fbd0f77a0f906cd5f5cf5d67a93f390f95f95",
+  "sql": "2a1b965ab899d85d4ff17a6debdeaa851a7745b76f14ddc9935eb33ee879a316"
+ },
+ "dn/hsplit | oracle": {
+  "schema": "a7b80e97f108aa340591db5a77b8f416eb2a24c6e99d2b6c87dcdb6cddd68175",
+  "sql": "68022dbbbc8ce7ce004242081dcf50f1081c856296e09437fe0a06f5083626d7"
+ },
+ "dn/hsplit | sqlserver": {
+  "schema": "97611924023d45fdcc86a63c26160cacf21fe5ea52afccd019d989a0dc5965f4",
+  "sql": "511abde3800261f41b0b9dd111ad3a53f1e4f3381ce77ccfd5d64e1c0af93933"
+ },
+ "dn/hsplit | db2": {
+  "schema": "a7b80e97f108aa340591db5a77b8f416eb2a24c6e99d2b6c87dcdb6cddd68175",
+  "sql": "68022dbbbc8ce7ce004242081dcf50f1081c856296e09437fe0a06f5083626d7"
+ },
+ "dn/hsplit | databricks": {
+  "schema": "36bf6e735f3f41c819b0423bbdd0977ff5964d5b3aa17d9d8c383de289aba356",
+  "sql": "7505cc5b80644266fa342c5182963c0585956fa3418ca316797e4f416c2bb2c1"
+ },
+ "dn/hsplit | snowflake": {
+  "schema": "95fd901de8b3cab858b1a3218a902333abc4432858a56a86f3112818ead05532",
+  "sql": "2b087fe6854ee471d38a00c88b16ce63d1f8ac0022c0c9ab0b0baf2e85c63c95"
+ },
+ "dn/hsplit | model": {
+  "model": "6306f58d35add60eb2f95581fcf897606e164a3f3da84fe343e563d6a82da2e3"
+ },
+ "dn/hsplit on a non-active physical model | postgres": {
+  "schema": "2d8f5c48c3e89bd0088689a3b9c731cb09750024f8990415901e3039496381c5",
+  "sql": "5895ec1baa1c6046741f1b56b4fd4200eddbac9972855fa97da9e3fb261f20bd"
+ },
+ "dn/hsplit on a non-active physical model | mysql": {
+  "schema": "6b341f4898e4f9b1c1e2dce74c78af49fffd5a3b7475e79184e19379f3e0fdb4",
+  "sql": "0e27c1f7c40b826ec3f2bc90086ca09d8a68e860d876691625ddf1e500d68793"
+ },
+ "dn/hsplit on a non-active physical model | sqlite": {
+  "schema": "bc8876dca02b238d2ab7c747ed34ebe0a992b7a9e0fd13849d902871f664a85c",
+  "sql": "2a1b965ab899d85d4ff17a6debdeaa851a7745b76f14ddc9935eb33ee879a316"
+ },
+ "dn/hsplit on a non-active physical model | oracle": {
+  "schema": "6b341f4898e4f9b1c1e2dce74c78af49fffd5a3b7475e79184e19379f3e0fdb4",
+  "sql": "68022dbbbc8ce7ce004242081dcf50f1081c856296e09437fe0a06f5083626d7"
+ },
+ "dn/hsplit on a non-active physical model | sqlserver": {
+  "schema": "2d4785de229ce1a23f426af5d688b3f0f7644c0c1ae919f02e83e5a12eb63a92",
+  "sql": "511abde3800261f41b0b9dd111ad3a53f1e4f3381ce77ccfd5d64e1c0af93933"
+ },
+ "dn/hsplit on a non-active physical model | db2": {
+  "schema": "6b341f4898e4f9b1c1e2dce74c78af49fffd5a3b7475e79184e19379f3e0fdb4",
+  "sql": "68022dbbbc8ce7ce004242081dcf50f1081c856296e09437fe0a06f5083626d7"
+ },
+ "dn/hsplit on a non-active physical model | databricks": {
+  "schema": "ae783fe67ec1b921135daa4f87b1e4ef2b36289d702fc526295c557aa22f89ca",
+  "sql": "7505cc5b80644266fa342c5182963c0585956fa3418ca316797e4f416c2bb2c1"
+ },
+ "dn/hsplit on a non-active physical model | snowflake": {
+  "schema": "92be54c67cd72e59f8f9f2905afb1afecfd27d7fe96d7fff7a0b51103ec674a3",
+  "sql": "2b087fe6854ee471d38a00c88b16ce63d1f8ac0022c0c9ab0b0baf2e85c63c95"
+ },
+ "dn/hsplit on a non-active physical model | model": {
+  "model": "3e604ed47bf14493577d737e38245072acb65171b6565bbee47f3202356e7f57"
+ },
+ "dn/vsplit | postgres": {
+  "schema": "7478bcdac736093a48bcf866a96455ee75cdeb677c493c00e475ac19d20237d5",
+  "sql": "95d38744705330763a70124f8accea0e65dc11a97028e319a8bb84054d08d8b1"
+ },
+ "dn/vsplit | mysql": {
+  "schema": "599cf165a12afb4acc360468518da8bc68bea1af2abc087120cf5f1e2f0d7805",
+  "sql": "9a4820e58700346f6c607d496a72e2a949876985329cd511f9bbe2b05283eb12"
+ },
+ "dn/vsplit | sqlite": {
+  "schema": "141afa27bce578e089c58b99e8667cb3d60c1c0bf489bd8b0c48dadf26a39df3",
+  "sql": "f941526452cc50307b78509b67f8a8caa34fb19a16c75fb4cb3885592ce9938b"
+ },
+ "dn/vsplit | oracle": {
+  "schema": "599cf165a12afb4acc360468518da8bc68bea1af2abc087120cf5f1e2f0d7805",
+  "sql": "3e65b027f0e0ceed91e1169f9b2f2b62dba7fab637603772fa4830fd1444790d"
+ },
+ "dn/vsplit | sqlserver": {
+  "schema": "8cbb3888843b10a0cf09c585b4b11b58f9a8cb0b1b3b998c2302009f39d23d41",
+  "sql": "fb78946e08895fb0cea1db4c7edcb700f51a6e45dceca9b8c976b5277a4f395e"
+ },
+ "dn/vsplit | db2": {
+  "schema": "599cf165a12afb4acc360468518da8bc68bea1af2abc087120cf5f1e2f0d7805",
+  "sql": "3e65b027f0e0ceed91e1169f9b2f2b62dba7fab637603772fa4830fd1444790d"
+ },
+ "dn/vsplit | databricks": {
+  "schema": "ba96cbb57d64c16519ccae11973fd57a5d6921f828f1de01a45a8ba12b9fb123",
+  "sql": "d4f014fdeba2d105b3568573901b4a389fb7eeb6bb0ec6e15f6327aa49a5ff07"
+ },
+ "dn/vsplit | snowflake": {
+  "schema": "6650b6906e9079cc19171c1f4dc50a82b713fe0fe084cd4091db6841e9ca1a61",
+  "sql": "384454645abb0528a93d183b04f7bf1cfeeea2deda0eca32ebf43131ce0cc4b2"
+ },
+ "dn/vsplit | model": {
+  "model": "f866c9446c5b94e2154b0d144ea88a3f6f46740dd632e58fa1f1e9e3062cea7b"
+ },
+ "dn/vsplit on a non-active physical model | postgres": {
+  "schema": "8717caafea546d50c5be24e916945bd0d1ba0886be33a0f911606d8926893efd",
+  "sql": "95d38744705330763a70124f8accea0e65dc11a97028e319a8bb84054d08d8b1"
+ },
+ "dn/vsplit on a non-active physical model | mysql": {
+  "schema": "370b6ef298475a2a26bb4e73f9b47d4e898e797d23521e41d198d7b18175aaa4",
+  "sql": "9a4820e58700346f6c607d496a72e2a949876985329cd511f9bbe2b05283eb12"
+ },
+ "dn/vsplit on a non-active physical model | sqlite": {
+  "schema": "ce80e2af6842aedbea5a088ace9ffccb46b528a9c82e42ec153556bb2046f75f",
+  "sql": "f941526452cc50307b78509b67f8a8caa34fb19a16c75fb4cb3885592ce9938b"
+ },
+ "dn/vsplit on a non-active physical model | oracle": {
+  "schema": "370b6ef298475a2a26bb4e73f9b47d4e898e797d23521e41d198d7b18175aaa4",
+  "sql": "3e65b027f0e0ceed91e1169f9b2f2b62dba7fab637603772fa4830fd1444790d"
+ },
+ "dn/vsplit on a non-active physical model | sqlserver": {
+  "schema": "33d5db7e80c5cf0a9d0dfcdadd6c5764b00f9b4821d6e26ed7ffc1f66e0ccc85",
+  "sql": "fb78946e08895fb0cea1db4c7edcb700f51a6e45dceca9b8c976b5277a4f395e"
+ },
+ "dn/vsplit on a non-active physical model | db2": {
+  "schema": "370b6ef298475a2a26bb4e73f9b47d4e898e797d23521e41d198d7b18175aaa4",
+  "sql": "3e65b027f0e0ceed91e1169f9b2f2b62dba7fab637603772fa4830fd1444790d"
+ },
+ "dn/vsplit on a non-active physical model | databricks": {
+  "schema": "3e2e1b6d6c71d9d1a1c763ebd2a15cdc92b875ef4751fd255cf7fd7a85455e2d",
+  "sql": "d4f014fdeba2d105b3568573901b4a389fb7eeb6bb0ec6e15f6327aa49a5ff07"
+ },
+ "dn/vsplit on a non-active physical model | snowflake": {
+  "schema": "8269f66c09af4545ea4ce36f5e4d6a450ab245c5944c9864915d5c37c2778cdb",
+  "sql": "384454645abb0528a93d183b04f7bf1cfeeea2deda0eca32ebf43131ce0cc4b2"
+ },
+ "dn/vsplit on a non-active physical model | model": {
+  "model": "694e6c60a6e7a7cf8dd5d5e98570885be111ea76a202110bb0dbe56ef1add502"
+ },
+ "dn/merge | postgres": {
+  "schema": "96470f614e6bf59f6214e037a2cea29195e2fbe260fbf956e1b81c9f7138dd2d",
+  "sql": "e8eac49fcbc3b9613991fa846958248b48a524f2fa66b81a8956f0a0855b2d36"
+ },
+ "dn/merge | mysql": {
+  "schema": "94674f8ebad8b95c2b5a011a86dea4d465f838dff1b6081e5d77da11dcc13b34",
+  "sql": "26b13fd60b47e813fa944eaddc9af6a312294ed631246a0269d4472fdd8b7f49"
+ },
+ "dn/merge | sqlite": {
+  "schema": "4ba4c397a9bfdb50983c0e76f03a076536cff6476c93c41aa8f0fa5e02744f39",
+  "sql": "2d8789a5d284e21cbfbdbe23f263c4895e47fe965ab3b8a81c72d1e48cd453eb"
+ },
+ "dn/merge | oracle": {
+  "schema": "94674f8ebad8b95c2b5a011a86dea4d465f838dff1b6081e5d77da11dcc13b34",
+  "sql": "dd633108c7c4e88bc49a2d8419a74da7a6153df9f6f5db34331d244cfa5b8df4"
+ },
+ "dn/merge | sqlserver": {
+  "schema": "c38da7a1a73305ec764560db5695761775aa493a784c7c630a9146912918b827",
+  "sql": "a405b184490097e99a64a2499a9efb9008e3c7644dc58c9fb67cf9b894f14433"
+ },
+ "dn/merge | db2": {
+  "schema": "94674f8ebad8b95c2b5a011a86dea4d465f838dff1b6081e5d77da11dcc13b34",
+  "sql": "dd633108c7c4e88bc49a2d8419a74da7a6153df9f6f5db34331d244cfa5b8df4"
+ },
+ "dn/merge | databricks": {
+  "schema": "26c7a7798628057ffd4b63bbb635d9b63afe7def83c8fc4323aedcb12aeeb3ea",
+  "sql": "a6deb46c47f55125a77c29bd70c348b5f2fc58526c0041a338fd5fdd6710e599"
+ },
+ "dn/merge | snowflake": {
+  "schema": "487a852e63fea93bb1712f93c7df533dbe2ed38d18be2ae8c6693e9c13a3eda2",
+  "sql": "7c08024f7cf693c6c1cd582a934fe7d9a57442392ab73150402dedd806421a52"
+ },
+ "dn/merge | model": {
+  "model": "c58690ab40ec5359ef165614f7ad1339dc66f2e1624ed672b769f188b112d165"
+ },
+ "dn/merge on a non-active physical model | postgres": {
+  "schema": "96470f614e6bf59f6214e037a2cea29195e2fbe260fbf956e1b81c9f7138dd2d",
+  "sql": "e8eac49fcbc3b9613991fa846958248b48a524f2fa66b81a8956f0a0855b2d36"
+ },
+ "dn/merge on a non-active physical model | mysql": {
+  "schema": "94674f8ebad8b95c2b5a011a86dea4d465f838dff1b6081e5d77da11dcc13b34",
+  "sql": "26b13fd60b47e813fa944eaddc9af6a312294ed631246a0269d4472fdd8b7f49"
+ },
+ "dn/merge on a non-active physical model | sqlite": {
+  "schema": "4ba4c397a9bfdb50983c0e76f03a076536cff6476c93c41aa8f0fa5e02744f39",
+  "sql": "2d8789a5d284e21cbfbdbe23f263c4895e47fe965ab3b8a81c72d1e48cd453eb"
+ },
+ "dn/merge on a non-active physical model | oracle": {
+  "schema": "94674f8ebad8b95c2b5a011a86dea4d465f838dff1b6081e5d77da11dcc13b34",
+  "sql": "dd633108c7c4e88bc49a2d8419a74da7a6153df9f6f5db34331d244cfa5b8df4"
+ },
+ "dn/merge on a non-active physical model | sqlserver": {
+  "schema": "c38da7a1a73305ec764560db5695761775aa493a784c7c630a9146912918b827",
+  "sql": "a405b184490097e99a64a2499a9efb9008e3c7644dc58c9fb67cf9b894f14433"
+ },
+ "dn/merge on a non-active physical model | db2": {
+  "schema": "94674f8ebad8b95c2b5a011a86dea4d465f838dff1b6081e5d77da11dcc13b34",
+  "sql": "dd633108c7c4e88bc49a2d8419a74da7a6153df9f6f5db34331d244cfa5b8df4"
+ },
+ "dn/merge on a non-active physical model | databricks": {
+  "schema": "26c7a7798628057ffd4b63bbb635d9b63afe7def83c8fc4323aedcb12aeeb3ea",
+  "sql": "a6deb46c47f55125a77c29bd70c348b5f2fc58526c0041a338fd5fdd6710e599"
+ },
+ "dn/merge on a non-active physical model | snowflake": {
+  "schema": "487a852e63fea93bb1712f93c7df533dbe2ed38d18be2ae8c6693e9c13a3eda2",
+  "sql": "7c08024f7cf693c6c1cd582a934fe7d9a57442392ab73150402dedd806421a52"
+ },
+ "dn/merge on a non-active physical model | model": {
+  "model": "6b0f1d8b342741ec18f5dd8fac0f5855b6a0f54cc1e352c9cb462bc32f182c01"
+ },
+ "dn/colmap | postgres": {
+  "schema": "99431ff398da188cf818a26860c0ca6ce8ffb1f9a1f063f2203686b3425de394",
+  "sql": "97d0252ba155a5aca23f53e3322a7fa64dcf8be7b3c4c05c960e38882c45cc44"
+ },
+ "dn/colmap | mysql": {
+  "schema": "f8443a05091d7da93a845cff13b1236981ddcd76233d9fd7af6ad47739b34e52",
+  "sql": "f440ad75340e041fde7fb60045543b05ef249f7cfaaeb208463df20f99340762"
+ },
+ "dn/colmap | sqlite": {
+  "schema": "079baddf9a51f002390c9a238e8c14f497b7f5c726d0e44e9688144ad42509db",
+  "sql": "33a1fbb65004ec2fd669b80e43e8d96c906cbf86ffcea2f358d3d93776e56e50"
+ },
+ "dn/colmap | oracle": {
+  "schema": "f8443a05091d7da93a845cff13b1236981ddcd76233d9fd7af6ad47739b34e52",
+  "sql": "3ee99650fe463e750938733bbd76e76fa4efeeffeddfccd0e9203cf2c27cce65"
+ },
+ "dn/colmap | sqlserver": {
+  "schema": "b6f4bc0f385d3951168237e4cc2ad16702d4b387c4445230343d6d5fe0beb916",
+  "sql": "7b415438cd261ceac363e8b1aa4ee37b616684ba60de2345f999379488c2dcd2"
+ },
+ "dn/colmap | db2": {
+  "schema": "f8443a05091d7da93a845cff13b1236981ddcd76233d9fd7af6ad47739b34e52",
+  "sql": "3ee99650fe463e750938733bbd76e76fa4efeeffeddfccd0e9203cf2c27cce65"
+ },
+ "dn/colmap | databricks": {
+  "schema": "f061ee36c331c8888ecb33c2cc01e30aefbe38fec89b21749dc0147fcd8b9e49",
+  "sql": "d3f8164171370e903fd1e93f93f4adf4651bf5679d176e905a9db7af9811c526"
+ },
+ "dn/colmap | snowflake": {
+  "schema": "8d23d1427915e813b219a08678e5a317d225eb6f1573932ed02c53ae71b171a9",
+  "sql": "f2e7f74bc7f51761fbf67efd01f7b4fd4a5e363c4da32b0abb59ae3c876962f2"
+ },
+ "dn/colmap | model": {
+  "model": "e11dc6cc34cc822986dd990180b757f6d8b61aeacfa3470887c0321b171a680f"
+ },
+ "dn/colmap on a non-active physical model | postgres": {
+  "schema": "99431ff398da188cf818a26860c0ca6ce8ffb1f9a1f063f2203686b3425de394",
+  "sql": "97d0252ba155a5aca23f53e3322a7fa64dcf8be7b3c4c05c960e38882c45cc44"
+ },
+ "dn/colmap on a non-active physical model | mysql": {
+  "schema": "f8443a05091d7da93a845cff13b1236981ddcd76233d9fd7af6ad47739b34e52",
+  "sql": "f440ad75340e041fde7fb60045543b05ef249f7cfaaeb208463df20f99340762"
+ },
+ "dn/colmap on a non-active physical model | sqlite": {
+  "schema": "079baddf9a51f002390c9a238e8c14f497b7f5c726d0e44e9688144ad42509db",
+  "sql": "33a1fbb65004ec2fd669b80e43e8d96c906cbf86ffcea2f358d3d93776e56e50"
+ },
+ "dn/colmap on a non-active physical model | oracle": {
+  "schema": "f8443a05091d7da93a845cff13b1236981ddcd76233d9fd7af6ad47739b34e52",
+  "sql": "3ee99650fe463e750938733bbd76e76fa4efeeffeddfccd0e9203cf2c27cce65"
+ },
+ "dn/colmap on a non-active physical model | sqlserver": {
+  "schema": "b6f4bc0f385d3951168237e4cc2ad16702d4b387c4445230343d6d5fe0beb916",
+  "sql": "7b415438cd261ceac363e8b1aa4ee37b616684ba60de2345f999379488c2dcd2"
+ },
+ "dn/colmap on a non-active physical model | db2": {
+  "schema": "f8443a05091d7da93a845cff13b1236981ddcd76233d9fd7af6ad47739b34e52",
+  "sql": "3ee99650fe463e750938733bbd76e76fa4efeeffeddfccd0e9203cf2c27cce65"
+ },
+ "dn/colmap on a non-active physical model | databricks": {
+  "schema": "f061ee36c331c8888ecb33c2cc01e30aefbe38fec89b21749dc0147fcd8b9e49",
+  "sql": "d3f8164171370e903fd1e93f93f4adf4651bf5679d176e905a9db7af9811c526"
+ },
+ "dn/colmap on a non-active physical model | snowflake": {
+  "schema": "8d23d1427915e813b219a08678e5a317d225eb6f1573932ed02c53ae71b171a9",
+  "sql": "f2e7f74bc7f51761fbf67efd01f7b4fd4a5e363c4da32b0abb59ae3c876962f2"
+ },
+ "dn/colmap on a non-active physical model | model": {
+  "model": "08903fcaed226a490ebcff974b8961f2b6084fa45d5beb2252fb445477fa55e8"
+ }
+}

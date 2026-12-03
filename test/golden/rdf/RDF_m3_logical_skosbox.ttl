@@ -1,0 +1,328 @@
+# RDF Turtle export from Archos DataLabs
+# Model: Logical
+
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix : <https://golden.example/semanticmodel/> .
+
+:Ontology a owl:Ontology ;
+    dcterms:title "Logical" ;
+    dcterms:created "2026-11-18T08:01:42Z"^^xsd:dateTime .
+
+#################################################################
+# Custom Vocabulary
+#################################################################
+
+:hasPhysicalName a owl:AnnotationProperty .
+:hasRoleName a owl:AnnotationProperty .
+:hasNotes a owl:AnnotationProperty .
+:sourceAttribute a owl:AnnotationProperty .
+:hasDiscriminator a owl:AnnotationProperty .
+:businessTerm a owl:AnnotationProperty .
+:externalTermLinkMissing a owl:DatatypeProperty ;
+    rdfs:range xsd:boolean .
+:Attribute a owl:Class .
+:keyType a owl:AnnotationProperty .
+:PrimaryKey a owl:Class .
+:AlternateKey a owl:Class .
+
+#################################################################
+# SKOS Concept Schemes (one per Business Glossary)
+#################################################################
+
+:EnterpriseGlossary a skos:ConceptScheme ;
+    skos:prefLabel "Enterprise Glossary" .
+
+# Entity: Customer
+:Customer a owl:Class ;
+    rdfs:label "Customer" ;
+    dcterms:identifier "1" ;
+    dcterms:description """A person who places orders.""" ;
+    :externalTermLinkMissing true .
+
+:Attribute_Customer_Id a :Attribute ;
+    rdfs:label "Id" ;
+    dcterms:identifier "1" ;
+    :externalTermLinkMissing true .
+
+:Customer_Id a owl:DatatypeProperty ;
+    rdfs:label "Id" ;
+    rdfs:domain :Customer ;
+    rdfs:range xsd:integer ;
+    :sourceAttribute :Attribute_Customer_Id .
+
+:Attribute_Customer_Email a :Attribute ;
+    rdfs:label "Email" ;
+    dcterms:identifier "2" ;
+    dcterms:description """Login e-mail address.""" ;
+    :externalTermLinkMissing true .
+
+:Customer_Email a owl:DatatypeProperty ;
+    rdfs:label "Email" ;
+    rdfs:domain :Customer ;
+    rdfs:range xsd:string ;
+    :sourceAttribute :Attribute_Customer_Email .
+
+:Attribute_Customer_Nickname a :Attribute ;
+    rdfs:label "Nickname" ;
+    dcterms:identifier "3" ;
+    :externalTermLinkMissing true .
+
+:Customer_Nickname a owl:DatatypeProperty ;
+    rdfs:label "Nickname" ;
+    rdfs:domain :Customer ;
+    rdfs:range xsd:string ;
+    :sourceAttribute :Attribute_Customer_Nickname .
+
+:Attribute_Customer_Birth a :Attribute ;
+    rdfs:label "Birth" ;
+    dcterms:identifier "4" ;
+    :externalTermLinkMissing true .
+
+:Customer_Birth a owl:DatatypeProperty ;
+    rdfs:label "Birth" ;
+    rdfs:domain :Customer ;
+    rdfs:range xsd:date ;
+    :sourceAttribute :Attribute_Customer_Birth .
+
+:Attribute_Customer_Balance a :Attribute ;
+    rdfs:label "Balance" ;
+    dcterms:identifier "5" ;
+    :externalTermLinkMissing true .
+
+:Customer_Balance a owl:DatatypeProperty ;
+    rdfs:label "Balance" ;
+    rdfs:domain :Customer ;
+    rdfs:range xsd:decimal ;
+    :sourceAttribute :Attribute_Customer_Balance .
+
+:Attribute_Customer_Active a :Attribute ;
+    rdfs:label "Active" ;
+    dcterms:identifier "6" ;
+    :externalTermLinkMissing true .
+
+:Customer_Active a owl:DatatypeProperty ;
+    rdfs:label "Active" ;
+    rdfs:domain :Customer ;
+    rdfs:range xsd:boolean ;
+    :sourceAttribute :Attribute_Customer_Active .
+
+:Customer rdfs:subClassOf [
+    a owl:Restriction ;
+    owl:onProperty :Customer_Id ;
+    owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ;
+    owl:onDataRange xsd:integer
+] .
+
+:Customer_PK a sh:NodeShape ;
+    sh:targetClass :Customer ;
+    sh:property [
+        sh:path :Customer_Id ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+    ] ;
+    :keyType :PrimaryKey ;
+    sh:message "Primary key: Id must be unique per record." ;
+    sh:sparql [
+        sh:select '''SELECT ?this WHERE {
+      { SELECT ?v0 (COUNT(DISTINCT ?s) AS ?c)
+        WHERE {
+          ?s a :Customer ;
+             :Customer_Id ?v0 .
+        }
+        GROUP BY ?v0 HAVING (?c > 1)
+      }
+      ?this a :Customer ;
+            :Customer_Id ?v0 .
+    }''' ;
+    ] .
+
+:Customer_ak1 a sh:NodeShape ;
+    sh:targetClass :Customer ;
+    dcterms:identifier "ak1" ;
+    :keyType :AlternateKey ;
+    sh:property [
+        sh:path :Customer_Email ;
+        sh:minCount 1 ;
+    ] ;
+    sh:message "Alternate key: Email must be unique when all present." ;
+    sh:sparql [
+        sh:select '''SELECT ?this WHERE {
+      { SELECT ?v0 (COUNT(DISTINCT ?s) AS ?c)
+        WHERE {
+          ?s a :Customer ;
+             :Customer_Email ?v0 .
+        }
+        GROUP BY ?v0 HAVING (?c > 1)
+      }
+      ?this a :Customer ;
+            :Customer_Email ?v0 .
+    }''' ;
+    ] .
+
+# Entity: Orders
+:Orders a owl:Class ;
+    rdfs:label "Orders" ;
+    dcterms:identifier "2" ;
+    :externalTermLinkMissing true .
+
+:Attribute_Orders_OrderId a :Attribute ;
+    rdfs:label "OrderId" ;
+    dcterms:identifier "7" ;
+    :externalTermLinkMissing true .
+
+:Orders_OrderId a owl:DatatypeProperty ;
+    rdfs:label "OrderId" ;
+    rdfs:domain :Orders ;
+    rdfs:range xsd:integer ;
+    :sourceAttribute :Attribute_Orders_OrderId .
+
+:Attribute_Orders_Note a :Attribute ;
+    rdfs:label "Note" ;
+    dcterms:identifier "9" ;
+    :externalTermLinkMissing true .
+
+:Orders_Note a owl:DatatypeProperty ;
+    rdfs:label "Note" ;
+    rdfs:domain :Orders ;
+    rdfs:range xsd:string ;
+    :sourceAttribute :Attribute_Orders_Note .
+
+:Orders rdfs:subClassOf [
+    a owl:Restriction ;
+    owl:onProperty :Orders_OrderId ;
+    owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ;
+    owl:onDataRange xsd:integer
+] .
+
+:Orders_PK a sh:NodeShape ;
+    sh:targetClass :Orders ;
+    sh:property [
+        sh:path :Orders_OrderId ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+    ] ;
+    :keyType :PrimaryKey ;
+    sh:message "Primary key: OrderId must be unique per record." ;
+    sh:sparql [
+        sh:select '''SELECT ?this WHERE {
+      { SELECT ?v0 (COUNT(DISTINCT ?s) AS ?c)
+        WHERE {
+          ?s a :Orders ;
+             :Orders_OrderId ?v0 .
+        }
+        GROUP BY ?v0 HAVING (?c > 1)
+      }
+      ?this a :Orders ;
+            :Orders_OrderId ?v0 .
+    }''' ;
+    ] .
+
+# Entity: OrderLine
+:OrderLine a owl:Class ;
+    rdfs:label "OrderLine" ;
+    dcterms:identifier "3" ;
+    :externalTermLinkMissing true .
+
+:Attribute_OrderLine_OrderId a :Attribute ;
+    rdfs:label "OrderId" ;
+    dcterms:identifier "10" ;
+    :externalTermLinkMissing true .
+
+:OrderLine_OrderId a owl:DatatypeProperty ;
+    rdfs:label "OrderId" ;
+    rdfs:domain :OrderLine ;
+    rdfs:range xsd:integer ;
+    :sourceAttribute :Attribute_OrderLine_OrderId .
+
+:Attribute_OrderLine_LineNo a :Attribute ;
+    rdfs:label "LineNo" ;
+    dcterms:identifier "11" ;
+    :externalTermLinkMissing true .
+
+:OrderLine_LineNo a owl:DatatypeProperty ;
+    rdfs:label "LineNo" ;
+    rdfs:domain :OrderLine ;
+    rdfs:range xsd:integer ;
+    :sourceAttribute :Attribute_OrderLine_LineNo .
+
+:Attribute_OrderLine_Qty a :Attribute ;
+    rdfs:label "Qty" ;
+    dcterms:identifier "12" ;
+    :externalTermLinkMissing true .
+
+:OrderLine_Qty a owl:DatatypeProperty ;
+    rdfs:label "Qty" ;
+    rdfs:domain :OrderLine ;
+    rdfs:range xsd:integer ;
+    :sourceAttribute :Attribute_OrderLine_Qty .
+
+:OrderLine_PK a sh:NodeShape ;
+    sh:targetClass :OrderLine ;
+    sh:property [
+        sh:path :OrderLine_OrderId ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+    ] ;
+    sh:property [
+        sh:path :OrderLine_LineNo ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+    ] ;
+    :keyType :PrimaryKey ;
+    sh:message "Primary key: OrderId + LineNo must be unique per record." ;
+    sh:sparql [
+        sh:select '''SELECT ?this WHERE {
+      { SELECT ?v0 ?v1 (COUNT(DISTINCT ?s) AS ?c)
+        WHERE {
+          ?s a :OrderLine ;
+             :OrderLine_OrderId ?v0 ;
+             :OrderLine_LineNo ?v1 .
+        }
+        GROUP BY ?v0 ?v1 HAVING (?c > 1)
+      }
+      ?this a :OrderLine ;
+            :OrderLine_OrderId ?v0 ;
+            :OrderLine_LineNo ?v1 .
+    }''' ;
+    ] .
+
+:Customer_relatesTo_Orders a owl:ObjectProperty ;
+    rdfs:label "CustomerId" ;
+    rdfs:domain :Customer ;
+    rdfs:range :Orders ;
+    :hasRoleName "CustomerId" .
+
+:Customer_relatesTo_Orders_inverse a owl:ObjectProperty ;
+    owl:inverseOf :Customer_relatesTo_Orders ;
+    rdfs:domain :Orders ;
+    rdfs:range :Customer .
+
+:Orders rdfs:subClassOf [
+    a owl:Restriction ;
+    owl:onProperty :Customer_relatesTo_Orders_inverse ;
+    owl:maxQualifiedCardinality "1"^^xsd:nonNegativeInteger ;
+    owl:onClass :Customer
+] .
+
+:Orders_relatesTo_OrderLine a owl:ObjectProperty ;
+    rdfs:domain :Orders ;
+    rdfs:range :OrderLine .
+
+:Orders_relatesTo_OrderLine_inverse a owl:ObjectProperty ;
+    owl:inverseOf :Orders_relatesTo_OrderLine ;
+    rdfs:domain :OrderLine ;
+    rdfs:range :Orders .
+
+:OrderLine rdfs:subClassOf [
+    a owl:Restriction ;
+    owl:onProperty :Orders_relatesTo_OrderLine_inverse ;
+    owl:maxQualifiedCardinality "1"^^xsd:nonNegativeInteger ;
+    owl:onClass :Orders
+] .
+

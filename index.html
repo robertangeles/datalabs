@@ -1,0 +1,403 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>Archos DataLabs</title>
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="data-flow.css">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-new" viewBox="0 0 20 20"><path d="M5 2h7l4 4v12H5z"/><path d="M12 2v4h4"/></symbol>
+<symbol id="i-open" viewBox="0 0 20 20"><path d="M2 6h6l2 2h8v8H2z"/></symbol>
+<symbol id="i-save" viewBox="0 0 20 20"><path d="M3 3h11l3 3v11H3z"/><path d="M6 3v5h7V3"/><rect x="6" y="12" width="8" height="5"/></symbol>
+<symbol id="i-undo" viewBox="0 0 20 20"><path d="M7 4L3 8l4 4"/><path d="M3 8h9a4 4 0 010 8H8"/></symbol>
+<symbol id="i-redo" viewBox="0 0 20 20"><path d="M13 4l4 4-4 4"/><path d="M17 8H8a4 4 0 000 8h4"/></symbol>
+<symbol id="i-import" viewBox="0 0 20 20"><ellipse cx="8" cy="5" rx="5" ry="2"/><path d="M3 5v8c0 1.1 2.2 2 5 2"/><path d="M13 5v4"/><path d="M15 11v6M12.5 14.5L15 17l2.5-2.5"/></symbol>
+<symbol id="i-compare" viewBox="0 0 20 20"><rect x="2" y="3" width="10" height="11"/><rect x="8" y="7" width="10" height="11"/></symbol>
+<symbol id="i-doc" viewBox="0 0 20 20"><path d="M5 2h8l3 3v13H5z"/><path d="M8 9h5M8 12h5M8 15h3"/></symbol>
+<symbol id="i-lineage" viewBox="0 0 20 20"><circle cx="4" cy="5" r="2"/><circle cx="4" cy="15" r="2"/><circle cx="16" cy="10" r="2"/><path d="M6 5.5l8 4M6 14.5l8-4"/></symbol>
+<symbol id="i-macro" viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M8 7l5 3-5 3z"/></symbol>
+<symbol id="i-versions" viewBox="0 0 20 20"><circle cx="5" cy="4" r="2"/><circle cx="5" cy="16" r="2"/><circle cx="15" cy="7" r="2"/><path d="M5 6v8M15 9c0 3-4 3-10 5"/></symbol>
+<symbol id="i-entity" viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14"/><path d="M2 8h16M8 8v9"/></symbol>
+<symbol id="i-view" viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" stroke-dasharray="3 2"/><path d="M2 8h16"/></symbol>
+<symbol id="i-rel" viewBox="0 0 20 20"><rect x="1.5" y="2.5" width="6" height="5"/><rect x="12.5" y="12.5" width="6" height="5"/><path d="M4.5 7.5v7h8"/><path d="M12.5 15L9.5 12.5M12.5 15l-3 2.5"/></symbol>
+<symbol id="i-attr" viewBox="0 0 20 20"><path d="M3 5h9M3 10h9M3 15h6M15 11v6M12 14h6"/></symbol>
+<symbol id="i-select" viewBox="0 0 20 20"><path d="M5 3l10 6-4.5 1.2L8.5 15z"/></symbol>
+<symbol id="i-delete" viewBox="0 0 20 20"><path d="M4 6h12M8 6V3h4v3M6 6l1 12h6l1-12"/></symbol>
+<symbol id="i-sql" viewBox="0 0 20 20"><path d="M7 5L2 10l5 5M13 5l5 5-5 5"/></symbol>
+<symbol id="i-arrange" viewBox="0 0 20 20"><rect x="2" y="2" width="6" height="6"/><rect x="12" y="2" width="6" height="6"/><rect x="2" y="12" width="6" height="6"/><rect x="12" y="12" width="6" height="6"/></symbol>
+<symbol id="i-fit" viewBox="0 0 20 20"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/></symbol>
+<symbol id="i-zin" viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l5 5M6 8.5h5M8.5 6v5"/></symbol>
+<symbol id="i-zout" viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l5 5M6 8.5h5"/></symbol>
+<symbol id="i-z100" viewBox="0 0 20 20"><rect x="2" y="4" width="16" height="12" rx="1"/><path d="M7 8v5M5.5 9.5L7 8M11 8h2v5h-2z"/></symbol>
+<symbol id="i-lock" viewBox="0 0 20 20"><rect x="4" y="9" width="12" height="9"/><path d="M7 9V6a3 3 0 016 0v3"/></symbol>
+<symbol id="i-recent" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l3 2"/></symbol>
+<symbol id="i-saveas" viewBox="0 0 20 20"><path d="M3 3h10l3 3v5M3 3v14h8"/><path d="M6 3v5h6V3"/><path d="M14 13l3 3-4 1z"/></symbol>
+<symbol id="i-image" viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="1"/><circle cx="7" cy="8" r="1.6"/><path d="M3 15l5-5 4 4 2-2 4 4"/></symbol>
+<symbol id="i-help" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/><path d="M7.5 8a2.5 2.5 0 115 0c0 1.8-2.5 2-2.5 3.5M10 14.5v.5"/></symbol>
+<symbol id="i-about" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/><path d="M10 9v5M10 6v.5"/></symbol>
+<symbol id="i-find" viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l5 5"/></symbol>
+<symbol id="i-types" viewBox="0 0 20 20"><path d="M3 5h14M3 10h14M3 15h14M10 3v14"/></symbol>
+<symbol id="i-verb" viewBox="0 0 20 20"><path d="M2 14c4-8 12-8 16 0"/><path d="M6 8h2M12 8h2" /></symbol>
+<symbol id="i-explorer" viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14"/><path d="M7 3v14M3.5 7h2M3.5 10h2M3.5 13h2"/></symbol>
+<symbol id="i-props" viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14"/><path d="M13 3v14M14.5 7h2M14.5 10h2M14.5 13h2"/></symbol>
+<symbol id="i-status" viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14"/><path d="M2 14h16M5 16h3M11 16h4"/></symbol>
+<symbol id="i-concept" viewBox="0 0 20 20"><rect x="2" y="5" width="16" height="10" rx="4"/><path d="M2 9h16"/></symbol>
+<symbol id="i-db" viewBox="0 0 20 20"><ellipse cx="10" cy="5" rx="6" ry="2.5"/><path d="M4 5v10c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5V5M4 10c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5"/></symbol>
+<symbol id="i-validate" viewBox="0 0 20 20"><path d="M3 10l5 5 9-10"/></symbol>
+<symbol id="i-branch" viewBox="0 0 20 20"><circle cx="5" cy="4" r="2"/><circle cx="5" cy="16" r="2"/><circle cx="15" cy="6" r="2"/><path d="M5 6v8M15 8c0 4-6 3-10 7"/></symbol>
+<symbol id="i-sync" viewBox="0 0 20 20"><path d="M4 8a6 6 0 0110-3M16 12a6 6 0 01-10 3"/><path d="M14 2v3h-3M6 18v-3h3"/></symbol>
+<symbol id="i-unlock" viewBox="0 0 20 20"><rect x="4" y="9" width="12" height="9"/><path d="M7 9V6a3 3 0 015.5-1.6"/></symbol>
+<symbol id="i-move" viewBox="0 0 20 20"><path d="M7 10V4.5a1.2 1.2 0 012.4 0V9M9.4 8.5V3.5a1.2 1.2 0 012.4 0V9M11.8 8.5V4.5a1.2 1.2 0 012.4 0V10M14.2 8a1.2 1.2 0 012.4 0v5.5c0 2.5-1.8 4.5-4.6 4.5H10c-2 0-3.2-1-4.2-2.6L3.2 11.6a1.2 1.2 0 012-1.3L7 12.5"/></symbol>
+<symbol id="i-pencil" viewBox="0 0 20 20"><path d="M3 17l1-4L14 3l3 3L7 16zM12 5l3 3"/></symbol>
+<symbol id="i-pan" viewBox="0 0 20 20"><path d="M10 2v16M2 10h16M10 2L7.5 4.5M10 2l2.5 2.5M10 18l-2.5-2.5M10 18l2.5-2.5M2 10l2.5-2.5M2 10l2.5 2.5M18 10l-2.5-2.5M18 10l-2.5 2.5"/></symbol>
+<symbol id="i-align" viewBox="0 0 20 20"><path d="M3 2v16"/><rect x="5" y="4" width="12" height="4"/><rect x="5" y="12" width="7" height="4"/></symbol>
+<symbol id="i-lines" viewBox="0 0 20 20"><rect x="2" y="3" width="6" height="5"/><rect x="12" y="12" width="6" height="5"/><path d="M8 5.5h4V14.5"/></symbol>
+<symbol id="i-copy" viewBox="0 0 20 20"><rect x="7" y="7" width="10" height="10" rx="1"/><path d="M13 7V4H4v9h3"/></symbol>
+<symbol id="i-cut" viewBox="0 0 20 20"><circle cx="5.5" cy="14.5" r="2.5"/><circle cx="14.5" cy="14.5" r="2.5"/><path d="M7 12.5L15 3M13 12.5L5 3"/></symbol>
+<symbol id="i-paste" viewBox="0 0 20 20"><rect x="4" y="5" width="12" height="13" rx="1"/><path d="M7.5 5V3.5h5V5M7 10h6M7 13.5h6"/></symbol>
+<symbol id="i-proc" viewBox="0 0 20 20"><path d="M7 4L3 10l4 6M13 4l4 6-4 6M11 3l-2 14"/></symbol>
+<symbol id="i-shapes" viewBox="0 0 20 20"><rect x="2.5" y="2.5" width="7" height="7"/><circle cx="14" cy="6" r="3.5"/><path d="M10 11l5 7H5z"/></symbol>
+<symbol id="i-bdo" viewBox="0 0 20 20"><rect x="7.5" y="2.5" width="5" height="5"/><rect x="2.5" y="12.5" width="5" height="5"/><rect x="12.5" y="12.5" width="5" height="5"/><path d="M10 7.5v3M5 12.5v-2h10v2"/></symbol>
+<symbol id="i-selectall" viewBox="0 0 20 20"><rect x="2.5" y="2.5" width="15" height="15" stroke-dasharray="3 2"/><rect x="6" y="6" width="8" height="8"/></symbol>
+<symbol id="i-where" viewBox="0 0 20 20"><rect x="2" y="3" width="9" height="7"/><rect x="10" y="12" width="8" height="5"/><path d="M6.5 10v4h3.5M12 12l-2 2 2 2"/></symbol>
+<symbol id="i-nav" viewBox="0 0 20 20"><circle cx="5" cy="10" r="2.5"/><circle cx="15" cy="5" r="2.5"/><circle cx="15" cy="15" r="2.5"/><path d="M7.3 9l5.4-3M7.3 11l5.4 3"/></symbol>
+<symbol id="i-overview" viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14"/><rect x="5" y="6" width="6" height="5" stroke-dasharray="2 1.5"/></symbol>
+<symbol id="i-zoomwin" viewBox="0 0 20 20"><circle cx="9" cy="9" r="6"/><path d="M13.5 13.5L18 18M6.5 9h5M9 6.5v5"/></symbol>
+<symbol id="i-submodel" viewBox="0 0 20 20"><rect x="1.5" y="2.5" width="17" height="15" stroke-dasharray="3 2"/><rect x="5" y="6" width="6" height="4"/><rect x="9" y="11" width="6" height="4"/></symbol>
+<symbol id="i-xml" viewBox="0 0 20 20"><path d="M7 5L2 10l5 5M13 5l5 5-5 5M11.5 3.5l-3 13"/></symbol>
+<symbol id="i-mapping" viewBox="0 0 20 20"><rect x="2" y="3" width="6" height="5"/><rect x="12" y="12" width="6" height="5"/><path d="M8 5.5h2.5v9H12M10.5 10l-1.5-1.5M10.5 10l-1.5 1.5"/></symbol>
+<symbol id="i-tileh" viewBox="0 0 20 20"><rect x="2" y="2.5" width="16" height="6.5"/><rect x="2" y="11" width="16" height="6.5"/></symbol>
+<symbol id="i-tilev" viewBox="0 0 20 20"><rect x="2.5" y="2" width="6.5" height="16"/><rect x="11" y="2" width="6.5" height="16"/></symbol>
+<symbol id="i-cascade" viewBox="0 0 20 20"><rect x="2" y="2" width="12" height="10"/><rect x="6" y="7" width="12" height="10"/></symbol>
+<symbol id="i-switch" viewBox="0 0 20 20"><rect x="2" y="3" width="7" height="14"/><rect x="11" y="3" width="7" height="14"/><path d="M9.5 8h1M9.5 12h1"/></symbol>
+<symbol id="i-thread" viewBox="0 0 20 20"><rect x="2" y="2.5" width="16" height="4" rx="2"/><rect x="2" y="8" width="16" height="4"/><rect x="2" y="13.5" width="16" height="4"/><path d="M10 6.5V8M10 12v1.5"/></symbol>
+<symbol id="i-cloud" viewBox="0 0 20 20"><path d="M3 12c2-2 4 2 7 0s4 2 7 0M3 16c2-2 4 2 7 0s4 2 7 0M10 2l4 5H6z"/></symbol>
+<symbol id="i-project" viewBox="0 0 20 20"><path d="M2 5h6l2 2h8v10H2z"/><rect x="5" y="9.5" width="4" height="3"/><rect x="11" y="9.5" width="4" height="3"/><path d="M9 11h2"/></symbol>
+<symbol id="i-folder" viewBox="0 0 20 20"><path d="M2 5h6l2 2h8v10H2z"/><path d="M2 9h16"/></symbol>
+<symbol id="i-close" viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15"/></symbol><symbol id="i-ribbon" viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14"/><path d="M2 8h16M7 13.5l3-2.5 3 2.5"/></symbol><symbol id="i-autohide" viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14"/><path d="M6 3v14M15 10H9.5M12 7.5 9.5 10l2.5 2.5"/></symbol><symbol id="i-workspace" viewBox="0 0 20 20"><rect x="2.5" y="3" width="6" height="14" rx="1"/><rect x="11" y="3" width="6.5" height="6" rx="1"/><rect x="11" y="11.5" width="6.5" height="5.5" rx="1"/></symbol><symbol id="i-inspector" viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14"/><path d="M12 3v14M14 7h2M14 10h2M14 13h2"/></symbol><symbol id="i-ctxbar" viewBox="0 0 20 20"><rect x="3" y="3" width="14" height="5" rx="1"/><rect x="6" y="11" width="8" height="6"/><path d="M10 8v3"/></symbol><symbol id="i-focus" viewBox="0 0 20 20"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/></symbol>
+</defs></svg>
+<div id="ribbon"><div id="rtop"><div id="qat" role="toolbar" aria-label="Pinned commands"></div><div id="rtabs" role="tablist" aria-label="Ribbon"></div><button type="button" id="rcollapse" class="qb" aria-pressed="false"><svg class="ic"><use href="#i-ribbon"/></svg></button></div><div id="bar" role="toolbar" aria-label="Commands"></div></div>
+<select id="recent" hidden aria-hidden="true"><option value="">Recent…</option></select>
+<dialog id="ver">
+  <h3>Versions</h3>
+  <p id="ver-where" class="hint"></p>
+  <div id="ver-start" hidden>
+    <p>Keep this model in a git repository to get a full history, named versions, and teamwork through a shared remote.</p>
+    <p><button type="button" id="ver-init">Save this model to a repository…</button> <button type="button" id="ver-open">Open a repository…</button></p>
+    <p>Join a team: <input id="ver-clone-url" placeholder="https://…, ssh://…, git@host:path, or a folder path" size="42" autocomplete="off"> <button type="button" id="ver-clone">Clone…</button></p>
+  </div>
+  <div id="ver-main" hidden>
+    <div class="ver-tabs"><button type="button" class="vtab on" data-vtab="changes">Changes</button><button type="button" class="vtab" data-vtab="history">History</button><button type="button" class="vtab" data-vtab="branches">Branches</button><button type="button" class="vtab" data-vtab="sync">Sync</button></div>
+    <section id="ver-changes">
+      <div class="ver-who"><label>Your name <input id="ver-name" autocomplete="off"></label><label>Email <input id="ver-email" autocomplete="off"></label></div>
+      <ul id="ver-files"></ul>
+      <label>Describe the change <textarea id="ver-msg" rows="3" placeholder="What changed, and why"></textarea></label>
+      <p><button type="button" id="ver-commit">Commit</button> <button type="button" id="ver-refresh">Refresh</button></p>
+    </section>
+    <section id="ver-branches" hidden>
+      <p class="hint">A branch is a separate line of versions, for trying a change without disturbing the main model. Switching needs everything committed; merging brings another branch's versions into the one you are on.</p>
+      <ul id="ver-branch-list"></ul>
+      <p class="ver-actions"><input id="ver-branch-name" placeholder="new branch name, e.g. billing-redesign" size="34" maxlength="100" autocomplete="off"> <button type="button" id="ver-branch-new">Create branch and switch to it</button></p>
+    </section>
+    <section id="ver-sync" hidden>
+      <p id="ver-sync-state" class="hint"></p>
+      <ul id="ver-remotes"></ul>
+      <p class="ver-actions"><input id="ver-rname" value="origin" size="8" maxlength="31" aria-label="Remote name"> <input id="ver-rurl" placeholder="https://…, ssh://…, git@host:path, or a folder path" size="40" autocomplete="off"> <button type="button" id="ver-radd">Add remote</button></p>
+      <p class="ver-actions"><button type="button" id="ver-fetch">Check for changes</button> <button type="button" id="ver-pull">Pull</button> <button type="button" id="ver-push">Push</button></p>
+      <div id="ver-conflicts" hidden></div>
+    </section>
+    <section id="ver-history" hidden>
+      <ul id="ver-list"></ul>
+      <p class="ver-actions"><button type="button" id="ver-cmp-cur" disabled>Compare with current model</button> <button type="button" id="ver-cmp-two" disabled>Compare the two selected</button>
+        <button type="button" id="ver-restore" disabled>Restore into the editor</button></p>
+      <p class="ver-actions"><input id="ver-label" placeholder="label, e.g. v1.0" maxlength="100" autocomplete="off"> <input id="ver-label-note" placeholder="note (optional)" maxlength="200" autocomplete="off"> <button type="button" id="ver-tag" disabled>Label the selected version</button></p>
+      <div id="ver-diff" hidden>
+        <p><b id="ver-diff-title"></b></p>
+        <p class="hint">Objects changed</p><ul id="ver-diff-objs"></ul>
+        <p class="hint">What it means for the database (<span id="ver-diff-dialect"></span>)</p><ul id="ver-diff-items"></ul>
+        <p><button type="button" id="ver-diff-sql">Show SQL to migrate</button></p><textarea id="ver-diff-script" readonly spellcheck="false" hidden rows="10"></textarea>
+      </div>
+    </section>
+  </div>
+  <p id="ver-err" class="chk-error" role="alert"></p>
+  <menu><button type="button" id="ver-close">Close</button></menu>
+</dialog>
+<dialog id="doc">
+  <h3>Data dictionary</h3>
+  <input id="doc-filter" placeholder="Filter by table or column…" autocomplete="off">
+  <div id="doc-wrap"><table id="doc-table"></table></div>
+  <p class="hint">The single-file HTML and PDF reports below are extras. Tools &gt; Generate Reports writes the multi-page HTML site and RTF.</p>
+  <p id="doc-err" class="chk-error" role="alert"></p>
+  <menu><button type="button" id="doc-html">Save single-file HTML report…</button><button type="button" id="doc-pdf">Save PDF report…</button><button type="button" id="doc-close">Close</button></menu>
+</dialog>
+<dialog id="cw" class="wide"><h3 id="cw-title">Model Compare and Merge Wizard</h3><div id="cw-body"></div><p id="cw-err" class="chk-error" role="alert"></p>
+  <menu><button type="button" id="cw-cancel">Cancel</button><button type="button" id="cw-help">Help</button><button type="button" id="cw-back">Back</button><button type="button" id="cw-next">Next</button><button type="button" id="cw-finish">Finish</button></menu></dialog>
+<dialog id="lin">
+  <form id="linform" autocomplete="off">
+    <h3>Data lineage</h3>
+    <p class="hint">Record which column in which system feeds which column. This model's tables and columns are referenced by identity (renames are safe); other systems by name.
+      A mapping with no column is treated as feeding every column of that table.</p>
+    <div class="lin-cols">
+      <section><h4>Systems outside this model</h4>
+        <select id="lin-sys" size="5" aria-label="Systems"></select>
+        <div class="lin-row"><input id="lin-sname" placeholder="System name" maxlength="200" aria-label="System name"><select id="lin-skind" aria-label="Kind"><option>database</option><option>file</option><option>api</option><option>report</option><option>other</option></select></div>
+        <div class="lin-row"><button type="button" id="lin-sadd">Add system</button><button type="button" id="lin-sdel">Delete</button></div>
+        <div class="lin-row"><button type="button" id="lin-sload-model">Tables from a model file…</button><button type="button" id="lin-sload-sqlite">…a SQLite file…</button><button type="button" id="lin-sload-ddl">…a SQL file…</button></div>
+        <p class="hint" id="lin-sinfo"></p></section>
+      <section><h4>Add a mapping</h4>
+        <div id="lin-pick-f"></div><div class="lin-arrow">feeds</div><div id="lin-pick-t"></div>
+        <input id="lin-rule" placeholder="Transformation, in words (optional)" maxlength="5000" aria-label="Transformation">
+        <div class="lin-row"><button type="button" id="lin-fadd">Add mapping</button></div></section>
+    </div>
+    <h4>Mappings <span id="lin-count"></span></h4>
+    <div id="lin-flows" class="lin-list"></div>
+    <h4>Trace</h4>
+    <div id="lin-pick-r"></div>
+    <div class="lin-row"><select id="lin-dir" aria-label="Direction"><option value="both">Upstream and downstream</option><option value="up">Upstream (where it comes from)</option><option value="down">Downstream (what it feeds)</option></select><button type="button" id="lin-trace">Trace</button></div>
+    <div id="lin-svg" class="lin-svg"></div><pre id="lin-text"></pre>
+    <p id="lin-err" class="chk-error" role="alert"></p>
+    <menu><button type="button" id="lin-csv">Save mappings as CSV…</button><button type="button" id="lin-svgsave" disabled>Save diagram…</button><button type="button" id="lin-close">Close</button></menu>
+  </form>
+</dialog>
+<dialog id="mac">
+  <form id="macform" autocomplete="off">
+    <h3>Automation Scripts</h3>
+    <p class="hint">An automation script is JavaScript that changes a <b>copy</b> of the model using <code>model</code>, <code>tools</code>, <code>print()</code> and <code>output()</code>.
+      It runs in an isolated sandbox (no files, no network) for at most 10 seconds; running one clears the undo history. Run an automation script you did not write only if you have read it.</p>
+    <div class="mac-cols">
+      <div><select id="mac-list" size="12" aria-label="Automation Scripts"></select>
+        <div class="mac-btns"><button type="button" id="mac-new">New</button><button type="button" id="mac-open">Open file…</button></div></div>
+      <div><input id="mac-name" placeholder="Automation Script name" maxlength="80" aria-label="Automation Script name"><textarea id="mac-code" spellcheck="false" maxlength="100000" rows="14" aria-label="Automation Script code"></textarea></div>
+    </div>
+    <pre id="mac-log" aria-live="polite"></pre>
+    <p id="mac-err" class="chk-error" role="alert"></p>
+    <menu><button type="button" id="mac-run">Run</button><button type="button" id="mac-save">Save</button><button type="button" id="mac-del">Delete</button>
+      <button type="button" id="mac-file">Save as file…</button><button type="button" id="mac-outsave" disabled>Save output…</button><button type="button" id="mac-close">Close</button><button type="button" id="mac-help">Help</button></menu>
+  </form>
+</dialog>
+<dialog id="nm"></dialog>
+<dialog id="imp">
+  <form id="impform" autocomplete="off">
+    <h3 id="imp-title">Import</h3>
+    <label>Source <select id="imp-kind">
+      <option value="sqlite">SQLite database file</option>
+      <option value="postgres">PostgreSQL database</option><option value="mysql">MySQL / MariaDB database</option><option value="sqlserver">SQL Server database</option><option value="oracle">Oracle database</option><option value="db2">Db2 database (LUW; experimental)</option></select></label>
+    <div id="imp-db" hidden>
+      <label>Host <input id="imp-host" value="localhost"></label>
+      <label>Port <input id="imp-port" inputmode="numeric" placeholder="default"></label>
+      <label><span id="imp-dblabel">Database</span> <input id="imp-database"></label>
+      <label id="imp-auth-row">Authentication <select id="imp-auth"><option value="default">SQL login</option><option value="ntlm">Windows (NTLM) - not verified</option></select></label>
+      <label id="imp-domain-row">Domain <input id="imp-domain"></label>
+      <label>User <input id="imp-user"></label>
+      <label>Password <input id="imp-password" type="password" placeholder="blank = saved password, if any"></label>
+      <label id="imp-schema-row">Schema <input id="imp-schema" placeholder="public"></label>
+      <div id="imp-schemas-row"><button type="button" id="imp-schemas-load" title="Read the schemas of this database">Several schemas…</button> <select id="imp-schemas" multiple size="4" aria-label="Schemas to import together" hidden></select><p class="chk-warn" id="imp-schemas-note" role="status"></p></div>
+      <label class="inl"><input type="checkbox" id="imp-ssl"> Use TLS (verifies the server certificate)</label>
+      <label class="inl" id="imp-insecure-row"><input type="checkbox" id="imp-insecure"> Skip certificate verification (self-signed server; insecure)</label>
+      <p class="hint" id="imp-insecure-note">Oracle and Db2: this app always verifies the server certificate: there is no option to skip it.</p>
+      <label class="inl"><input type="checkbox" id="imp-plain"> No encryption (plain text; only on a network you trust)</label>
+      <p class="hint">Nothing ticked: this computer is not encrypted; any other server gets TLS, and a server that offers none stops the connection (tick No encryption to connect without TLS; the log then says so).</p>
+      <label class="inl"><input type="checkbox" id="imp-remember"> Remember password in the OS keyring</label>
+    </div>
+    <p id="imp-err" class="chk-error" role="alert"></p>
+    <menu><button id="imp-next" type="button">Next</button><button id="imp-go" type="submit">Import</button><button type="button" id="imp-cancel">Cancel</button></menu>
+  </form>
+</dialog>
+<dialog id="isql" class="wide"><h3>Import Database SQL File</h3><div id="isql-body"></div><p id="isql-err" class="chk-error" role="alert"></p>
+  <menu><button type="button" id="isql-ok">OK</button><button type="button" id="isql-cancel">Cancel</button><button type="button" id="isql-help">Help</button></menu></dialog>
+<dialog id="isql-log" class="wide"><h3>SQL Import</h3><p id="isql-note" class="hint"></p><textarea id="isql-text" readonly spellcheck="false" rows="16"></textarea>
+  <menu><button type="button" id="isql-save">Save to File..</button><button type="button" id="isql-print">Print...</button><button type="button" id="isql-close">Close!</button></menu></dialog>
+<dialog id="gd" class="wide"><h3 id="gd-title">Build Database Script</h3><div id="gd-body"></div><p id="gd-err" class="err" role="alert"></p>
+  <menu><button type="button" id="gd-cancel">Cancel</button><button type="button" id="gd-help">Help</button><button type="button" id="gd-back">Back</button><button type="button" id="gd-next">Next</button><button type="button" id="gd-prev">SQL Preview</button><button type="button" id="gd-finish">Finish</button><button type="button" id="gd-save" hidden>Save to File..</button><button type="button" id="gd-print" hidden>Print...</button><button type="button" id="gd-close" hidden>Close!</button></menu></dialog>
+<dialog id="lp" class="wide"><h3 id="lp-title">Layout Properties</h3><div id="lp-tabs" class="ee-tabs" role="tablist"></div><div id="lp-body" class="lp-body"></div>
+  <menu><button type="button" id="lp-ok">OK</button><button type="button" id="lp-cancel">Cancel</button><button type="button" id="lp-apply">Apply</button><button type="button" id="lp-layout">Layout</button><button type="button" id="lp-reset">Reset</button><button type="button" id="lp-defaults">Defaults</button><button type="button" id="lp-help">Help</button></menu></dialog>
+<dialog id="lay-partial"><h3>Partial layout</h3><p>Only the selected objects will be laid out. To lay out the whole submodel, click Cancel, clear the selection and apply the layout again. Click OK to lay out just the selected objects.</p>
+  <label class="chk"><input type="checkbox" id="lay-partial-skip"> Do not display this dialog again</label>
+  <menu><button type="button" id="lay-partial-ok">OK</button><button type="button" id="lay-partial-cancel">Cancel</button><button type="button" id="lay-partial-help">Help</button></menu></dialog>
+<dialog id="rw" class="wide"><h3 id="rw-title">Generate Reports</h3><div id="rw-body"></div><p id="rw-err" class="err" role="alert"></p>
+  <menu><button type="button" id="rw-cancel">Cancel</button><button type="button" id="rw-help">Help</button><button type="button" id="rw-back">Back</button><button type="button" id="rw-next">Next</button><button type="button" id="rw-finish">Finish</button><button type="button" id="rw-save" hidden>Save to File..</button><button type="button" id="rw-print" hidden>Print...</button><button type="button" id="rw-close" hidden>Close!</button></menu></dialog>
+<dialog id="rw-overwrite"><h3>Generate Reports</h3><p>The folder <code id="rw-overwrite-dir"></code> already exists. Overwrite it?</p><p class="hint">Files of the same name are replaced; other files in it are left alone.</p>
+  <menu><button type="button" id="rw-yes">Yes</button><button type="button" id="rw-no" autofocus>No</button></menu></dialog>
+<dialog id="ask"><form method="dialog" autocomplete="off"><h3 id="ask-title"></h3><div id="ask-fields"></div><menu><button id="ask-ok" value="ok">OK</button><button type="button" id="ask-cancel">Cancel</button></menu></form></dialog>
+<dialog id="tm"><h3>Datatype mapping</h3><p class="hint">How each logical type is written for one database. An empty box uses the built-in mapping. A name without parentheses keeps the column's own length (VARCHAR to NVARCHAR turns VARCHAR(120) into NVARCHAR(120)).</p>
+  <label>Database <select id="tm-db"></select></label><div id="tm-wrap"><table id="tm-t"></table></div><p id="tm-err" class="chk-error" role="alert"></p>
+  <menu><button type="button" id="tm-ok">Save</button><button type="button" id="tm-reset">Reset this database</button><button type="button" id="tm-cancel">Cancel</button></menu></dialog>
+<dialog id="gl" class="wide"><h3>Business Glossary</h3>
+  <p class="hint">The terms of this project. A column names its term in the Business term field; renaming a term here renames it on every column that uses it.</p>
+  <div id="gl-bar"><input id="gl-q" placeholder="Filter terms" aria-label="Filter terms" autocomplete="off"><select id="gl-st" aria-label="Filter by status"><option value="">Any status</option><option value="draft">Draft</option><option value="approved">Approved</option><option value="deprecated">Deprecated</option><option value="-">No status</option></select></div>
+  <p id="gl-gap" class="hint"></p>
+  <div id="gl-wrap"><div id="gl-list"></div><div id="gl-ed"></div></div>
+  <div id="gl-sg" hidden></div>
+  <p id="gl-err" class="chk-error" role="alert"></p>
+  <menu><button type="button" id="gl-add">Add term</button><button type="button" id="gl-del">Delete term</button><button type="button" id="gl-gen" title="Adds a draft term for every term that columns use but the glossary does not define">Define terms used by columns</button><button type="button" id="gl-sug" title="Propose a term for each column that names none, from the terms' names, synonyms and abbreviations. Nothing changes until you accept.">Suggest terms for columns</button><button type="button" id="gl-imp">Import CSV…</button><button type="button" id="gl-exp">Export CSV…</button><button type="button" id="gl-close">Close</button></menu></dialog>
+<dialog id="ee" class="wide"><h3 id="ee-title">Edit Entity</h3><div id="ee-tabs" class="ee-tabs" role="tablist"></div><div id="ee-body"></div><p id="ee-err" class="err" role="alert"></p><menu><button type="button" id="ee-ok">OK</button><button type="button" id="ee-cancel">Cancel</button></menu></dialog>
+<aside id="help" hidden aria-label="Help Centre"><header><b>Help Centre</b><span><button type="button" id="hc-back" hidden title="Back to the contents">‹ Contents</button><button type="button" id="hc-close" title="Close (Esc)" aria-label="Close the Help Centre">✕</button></span></header><input id="hc-q" type="search" placeholder="Search the help: key, relationship, SQL ..." aria-label="Search the help" autocomplete="off"><div id="hc-body"></div></aside>
+<dialog id="dm"><h3>New Domain</h3><p class="hint">A domain is a reusable attribute definition. Give it a name, the attribute name and the column name its bound attributes start from.</p>
+  <label>Domain Name <input id="dm-n" maxlength="128" autocomplete="off"></label><label>Attribute Name <input id="dm-an" maxlength="128" autocomplete="off"></label><label>Column Name <input id="dm-cn" maxlength="128" autocomplete="off"></label>
+  <label>Data type <input id="dm-t" list="ltypes" value="CHAR(10)" autocomplete="off"></label><menu><button type="button" id="dm-ok" disabled>OK</button><button type="button" id="dm-cancel">Cancel</button></menu></dialog>
+<dialog id="dsp" class="wide"><h3>Display Options</h3><div id="dsp-tabs" class="ee-tabs" role="tablist"></div><div id="dsp-body"></div><p id="dsp-err" class="err" role="alert"></p>
+  <menu><button type="button" id="dsp-ok">OK</button><button type="button" id="dsp-cancel">Cancel</button><button type="button" id="dsp-help">Help</button></menu></dialog>
+<dialog id="uq"><p id="uq-q" class="rd-q"></p><label class="chk"><input type="checkbox" id="uq-skip"> Do not display this dialog again.</label><menu><button type="button" id="uq-yes">Yes</button><button type="button" id="uq-no">No</button></menu></dialog>
+<dialog id="dd" class="wide"><h3 id="dd-title">Data Dictionary</h3><div id="dd-head"></div><div id="dd-tabs" class="ee-tabs" role="tablist"></div><div id="dd-body"></div><p id="dd-err" class="err" role="alert"></p><menu><button type="button" id="dd-ok">OK</button><button type="button" id="dd-cancel">Cancel</button><button type="button" id="dd-help">Help</button></menu></dialog>
+<dialog id="ae" class="wide"><h3 id="ae-title">Edit Attribute</h3><div id="ae-body"></div><p id="ae-err" class="err" role="alert"></p><menu><button type="button" id="ae-ok">OK</button><button type="button" id="ae-cancel">Cancel</button></menu></dialog>
+<dialog id="px" class="wide"><h3>Procedures, functions and triggers</h3><p class="hint">Hand-written SQL, exported as typed after the tables and views. Write the whole CREATE statement for the target database. Not allowed: $$ quoting, blank lines, comments that start without a space after --, and lines that run a SQL client command.</p>
+  <div class="two-pane"><div><ul id="px-list" class="plist"></ul><p><button type="button" id="px-new">New</button> <button type="button" id="px-del">Delete</button></p></div><div id="px-form"></div></div>
+  <p id="px-err" class="err" role="alert"></p><menu><button type="button" id="px-ok">OK</button><button type="button" id="px-cancel">Cancel</button></menu></dialog>
+<dialog id="ur" class="wide"><h3>Users and Roles</h3><p class="hint">The database users and roles a script can create (SQL Server and Oracle) and the names the Permissions tab of a table can grant to. Passwords are written into the script as typed: keep real ones out of the model.</p>
+  <div class="two-pane"><div><ul id="ur-list" class="plist"></ul><p><button type="button" id="ur-newu">New User</button> <button type="button" id="ur-newr">New Role</button> <button type="button" id="ur-del">Delete</button></p></div><div id="ur-form"></div></div>
+  <p id="ur-err" class="err" role="alert"></p><menu><button type="button" id="ur-ok">OK</button><button type="button" id="ur-cancel">Cancel</button></menu></dialog>
+<dialog id="cp" class="wide"><h3>Size Estimate</h3><p class="hint">Sizes worked out from each table's starting rows, growth and column widths. The inputs are kept in the table, like those in its Table Editor, Size Estimate tab.</p>
+  <div id="cp-body"></div><menu><button type="button" id="cp-report">Report...</button><button type="button" id="cp-close">Close</button></menu></dialog>
+<dialog id="pw" class="wide"><h3 id="pw-title">Generate Physical Model</h3><div id="pw-body"></div><p id="pw-err" class="chk-error" role="alert"></p>
+  <menu><button type="button" id="pw-cancel">Cancel</button><button type="button" id="pw-help">Help</button><button type="button" id="pw-back">Back</button><button type="button" id="pw-next">Next</button><button type="button" id="pw-finish">Finish</button></menu></dialog>
+<dialog id="pwp"><h3 id="pwp-title">Change Database Platform</h3>
+  <fieldset><legend>Database Platform</legend><label>Database Platform: <select id="pwp-platform"></select></label> <label>DB Platform Version: <select id="pwp-version"></select></label></fieldset>
+  <fieldset><legend>Datatype Mapping</legend><label>Select Mapping: <select id="pwp-mapping"></select></label></fieldset>
+  <p id="pwp-err" class="chk-error" role="alert"></p><menu><button type="button" id="pwp-ok">OK</button><button type="button" id="pwp-cancel">Cancel</button></menu></dialog>
+<dialog id="pm"><h3>Physical models</h3><p class="hint">One logical model, several physical models: Databricks and Snowflake side by side, or dev, test and prod. Each has its own database, catalog, schema suffix and datatype mapping; all share the same entities. The active model is the one on the canvas and in Export SQL. <b>Make independent</b> gives a model its own copy of its tables: it stops following the logical model (Undo reverses it).</p>
+  <div id="pm-list"></div>
+  <fieldset id="pm-f"><legend>Selected model</legend><label>Name <input id="pm-n" maxlength="60" autocomplete="off"></label> <label>Database <select id="pm-t"></select></label> <label>Catalog <input id="pm-c" maxlength="60" autocomplete="off" placeholder="none"></label> <label>Schema suffix <input id="pm-s" maxlength="30" autocomplete="off" placeholder="none, e.g. _dev"></label> <label>Subtype relationships <select id="pm-si"><option value="">Identifying Relationship</option><option value="inh">Inheritance Relationship (PostgreSQL)</option></select></label></fieldset>
+  <p id="pm-err" class="chk-error" role="alert"></p>
+  <menu><button type="button" id="pm-gen">Generate physical model…</button><button type="button" id="pm-add">Add model</button><button type="button" id="pm-act">Make active</button><button type="button" id="pm-own">Make independent…</button><button type="button" id="pm-plat">Change platform…</button><button type="button" id="pm-val">Validate</button><button type="button" id="pm-del">Delete</button><button type="button" id="pm-cmp">Compare with active</button><button type="button" id="pm-sql">Export all SQL</button><button type="button" id="pm-close">Close</button></menu></dialog>
+<dialog id="smq"><h3 id="smq-title">Create Submodel</h3><label>Submodel <input id="smq-name" maxlength="100" autocomplete="off"></label>
+  <p id="smq-err" class="chk-error" role="alert"></p><menu><button type="button" id="smq-edit">Edit Submodel</button><button type="button" id="smq-ok">OK</button><button type="button" id="smq-cancel">Cancel</button></menu></dialog>
+<dialog id="sm"><h3 id="sm-title">Sub model</h3><label>Submodel <input id="sm-name" maxlength="100" autocomplete="off"></label>
+  <div id="sm-tabs" class="ee-tabs" role="tablist"><button type="button" role="tab" data-st="edit" class="on">Edit Submodel</button><button type="button" role="tab" data-st="attrs">Attributes</button><button type="button" role="tab" data-st="def">Definition</button><button type="button" role="tab" data-st="props">Properties</button><button type="button" role="tab" data-st="att">Custom Property Bindings</button><button type="button" role="tab" data-st="sec">Security Information</button></div>
+  <div id="sm-p-edit" data-sp="edit"><p class="hint">A sub model shows part of the model. Every object keeps one definition in the main model, so a change shows everywhere.</p>
+  <div class="rrow"><label class="chk"><input type="checkbox" id="sm-near"> Place New Objects Near Existing Objects</label><label class="chk" title="Always on here: the relationships between the members are always drawn."><input type="checkbox" id="sm-autorel" checked disabled> Automatically Include Relationships</label></div>
+  <div class="rrow"><label class="chk"><input type="checkbox" id="sm-inherit"> Inherit Objects Added to Nested Submodels</label><label class="chk"><input type="checkbox" id="sm-showall" checked> Show all available items</label></div>
+  <input id="sm-filter" type="search" placeholder="Filter the list" aria-label="Filter the list" autocomplete="off"> <span id="sm-count" class="hint"></span>
+  <div id="sm-list"></div><p><button type="button" id="sm-parents">Add parents</button> <button type="button" id="sm-children">Add children</button> <button type="button" id="sm-related">Add related</button> <button type="button" id="sm-all">All</button> <button type="button" id="sm-none">None</button></p>
+  <label class="chk" id="sm-rootl"><input type="checkbox" id="sm-root"> Create Submodel at Root</label></div>
+  <div id="sm-p-attrs" data-sp="attrs" hidden><p class="hint">Choose which attributes of the chosen entities this sub model shows. A hidden attribute is replaced by an ellipsis on the entity.</p><div id="sm-attrs"></div><p><button type="button" id="sm-attrs-all">Select All</button> <button type="button" id="sm-attrs-none">Deselect All</button></p></div>
+  <div id="sm-p-def" data-sp="def" hidden><label>Definition <textarea id="sm-desc" rows="6" maxlength="5000" placeholder="What this sub model is for"></textarea></label></div>
+  <div id="sm-p-props" data-sp="props" hidden><fieldset><legend>Naming Standards</legend><label>Naming Convention Binding: <select id="sm-nt"></select></label><label>Glossary Binding: <select id="sm-gl" disabled title="Terms come from a glossary server, which this tool does not have"><option>&lt;None&gt;</option></select></label></fieldset></div>
+  <div id="sm-p-att" data-sp="att" hidden></div><div id="sm-p-sec" data-sp="sec" hidden></div>
+  <p id="sm-err" class="chk-error" role="alert"></p><menu><button type="button" id="sm-ok">OK</button><button type="button" id="sm-cancel">Cancel</button></menu></dialog>
+<dialog id="fkdlg"><h3 id="fk-title"></h3><p class="hint" id="fk-intro"></p><div id="fk-rows"></div><p id="fk-err" class="chk-error" role="alert"></p><menu><button type="button" id="fk-ok">OK</button><button type="button" id="fk-cancel">Cancel</button><button type="button" id="fk-help">Help</button></menu></dialog>
+<dialog id="re" class="wide"><h3 id="re-title">Edit Relationship</h3><div id="re-head" class="re-head"></div><div id="re-tabs" class="ee-tabs" role="tablist"></div><div id="re-body"></div><p id="re-err" class="err" role="alert"></p><menu><label class="chk" id="re-lo"><input type="checkbox" data-rp="lo"> Logical Only</label><label class="chk" id="re-po" hidden><input type="checkbox" data-rp="po"> Physical Only</label><label class="chk" id="re-dng" hidden><input type="checkbox" data-rp="dng"> Do Not Generate</label><label class="chk" id="re-nck" hidden><input type="checkbox" data-rp="nck"> NOCHECK</label><label class="chk" id="re-nfr" hidden><input type="checkbox" data-rp="nfr"> Not For Replication</label><label class="chk" id="re-dis" hidden><input type="checkbox" data-rp="dis"> Disable</label><label class="chk" id="re-dfr" hidden><input type="checkbox" data-rp="dfr"> Deferrable</label><label class="chk" id="re-idf" hidden><input type="checkbox" data-rp="idf"> Initially Deferred</label><label class="chk" id="re-nvl" hidden><input type="checkbox" data-rp="nvl"> NoValidate</label><button type="button" id="re-ok">OK</button><button type="button" id="re-cancel">Cancel</button><button type="button" id="re-help">Help</button></menu></dialog>
+<dialog id="sce" class="wide"><h3 id="sce-title">Subtype Group Editor</h3><div id="sce-tabs" class="ee-tabs" role="tablist"></div><div id="sce-body"></div><p id="sce-err" class="err" role="alert"></p><menu><button type="button" id="sce-ok">OK</button><button type="button" id="sce-cancel">Cancel</button><button type="button" id="sce-help">Help</button></menu></dialog>
+<dialog id="vwe" class="wide"><h3 id="vwe-title">Edit Database View</h3><div id="vwe-head" class="re-head"></div><div id="vwe-tabs" class="ee-tabs" role="tablist"></div><div id="vwe-body"></div><p id="vwe-err" class="err" role="alert"></p><menu><label class="chk" id="vwe-flag"><input type="checkbox"> <span>Logical Only</span></label><button type="button" id="vwe-ok">OK</button><button type="button" id="vwe-cancel">Cancel</button><button type="button" id="vwe-help">Help</button></menu></dialog>
+<dialog id="reldel"><p id="reldel-q" class="rd-q"></p><label class="chk"><input type="checkbox" id="reldel-native"> <span id="reldel-lbl">Make Foreign Keys Native</span></label><menu><button type="button" id="reldel-yes">Yes</button><button type="button" id="reldel-no">No</button></menu></dialog>
+<dialog id="rcol"><h3>Relationship Color</h3><div class="rcolor"><p>Basic colors:</p><div id="rcol-basic" class="rcgrid" role="listbox" aria-label="Basic colors"></div><p>Custom Colors:</p><div id="rcol-custom" class="rcgrid" role="listbox" aria-label="Custom colors"></div><button type="button" id="rcol-def">Define Custom Colors…</button><input type="color" id="rcol-in" hidden aria-label="Line color"><label class="chk"><input type="checkbox" id="rcol-all" checked disabled title="A relationship has one colour here, shown in every submodel"> Apply to All Submodels</label></div><menu><button type="button" id="rcol-ok">OK</button><button type="button" id="rcol-cancel">Cancel</button></menu></dialog>
+<dialog id="cf" class="wide"><h3>Colors &amp; Fonts</h3><div id="cf-tabs" class="ee-tabs" role="tablist"></div><div id="cf-body"></div><p id="cf-err" class="err" role="alert"></p><menu><button type="button" id="cf-ok">OK</button><button type="button" id="cf-cancel">Cancel</button><button type="button" id="cf-help">Help</button></menu></dialog>
+<dialog id="pnew"><h3>New project</h3>
+  <p class="hint">A project is a folder that holds the whole model: the conceptual, logical and physical levels, sub models, data dictionary, business glossary, data lineage, the golden thread, the version history, and the files you generate (in its exports folder).</p>
+  <label>Project name <input id="pn-name" maxlength="100" autocomplete="off"></label>
+  <fieldset id="pn-src"><legend>Start from</legend>
+    <label><input type="radio" name="pn-src" value="empty" checked> An empty project</label>
+    <label><input type="radio" name="pn-src" value="modeljson"> A model file (model.json) <button type="button" id="pn-file">Choose the file…</button> <span id="pn-fname" class="hint"></span></label>
+    <label><input type="radio" name="pn-src" value="retail"> The built-in small retail example (all three levels)</label>
+    <label id="pn-exrow" hidden><input type="radio" name="pn-src" value="example"> <span id="pn-exname"></span></label>
+  </fieldset>
+  <p id="pn-err" class="chk-error" role="alert"></p><menu><button type="button" id="pn-ok">Choose the folder and create…</button><button type="button" id="pn-cancel">Cancel</button></menu></dialog>
+<dialog id="pprop"><h3 id="pprop-title">Project</h3><div id="pprop-body"></div><menu><button type="button" id="pprop-show">Show the folder</button><button type="button" id="pprop-close">Close</button></menu></dialog>
+<dialog id="info"><h3 id="info-title"></h3><div id="info-body"></div><menu><button type="button" id="info-ok">OK</button></menu></dialog>
+<dialog id="gt"><h3>Golden thread</h3><p class="hint">From the business concept, through the logical entity and its attributes, to the physical tables and columns, with the metadata at each step.</p>
+  <div id="gt-sum"></div>
+  <div id="gt-cols"><div id="gt-left"><input id="gt-q" placeholder="Find a concept or entity…" autocomplete="off" aria-label="Find a concept"><ul id="gt-list"></ul></div><div id="gt-trace" aria-live="polite"></div></div>
+  <menu><button type="button" id="gt-csv">Export traceability CSV…</button><button type="button" id="gt-show">Show in the diagram</button><button type="button" id="gt-close">Close</button></menu></dialog>
+<dialog id="find"><h3>Find Entity / View</h3><input id="find-q" placeholder="Type part of a name…" autocomplete="off" aria-label="Name to find"><ul id="find-list" role="listbox"></ul><p class="hint" id="find-n"></p>
+  <menu><button type="button" id="find-go">Go to</button><button type="button" id="find-where">Find Usages…</button><button type="button" id="find-close">Close</button></menu></dialog>
+<dialog id="where"><h3 id="where-title">Find Usages</h3><label class="chk"><input type="checkbox" id="where-subonly"> Show only submodels that use this object</label><div id="where-tree" class="where-tree" role="tree" aria-label="Where the object is used"></div><h4 class="hint">Referenced by</h4><ul id="where-list"></ul><p class="hint" id="where-none" hidden>Nothing else refers to it.</p><menu><button type="button" id="where-close">OK</button><button type="button" id="where-cancel">Cancel</button><button type="button" id="where-help">Help</button></menu></dialog>
+<div id="overview" class="float" role="region" aria-label="Overview window" hidden><div class="fh">Overview <button type="button" class="fx" data-close="overview" aria-label="Close">×</button></div><svg id="ov-svg" width="100%" height="140"></svg></div>
+<div id="zoomwin" class="float" role="region" aria-label="Zoom window" hidden><div class="fh">Zoom Window (Shift + F8 to Freeze/Unfreeze) <button type="button" class="fx" data-close="zoomwin" aria-label="Close">×</button></div><svg id="zw-svg" width="100%" height="150"></svg></div>
+<dialog id="about"><img src="build/icon.png" alt="" width="96" height="96"><h3>Archos DataLabs</h3><p id="about-v"></p><div class="about-t"><p>Archos DataLabs is a desktop tool for designing and documenting databases.</p><p>A model lives at three levels: the business concepts, the logical entities with their keys and relationships, and the physical tables of a particular database. The levels stay linked, so any column can be traced back to the business idea it serves. From the physical model it writes the SQL for 17 database families. It can also read a live PostgreSQL, MySQL, SQL Server, Oracle or Db2 database (or a SQL script) back into a model, and it compares two versions to produce the change script between them. Alongside the design sit a data dictionary, a business glossary tied to columns, naming conventions, data lineage, reports and JavaScript automation. Models are files on your own machine, versioned with git.</p><p>Data modeling matters more now that AI reads and writes so much of our data. An AI system's answers are only as sound as the structure and meaning of the data behind them. A model is where that meaning is written down: what each table represents, how records relate, what a column means and where its values come from. The same definitions that help a person write a correct query help an AI assistant write one, and lineage is how you check where an answer came from.</p></div><menu><button type="button" id="about-close">Close</button></menu></dialog>
+<dialog id="palette" aria-label="Search commands"><input id="pal-q" type="text" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list" placeholder="Search commands" autocomplete="off" spellcheck="false"><ul id="pal-list" role="listbox" aria-label="Commands"></ul></dialog><dialog id="keys"><h3>Keyboard shortcuts</h3><table id="keys-t"></table><menu><button type="button" id="keys-close">Close</button></menu></dialog>
+<div id="toast" role="alert" hidden></div>
+<div id="main"><aside id="explorer" aria-label="Model explorer"></aside><div id="ex-split" role="separator" aria-orientation="vertical" title="Drag to resize the explorer"></div><div id="stage"><div id="doctabs" role="tablist" aria-label="Open documents"></div><div id="docbar"><label>Model level <select id="viewmode" title="Conceptual, logical or physical"><option value="conceptual">Conceptual</option><option value="logical">Logical</option><option value="physical">Physical</option></select></label> <label>Database <select id="target" title="Target database"><option value="postgres">PostgreSQL</option><option value="mysql">MySQL</option><option value="sqlite">SQLite</option><option value="oracle">Oracle</option><option value="sqlserver">SQL Server</option><option value="db2">IBM Db2</option><option value="databricks">Databricks</option><option value="snowflake">Snowflake</option></select></label> <span id="platbar" class="hint" hidden></span> <label id="pmodel-l" hidden>Physical model <select id="pmodel" title="The physical model on the canvas, in the SQL and in comparisons"></select></label></div><div id="tabs"></div><div id="panes"><div id="mdi" hidden></div><div class="pane on" id="pane1"><svg id="cv"></svg></div><div class="pane" id="pane2" hidden><div class="phead"><label>Diagram <select id="p2-dg" aria-label="Diagram in the second window"></select></label> <label>Level <select id="p2-lv" aria-label="Level in the second window"><option value="conceptual">Conceptual</option><option value="logical">Logical</option><option value="physical">Physical</option></select></label> <button type="button" id="p2-close">Close window</button></div><svg id="cv2"></svg></div></div><div id="emptyframe">No document is open. Use New or Open.</div><div id="pn-split" role="separator" aria-orientation="horizontal" title="Drag to resize the properties panel"></div><div id="pn"></div><div id="ctxbar" role="toolbar" aria-label="Actions for the selection" hidden></div></div><aside id="rdock" hidden><section id="insp" aria-label="Inspector" hidden></section><section id="sqlp" aria-label="SQL" hidden></section></aside></div>
+<div id="status" role="status"><span id="hint"></span><span class="st" id="st-model"></span><span class="st" id="st-level"></span><span class="st" id="st-counts"></span><span class="st" id="st-repo"></span><span class="st">Zoom <span id="zoom">100%</span></span></div>
+<div id="ctxmenu" role="menu" hidden></div>
+<datalist id="gterms"></datalist><datalist id="ltypes"></datalist><datalist id="ptypes"></datalist>
+<script src="platforms.js"></script>
+<script src="platforms/bigquery.js"></script>
+<script src="platforms/databricks.js"></script>
+<script src="platforms/db2.js"></script>
+<script src="platforms/firebird.js"></script>
+<script src="platforms/generic.js"></script>
+<script src="platforms/greenplum.js"></script>
+<script src="platforms/hive.js"></script>
+<script src="platforms/json.js"></script>
+<script src="platforms/mongodb.js"></script>
+<script src="platforms/mysql.js"></script>
+<script src="platforms/oracle.js"></script>
+<script src="platforms/postgres.js"></script>
+<script src="platforms/redshift.js"></script>
+<script src="platforms/snowflake.js"></script>
+<script src="platforms/sqlite.js"></script>
+<script src="platforms/sqlserver.js"></script>
+<script src="platforms/sybase-asa.js"></script>
+<script src="platforms/sybase-ase.js"></script>
+<script src="platforms/teradata.js"></script>
+<script src="model.js"></script>
+<script src="denormalize.js"></script>
+<script src="repo.js"></script>
+<script src="dictionary.js"></script>
+<script src="typemap.js"></script>
+<script src="ddl.js"></script>
+<script src="capacity.js"></script>
+<script src="namingstd.js"></script>
+<script src="physical-generate.js"></script>
+<script src="options-store.js"></script>
+<script src="lineage.js"></script>
+<script src="data-flow.js"></script>
+<script src="dict.js"></script>
+<script src="glossary.js"></script>
+<script src="usage.js"></script>
+<script src="attrmove.js"></script>
+<script src="mappings.js"></script>
+<script src="quicklaunch.js"></script>
+<script src="xsd.js"></script>
+<script src="naming.js"></script>
+<script src="diagram-objects.js"></script>
+<script src="diagram.js"></script>
+<script src="report.js"></script>
+<script src="reverse.js"></script>
+<script src="layout.js"></script>
+<script src="infer.js"></script>
+<script src="compare.js"></script>
+<script src="modeljson.js"></script>
+<script src="automation-examples.js"></script>
+<script src="examples.js"></script>
+<script src="help.js"></script>
+<script src="docstate.js"></script>
+<script src="app.js"></script>
+<script src="entityeditor.js"></script>
+<script src="mappings-ui.js"></script>
+<script src="quicklaunch-ui.js"></script>
+<script src="dictionary-dialogs.js"></script>
+<script src="data-flow-dialogs.js"></script>
+<script src="relationship-editor.js"></script>
+<script src="displayoptions.js"></script>
+<script src="subtype-editor.js"></script>
+<script src="view-editor.js"></script>
+<script src="generate-db.js"></script>
+<script src="physical-wizard.js"></script>
+<script src="layout-ui.js"></script>
+<script src="report-wizard.js"></script>
+<script src="compare-wizard.js"></script>
+<script src="tools-ui.js"></script>
+<script src="import-wizard.js"></script>
+<script src="xsd-wizard.js"></script>
+<script src="imagecodec.js"></script>
+<script src="export-image.js"></script>
+<script src="rdf.js"></script>
+<script src="rdf-ui.js"></script>
+<script src="naming-utility.js"></script>
+<script src="naming-utility-dialog.js"></script>
+<script src="reverse-wizard.js"></script>
+<script src="denormalize-dialogs.js"></script>
+<script src="submodel-hide.js"></script>
+<script src="submodel-editor.js"></script>
+<script src="model-props.js"></script>
+<script src="submodel-sync.js"></script>
+<script src="submodel-sync-ui.js"></script>
+<script src="objects.js"></script>
+<script src="diagram-objects-dialogs.js"></script>
+<script src="options-dialog.js"></script>
+<script src="helpcentre.js"></script>
+<script src="shell.js"></script>
+<script src="inspector.js"></script>
+<script src="sqlpane.js"></script>
+<script src="automation-ui.js"></script>

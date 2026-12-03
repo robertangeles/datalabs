@@ -1,0 +1,22 @@
+name: windows-tests
+# Runs every unit-test command on Windows separately (npm test stops at the first failure) and lists all that fail.
+on: workflow_dispatch
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci
+      - shell: pwsh
+        run: |
+          $cmds = (node -e "console.log(require('./package.json').scripts.test.split(' && ').join('\n'))") -split "`n" | Where-Object { $_.Trim() }
+          $failed = @()
+          foreach ($c in $cmds) {
+            $out = Invoke-Expression "$c 2>&1" | Out-String
+            if ($LASTEXITCODE -ne 0) { $failed += $c; Write-Host "FAIL $c"; ($out -split "`n" | Select-Object -Last 25) | ForEach-Object { Write-Host "    $_" } } # the failing run's own output: a second run can pass and hide why
+          }
+          Write-Host "$($cmds.Count) commands, $($failed.Count) failed"
+          if ($failed.Count) { exit 1 }

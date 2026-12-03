@@ -1,0 +1,19 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+// The only surface the page can reach. One entry per main-process handler.
+const call = ch => arg => ipcRenderer.invoke(ch, arg);
+contextBridge.exposeInMainWorld('api', {
+  open: call('file:open'), openRecent: call('file:openRecent'), save: call('file:save'), exportText: call('file:export'), exportMany: call('file:exportMany'), qlSave: call('ql:save'), qlOpen: call('ql:open'),
+  recents: call('recent:list'), pickModel: call('file:pick'), mergeWrite: call('file:mergeWrite'), saveReport: call('report:save'), reportDir: call('report:dir'), reportPickDir: call('report:pickDir'), reportWrite: call('report:write'), saveImage: call('image:save'), openText: call('text:open'), projectNew: call('project:new'), projectOpen: call('project:open'), projectStartup: call('project:startup'), projectRecent: call('project:recent'), projectOpenRecent: call('project:openRecent'), projectReveal: call('project:reveal'), projectSummary: call('project:summary'), examplesList: call('examples:list'), examplesChoose: call('examples:choose'), examplesOpen: call('examples:open'),
+  optionsGet: call('options:get'), optionsSet: call('options:set'),
+  recoverySave: call('recovery:save'), recoveryLoad: call('recovery:load'), recoveryClear: call('recovery:clear'),
+  confirm: call('dialog:confirm'), info: call('dialog:info'), sqlDefault: call('sql:default'), sqlPick: call('sql:pick'), sqlWrite: call('sql:write'), rdfDir: call('rdf:dir'), rdfPick: call('rdf:pick'), rdfWrite: call('rdf:write'),
+  setDirty: call('app:dirty'), closeNow: call('app:closeNow'), closeAbort: call('app:closeAbort'), quit: call('app:quit'), user: call('app:user'), docClosed: call('app:docClosed'), ask3: call('dialog:ask3'),
+  repoInfo: call('repo:info'), repoIdentity: call('repo:identity'), repoChooseInit: call('repo:chooseInit'), repoChooseOpen: call('repo:chooseOpen'), repoStatus: call('repo:status'),
+  repoCommit: call('repo:commit'), repoLog: call('repo:log'), repoTag: call('repo:tag'), repoUntag: call('repo:untag'), repoReadAt: call('repo:readAt'), repoClose: call('repo:close'), repoActivate: call('repo:activate'),
+  repoRemotes: call('repo:remotes'), repoAddRemote: call('repo:addRemote'), repoRemoveRemote: call('repo:removeRemote'), repoSync: call('repo:sync'), repoPush: call('repo:push'), repoPull: call('repo:pull'),
+  repoConflicts: call('repo:conflicts'), repoResolve: call('repo:resolve'), repoAbortMerge: call('repo:abortMerge'), repoBranches: call('repo:branches'), repoNewBranch: call('repo:newBranch'), repoSwitchBranch: call('repo:switchBranch'), repoMergeBranch: call('repo:mergeBranch'), repoDeleteBranch: call('repo:deleteBranch'), repoLocks: call('repo:locks'), repoLock: call('repo:lock'), repoChooseClone: call('repo:chooseClone'),
+  macroRun: call('macro:run'), macroView: call('macro:view'), macroList: call('macro:list'), macroSave: call('macro:save'), macroDelete: call('macro:delete'), macroOpen: call('macro:open'),
+  reverseSqlite: call('db:reverseSqlite'), reverseDb: call('db:reverse'), listSchemas: call('db:schemas'), importDdl: call('ddl:import'),
+  onCloseRequest: cb => ipcRenderer.on('app:closeRequest', cb),
+});

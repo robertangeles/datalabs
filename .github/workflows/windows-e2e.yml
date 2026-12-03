@@ -1,0 +1,44 @@
+name: windows-e2e
+# The whole end-to-end suite (the "use" steps of docs/WINDOWS-CHECK.md and much more) against the real Electron app on a Windows runner.
+# `only`: space-separated round-name prefixes to run instead of the whole suite (a quick rerun of failures); `resolution`: WxH to set the runner's display to first.
+on:
+  workflow_dispatch:
+    inputs:
+      only: { description: 'round names to run (space separated); empty = all', required: false, default: '' }
+      resolution: { description: 'display size to set; the runner starts at 1024x768, smaller than the windows the tests open (the app window cannot exceed the screen)', required: false, default: '1920x1080' }
+jobs:
+  e2e:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci
+      - name: Display
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; "before: $($b.Width)x$($b.Height)"
+          if ('${{ inputs.resolution }}') {
+            Add-Type @'
+          using System; using System.Runtime.InteropServices;
+          public class Res {
+            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)] public struct DEVMODE { [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName; public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra; public int dmFields; public int dmPositionX, dmPositionY; public int dmDisplayOrientation, dmDisplayFixedOutput; public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName; public short dmLogPixels; public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency, dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight; }
+            [DllImport("user32.dll", CharSet = CharSet.Ansi)] public static extern bool EnumDisplaySettings(string d, int m, ref DEVMODE dm);
+            [DllImport("user32.dll", CharSet = CharSet.Ansi)] public static extern int ChangeDisplaySettings(ref DEVMODE dm, int f);
+            public static int Set(int w, int h) { DEVMODE dm = new DEVMODE(); dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE)); EnumDisplaySettings(null, -1, ref dm); dm.dmPelsWidth = w; dm.dmPelsHeight = h; dm.dmFields = 0x80000 | 0x100000; return ChangeDisplaySettings(ref dm, 0); }
+          }
+          '@
+            $w, $h = '${{ inputs.resolution }}'.Split('x'); "ChangeDisplaySettings -> $([Res]::Set([int]$w, [int]$h)) (0 = ok)"
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; "after: $($b.Width)x$($b.Height)"
+          }
+      - name: What the app gets from the display
+        run: node test/win/diag.js
+      - name: End-to-end tests
+        shell: pwsh
+        env: { ER_E2E_FULL: '1' }
+        run: |
+          $only = '${{ inputs.only }}'.Trim()
+          if (-not $only) { node test/e2e.js; exit $LASTEXITCODE }
+          $bad = 0; foreach ($n in $only -split '\s+') { node test/e2e.js $n; if ($LASTEXITCODE -ne 0) { $bad++ } }; if ($bad) { exit 1 }

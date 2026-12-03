@@ -1,0 +1,38 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval'; base-uri 'none'; form-action 'none'">
+<title>Archos DataLabs automation script host</title>
+</head>
+<body>
+<!-- A hidden, sandboxed window (see main.js): the only place automation script code is ever evaluated. No Node, no network (CSP), no files. -->
+<script src="platforms.js"></script>
+<script src="platforms/bigquery.js"></script>
+<script src="platforms/databricks.js"></script>
+<script src="platforms/db2.js"></script>
+<script src="platforms/firebird.js"></script>
+<script src="platforms/generic.js"></script>
+<script src="platforms/greenplum.js"></script>
+<script src="platforms/hive.js"></script>
+<script src="platforms/json.js"></script>
+<script src="platforms/mongodb.js"></script>
+<script src="platforms/mysql.js"></script>
+<script src="platforms/oracle.js"></script>
+<script src="platforms/postgres.js"></script>
+<script src="platforms/redshift.js"></script>
+<script src="platforms/snowflake.js"></script>
+<script src="platforms/sqlite.js"></script>
+<script src="platforms/sqlserver.js"></script>
+<script src="platforms/sybase-asa.js"></script>
+<script src="platforms/sybase-ase.js"></script>
+<script src="platforms/teradata.js"></script>
+<script src="model.js"></script>
+<script src="denormalize.js"></script>
+<script src="typemap.js"></script>
+<script src="dictionary.js"></script><script src="ddl.js"></script>
+<script src="lineage.js"></script>
+<script src="automation.js"></script>
+<script src="automation-host.js"></script>
+</body>
+</html>

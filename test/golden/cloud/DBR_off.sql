@@ -1,0 +1,64 @@
+/*
+ * Archos DataLabs
+ * Model:    A.model
+ * Platform: Databricks
+ * Created:  W
+ */
+
+/* Table: Alpha */
+CREATE TABLE Alpha
+(
+    alpha_id    int                 NOT NULL,
+    a_char      string,
+    a_num       decimal(10, 2)      NOT NULL,
+    a_ts        timestamp           NOT NULL,
+    a_txt       string              NOT NULL,
+    a_bit       boolean,
+    PRIMARY KEY (alpha_id) 
+)
+;
+
+/* Table: Beta */
+CREATE TABLE Beta
+(
+    beta_id        int      NOT NULL,
+    beta_parent    int,
+    alpha_id       int,
+    alpha_alt      int,
+    PRIMARY KEY (beta_id) 
+)
+;
+
+/* Table: Gamma */
+CREATE TABLE Gamma
+(
+    gamma_id    int      NOT NULL,
+    beta_id     int      NOT NULL,
+    PRIMARY KEY (gamma_id, beta_id) 
+)
+;
+
+/* Table: Beta */
+ALTER TABLE Beta ADD CONSTRAINT RefAlpha1 
+    FOREIGN KEY (alpha_id)
+    REFERENCES Alpha
+;
+
+ALTER TABLE Beta ADD CONSTRAINT RefAlpha2 
+    FOREIGN KEY (alpha_alt)
+    REFERENCES Alpha
+;
+
+ALTER TABLE Beta ADD CONSTRAINT RefBeta3 
+    FOREIGN KEY (beta_parent)
+    REFERENCES Beta
+;
+
+
+/* Table: Gamma */
+ALTER TABLE Gamma ADD CONSTRAINT RefBeta4 
+    FOREIGN KEY (beta_id)
+    REFERENCES Beta
+;
+
+
