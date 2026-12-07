@@ -7,7 +7,7 @@ const { Worker, isMainThread, workerData, parentPort } = require('worker_threads
 const N = Number(process.env.ER_FUZZ_SEEDS) || 150, FROM = Number(process.env.ER_FUZZ_FROM) || 1, BUDGET = Number(process.env.ER_FUZZ_BUDGET_MS) || 30000, SLOW = Number(process.env.ER_FUZZ_SLOW_MS) || 10000, ONLY = process.env.ER_FUZZ_ONLY || '';
 
 function buildCases() {
-  const F = require('./fuzzlib.js'), { rng, seeded, stable, clone, commit, MD, DDL, P, runSequence } = F;
+  const F = require('./fuzzlib.js'), { rng, seeded, clone, commit, MD, DDL, P, runSequence } = F;
   const rv = require('../../reverse.js'), REPO = require('../../repo.js'), DICT = require('../../dict.js'), GLO = require('../../glossary.js'), MACRO = require('../../automation.js'), DDO = require('../../dictionary.js'), MJ = require('../../modeljson.js'), EX = require('../../examples.js');
   const cases = [], add = (name, run) => { if (!ONLY || name.includes(ONLY)) cases.push({ name, run }); };
   const bad = (m) => { throw new Error(m); };
@@ -22,8 +22,8 @@ function buildCases() {
     try { REPO.fromFiles(REPO.toFiles(M)); } catch (e) { bad(`${what}: repository files of an accepted model: ${e.name}: ${e.message.slice(0, 200)}`); }
   };
   const tryErm = (text, what) => { let r; try { r = loadErm(text); } catch (e) { return clean(e, what); } if (r.err !== undefined && typeof r.err !== 'string') bad(what + ': validate returned ' + typeof r.err); if (r.M) afterAccept(r.M, what); };
-  const SAFE = { n: 'T', id: 'q', x: 1, y: 1 };
   const walk = (o, f, path = []) => { if (o && typeof o === 'object') for (const k of Object.keys(o)) { f(o, k, path); walk(o[k], f, path.concat(k)); } };
+  // eslint-disable-next-line no-loss-of-precision -- 2^53 + 1 on purpose: a number JSON cannot keep exactly
   const REPL = [null, 0, -1, 1.5, 'x', '', [], {}, true, false, [null], { a: 1 }, 'a'.repeat(300), ['a'], '\u0000', '__proto__', 9007199254740993, 1e300];
   for (let seed = FROM; seed < FROM + N; seed++) {
     const R = k => rng(seed * 31 + k), M = runSequence(seed).M, text = JSON.stringify(M), len = text.length;
@@ -73,7 +73,7 @@ function buildCases() {
     add(`sql enormous statement ${d}`, () => { trySql('CREATE TABLE t (' + Array.from({ length: 20000 }, (_, i) => `c${i} int`).join(', ') + ');', d, 'many columns'); trySql(Array.from({ length: 8000 }, (_, i) => `CREATE TABLE t${i} (id int PRIMARY KEY);`).join('\n'), d, 'many tables'); trySql("CREATE TABLE t (a varchar(10) DEFAULT '" + "x'' ".repeat(500000) + "');", d, 'long string'); });
     add(`sql special inputs ${d}`, () => { for (const t of ['', ';', ';;;;', '\u0000', 'CREATE', 'CREATE TABLE', 'CREATE TABLE (', 'CREATE TABLE t', 'CREATE TABLE t (', 'CREATE TABLE t ()', 'CREATE TABLE t (a', "CREATE TABLE t (a int DEFAULT '", 'CREATE TABLE t (a int) /*', 'CREATE TABLE "', 'CREATE TABLE __proto__ (constructor int, __proto__ int, prototype int PRIMARY KEY, toString int REFERENCES __proto__(constructor));', 'CREATE TABLE constructor (hasOwnProperty int); ALTER TABLE constructor ADD FOREIGN KEY (hasOwnProperty) REFERENCES __proto__ (x);', 'ALTER TABLE x ADD', 'CREATE INDEX i ON', 'CREATE VIEW', 'CREATE VIEW v AS', '/*!40101 SET', '﻿CREATE TABLE t (a int);', 'CREATE TABLE t (a int);\r\n'.repeat(10), 'COMMENT ON TABLE', "COMMENT ON COLUMN t.a IS '", 'CREATE TABLE t (a int, PRIMARY KEY (', 'CREATE TABLE t (a int, FOREIGN KEY (a) REFERENCES', 'CREATE TABLE t (a int REFERENCES', 'CREATE TABLE t (a int CHECK', 'CREATE TABLE t (a int CONSTRAINT', 'CREATE TABLE t (CONSTRAINT)', 'CREATE TABLE a.b.c.d.e (x int)', 'CREATE TABLE t (a int); CREATE TABLE u (b int);']) trySql(t, d, 'special ' + JSON.stringify(t).slice(0, 40)); });
   }
-  for (const key of ['proto']) add('sql importer does not pollute from names', () => { for (const d of DIAL) trySql('CREATE TABLE "__proto__" ("__proto__" int, "constructor" int, "polluted" int PRIMARY KEY); CREATE INDEX "__proto__" ON "__proto__"("constructor");', d, 'sql proto names'); });
+  add('sql importer does not pollute from names', () => { for (const d of DIAL) trySql('CREATE TABLE "__proto__" ("__proto__" int, "constructor" int, "polluted" int PRIMARY KEY); CREATE INDEX "__proto__" ON "__proto__"("constructor");', d, 'sql proto names'); });
 
   // ---- CSV imports ----
   const csvModel = seed => { const rr = rng(seed); const M = { v: 2, target: 'postgres', e: [], r: [], glossary: [] }; for (const n of ['Customer', 'order', '__proto__', 'constructor', 'toString']) M.e.push({ id: MD.uid(), n, x: 0, y: 0, a: [{ id: MD.uid(), n: 'id', t: 'INTEGER', pk: true }, { id: MD.uid(), n: '__proto__', t: 'TEXT', pk: false }] }); void rr; return M; };
@@ -138,6 +138,7 @@ function buildCases() {
     // the answers of the dialog are data: they must not be able to become code
     const header = require('../../automation-examples.js').MACRO_HEADER, evil = ['"});globalThis.pwned=1;//', '`${globalThis.pwned=1}`', '</script>', '  ', '\\', "'", '*/ globalThis.pwned=1; /*', '__proto__'];
     for (const s of evil) { const o = MACRO.run(header({ x: s, y: [s], z: { k: s } }, { level: s, selection: { entities: [s] } }) + 'print(inputs.x === ' + JSON.stringify(s) + ', context.level === ' + JSON.stringify(s) + ')', M); if (o.log[0] !== 'true true' || globalThis.pwned) bad('a dialog answer ran as code or changed: ' + JSON.stringify(s)); }
+    // eslint-disable-next-line no-loss-of-precision -- 1e999 on purpose: a zoom that is Infinity
     for (const v of [null, undefined, 5, 'x', [], { zoom: 'x' }, { zoom: 1e999 }, { zoom: 100, disp: { __proto__: { polluted: 1 }, constructor: 1, valueof: 2, 'a b': 3, abc: 'x'.repeat(100) }, select: [{}, 'a b', 'ok'] }, JSON.parse('{"disp":{"__proto__":{"polluted":1}}}'), { select: Array(1e6).fill('a') }]) { const c = MD.cleanMacroView(v); if (!c || typeof c !== 'object' || Object.getPrototypeOf(c) !== Object.prototype) bad('cleanMacroView gave ' + typeof c); if (c.disp && Object.getPrototypeOf(c.disp) !== Object.prototype) bad('cleanMacroView disp prototype'); if (c.select && c.select.length > 5000) bad('cleanMacroView select too long'); }
     delete globalThis.pwned;
   });
@@ -183,7 +184,7 @@ if (isMainThread) {
       try { cases[i].run(); } catch (e) { msg = `${cases[i].name}: ${e && e.message ? e.message.slice(0, 700) : e}`; }
       if (!msg && Date.now() - t2 > SLOW) msg = `${cases[i].name}: too slow (${first}ms, then ${Date.now() - t2}ms)`;
     }
-    if (PROTOS() !== base || ({}).polluted !== undefined || [].polluted !== undefined) { msg = (msg ? msg + ' | ' : cases[i].name + ': ') + 'Object.prototype was changed'; for (const k of ['polluted', 'toString']) if (Object.prototype.hasOwnProperty.call(Object.prototype, 'polluted')) delete Object.prototype.polluted; }
+    if (PROTOS() !== base || ({}).polluted !== undefined || [].polluted !== undefined) { msg = (msg ? msg + ' | ' : cases[i].name + ': ') + 'Object.prototype was changed'; if (Object.prototype.hasOwnProperty.call(Object.prototype, 'polluted')) delete Object.prototype.polluted; }
     if (process.env.ER_FUZZ_TIMES && Date.now() - t > 700) parentPort.postMessage({ slow: `${cases[i].name} ${Date.now() - t}ms` });
     if (msg && process.env.ER_FUZZ_SAVE && globalThis.__lastInput) require('fs').writeFileSync(process.env.ER_FUZZ_SAVE + '/' + cases[i].name.replace(/\W+/g, '_') + '.json', JSON.stringify(globalThis.__lastInput));
     if (msg) parentPort.postMessage({ fail: msg });

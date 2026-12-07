@@ -127,7 +127,6 @@ const CMP = (() => {
   const CMP_NEW = [['noDefs', 'Exclude Definitions', false], ['noNotes', 'Exclude Notes', false], ['noAtt', 'Exclude Custom Properties', false]];
 
   // ---- schema facets: what each side can tell us (a SQLite file has no comments or constraint names; a database we read may not report CHECK constraints)
-  const HAS = { names: 'constraint names', comments: 'comments', checks: 'CHECK constraints' };
   const normChk = x => { let u = lc(String(x)).replace(/\s+/g, ' ').trim(); while (/^\(.*\)$/.test(u) && MD.balanced(u.slice(1, -1))) u = u.slice(1, -1).trim(); return u; };
   const colText = c => `${c.name} ${c.type || 'untyped'}${c.nullable ? '' : ' NOT NULL'}${c.def ? ' DEFAULT ' + c.def : ''}${c.ai ? ' IDENTITY' : ''}`;
   const fkText = x => `${x.name ? x.name + ': ' : ''}(${list(x.cols)}) → ${x.refTable}(${list(x.refCols || [])})`;

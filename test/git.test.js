@@ -5,7 +5,7 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'er-git-'));
 const fwd = p => p.replace(/\\/g, '/'); // a backslash in a git config value is an escape
 const home = tmp(); process.env.HOME = home; process.env.XDG_CONFIG_HOME = home; // the developer's own git config must not influence the tests
 const git = require('../git.js'), REPO = require('../repo.js'), m = require('../model.js');
-const { sample, clone, att, find } = require('./fixtures');
+const { sample, clone, att } = require('./fixtures');
 const author = { name: 'Test Author', email: 'test@example.com' };
 const raw = (dir, ...args) => cp.execFileSync('git', args, { cwd: dir, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' } });
 const rejects = async (p, re, msg) => { try { await p; } catch (e) { assert.ok(re.test(e.message), `${msg || ''} wrong error: ${e.message}`); return; } assert.fail('should have been rejected: ' + (msg || re)); };

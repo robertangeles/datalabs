@@ -1,3 +1,4 @@
+// @ts-check
 // Firebird: versions and the logical-to-physical datatype mapping of each.
 // A cell is the physical type for the logical type of the same position in LOGICAL_LIST (typemap.js); {L} {P} {S} take the column's length, precision and scale ({L=18}: with that default).
 // Generated (gen: true, dialect: the base SQL dialect whose writer the flags adjust: ddl.js): the flags below are this platform's.

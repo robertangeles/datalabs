@@ -2,7 +2,6 @@
 // table-level checks, PostgreSQL identity, multiple-file output, Capacity Planning.
 const assert = require('assert');
 const MD = require('../model.js'), D = require('../ddl.js'), X = require('../dictionary.js'), R = require('../repo.js'), C = require('../capacity.js');
-const lines = s => s.split('\n');
 const mk = () => ({ v: 2, e: [{ id: 'c', n: 'Customer', x: 0, y: 0, a: [{ id: 'c1', n: 'Customer Id', t: 'CHAR(10)', pk: true }] }], r: [] });
 const full = () => {
   const M = mk(), df = X.add(M, 'default', { n: 'DefActive', x: "'A'" }), z = X.add(M, 'default', { n: 'Def Zero', x: '0' }), pr = X.add(M, 'rule', { n: 'PosRule', x: '@var > 0' }), sr = X.add(M, 'rule', { n: 'Status Rule', x: "@var IN ('A','I')" });
@@ -13,7 +12,7 @@ const full = () => {
 const BIND = { ruleMode: 'bind', defMode: 'bind', ruleDrop: true, defDrop: true, udtDrop: true };
 
 { // SQL Server, sp_bindrule / sp_bindefault and every DROP ticked: drop type, defaults, rules, type, the table without defaults or checks, the binds, the verification
-  const s = D.sql(full(), 'sqlserver', BIND), L = lines(s);
+  const s = D.sql(full(), 'sqlserver', BIND);
   assert.ok(s.startsWith('EXEC sp_droptype  MoneyAmt\ngo\n'), 'sp_droptype first, with two spaces');
   const dz = `IF OBJECT_ID('"Def Zero"') IS NOT NULL\nBEGIN\n    DROP DEFAULT "Def Zero"\n    PRINT 'Dropped default "Def Zero"'\nEND\ngo\nCREATE DEFAULT "Def Zero" AS 0\ngo`;
   assert.ok(s.includes(dz), 'DROP guard, then CREATE DEFAULT, a name with a space double-quoted');
@@ -154,7 +153,7 @@ const cust = (d, rows, cap) => { const M = { v: 2, e: [{ id: 'c', n: 'Customer',
   e.cap = { rows: 1000, dyn: true, grow: 10, unit: 'percent', per: 'day' }; const g = C.estimate(M, e, 'sqlserver'); assert.strictEqual(C.fmt(g.p3.table), '152.0M', 'percent compounds: 1000 x 1.1^90'); assert.strictEqual(C.fmt(g.p3.index), '50.7M'); assert.strictEqual(C.fmt(g.p6.table), '788.7G'); assert.strictEqual(C.fmt(g.p6.index), '262.9G');
   e.cap = { rows: 1000, dyn: true, grow: 100, unit: 'rows', per: 'month' }; const m = C.estimate(M, e, 'sqlserver'); assert.deepStrictEqual([m.p3, m.p6, m.p12].map(v => C.fmt(v.table)), ['38.0K', '46.6K', '64.5K']); assert.deepStrictEqual([m.p3, m.p6, m.p12].map(v => C.fmt(v.index)), ['12.7K', '15.5K', '21.5K'], 'rows grow linearly, a month is 365/12 days');
   e.cap = { rows: 1000, dyn: true, grow: 100, unit: 'rows', per: 'week' }; const w = C.estimate(M, e, 'sqlserver'); assert.deepStrictEqual([w.p3, w.p6, w.p12].map(v => C.fmt(v.table)), ['67.0K', '104.6K', '182.1K']); assert.strictEqual(C.fmt(w.p1.table), '41.9K', 'Growth Analysis: 1 month = 30 days');
-  e.a = e.a; e.a[0].cap = { aw: 20 }; assert.strictEqual(C.estimate(M, e, 'sqlserver').row, 40, 'an Avg. Width the user sets replaces the allocated one');
+  e.a[0].cap = { aw: 20 }; assert.strictEqual(C.estimate(M, e, 'sqlserver').row, 40, 'an Avg. Width the user sets replaces the allocated one');
   const P = cust('postgres', 1000), p = C.estimate(P, P.e[0], 'postgres'); assert.strictEqual(p.row, 88); assert.strictEqual(C.fmt(p.initial.table), '0.0K', 'PostgreSQL: the table size is always 0.0K'); assert.strictEqual(C.fmt(p.initial.index), '3.9K');
   P.e[0].cap.rows = 100000; assert.strictEqual(C.fmt(C.estimate(P, P.e[0], 'postgres').initial.index), '390.6K');
   const A = C.analysis(M, 'sqlserver', { months: 1 }); assert.strictEqual(A.rows.length, 1); assert.strictEqual(A.total.name, 'Total'); assert.ok(A.total.maximum === null, 'no Maximum Size without Maximum Size (Rows)');

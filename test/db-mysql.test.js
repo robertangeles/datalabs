@@ -1,6 +1,6 @@
 // run: node test/db-mysql.test.js — the live MySQL / MariaDB importer (db.introspectMysql) against a fake connection: what it reads, what it records as unread, and that only "this server has no such
 // table or column" means a feature is absent: a dead connection or a missing privilege is an error, never a quiet "no invisible indexes". (Against real servers: test/mysql.engine.js.)
-const assert = require('assert'), path = require('path');
+const assert = require('assert');
 const db = require('../db.js'), { assertReadOnlySql } = require('./fixtures');
 
 // The importer opens its own connection through mysql2: the fake takes that module's place for this run. `fail` maps a regex of the SQL to the error it raises.

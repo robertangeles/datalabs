@@ -63,11 +63,11 @@ assert.throws(() => G.plan(M, 'Foo,Bar\n1,2'), /"Term" column/); assert.throws((
 
 // ---- suggestions: proposals only, from names, synonyms and abbreviations
 {
-  const X = sample(), cu = X.e.find(e => e.id === 'cust'), pr = X.e.find(e => e.id === 'prod'), pe = X.e.find(e => e.id === 'person');
+  const X = sample(), cu = X.e.find(e => e.id === 'cust'), pe = X.e.find(e => e.id === 'person');
   cu.a.push({ id: 'cid', n: 'cust_id', t: 'INTEGER' }, { id: 'cdel', n: 'Deleted Flag', t: 'BOOLEAN' }, { id: 'cnm', n: 'Name', t: 'TEXT' }); pe.a.push({ id: 'pnm2', n: 'Nick', t: 'TEXT' });
   const none = G.suggest(X); assert.deepStrictEqual(none, [], 'no terms, no proposals');
-  const ce = G.add(X, 'Customer Email', { syn: ['Email', 'Login'] }), c = G.add(X, 'Customer', { abbr: 'cust' }), id = G.add(X, 'Identifier', { abbr: 'id' }), ci = G.add(X, 'Customer Identifier'),
-    cn = G.add(X, 'Customer Name'), sku = G.add(X, 'Sku'), dead = G.add(X, 'Deleted Flag', { status: 'deprecated' }), n1 = G.add(X, 'Nickname', { syn: ['Nick'] }), n2 = G.add(X, 'Handle', { syn: ['Nick'] });
+  G.add(X, 'Customer Email', { syn: ['Email', 'Login'] }); G.add(X, 'Customer', { abbr: 'cust' }); G.add(X, 'Identifier', { abbr: 'id' }); G.add(X, 'Customer Identifier');
+  G.add(X, 'Customer Name'); G.add(X, 'Sku'); G.add(X, 'Deleted Flag', { status: 'deprecated' }); G.add(X, 'Nickname', { syn: ['Nick'] }); G.add(X, 'Handle', { syn: ['Nick'] });
   const why = Object.fromEntries(G.suggest(X).map(p => [`${p.entity}.${p.column}`, [p.term, p.how]]));
   assert.deepStrictEqual(why, { 'Customer.Email': ['Customer Email', 'syn'], 'Customer.cust_id': ['Customer Identifier', 'exp'], 'Customer.Name': ['Customer Name', 'pre'], 'Product.Sku': ['Sku', 'name'], 'Person.Id': ['Identifier', 'abbr'] }); // a lone abbreviation is the weakest guess, and still only a proposal
   // a deprecated term and an ambiguous name (Nick is a synonym of two terms) are not proposed; keys are left alone
@@ -81,7 +81,7 @@ assert.throws(() => G.plan(M, 'Foo,Bar\n1,2'), /"Term" column/); assert.throws((
 }
 // ---- a macro that rewrites a linked column's word meant the new word
 {
-  const X = sample(), a = X.e[0].a.find(q => q.n === 'Email'), t = G.add(X, 'Email Address'), o = G.add(X, 'Other Term'); G.setTerm(X, a, 'Email Address');
+  const X = sample(), a = X.e[0].a.find(q => q.n === 'Email'); G.add(X, 'Email Address'); const o = G.add(X, 'Other Term'); G.setTerm(X, a, 'Email Address');
   const Y = clone(X), b = Y.e[0].a.find(q => q.n === 'Email'); b.gt = 'other term'; G.adoptEdits(Y, X); assert.deepStrictEqual([b.gt, b.gi], ['other term', o.id], 'the automation script\'s word wins (as it spelt it), linked to the term it names');
   const Z = clone(X); Z.e[0].a.find(q => q.n === 'Email').gt = 'Brand New Word'; G.adoptEdits(Z, X); assert.deepStrictEqual([Z.e[0].a.find(q => q.n === 'Email').gt, Z.e[0].a.find(q => q.n === 'Email').gi], ['Brand New Word', undefined]);
   const W = clone(X); G.adoptEdits(W, X); assert.deepStrictEqual(W, X, 'an automation script that did not touch it changes nothing');

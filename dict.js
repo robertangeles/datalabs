@@ -8,7 +8,7 @@ const DICT = (() => {
 
   // RFC 4180: quoted fields, doubled quotes, CRLF or LF, a BOM; the delimiter is the commonest of , ; tab in the header line.
   function parseCsv(text) {
-    text = String(text).replace(/^﻿/, ''); const head = text.split(/\r?\n/, 1)[0], delim = [',', ';', '\t'].map(d => [d, head.split(d).length]).sort((a, b) => b[1] - a[1])[0][0];
+    text = String(text).replace(/^\uFEFF/, ''); const head = text.split(/\r?\n/, 1)[0], delim = [',', ';', '\t'].map(d => [d, head.split(d).length]).sort((a, b) => b[1] - a[1])[0][0];
     const rows = []; let row = [], f = '', q = false;
     for (let i = 0; i < text.length; i++) {
       const c = text[i];

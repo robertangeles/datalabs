@@ -1,6 +1,16 @@
 name: build
 on: [push, pull_request]
 jobs:
+  # Its own job, so a lint slip does not hide the test and build results. The result does not depend on the OS.
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts # neither tool needs Electron's binary
+      - run: npm run lint
+      - run: npm run typecheck
   build:
     strategy:
       fail-fast: false

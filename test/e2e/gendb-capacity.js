@@ -83,7 +83,7 @@ module.exports = test => {
     assert.ok(await page.locator('#gd-body [data-gk=fkDng]').isEnabled(), 'Generate FKs for "Do Not Generate" Tables is a live option');
     // it works: the FK to a Do Not Generate table is written when ticked
     await page.click('#gd-cancel');
-    await page.evaluate(x => { load(x, null); const M2 = M; }, { ...model('postgres'), e: [E('cu', 'Customer', [['Cid', 'INTEGER', { pk: true }]]), E('so', 'Sales Order', [['Oid', 'INTEGER', { pk: true }]])] });
+    await page.evaluate(x => { load(x, null); }, { ...model('postgres'), e: [E('cu', 'Customer', [['Cid', 'INTEGER', { pk: true }]]), E('so', 'Sales Order', [['Oid', 'INTEGER', { pk: true }]])] });
     await page.evaluate(() => { const m = M; addRel(m, 'cu', 'so', {}); m.e[0].dng = true; });
     const off = await page.evaluate(() => sql(M, 'postgres', { ...genOf({}, 'postgres') })), on = await page.evaluate(() => sql(M, 'postgres', { fkDng: true }));
     assert.ok(!/FOREIGN KEY/.test(off) && /FOREIGN KEY/.test(on), 'fkDng changes the script');

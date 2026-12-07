@@ -49,14 +49,14 @@ const parents = (dir, rev = 'HEAD') => raw(dir, 'rev-list', '--parents', '-n', '
 
   // ---------- clean merge: different objects ----------
   { const Ma = modelOf(A); att(Ma, 'cust', 'Email').d = 'Login address'; await save(A, Ma, 'Document email', ada);
-    const Mb = modelOf(B); await git.pull(B, 'origin', bob, accept); const Mb2 = modelOf(B); att(Mb2, 'prod', 'Price').def = '1'; await save(B, Mb2, 'Price default', bob); await git.push(B, 'origin'); }
+    await git.pull(B, 'origin', bob, accept); const Mb2 = modelOf(B); att(Mb2, 'prod', 'Price').def = '1'; await save(B, Mb2, 'Price default', bob); await git.push(B, 'origin'); }
   const r2 = await git.pull(A, 'origin', ada, accept);
   assert.strictEqual(r2.status, 'merged'); assert.strictEqual(parents(A), 2, 'a real merge commit');
   { const M = modelOf(A); assert.strictEqual(att(M, 'cust', 'Email').d, 'Login address'); assert.strictEqual(att(M, 'prod', 'Price').def, '1', 'both people\'s changes are present'); assert.strictEqual(m.validate(M), null); }
   assert.ok(!fs.existsSync(path.join(A, '.git', 'MERGE_HEAD'))); await git.push(A, 'origin');
 
   // ---------- clean merge INSIDE one file: two people edit different columns of the same entity ----------
-  { const Mb = modelOf(B); await git.pull(B, 'origin', bob, accept);
+  { await git.pull(B, 'origin', bob, accept);
     const Ma = modelOf(A); att(Ma, 'cust', 'Email').t = 'VARCHAR(200)'; await save(A, Ma, 'Longer email', ada); await git.push(A, 'origin');
     const Mb2 = modelOf(B); att(Mb2, 'cust', 'Active').d = 'Is the customer active'; await save(B, Mb2, 'Document Active', bob); }
   const r3 = await git.pull(B, 'origin', bob, accept);

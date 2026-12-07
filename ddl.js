@@ -1,3 +1,4 @@
+// @ts-check
 // Physical layer (pure): physical names, logical->physical types, per-dialect DDL, model lint.
 // Logical names/types live on the model (e.n, a.n, a.t); physical overrides are e.pn, a.pn, a.pt[dialect].
 // Generate Database: the script layout, names, quoting and option defaults.
@@ -93,6 +94,7 @@ const genOf = (g, d) => { const c = cleanGen(g), p0 = c.pf && PL.profileById(c.p
 
 // A structured view's SELECT: the selected columns (table alias . column, then the column's own alias, no AS), FROM the tables with their aliases comma-joined (no join condition),
 // then WHERE / GROUP BY / HAVING as typed. A view with no columns has no SQL. A raw view (imported, typed) is its own sql.
+/** @returns {{ sql: string, cols?: string[] } | null} */
 function viewBody(M, v, d, g, qn, vname) {
   if (!MD.isStructured(v)) return v.sql && v.sql.trim() ? { sql: v.sql.trim().replace(/;+\s*$/, '') } : null;
   const row = id => v.tb.find(t => t.id === id), qa = x => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(x) ? x : quoteName(d, x, g)), qc = x => quoteName(d, x, g), // aliases are written as typed unless they are not plain identifiers (Cu, Ord, CustKey), column names quoted as the platform needs
@@ -221,12 +223,14 @@ const needsQuote = (d, s, g = {}) => {
   if (!(d === 'postgres' && !fl(g).bareCase ? /^[a-z_][a-z0-9_]*$/ : /^[A-Za-z_][A-Za-z0-9_]*$/).test(s)) return true; // a plain name: letters, digits, _ (no # or $: platforms read them differently)
   return (d === 'sqlite' || (g.quote && g.quoteMode === 'conflict')) && RESERVED.has(s.toUpperCase());
 };
+/** @param {string} d dialect @param {string} name @param {Object<string, any>} [g] Generate Database options @returns {string} */
 const quoteName = (d, name, g) => { // ONE identifier (a column, constraint or index name may contain a dot)
   if (MD.CONTROL.test(name)) throw new Error('Refusing to export: a name contains a control character (such as a line break)'); // whatever the source of the name, it never reaches a script
   return needsQuote(d, name, g) ? (QS[fl(g).qs] || QUOTE[d])(name) : name;
 };
 // A table or view name as the script writes it: schema.table only with Generate Owner.
 const ownerName = (d, name, g) => quoteId(d, g.owner ? name : lastPart(name), g);
+/** @param {string} d dialect @param {string} name @param {Object<string, any>} [g] Generate Database options @returns {string} */
 const quoteId = (d, name, g) => (name.includes('.') ? name.split('.') : [name]).map(p => quoteName(d, p, g)).join('.'); // a table name, possibly schema.table: each part on its own
 // A text literal for descriptions/comments. These are DATA we escape ourselves (unlike types/defaults, which are checked raw SQL).
 // MySQL treats backslash as an escape inside literals, PostgreSQL does not.
@@ -288,7 +292,7 @@ function riClause(d, fk, g = {}) {
   const [dl, up] = riAllowed(d, g);
   const parts = [fk.onDelete && dl.includes(fk.onDelete) && ['ON DELETE', fk.onDelete], fk.onUpdate && up.includes(fk.onUpdate) && ['ON UPDATE', fk.onUpdate]].filter(Boolean);
   // SQL Server order: ON DELETE CASCADE ON UPDATE CASCADE but ON UPDATE CASCADE ON DELETE SET NULL: a Cascade clause comes first, otherwise ON DELETE first
-  if (d === 'sqlserver') parts.sort((x, y) => (y[1] === 'C') - (x[1] === 'C'));
+  if (d === 'sqlserver') parts.sort((x, y) => Number(y[1] === 'C') - Number(x[1] === 'C'));
   return parts.map(([k, a]) => ` ${k} ${RI_WORD[a]}`).join('');
 }
 // A primary or foreign key's constraint name: conBare, a plain name is not quoted even where every other name is (Firebird); quoteCons, it is quoted though the other names are not (Redshift).
@@ -297,6 +301,10 @@ const fkName = (d, fk, g) => (fk.name && g.fkName !== false && !fl(g).fkNoName ?
 // A foreign key in three pieces: [CONSTRAINT <name>], FOREIGN KEY (...), REFERENCES parent(...) and what follows it. fkClause joins them on one line or two (the Table Editor / inside CREATE TABLE); the script puts each on its own line (fkAlter).
 const fkParts = (d, fk, g = {}, qt) => { const n = fkName(d, fk, g), nm = n && fl(g).fkNoKw;
   return [n && !nm ? `CONSTRAINT ${n}` : '', `FOREIGN KEY ${nm ? n + ' ' : ''}(${cols(d, fk.cols, g)})`, `REFERENCES ${(qt || (x => ownerName(d, x, g)))(fk.refTable)}${d === 'databricks' ? '' : `(${cols(d, fk.refCols, g)})`}${riClause(d, fk, g)}${fkFlagText(d, fk)}${fl(g).fkTail || ''}`]; };
+/**
+ * @param {string | boolean} [nl] truthy: the REFERENCES part on its own line
+ * @param {(name: string) => string} [qt] quotes the parent table (default: ownerName)
+ */
 const fkClause = (d, fk, g = {}, nl = '', qt) => { const [c, f, r] = fkParts(d, fk, g, qt); return `${c ? c + ' ' : ''}${f}${nl ? '\n    ' : ' '}${r}`; };
 // Oracle storage clauses after the table's closing parenthesis (Oracle 19c Table Editor > DDL, in this order): PCTFREE, PCTUSED, INITRANS, MAXTRANS, LOGGING | NOLOGGING, NOPARALLEL, STORAGE(...), CACHE | NOCACHE,
 // ENABLE ROW MOVEMENT, PARTITION BY RANGE (cols)( ... ), COMPRESS | NOCOMPRESS. The Table Editor's DDL tab (o.tab) always shows the defaults LOGGING NOPARALLEL NOCACHE NOCOMPRESS and `USING INDEX LOGGING` under the key;
@@ -305,7 +313,6 @@ const fkClause = (d, fk, g = {}, nl = '', qt) => { const [c, f, r] = fkParts(d, 
 const oraStorage = (st, tab) => {
   const o = (st && st.ora) || {}, pt = st && st.pt, parts = pt && pt.ty === 'RANGE' && (pt.cols || []).length && (pt.rows || []).length ? pt.rows : [], set = Object.keys(o).some(k => !['temp', 'org', 'onCommit', 'ext', 'par', 'parDeg', 'parInst'].includes(k)) || parts.length; // (the settings that are not written do not switch the clauses on)
   if (!set && !tab) return '';
-  const n = (v, k) => (o[v] !== undefined ? [`${k} ${o[v]}`] : []);
   const stor = (x, dflt) => { const f = [...(x.initExt !== undefined ? [`INITIAL ${x.initExt}K`] : []), ...(x.nextExt !== undefined ? [`NEXT ${x.nextExt}K`] : []), ...(x.minExt !== undefined ? [`MINEXTENTS ${x.minExt}`] : []), ...(x.maxExt !== undefined ? [`MAXEXTENTS ${x.maxExt}`] : dflt ? ['MAXEXTENTS UNLIMITED'] : []), ...(x.pctInc !== undefined ? [`PCTINCREASE ${x.pctInc}`] : []), ...(x.freeLists !== undefined ? [`FREELISTS ${x.freeLists}`] : []), ...(x.freeGroups !== undefined ? [`FREELIST GROUPS ${x.freeGroups}`] : []), ...(x.buf ? [`BUFFER_POOL ${x.buf}`] : [])]; return f.length ? [`STORAGE(${f.join(' ')}\n    )`] : []; };
   const phys = x => [...(x.pctFree !== undefined ? [`PCTFREE ${x.pctFree}`] : []), ...(x.pctUsed !== undefined ? [`PCTUSED ${x.pctUsed}`] : []), ...(x.iniTrans !== undefined ? [`INITRANS ${x.iniTrans}`] : []), ...(x.maxTrans !== undefined ? [`MAXTRANS ${x.maxTrans}`] : [])];
   const part = parts.length ? [`PARTITION BY RANGE (${pt.cols.join(', ')})(\n${parts.map(r => ['PARTITION ' + r.n, `VALUES LESS THAN (${r.v})`, ...(r.ts ? ['TABLESPACE ' + r.ts] : []), r.nl ? 'NOLOGGING' : 'LOGGING', ...phys(r), ...stor(r, true)].join('\n')).join(',\n')}\n)`] : [];
@@ -435,7 +442,7 @@ const userSql = (s, t, what) => `-- ${what} for ${String(t.name).replace(/[\u000
 const cmt = s => String(s).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\*\//g, '* /').replace(/\/\*/g, '/ *');
 const lit = s => "'" + cmt(s).replace(/'/g, "''") + "'";
 // The name OBJECT_ID reads: it parses its text as a quoted name, so a part holding [ ] or " must be bracket-quoted with ] doubled (an `'` is the literal's business: lit). A plain part stays as written.
-const objectIdName = n => String(n).split('.').map(p => (/[\[\]"]/.test(p) ? '[' + p.replace(/]/g, ']]') + ']' : p)).join('.');
+const objectIdName = n => String(n).split('.').map(p => (/[[\]"]/.test(p) ? '[' + p.replace(/]/g, ']]') + ']' : p)).join('.');
 const endStmt = (s, d, g) => (d === 'sqlserver' && !fl(g).goTight ? `${s}\n\n${g.delim}` : `${s}\n${g.delim}`); // goTight: no blank line before go (Sybase ASE)
 // The whole script as pieces [{t: text, cls: kind of object, name}] (the multiple-files output writes one file per piece). Every statement ends with the delimiter on its own line
 // (`go` after a blank line on SQL Server), each object has a header comment.
@@ -540,6 +547,7 @@ const bannerOf = (M, when, file, version) => ({ project: M.name || file || 'Unti
 // Hive and BigQuery write the table and index gaps differently (one, none): left at the three of before until their layout is modelled. SQL Server: GAP_SQLSERVER. Any other block: three.
 const GAP = { header: 1, fk: 2 }, GAP_SEMI = { ...GAP, table: 3, index: 0 }, GAP_SQLSERVER = { ...GAP, table: 1, index: 1 }; const GAP_ONE = { ...GAP, table: 1, index: 0, 'search index': 0 }; // Databricks, Hive, BigQuery // SQL Server: es02 to es05 and the goldens (every `go` script): a table block 1, an index block 1, a foreign key block 2, also the last block of the file
 function gapOf(schema, d, g0) { const g = genOf(schema.pf ? { ...g0, pf: schema.pf } : g0, d), gap = d === 'sqlserver' ? GAP_SQLSERVER : d === 'databricks' || /^(hive|bigquery)$/.test(fl(g).idxFmt) ? GAP_ONE : GAP_SEMI; return { gap, brk: p => '\n'.repeat((gap[p.cls] ?? 3) + 1) }; } // brk: the end of the block's last line, then its blank lines
+/** @param {string} d dialect @returns {string} the whole script */
 function emit(schema, d, g0) {
   const parts = emitParts(schema, d, g0), { gap, brk } = gapOf(schema, d, g0);
   return parts.map((p, i) => p.t + (i < parts.length - 1 || p.cls === 'fk' || (d === 'sqlserver' && gap[p.cls] !== undefined) ? brk(p) : '\n')).join('');
@@ -549,7 +557,7 @@ function emit(schema, d, g0) {
 // Tables (the table, its binds, comments and permissions), Roles, Users, Indexes, Foreign Keys, Views, Procedures, Other. A file name is the object's name with
 // anything a path or a file system reads as more than a name replaced by _; a repeated name gets a number. Returns [{name: 'Tables/Customer.sql', text}].
 const FILE_DIR = { type: 'Datatypes', default: 'Defaults', rule: 'Rules', table: 'Tables', grant: 'Tables', role: 'Roles', user: 'Users', index: 'Indexes', fk: 'Foreign Keys', view: 'Views', proc: 'Procedures' };
-const safeFile = n => String(n).replace(/[\/\\:*?"<>|\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '_').replace(/^[.\s]+|[.\s]+$/g, '_').slice(0, 100) || '_';
+const safeFile = n => String(n).replace(/[/\\:*?"<>|\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '_').replace(/^[.\s]+|[.\s]+$/g, '_').slice(0, 100) || '_';
 function filesOf(schema, d, g0) {
   const parts = emitParts(schema, d, g0), { gap, brk } = gapOf(schema, d, g0), end = p => { const c = p.cls === 'grant' ? 'table' : p.cls; return gap[c] !== undefined ? brk({ cls: c }) : d === 'sqlserver' ? '\n\n' : '\n\n\n\n'; }, files = new Map(), taken = new Set(), name = (dir, n) => { let k = safeFile(n), i = 1; while (taken.has((dir + '/' + k).toLowerCase())) k = safeFile(n).slice(0, 96) + '_' + ++i; taken.add((dir + '/' + k).toLowerCase()); return `${dir}/${k}.sql`; };
   const header = parts.filter(p => p.cls === 'header' || p.cls === 'typedrop').map(p => p.t + end(p)), groups = new Map(); // (kind, name) -> file

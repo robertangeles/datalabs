@@ -54,7 +54,7 @@ const text = (svg, id) => { const i = svg.indexOf(`data-e="${id}"`); return svg.
     { no: 2, d: 'A customer is a buyer.', note: 'Note text here.', ak: [{ id: 'k1', n: 'MyAK', cols: ['rg', 'em'] }], idx: [{ id: 'k2', n: 'MyIE', cols: ['em', 'ln'], uq: false }] }));
   M.domains = [{ id: 'd1', n: 'Status Code', t: 'DECIMAL(8,2)' }];
   const c = (o = {}) => ({ M, dg: null, phys: false, target: 'postgres', ...o });
-  const row = (o, n) => text(DG.render(c(o)), 'c').split('|').filter(Boolean).join(' ');
+  const row = o => text(DG.render(c(o)), 'c').split('|').filter(Boolean).join(' ');
   // no invented markers any more
   const plain = DG.render(c()); assert.ok(!/ \*<|\(U\)/.test(plain), 'no " *" for NOT NULL and no "(U)" for unique'); assert.ok(!plain.includes('(PK)'), '(PK) only at the physical level');
   // the options add their columns, in this order: Domain, Datatype, Null Option, then the key tags

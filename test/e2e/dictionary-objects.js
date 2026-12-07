@@ -97,7 +97,7 @@ module.exports = test => {
 
   test('dictionary objects: dragging a domain asks (with a do-not-ask-again box); dropping one on an entity adds a bound attribute', async () => {
     const { app, page } = await launch(tmp()); await dict(page);
-    await seed(page, () => { const f = DDO.add(M, 'folder', { n: 'F1' }), ty = DDO.add(M, 'atype', { n: 'Owner' }), at = DDO.add(M, 'att', { ty: ty.id, n: 'Steward', vt: 'text', v: 'x' }); DDO.add(M, 'domain', { n: 'Customer', an: 'Cust', cn: 'Cust', t: 'CHAR(10)' }); DDO.setBound(M, 'att', at.id, 'domain', M.domains[0].id, true); M.e.push({ id: 'ec', n: 'Customer', x: 200, y: 200, a: [{ id: 'a1', n: 'Customer Id', t: 'CHAR(10)', pk: true }] }); });
+    await seed(page, () => { DDO.add(M, 'folder', { n: 'F1' }); const ty = DDO.add(M, 'atype', { n: 'Owner' }), at = DDO.add(M, 'att', { ty: ty.id, n: 'Steward', vt: 'text', v: 'x' }); DDO.add(M, 'domain', { n: 'Customer', an: 'Cust', cn: 'Cust', t: 'CHAR(10)' }); DDO.setBound(M, 'att', at.id, 'domain', M.domains[0].id, true); M.e.push({ id: 'ec', n: 'Customer', x: 200, y: 200, a: [{ id: 'a1', n: 'Customer Id', t: 'CHAR(10)', pk: true }] }); });
     await stub(app, 'showMessageBox', { response: 1 });
     await page.dragAndDrop('#explorer [data-dd^="domain:"]', '#explorer [data-dd^="folder:"]');
     await until(page, () => document.getElementById('ask').open); assert.match(await page.textContent('#ask-fields'), /Move the selected domains under domain 'F1'\?/); // a folder target is worded "domain" too

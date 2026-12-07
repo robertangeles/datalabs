@@ -72,8 +72,7 @@ for (const c of cases) {
 // ---- independence: the logical model's edits do not reach it; making it independent is explicit, once, and one undo step
 {
   const c = cases.find(x => x.name === 'retail/Snowflake'), O = clone(c.M), snow = c.p, before = JSON.stringify(O);
-  const sqlD = d.sql(O, 'snowflake'); // (the active one is Databricks: read the Snowflake one through the accessor)
-  const S0 = d.emit(d.physicalSchema(O, snow, 'snowflake'), 'snowflake');
+  const S0 = d.emit(d.physicalSchema(O, snow, 'snowflake'), 'snowflake'); // (the active one is Databricks: read the Snowflake one through the accessor)
   d.materialize(O, snow);
   assert.notStrictEqual(JSON.stringify(O), before, 'materializing changes the model (one commit)');
   assert.throws(() => d.materialize(O, snow), /already independent/, 'once');

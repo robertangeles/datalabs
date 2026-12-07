@@ -257,7 +257,7 @@ const DDO = (() => {
           const taken = list(M, kind).find(x => lc(x.n) === lc(o.n)), c = remap(o); delete c.__kind;
           if (taken && mode === 'skip') { map.set(o.id, taken.id); out.skipped++; continue; }
           if (taken && mode === 'update') { const keep = taken.id; for (const k of Object.keys(taken)) delete taken[k]; Object.assign(taken, c, { id: keep }); if (kind === 'domain') taken.rp = false; map.set(o.id, keep); out.updated++; continue; }
-          let n = c.n; if (taken) { let i = 1; while (list(M, kind).some(x => lc(x.n) === lc(c.n + '_' + i))) i++; n = c.n + '_' + i; if (kind === 'domain' && c.cn === c.n) c.cn = n; out.renamed.push(`${c.n} -> ${n}`); c.n = n; }
+          let n; if (taken) { let i = 1; while (list(M, kind).some(x => lc(x.n) === lc(c.n + '_' + i))) i++; n = c.n + '_' + i; if (kind === 'domain' && c.cn === c.n) c.cn = n; out.renamed.push(`${c.n} -> ${n}`); c.n = n; }
           c.id = MD.uid(); (M[KIND[kind].list] = M[KIND[kind].list] || []).push(c); map.set(o.id, c.id); out.added++;
         }
         todo = ready.length ? rest : [];

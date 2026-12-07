@@ -135,7 +135,7 @@ const diff = (A, B, d) => CMP.diffSchemas(ddl.toSchema(A, d), ddl.toSchema(B, d)
   const ur = CMP.scriptFor(D(un, un2), 'mysql'); assert.ok(ur.manual.length === 1 && /name is unknown.*does not add it back/.test(ur.manual[0]) && !/FOREIGN KEY \(k\)/.test(ur.sql.replace(/^--.*$/gm, '')), ur.sql);
 
   // two rebuilt tables with a key between them: it is dropped and added back once (a second DROP FOREIGN KEY is ERROR 1091, a second ADD a duplicate key)
-  const rb = (x, y) => S(tbl('p', [col('id'), col('x', { type: x })], { pk: ['id'] }), C({ fks: [fkK({ onDelete: 'CASCADE' })] })), cb = rb('int'), cb2 = rb('bigint'); cb.tables[1].columns.push(col('y')); cb2.tables[1].columns.push(col('y', { type: 'bigint' }));
+  const rb = x => S(tbl('p', [col('id'), col('x', { type: x })], { pk: ['id'] }), C({ fks: [fkK({ onDelete: 'CASCADE' })] })), cb = rb('int'), cb2 = rb('bigint'); cb.tables[1].columns.push(col('y')); cb2.tables[1].columns.push(col('y', { type: 'bigint' }));
   const rr = CMP.modifyScript(D(cb, cb2), 'mysql', { target: cb, rebuild: true, pre: false, post: false, rand: () => 'abcd1234' });
   assert.deepStrictEqual([rr.sql.match(/DROP FOREIGN KEY f/g).length, (rr.sql.match(/ADD CONSTRAINT f FOREIGN KEY \(k\) REFERENCES p\(id\) ON DELETE CASCADE;/g) || []).length, rr.manual.length], [1, 1, 0], rr.sql);
 

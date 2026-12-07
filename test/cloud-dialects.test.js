@@ -98,7 +98,7 @@ for (const t of LK) {
 // ---- comparison writes Databricks / Snowflake ALTERs
 for (const t of LK) {
   const A = shopM(), B = clone(A); att(B, 'cust', 'Email').t = 'VARCHAR(300)'; att(B, 'prod', 'Price').nn = true; find(B, 'prod').a.push({ id: 'zz', n: 'Weight', t: 'NUMERIC(8,2)', pk: false, d: 'Shipping weight' }); find(B, 'stu').a.push({ id: 'zy', n: 'Gone', t: 'INTEGER', pk: false });
-  const diff = C.diffSchemas(d.toSchema(A, t), d.toSchema(B, t), t, {}), sql = C.scriptFor(diff.items, t).sql, up = x => (t === 'snowflake' ? x.toUpperCase() : x);
+  const diff = C.diffSchemas(d.toSchema(A, t), d.toSchema(B, t), t, {}), sql = C.scriptFor(diff.items, t).sql;
   assert.ok(sql.includes(t === 'databricks' ? "ADD COLUMN Weight decimal(8, 2) COMMENT 'Shipping weight'" : `ADD COLUMN Weight NUMBER(8, 2) COMMENT 'Shipping weight'`), sql); assert.ok(/ALTER COLUMN Price SET NOT NULL/.test(sql)); assert.ok(/ADD COLUMN Gone/.test(sql));
   if (t === 'snowflake') assert.ok(sql.includes('SET DATA TYPE VARCHAR(300)')); else assert.ok(!/email/i.test(sql), 'Databricks writes VARCHAR as STRING: a longer VARCHAR is no change');
   assert.ok(!/BEGIN/.test(sql), 'DDL commits as it goes: no transaction wrapper');

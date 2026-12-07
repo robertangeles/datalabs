@@ -17,7 +17,7 @@ const REPO = require('./repo.js');
 
 // ---------------- validation ----------------
 const refName = (s, what) => {
-  if (typeof s !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._\/-]{0,99}$/.test(s) || /\.\.|\/\/|\/$|\.$|@\{/.test(s) || s.split('/').some(p => p.startsWith('.') || p.endsWith('.lock')))
+  if (typeof s !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/.test(s) || /\.\.|\/\/|\/$|\.$|@\{/.test(s) || s.split('/').some(p => p.startsWith('.') || p.endsWith('.lock')))
     throw new Error(`Invalid ${what}: use letters, digits, and . _ - / (not starting with a dot or dash).`);
   return s;
 };

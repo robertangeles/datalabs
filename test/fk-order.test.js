@@ -198,7 +198,7 @@ const cModel = () => {
     assert.strictEqual(m.fkLinks(M.e[2].a.find(a => a.n === n)).length, 2); assert.ok(r2);
   }
   // the first has no rolename: unified as before, a rolename set later still splits right after the sibling's column
-  const M = mk('P Identifier', 'p_id'), key = M.e[0].a[0].id; const r1 = m.addRel(M, 'p', 'c', {}); m.addRel(M, 'q', 'c', {}); const r3 = m.addRel(M, 'p', 'c', {}); m.syncFks(M);
+  const M = mk('P Identifier', 'p_id'), key = M.e[0].a[0].id; m.addRel(M, 'p', 'c', {}); m.addRel(M, 'q', 'c', {}); const r3 = m.addRel(M, 'p', 'c', {}); m.syncFks(M);
   assert.deepStrictEqual(names(M), ['c_id', 'c_n', 'P Identifier', 'q_id'], 'unnamed pair: one shared column'); assert.ok(m.setRole(M, r3.id, key, 'r3_p')); assert.deepStrictEqual(names(M), ['c_id', 'c_n', 'P Identifier', 'r3_p', 'q_id']);
   // the second rolename'd relationship of a pair whose first one is named: the new column is appended; setting it later keeps the position
   const N = mk('P Identifier', 'p_id'), k2 = N.e[0].a[0].id; m.addRel(N, 'p', 'c', { resolve: role([k2, 'first_p']) }); m.addRel(N, 'q', 'c', {}); m.addRel(N, 'p', 'c', { resolve: role([k2, 'second_p']) }); m.syncFks(N);
@@ -213,7 +213,7 @@ const cModel = () => {
   let { M, r1, r2, key } = mk(); assert.deepStrictEqual(col(M), ['c_id/c_id', 'Modifier ID/menu_modifier_id', 'q_id/q_id'], 'a silent pair: one shared column');
   assert.ok(m.setRole(M, r2.id, key, '', 'second_col')); assert.deepStrictEqual(col(M), ['c_id/c_id', 'Modifier ID/menu_modifier_id', 'Modifier ID_1/second_col', 'q_id/q_id'], 'a column rolename alone: attribute +1, the logical rolename `<key>_1`, directly after the shared column');
   assert.ok(m.setRole(M, r1.id, key, 'First Role')); assert.deepStrictEqual(col(M), ['c_id/c_id', 'First Role/First Role', 'Modifier ID/second_col', 'q_id/q_id'], 'the other relationship gets its own logical rolename: the first one shows the plain key name again');
-  ({ M, r1, r2, key } = mk()); assert.ok(m.setRole(M, r2.id, key, 'Second Role', 'second_col')); assert.deepStrictEqual(col(M), ['c_id/c_id', 'Modifier ID/menu_modifier_id', 'Second Role/second_col', 'q_id/q_id'], 'both typed in one pass');
+  ({ M, r2, key } = mk()); assert.ok(m.setRole(M, r2.id, key, 'Second Role', 'second_col')); assert.deepStrictEqual(col(M), ['c_id/c_id', 'Modifier ID/menu_modifier_id', 'Second Role/second_col', 'q_id/q_id'], 'both typed in one pass');
   ({ M, r1, r2, key } = mk()); assert.ok(m.setRole(M, r1.id, key, '', 'first_col')); assert.deepStrictEqual(col(M), ['c_id/c_id', 'Modifier ID_1/first_col', 'Modifier ID/menu_modifier_id', 'q_id/q_id'], 'on the first relationship: its column is renamed in place, the other gets the default column after it');
   assert.strictEqual(m.setRole(M, r2.id, key, '', 'first_col'), false, 'a column name already used in the table is refused');
   assert.ok(ddl.sql(M, 'postgres', { banner: null }).includes('FOREIGN KEY (first_col)'));
@@ -235,7 +235,7 @@ const cModel = () => {
 }
 {
   const p = E('p', 'P', ['P Identifier'], ['P Note']); p.a[0].pn = 'p_id'; const M = { v: 2, e: [p, E('c', 'C', ['c_id'], ['c_note'])], r: [], views: [] };
-  const key = p.a[0].id.replace(/\W/g, '_'); p.a.forEach(a => { a.id = a.id.replace(/\W/g, '_'); });
+  p.a.forEach(a => { a.id = a.id.replace(/\W/g, '_'); });
   const r1 = m.addRel(M, 'p', 'c', { opt: true }), r2 = m.addRel(M, 'p', 'c', { opt: true }), r3 = m.addRel(M, 'p', 'c', { opt: true }); m.syncFks(M);
   const names = () => M.e[1].a.map(a => a.n + '/' + ddl.cname(a));
   assert.deepStrictEqual(names(), ['c_id/c_id', 'c_note/c_note', 'P Identifier/p_id'], 'a triple shares one column');

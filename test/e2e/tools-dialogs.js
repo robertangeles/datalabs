@@ -1,7 +1,6 @@
 // Browser tests: the XML Schema Generation wizard, Export Image, Find and Replace Names, Reverse Engineer pages 2-5, the Spell Checker macro.
 const assert = require('assert'), fs = require('fs'), path = require('path'), cp = require('child_process');
 const { launch, stub, tmp, until, cmd } = require('../helpers');
-const { sample } = require('../fixtures');
 
 const loadModel = (page, m) => page.evaluate(x => { load(x, null, true); }, m);
 const close = async app => { await stub(app, 'showMessageBox', { response: 1 }); await app.close(); };

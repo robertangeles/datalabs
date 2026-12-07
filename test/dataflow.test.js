@@ -30,8 +30,8 @@ const bad = (M, what, poke, re) => { const B = clone(M); poke(B); const e = m.va
 {
   const M = sample();
   assert.deepStrictEqual(LIN.RULE_TYPES.map(x => x[1]), ['Archive Rule', 'Backup Rule', 'Create Rule', 'Deletion Rule', 'Recovery Rule', 'Update Rule', 'Boolean', 'Date', 'External File Path', 'Numeric', 'Text', 'Text List', 'Time']);
-  const a = LIN.addRule(M, { n: 'Data Retention', type: 'archive', x: 'Keep 7 years\n\nthen archive' }), b = LIN.addRule(M, { n: 'Is PII', type: 'boolean', v: 'true' }), c = LIN.addRule(M, { n: 'Cutoff', type: 'date', v: '2026-11-17' });
-  const d = LIN.addRule(M, { n: 'Window', type: 'time', v: '12:15:22' }), l = LIN.addRule(M, { n: 'Modes', type: 'list', items: ['full', 'delta'], di: 1 }), f = LIN.addRule(M, { n: 'Path', type: 'file', v: '/data/in.csv' }), nn = LIN.addRule(M, { n: 'Batch', type: 'numeric', v: '500' });
+  const a = LIN.addRule(M, { n: 'Data Retention', type: 'archive', x: 'Keep 7 years\n\nthen archive' }), b = LIN.addRule(M, { n: 'Is PII', type: 'boolean', v: 'true' }); LIN.addRule(M, { n: 'Cutoff', type: 'date', v: '2026-11-17' });
+  LIN.addRule(M, { n: 'Window', type: 'time', v: '12:15:22' }); const l = LIN.addRule(M, { n: 'Modes', type: 'list', items: ['full', 'delta'], di: 1 }); LIN.addRule(M, { n: 'Path', type: 'file', v: '/data/in.csv' }); const nn = LIN.addRule(M, { n: 'Batch', type: 'numeric', v: '500' });
   assert.strictEqual(m.validate(M), null);
   assert.strictEqual(LIN.ruleValue(b), 'True'); assert.strictEqual(LIN.ruleValue(l), 'delta', 'a list shows its default'); assert.strictEqual(LIN.ruleValue(l, 'full'), 'full');
   assert.throws(() => LIN.addRule(M, { n: 'data retention', type: 'text' }), /already a rule/); assert.throws(() => LIN.addRule(M, { n: '', type: 'text' }), /needs a name/); assert.throws(() => LIN.addRule(M, { n: 'x', type: 'nope' }), /unknown rule type/);
@@ -119,7 +119,7 @@ const flowModel = () => {
   return { M, s, df, c1, c2, c3, t };
 };
 {
-  const { M, s, df, c1, c2, c3, t } = flowModel();
+  const { M, s, df, c1, t } = flowModel();
   assert.strictEqual(m.validate(M), null); assert.strictEqual(t.n, 'Transformation1'); assert.strictEqual(LIN.addTransformation(M, df, { x: 0, y: 0 }).n, 'Transformation2'); df.tr.pop();
   assert.deepStrictEqual(c1.ep, { e: 'cust' }, 'a component is a table, never a column'); assert.strictEqual(LIN.addComponent(M, df, { e: 'cust' }, 5, 5), c1, 'the same table is not added twice'); assert.strictEqual(df.cm.length, 3);
   assert.throws(() => LIN.addDataFlow(M, { n: ' ' }), /needs a name/); assert.throws(() => LIN.addComponent(M, df, { e: 'nope' }), /does not exist/); assert.throws(() => LIN.connectStream(M, df, c1.id, c1.id), /two different/); assert.throws(() => LIN.connectStream(M, df, c1.id, 'zz'), /on the data flow/);
@@ -158,12 +158,12 @@ const flowModel = () => {
 
 // ---- deleting things the flows point at
 {
-  let { M, df, c1, c2, t, s } = flowModel(); LIN.setIO(M, df, t, 'in', [{ e: 'cust', a: att(M, 'cust', 'Email').id }, { s: s.id, t: 'Entity7', c: 'src_id' }]);
+  let { M, df, c1, t, s } = flowModel(); LIN.setIO(M, df, t, 'in', [{ e: 'cust', a: att(M, 'cust', 'Email').id }, { s: s.id, t: 'Entity7', c: 'src_id' }]);
   m.delAttr(M, att(M, 'cust', 'Email').id); assert.deepStrictEqual(M.dflows[0].tr[0].in.map(x => x.e || x.s), [s.id], 'the column leaves the inputs'); assert.strictEqual(m.validate(M), null);
   m.delEntity(M, 'cust'); assert.ok(!M.dflows[0].cm.some(c => c.ep.e === 'cust'), 'the component goes'); assert.ok(!M.dflows[0].st.some(x => x.a === c1.id), 'with its streams'); assert.strictEqual(m.validate(M), null);
   m.delSystem(M, s.id); assert.ok(!M.dflows[0].cm.some(c => c.ep.s), 'a deleted source takes its components'); assert.deepStrictEqual(M.dflows[0].tr[0].in, []); assert.strictEqual(m.validate(M), null);
   // deleting inside the flow
-  ({ M, df, c1, c2, t } = flowModel()); LIN.delComponent(M, df, c1.id); assert.ok(!df.st.some(x => x.a === c1.id || x.b === c1.id)); LIN.delTransformation(df, t.id); assert.strictEqual(df.st.length, 0); assert.strictEqual(m.validate(M), null);
+  ({ M, df, c1, t } = flowModel()); LIN.delComponent(M, df, c1.id); assert.ok(!df.st.some(x => x.a === c1.id || x.b === c1.id)); LIN.delTransformation(df, t.id); assert.strictEqual(df.st.length, 0); assert.strictEqual(m.validate(M), null);
   LIN.delDataFlow(M, df.id); assert.strictEqual(M.dflows, undefined);
 }
 

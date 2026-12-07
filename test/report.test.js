@@ -161,7 +161,7 @@ console.log('report ok');
   // hostile text: control words, braces, a destination, in every place model or user text reaches
   const H = clone(S); const hostile = '\\par}{\\*\\shppict{\\pict\\pngblip FFFF}}{\\field{\\*\\fldinst INCLUDETEXT "c:\\\\x"}}';
   H.name = hostile; find(H, 'cust').n = 'C' + hostile; find(H, 'cust').d = hostile; find(H, 'cust').note = hostile; find(H, 'cust').a[1].n = 'a' + hostile; H.views[0].n = 'V' + hostile; H.views[0].sql = hostile;
-  const hr = RP2.buildRtf(H, { ...allO8, title: hostile, info: { project: hostile, author: hostile, company: hostile, copyright: hostile, version: hostile, modified: hostile }, desc: hostile }), plainOf = x => x.replace(/\\\\|\\[{}]/g, '');
+  const hr = RP2.buildRtf(H, { ...allO8, title: hostile, info: { project: hostile, author: hostile, company: hostile, copyright: hostile, version: hostile, modified: hostile }, desc: hostile });
   assert.strictEqual(bal(hr), 0, 'braces still balance'); const esc1 = hostile.replace(/[\\{}]/g, '\\$&');
   assert.ok(hr.includes(esc1), 'the text is there, every backslash and brace escaped');
   // what is left once the escaped pairs (\\ \{ \}) are removed is our own markup: its groups and control words are only ours, none from the text
@@ -198,7 +198,7 @@ console.log('report ok (site, rtf)');
 {
   const RP3 = require('../report.js'), S = sample(), all = { ...RP3.reportDefaults(S), props: RP3.ALL_PROPS, objs: null };
   const site = (o = {}) => Object.fromEntries(RP3.buildSite(S, { ...all, ...o }).map(f => [f.path, f.text]));
-  const by = site(), ord = by['Content/Tbl_ord.htm'], strip = h => h.replace(/<[^>]*>/g, '|').replace(/\|+/g, '|');
+  const by = site(), ord = by['Content/Tbl_ord.htm'];
   // the wizard's property tree names the entity name and the default table name apart, and the attribute's base entity and logical rolename
   const labels = t => t.flatMap(n => (typeof n[1] === 'string' ? [n[1]] : labels(n[1]))), diag = labels(RP3.PROPS.diagram);
   for (const l of ['Logical Entity Name', 'Default Table Name', 'Base Entity', 'Logical Rolename']) assert.ok(diag.includes(l), 'property leaf ' + l);

@@ -35,7 +35,7 @@ const A = (e, n) => e.a.find(a => a.n === n);
       const want = [`${o}[a[b]`, `${o}[c]]d]`, `${o}[e[f]]g]`, `${o}[h"i]`, `${o}j''k`, `${o}Plain Name`]; // (in the tables' alphabetical order: a table's check, then each index's check)
       assert.deepStrictEqual(ids, [...want, ...want], 'owner ' + owner);
       const p = parseDDL(sql, 'sqlserver'); assert.deepStrictEqual(p.warnings, [], 'owner ' + owner);
-      assert.deepStrictEqual(p.schema.tables.map(t => [t.name, t.comment, t.columns[1].name, t.columns[1].comment, t.indexes.map(i => i.name)]).sort(), names.map((n, i) => [n, 'the ' + n, 'col' + n, 'col ' + n, ['ix_' + names.indexOf(n)]]).sort(), 'the parser reads the odd names back (owner ' + owner + ')');
+      assert.deepStrictEqual(p.schema.tables.map(t => [t.name, t.comment, t.columns[1].name, t.columns[1].comment, t.indexes.map(i => i.name)]).sort(), names.map(n => [n, 'the ' + n, 'col' + n, 'col ' + n, ['ix_' + names.indexOf(n)]]).sort(), 'the parser reads the odd names back (owner ' + owner + ')');
     }
   }
   // referential actions the platform's script cannot write (SQL Server: no ON DELETE SET DEFAULT, no ON UPDATE SET NULL / SET DEFAULT): the import keeps them and says so, lint warns on a model that carries one; PostgreSQL writes all four

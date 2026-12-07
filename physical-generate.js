@@ -1,3 +1,4 @@
+// @ts-check
 // Generate Physical Model (pure): the engine behind the wizard in physical-wizard.js. It MATERIALIZES a new INDEPENDENT physical model (ddl.js materialize: its own tables with their own ids) from the
 // logical model, applying the wizard's choices: which entities and views come over, the options of
 // the Tables tab, the naming conventions (page 3), the global storage defaults (page 4) and the general options (page 5). The logical model is never changed: the choices are made on a COPY, and a new
@@ -35,7 +36,7 @@ const PGEN = (() => {
     if (v.version && !PL.version(fam, v.version)) bad(`${JSON.stringify(v.version.slice(0, 40))} is not a version of ${fam.name}.`);
     if (v.mapping && !(v.version && PL.version(fam, v.mapping))) bad(`${JSON.stringify(v.mapping.slice(0, 40))} is not a datatype mapping of ${fam.name}.`);
     if (!v.name.trim()) bad('Name the physical model.');
-    for (const [k, set] of [['entities', ents], ['views', views]]) if (!Array.isArray(v[k]) || v[k].length > 20000 || v[k].some(i => typeof i !== 'string' || !set.has(i))) bad(`${k}: an item is not in the logical model.`);
+    for (const [k, set] of /** @type {[string, Set<string>][]} */ ([['entities', ents], ['views', views]])) if (!Array.isArray(v[k]) || v[k].length > 20000 || v[k].some(i => typeof i !== 'string' || !set.has(i))) bad(`${k}: an item is not in the logical model.`);
     if (v.subtypes === 'inheritance' && (fam.dialect !== 'postgres' || (fam.flags || {}).noInherit)) bad('Inheritance Relationship is for PostgreSQL only.');
     if (v.owner === 'apply' && !v.ownerName.trim()) bad('Type the owner name to apply.');
     if (v.nst && !(M.nsts || []).some(t => t.id === v.nst)) bad('That Naming Convention is not in this model.');

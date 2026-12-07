@@ -4,7 +4,6 @@
 const assert = require('assert');
 const m = require('../model.js'), d = require('../ddl.js'), REPO = require('../repo.js'), RP = require('../report.js'), CMP = require('../compare.js'), CAPX = require('../capacity.js'), DG = require('../diagram.js');
 const { seeded } = require('./physical-corpus');
-const { sample } = require('./fixtures');
 const clone = o => JSON.parse(JSON.stringify(o));
 const E = (id, n, cols = []) => ({ id, n, x: 10, y: 10, a: [{ id: id + 'k', n: n + ' Id', t: 'INTEGER', pk: true }, ...cols.map(c => ({ id: id + c, n: c, t: 'CHAR(10)', pk: false }))] });
 const shop = () => { const M = { v: 2, target: 'postgres', views: [], r: [], e: [E('cu', 'Customer', ['Email', 'Phone']), E('or', 'Order', ['Total']), E('pr', 'Product'), E('li', 'Order Line')] }; m.addRel(M, 'cu', 'or'); m.addRel(M, 'or', 'li', { ident: true }); m.addRel(M, 'pr', 'li', { ident: true }); m.syncFks(M); return M; };
@@ -88,7 +87,7 @@ const throws = (M, fn, re, why) => { const before = JSON.stringify(M); assert.th
   throws(M, Y => { Y.e[0].id = 'x" onload="1'; }, /./, 'a hostile id');
   throws(M, Y => { Y.e.push({ id: M.e[0].id, n: 'Fresh', x: 0, y: 0, a: [] }); }, /reuses the logical/, 'a new table with an id of the logical model');
   throws(M, Y => { Y.e.push({ id: m.uid(), n: Y.e[0].n, x: 0, y: 0, a: [] }); m.syncFks(Y); Y.e[Y.e.length - 1].a = null; }, /./, 'a table without columns list');
-  throws(M, Y => { throw new Error('the editor gave up'); }, /gave up/, 'an exception inside the edit');
+  throws(M, () => { throw new Error('the editor gave up'); }, /gave up/, 'an exception inside the edit');
   throws(M, Y => { Y.r[0].p = 'nope'; }, /./, 'a relationship to nowhere');
   throws(M, Y => { Y.e[0].no = 0.5; }, /constraint number/, 'a bad number');
   throws(M, Y => { Y.e[0].pkn = 'x\ny'; }, /./, 'a constraint name with a line break'); // (refused at script time: see below)
@@ -106,12 +105,13 @@ const throws = (M, fn, re, why) => { const before = JSON.stringify(M); assert.th
 
 // ---- readers see the edited tables: reports (HTML, site, RTF) physical sections, the object tree, capacity, compare, the diagram
 {
+  // eslint-disable-next-line no-unused-vars -- tree0 (the tree before the edit) is never compared: a check to add
   const M = made(), tree0 = RP.objectTree(M);
   d.ownedEdit(M, null, Y => { Y.e.find(x => x.n === 'Customer').n = 'Client'; Y.e.find(x => x.n === 'Client').pn = 'ClientTbl'; Y.e.push({ id: m.uid(), n: 'Audit', pn: 'AuditTbl', x: 1, y: 1, a: [{ id: m.uid(), n: 'Audit Id', t: 'INTEGER', pk: true }] }); });
   const labels = t => JSON.stringify(t); const pm = RP.objectTree(M).diagram[0].kids[1];
   assert.ok(labels(pm).includes('ClientTbl') && labels(pm).includes('AuditTbl') && !labels(pm).includes('"Customer"'), 'the physical branch of the object tree lists the independent tables');
   assert.ok(labels(RP.objectTree(M).diagram[0].kids[0]).includes('Customer'), 'the logical branch still lists the logical entities');
-  const all = k => RP.objectTree(M).diagram[0].kids[1].kids[0].kids.find(x => x.key === 'g:t').kids.map(x => x.key);
+  const all = () => RP.objectTree(M).diagram[0].kids[1].kids[0].kids.find(x => x.key === 'g:t').kids.map(x => x.key);
   const o = { ...RP.reportDefaults(M), objs: all().concat(['pmain', 'pm']), props: ['e.entityName', 'a.summary', 'a.col', 'a.name', 'a.type', 'i.summary', 'e.pk'] };
   const site = RP.buildSite(M, o), siteText = JSON.stringify(site); assert.ok(siteText.includes('ClientTbl') && siteText.includes('AuditTbl'), 'the site: physical table pages come from the independent tables');
   const rtf = RP.buildRtf(M, { ...RP.reportDefaults(M), objs: all().concat(['pmain', 'pm']), props: RP.ALL_PROPS, rtfSubs: [] }); assert.ok(rtf.includes('ClientTbl') && rtf.includes('AuditTbl'), 'the RTF Table Detail Reports come from the independent tables');
@@ -124,8 +124,8 @@ const throws = (M, fn, re, why) => { const before = JSON.stringify(M); assert.th
 
 // ---- Compare: the logical model against an independent model matches on the source id first, then on the name; a renamed table is a rename, not a drop and an add
 {
-  const M = made(), logical = d.physicalSchema(M, null, 'postgres'); // (the active physical model is independent: the logical side is the same model before any edit, so derive it from a copy without owned)
-  const L = shop(), fromLogical = d.physicalSchema(L, null, 'postgres');
+  const M = made();
+  const L = shop(), fromLogical = d.physicalSchema(L, null, 'postgres'); // (the active physical model is independent: the logical side is the same model before any edit, so derive it from a copy without owned)
   d.ownedEdit(M, null, Y => { Y.e.find(x => x.n === 'Customer').n = 'Client'; Y.e.find(x => x.n === 'Client').pn = 'ClientTbl'; Y.e.find(x => x.n === 'Order').a.find(a => a.n === 'Total').pn = 'amount'; });
   const toOwned = d.physicalSchema(M, null, 'postgres');
   assert.ok(toOwned.tables.every(t => t.src === undefined || typeof t.src === 'string') && toOwned.tables.find(t => t.name === 'ClientTbl').src === 'cu', 'an independent schema names the logical object each table came from');

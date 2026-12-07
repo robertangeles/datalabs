@@ -4,7 +4,6 @@
 const assert = require('assert'), fs = require('fs'), path = require('path');
 const m = require('../model.js'), ddl = require('../ddl.js'), PL = require('../platforms.js');
 const E = (id, n, attrs, o) => ({ id, n, x: 0, y: 0, ...(o || {}), a: attrs.map(([an, t, ao], i) => ({ id: id + an.replace(/\W/g, '') + (i ? '_' + i : ''), n: an, t, ...(ao || {}) })) });
-const lines = s => s.replace(/\r/g, '').split('\n');
 const BAN = { banner: { project: 'P', when: 'D' } };
 
 // Five parents whose names are 39..43 characters (the two-character key `kN`: the primary key index line is 31 + name characters, the foreign key's REFERENCES line 29 + the parent's), a child with a foreign key to each,

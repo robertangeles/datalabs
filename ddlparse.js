@@ -180,7 +180,7 @@ function parseDDL(src, dialect = 'postgres', opts = {}) {
       else if (w === 'NULL') { i++; }
       else if (w === 'WITH' && up(ts[i + 1]) === 'DEFAULT') { i++; } // Db2: WITH DEFAULT expr
       else if (w === 'DEFAULT') {
-        const a = ++i; let depth = 0; i = a + 1; // the first token always belongs to the default (it may be NULL)
+        const a = i + 1; let depth = 0; i = a + 1; // the first token always belongs to the default (it may be NULL)
         if (isP(ts[a], '(')) i = skipGroup(ts, a);
         for (; i < ts.length; i++) {
           if (isP(ts[i], '(')) { depth++; continue; }

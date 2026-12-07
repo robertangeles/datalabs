@@ -19,7 +19,7 @@ module.exports = test => {
     assert.strictEqual(await page.locator('#isql-ok').isEnabled(), true);
     await page.click('#isql-ok'); await until(page, () => document.getElementById('isql-log').open);
     const st = await page.evaluate(() => ({ target: M.target, name: M.name, e: M.e.map(e => [e.n, e.pn, e.a.map(a => [a.n, a.pn]).flat().join()]), ck: M.e[1].ck.map(c => [c.n, c.x]), pkn: M.e[1].pkn, idx: M.e[1].idx.map(i => [i.n, i.uq]), ak: M.e[1].ak.map(k => [k.n, k.uc]), title: document.title }));
-    assert.strictEqual(st.target, 'postgres'); assert.strictEqual(st.name, 'pg_in'); assert.ok(st.e.every(([n, pn]) => pn === undefined), 'logical name = physical name, no case or underscore conversion'); assert.deepStrictEqual(st.e.map(x => x[0]), ['customer', 'cust_order']);
+    assert.strictEqual(st.target, 'postgres'); assert.strictEqual(st.name, 'pg_in'); assert.ok(st.e.every(([, pn]) => pn === undefined), 'logical name = physical name, no case or underscore conversion'); assert.deepStrictEqual(st.e.map(x => x[0]), ['customer', 'cust_order']);
     assert.deepStrictEqual(st.ck.map(c => c[1]), ['total >= 0', "status IN ('N','S')"]); assert.strictEqual(st.ck[0][0], 'ck_total'); assert.strictEqual(st.pkn, 'pk_cust_order'); assert.deepStrictEqual(st.idx, [['ix_order_status', false]]); assert.deepStrictEqual(st.ak, [['uq_cust', true]], 'a named UNIQUE constraint keeps its name as an alternate key');
     assert.ok(/ \* /.test(st.title), 'a NEW, unsaved model');
     const log = await page.inputValue('#isql-text'); assert.strictEqual(log, 'Table: customer\nTable: cust_order\nIndex: ix_order_status\n\nSQL import complete: 3 statements processed');

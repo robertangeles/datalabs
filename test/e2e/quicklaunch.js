@@ -1,7 +1,7 @@
 // Browser tests: Quick Launch in Compare, Naming Standards, XML Schema and Reverse Engineer (Generate Database and Generate Physical Model: gendb-capacity.js, physical-wizard.js).
 // Two storage modes, Go! to the results, objects missing are dropped silently, a missing target model shows a modal; no secrets.
 const assert = require('assert'), fs = require('fs'), path = require('path');
-const { launch, stub, tmp, until, cmd, toast } = require('../helpers');
+const { launch, stub, tmp, until, cmd } = require('../helpers');
 const { sample } = require('../fixtures');
 const done = async (page, app, errs) => { assert.deepStrictEqual(errs, []); await stub(app, 'showMessageBox', { response: 1 }); await app.close(); };
 const setup = async page => { await page.evaluate(m => { load(m, null, true); addPhysical(M, 'Second'); syncPhysical(M); commit(); }, sample()); await page.selectOption('#viewmode', 'physical'); };

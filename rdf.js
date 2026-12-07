@@ -32,7 +32,7 @@ const RDF = (() => {
     const skos = opts.skos === true, now = opts.now instanceof Date && !Number.isNaN(+opts.now) ? opts.now : new Date();
     const used = new Set(), uniq = n => { let u = n, i = 2; while (used.has(u)) u = `${n}_${i++}`; used.add(u); return u; };
     const ents = M.e.map(e => ({ e, c: uniq(enc(e.n)) })), byId = new Map(ents.map(x => [x.e.id, x]));
-    const out = [], P = (...l) => out.push(...l), blank = () => out.push('');
+    const out = [], P = (...l) => out.push(...l);
     const desc = d => (d ? [`dcterms:description ${'"""' + lit(d).slice(1, -1) + '"""'}`] : []), term = skos ? [':externalTermLinkMissing true'] : []; // (the SKOS box adds the flag to every entity and attribute individual)
     const stmt = (head, props) => [`${head} ;`, ...props.map((p, i) => `    ${p} ${i === props.length - 1 ? '.' : ';'}`)];
     P('# RDF Turtle export from Archos DataLabs', '# Model: Logical', '');

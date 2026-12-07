@@ -473,8 +473,8 @@ function aeRender() {
     <div class="two"><div><label>Domain Name</label><select data-ap="dom" ${fk ? 'disabled' : ''}><option value="">[NONE]</option>${doms.map(d => `<option value="${esc(d.id)}" ${a.dom === d.id ? 'selected' : ''}>${esc(DDO.shown(d.n, OPTS.cur))}</option>`).join('')}</select></div><div class="flags"><span>${a.pk ? '<b>Primary key</b>' : 'Not a primary key'}${fk ? ' · <b>Foreign key</b>' : ''}</span></div></div>
     ${fk ? '' : newDomBox()}
     <div class="ee-tabs" role="tablist">${AE_TABS.map(t => (t === 'Glossary' ? `<button type="button" role="tab" disabled aria-disabled="true" title="Terms come from a glossary server, which this tool does not have">${t}</button>` : `<button type="button" role="tab" data-aet="${esc(t)}" class="${T === t ? 'on' : ''}" aria-selected="${T === t}">${t}</button>`)).join('')}</div>`;
-  const over = (k, on, what) => (bound ? `<label class="chk"><input type="checkbox" data-aov="${k}" ${on ? 'checked' : ''}> Override Bound Data</label>` : '');
-  let h = '';
+  const over = (k, on) => (bound ? `<label class="chk"><input type="checkbox" data-aov="${k}" ${on ? 'checked' : ''}> Override Bound Data</label>` : '');
+  let h;
   if (T === 'Datatype') h = `<datalist id="aetypes">${types.map(t => `<option value="${esc(t)}">`).join('')}</datalist>${bound ? over('dt', ovDt) : ''}
     <div class="two"><div><label>Data type</label><input data-ap="t" list="aetypes" value="${esc(ud ? ud.n : a.t || '')}" placeholder="${fk && !fkOv ? 'set by the parent key' : ''}" ${lockDt ? 'disabled' : ''}></div>
     <div><label>Allow Nulls?</label><label class="chk"><input type="radio" name="aenn" data-aenn="0" ${!aeNotNull(a, dm, ud) ? 'checked' : ''} ${a.pk || (fk && !fkOv) ? 'disabled' : ''}> Yes</label> <label class="chk"><input type="radio" name="aenn" data-aenn="1" ${aeNotNull(a, dm, ud) ? 'checked' : ''} ${a.pk || (fk && !fkOv) ? 'disabled' : ''}> No</label>${a.uq ? `<label class="chk"><input type="checkbox" data-ap="uq" checked> Unique</label>` : ''}</div></div>
@@ -750,7 +750,7 @@ function openKe(ref) {
 }
 function keRender() {
   const D = eeD, tabs = ['Keys', 'Compare Options', 'Custom Property Bindings'], nm = a => (a ? colName(a) : '?');
-  let body = '';
+  let body;
   if (keTab === 'Keys') body = `<div class="two"><div><label>Available Keys</label>${tableOf(['Column Name', 'Datatype', 'Nulls'], D.a.map(a => `<tr data-kav="${esc(a.id)}" class="${keAv === a.id ? 'sel' : ''}" tabindex="0"><td>${esc(nm(a))}</td><td>${esc(phys() ? ptype(M, a, tgt()) : type(M, a))}</td><td>${a.pk || a.nn ? 'NOT NULL' : 'NULL'}</td></tr>`), 'No attributes.')}<button type="button" data-kact="add" ${keAv && !keD.cols.includes(keAv) ? '' : 'disabled'}>Add</button></div>
       <div><label>Selected Keys</label>${tableOf(['Column Name'], keD.cols.map((c, j) => `<tr data-ksel="${j}" class="${keSe === j ? 'sel' : ''}" tabindex="0"><td>${esc(nm(D.a.find(a => a.id === c)))}</td></tr>`), 'No columns selected.')}<button type="button" data-kact="rem" ${keSe !== null ? '' : 'disabled'}>Remove</button> <button type="button" data-kact="up" ${keSe ? '' : 'disabled'}>Up</button> <button type="button" data-kact="dn" ${keSe !== null && keSe < keD.cols.length - 1 ? '' : 'disabled'}>Down</button></div></div>`;
   else body = `<p class="hint">${keTab} of a key: nothing to set here yet.</p>`;

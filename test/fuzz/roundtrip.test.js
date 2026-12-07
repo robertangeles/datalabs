@@ -4,7 +4,7 @@
 //   model -> DDL (PostgreSQL, MySQL, SQL Server, Oracle, SQLite) -> our SQL importer -> model -> DDL, equal to the first DDL
 //   model -> descriptions CSV (the export macro) -> dictionary import; glossary -> CSV -> glossary import; model.json -> model -> .erm / repository / DDL
 const assert = require('assert');
-const { canon, diffPath, rng, seeded, stable, clone, lc, commit, MD, DDL, P, runSequence } = require('./fuzzlib.js');
+const { canon, diffPath, rng, seeded, stable, clone, commit, MD, DDL, P, runSequence } = require('./fuzzlib.js');
 const rv = require('../../reverse.js'), REPO = require('../../repo.js'), DICT = require('../../dict.js'), GLO = require('../../glossary.js'), MACRO = require('../../automation.js'), MEX = require('../../automation-examples.js');
 const N = Number(process.env.ER_FUZZ_SEEDS) || 300, FROM = Number(process.env.ER_FUZZ_FROM) || 1;
 const t0 = Date.now(), fails = []; const counts = {};

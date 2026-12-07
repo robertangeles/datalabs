@@ -61,7 +61,7 @@ module.exports = test => {
     // Delete
     await page.keyboard.press('Delete'); assert.strictEqual((await objs(page)).length, 2); await cmd(page, 'undo'); assert.strictEqual((await objs(page)).length, 3, 'undo the delete');
     // the file keeps them
-    const files = await page.evaluate(() => { const D = M.draw; return D; }); await page.evaluate(d => { const m = JSON.parse(JSON.stringify(M)); load(m, null, true); }, null);
+    const files = await page.evaluate(() => { const D = M.draw; return D; }); await page.evaluate(() => { const m = JSON.parse(JSON.stringify(M)); load(m, null, true); }, null);
     assert.deepStrictEqual(await objs(page), files, 'reload keeps them'); await finish(app, errs);
   });
 

@@ -10,7 +10,6 @@ const discardAndClose = async app => { await stub(app, 'showMessageBox', { respo
 // the wizard compares the model level the app is on (logical or physical): these scenarios are physical unless they say otherwise
 const open = async (page, level = 'physical') => { await page.selectOption('#viewmode', level); await cmd(page, 'compare'); await until(page, () => document.getElementById('cw').open); };
 const next = async page => { await page.click('#cw-next'); await new Promise(r => setTimeout(r, 200)); if (await page.evaluate(() => document.getElementById('qlm').open && /not currently open/.test(document.getElementById('qlm-text').textContent))) { await page.click('#qlm-ok'); await new Promise(r => setTimeout(r, 150)); } }; // (a target file that is not open in the app first shows the observed warning: OK)
-const pageIs = (page, re) => page.evaluate(r => new RegExp(r).test(document.getElementById('cw-body').textContent), re.source);
 // target page -> results. kind: file | sql | live(sqlite)
 async function toResults(page, app, kind, file, extra = {}) {
   await open(page); await page.check(`#cw-body input[value=${kind === 'sqlite' ? 'live' : kind}]`);

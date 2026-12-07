@@ -9,7 +9,7 @@ const MODEL = () => ({ v: 2, target: 'sqlserver', views: [], e: [E('cu', 'Custom
 // the logical model on screen, with SS19 = its independent physical model (Customer and Orders only)
 const setup = async (page, model = MODEL()) => {
   await page.evaluate(m => { load(m, null, true); addRel(M, 'cu', 'or'); const o = PGEN.defaults(M); o.name = 'SS19'; o.platform = 'sqlserver'; o.entities = ['cu', 'or']; PGEN.generate(M, o); M.pm = M.physical[0] && M.pm; commit(); }, model);
-  await page.evaluate(() => { const l = M.physical.length; }); // (generate activates the new model; the logical level stays on screen)
+  await page.evaluate(() => { M.physical.length; }); // (generate activates the new model; the logical level stays on screen)
 };
 const ss19 = page => page.evaluate(() => { const p = rootOf(M).physical.find(x => x.n === 'SS19'); return { names: (p.owned.diagrams || []).map(d => d.n), members: Object.fromEntries((p.owned.diagrams || []).map(d => [d.n, d.objs.map(o => (p.owned.entities.find(e => e.id === o.id) || {}).n)])), pos: Object.fromEntries((p.owned.diagrams || []).map(d => [d.n, d.objs.map(o => [o.x, o.y])])) }; });
 const wizard = async (page, yes = true) => { await cmd(page, 'subSync'); await until(page, () => document.getElementById('uq').open); await page.click(yes ? '#uq-yes' : '#uq-no'); if (yes) await until(page, () => document.getElementById('ss').open); };

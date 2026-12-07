@@ -108,7 +108,7 @@ const DOB = (() => {
   }
   // ---- title block: Project, File Name, SubModel, Author, Company, Version + Modified, Copyright
   const titleRows = (ctx, o) => [['Project', o.pj !== undefined ? o.pj : ctx.M.name || 'Untitled'], ['File Name', ctx.file || ctx.M.name || 'Untitled'], ['SubModel', ctx.dg ? ctx.dg.n : 'Main Model'], ['Author', o.au !== undefined ? o.au : ctx.M.au || ''], ['Company', o.co !== undefined ? o.co : ctx.M.co || ''], ['Version', o.ver !== undefined ? o.ver : ctx.M.ve !== undefined ? ctx.M.ve : '1.0'], ['Copyright (c)', `${o.cy !== undefined ? o.cy : ctx.M.cy !== undefined ? ctx.M.cy : new Date().getFullYear()} ${o.ct !== undefined ? o.ct : ctx.M.cr || ''}`.trim()]]; // (an unset Author / Company / Copyright text follows the Diagram Properties)
-  function titleGroup(ctx, o, api) {
+  function titleGroup(ctx, o) {
     const rows = titleRows(ctx, o), W = TITLE_W, H = TROW * rows.length, on = ctx.sel === o.id || ctx.pend === o.id;
     const body = rows.map(([l, v], i) => {
       const y = i * TROW + 13, last = i === rows.length - 1;

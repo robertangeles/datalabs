@@ -84,7 +84,7 @@ console.log('entityx ok');
   const back = R.fromFiles(R.toFiles(Z.M)).model; assert.deepStrictEqual([back.bdo, back.attach, back.procs], [Z.M.bdo, Z.M.attach, Z.M.procs], 'bdo, custom properties and procedures survive the project files');
 }
 { // copy and paste
-  const { M } = mk(); const cust = find(M, 'cust'), ord = find(M, 'ord'), line = find(M, 'line'); const before = M.e.length;
+  const { M } = mk(); const cust = find(M, 'cust'), ord = find(M, 'ord'); const before = M.e.length;
   const clip = MD.copyEntities(M, [cust.id, ord.id]);
   assert.strictEqual(clip.ents.length, 2); assert.strictEqual(clip.rels.length, M.r.filter(r => [cust.id, ord.id].includes(r.p) && [cust.id, ord.id].includes(r.c)).length);
   const made = MD.pasteEntities(M, clip, 50, 60); assert.strictEqual(M.e.length, before + 2); assert.strictEqual(MD.validate(M), null);

@@ -1,7 +1,6 @@
 // Browser tests for several documents in one window (docstate.js, app.js "documents", main.js recovery files and document registry). No menu opens a second document yet:
 // the tests call openDoc() / activate() the way the later tab bar will.
 const assert = require('assert'), fs = require('fs'), path = require('path');
-const { execFileSync } = require('child_process');
 const { launch, stub, tmp, until, cmd, titleOf } = require('../helpers');
 
 const addTo = (page, n) => page.evaluate(n => { const e = { id: uid(), n, x: 80, y: 60, a: [] }; M.e.push(e); sel = e.id; commit(n); panel(); draw(); }, n);

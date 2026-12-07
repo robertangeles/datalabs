@@ -79,6 +79,7 @@ const wellFormed = xml => { fs.writeFileSync(path.join(tmp, 'w.xml'), xml); retu
   const before = JSON.stringify(M);
   let r = UNU.search(M, { find: 'customer', ignoreCase: true, wholeWord: true });
   assert.strictEqual(JSON.stringify(M), before, 'search does not change the model');
+  // eslint-disable-next-line no-unused-vars -- ids is collected but never compared: a check to add
   const ids = r.rows.map(x => x.id).sort(), key = x => `${x.kindLabel}/${x.usageLabel}/${x.name}`;
   assert.ok(r.rows.some(x => key(x) === 'Entity/Name/Customer') && r.rows.some(x => key(x) === 'Entity/Description/Customer') && r.rows.some(x => x.kind === 'domain' && x.usage === 'desc') && r.rows.some(x => x.kind === 'attribute' && x.usage === 'name' && x.name === 'Customer Note'), JSON.stringify(r.rows.map(key)));
   assert.ok(r.rows.some(x => x.before === 'Customer Order' && x.kind === 'entity'), 'a whole word inside a longer name');

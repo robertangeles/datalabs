@@ -47,7 +47,7 @@ function toLogical(phys, dialect) {
 
 // Left-to-right layers by FK depth; rows ordered by the average row of their parents to limit crossings.
 function autoLayout(M, wOf = () => 180) { // wOf: box width of an entity (the page passes the real estimate so wide boxes do not overlap their neighbours)
-  const H = e => 28 + Math.max(1, e.a.length) * 20 + 4, id2e = new Map(M.e.map(e => [e.id, e]));
+  const H = e => 28 + Math.max(1, e.a.length) * 20 + 4;
   const depth = new Map(M.e.map(e => [e.id, 0]));
   for (let pass = 0; pass < M.e.length; pass++) { // relax edges; the pass cap makes cycles terminate
     let moved = false;
@@ -132,7 +132,7 @@ function tableToEntity(t, dialect) {
     else if (cs) (e.idx = e.idx || []).push({ id: RV.uid(), n: `uq_${t.name}_${u.cols.join('_')}`, cols: cs, uq: true });
     else warnings.push(`Unique constraint on ${t.name}(${u.cols.join(', ')}) references unknown columns; skipped.`);
   }
-  (t.checks || []).forEach((c, n) => { (e.ck = e.ck || []).push({ id: RV.uid(), n: c.name || '', x: c.x }); }); // an unnamed CHECK keeps an EMPTY name (none is generated); ddl.js and the Entity Editor must accept it
+  (t.checks || []).forEach(c => { (e.ck = e.ck || []).push({ id: RV.uid(), n: c.name || '', x: c.x }); }); // an unnamed CHECK keeps an EMPTY name (none is generated); ddl.js and the Entity Editor must accept it
   for (const i of t.indexes) {
     const cs = ids(i.cols);
     if (!cs) { warnings.push(`Index ${i.name} on ${t.name} references unknown columns; skipped.`); continue; }

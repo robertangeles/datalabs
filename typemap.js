@@ -1,3 +1,4 @@
+// @ts-check
 // Logical datatypes and their physical mapping per platform (data + one lookup). Pure.
 // The 66-entry logical list of the attribute editor. The physical side per platform version is in platforms/ (the cells of the
 // default versions of today's 7 targets are the Type Test). A cell is the physical type as written in the script. {L} = the column's length (default 18), {P}/{S} = precision/scale (default 10/0),
@@ -19,6 +20,7 @@ const ALIAS = { BOOLEAN: 'BIT', BOOL: 'BIT', BLOB: 'VARBINARY', INT: 'INTEGER', 
 const argsOf = s => /^\s*([A-Za-z][A-Za-z0-9_ /]*?)\s*(?:\(\s*([^)]*)\))?\s*$/.exec(s || '');
 const upName = name => String(name).toUpperCase().replace(/\s+/g, ' ').trim();
 // The logical name behind a typed one: exact or an old name; null when unknown.
+/** @param {string} name @returns {string | null} */
 function logicalName(name) {
   const n = upName(name);
   if (LOGICAL_LIST.includes(n)) return n;
@@ -27,6 +29,7 @@ function logicalName(name) {
 // A type text written with a renamed logical type, in the new name with its own (arguments): 'timestamp/date(3)' -> 'TIMESTAMP(3)'; any other text as it is.
 const renamedType = t => { if (typeof t !== 'string') return t; const i = t.indexOf('('), head = i < 0 ? t : t.slice(0, i), n = RENAMED[upName(head.trim())]; return n ? n + head.slice(head.trimEnd().length) + (i < 0 ? '' : t.slice(i)) : t; };
 // Logical type text ('VARCHAR(10)') -> physical type text for one platform. A type with no mapping on that platform is written as typed (MySQL ARRAY, Snowflake FLOAT4).
+/** @param {string} t @param {string} d dialect @param {{ dialect: string, grid: (string | null)[] | null }} [prof] PLAT profile @returns {string} */
 function mapLogical(t, d, prof) {
   const m = argsOf(t); if (!m) return t || '';
   const key = logicalName(m[1]); if (!key) return t;

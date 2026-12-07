@@ -21,7 +21,7 @@ const bad = (M, re, why) => { const p = m.validate(M); assert.ok(p && re.test(p)
 // ---- R47: Auto Rolename Prefix and FK note synchronization (stored in M.opt) and the sync itself
 {
   const M = M0(E('P', 'p', 'P Id'), E('C', 'c', 'C Id')); M.e[0].a[0].d = 'the parent key'; M.e[0].a[0].note = 'n1';
-  const r = m.addRel(M, 'p', 'c'), fk = () => M.e[1].a.find(a => a.fk);
+  m.addRel(M, 'p', 'c'); const fk = () => M.e[1].a.find(a => a.fk);
   assert.deepStrictEqual([fk().d, fk().note], ['the parent key', 'n1'], 'a new foreign key column gets the parent key\'s Definition and Note');
   M.e[0].a[0].d = 'changed'; m.syncFks(M); assert.strictEqual(fk().d, 'changed', 'Partial (default): follows while the child text equals the last copy');
   fk().note = 'mine'; M.e[0].a[0].note = 'n2'; m.syncFks(M); assert.strictEqual(fk().note, 'mine', 'a child text changed on its own breaks the tie'); M.e[0].a[0].note = 'n3'; m.syncFks(M); assert.strictEqual(fk().note, 'mine', 'and it stays broken');

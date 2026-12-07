@@ -44,7 +44,7 @@ function dnKeepRows(D, W) { // Parent Table | Child Table | Foreign Keys | Keep?
 function dnRender() {
   const W = dnW, D = dnModel(), page = W.pages[W.page], tn = DN.tn, ent1 = id => ent(D, id), list = ids => `<ul class="dn-list">${ids.map(i => `<li>${esc(tn(ent1(i)))}</li>`).join('')}</ul>`;
   $('dnw-title').textContent = `${dnTitle(W.kind)} - Page ${W.page + 1} of ${W.pages.length}`; // the caption counts the pages
-  let h = '';
+  let h;
   if (page === 'intro') {
     if (W.kind === 'rollup') h = `<p>Roll up denormalization lets a parent table absorb its child tables' columns and foreign keys into one table; the parent's key stays the identifier. It works for related parent and child tables.</p><p>The selected parent table:</p>${list([W.parent])}<p>Will absorb the complete set of columns and foreign key relations from the following children:</p>${list(W.kids)}`;
     else if (W.kind === 'rolldown') h = `<p>Roll down denormalization merges a parent table's key, columns and foreign keys into its child tables; the key of the resulting table combines the parent's and the child's.</p><p>The selected parent table:</p>${list([W.parent])}<p>Its key, all its columns and its foreign keys go into these child tables:</p>${list(W.kids)}`;

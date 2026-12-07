@@ -137,7 +137,7 @@ module.exports = test => {
 
   test('hide1: Hide Relationship(s) exists only in a submodel, asks with Delete from Model, keeps the foreign key column and Show Hidden Relationships draws it again', async () => {
     const { app, page } = await launch(tmp()); page.setDefaultTimeout(8000); const errs = []; page.on('pageerror', e => errs.push(String(e)));
-    await page.evaluate(m => { load(m, null, true); addRel(M, 'cu', 'or'); const d = createSubmodel(M, 'S1', ['cu', 'or']); commit(); }, { v: 2, target: 'postgres', views: [], r: [], e: [E('cu', 'Customer', 40, 40), E('or', 'Order', 380, 40)] });
+    await page.evaluate(m => { load(m, null, true); addRel(M, 'cu', 'or'); createSubmodel(M, 'S1', ['cu', 'or']); commit(); }, { v: 2, target: 'postgres', views: [], r: [], e: [E('cu', 'Customer', 40, 40), E('or', 'Order', 380, 40)] });
     const line = () => page.evaluate(() => { const p = document.querySelector('#cv g[data-r] path.rel'), q = p.getPointAtLength(p.getTotalLength() * 0.3), m = p.getScreenCTM(); return { x: q.x * m.a + m.e, y: q.y * m.d + m.f }; });
     const menu = async () => { const at = await line(); await page.mouse.click(at.x, at.y, { button: 'right' }); return page.locator('.menu .mi .ml').allTextContents(); };
     assert.ok(!(await menu()).some(t => /^Hide Relationship/.test(t)), 'the main diagram has no Hide Relationship'); await page.keyboard.press('Escape');

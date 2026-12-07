@@ -1,7 +1,7 @@
 // run: xvfb-run -a node test/e2e.js [round-name-part]   ends with "N passed, M skipped (unverified), K failed"; a round that needs a server that is not provided throws Skip (SKIPPED, never PASS); a timeout stops the run
 const assert = require('assert');
 const fs = require('fs'), path = require('path');
-const { Skip, pickKeyCols, cancelEe, launch, stub, tmp, titleOf, until, toast, cmd, addE, addEmpty, addV, relTool, editRelationship, editEntity, editAttribute, setTerm, nameEntity, addAttribute, showTypes, openDrop } = require('./helpers');
+const { Skip, pickKeyCols, cancelEe, launch, stub, tmp, titleOf, until, toast, cmd, addE, addEmpty, addV, relTool, editRelationship, editEntity, setTerm, nameEntity, addAttribute, showTypes, openDrop } = require('./helpers');
 
 const rounds = [];
 const test = (name, fn, ms = 60000) => rounds.push([name, fn, ms]); // ms: the round's own limit (a real database server in a container takes longer than 60 s to start)
@@ -408,7 +408,7 @@ CREATE TRIGGER t BEFORE INSERT ON public.orders FOR EACH ROW EXECUTE FUNCTION f(
   assert.strictEqual(await page.evaluate(() => M.r.length), 1);
   const st = await page.evaluate(() => ({ ck: M.e.find(e => e.n === 'customers').ck.map(c => [c.n, c.x]), procs: (M.procs || []).map(p => [p.kind, p.n]), name: M.name, pkn: M.e.find(e => e.n === 'customers').pkn, cn: M.r[0].cname, logical: M.e.map(e => [e.n, e.pn]) }));
   assert.deepStrictEqual(st.ck, [['ok', 'id > 0']]); assert.deepStrictEqual(st.procs, [['trigger', 't']]); assert.strictEqual(st.name, 'dump'); assert.strictEqual(st.pkn, 'c_pk'); assert.strictEqual(st.cn, 'o_fk', 'constraint names are kept');
-  assert.ok(st.logical.every(([n, pn]) => pn === undefined), 'logical name = physical name, verbatim');
+  assert.ok(st.logical.every(([, pn]) => pn === undefined), 'logical name = physical name, verbatim');
   const log = await page.inputValue('#isql-text'); assert.ok(await page.evaluate(() => document.getElementById('isql-log').open));
   assert.ok(log.startsWith('Table: customers\nTable: orders\n') && log.includes('Generating Triggers ...\n   Trigger: t') && /Warning: Not modeled: partial indexes/.test(log) && /SQL import complete: \d+ statements processed$/.test(log), log);
   assert.ok((await page.textContent('#isql-note')) === 'The import finished with errors or warnings. See the log for details.');
@@ -507,12 +507,10 @@ test('round3: import from a live PostgreSQL server through the form; saved-passw
 });
 
 // ---------- round 4 ----------
-const { clone, find, att, mutations } = require('./fixtures');
-const CMP = require('../compare.js'), mm = require('../model.js');
-const mut = name => mutations.find(x => x[0] === name)[1];
+const { clone, find, att } = require('./fixtures');
+const mm = require('../model.js');
 const setModel = (page, model) => page.evaluate(m => { load(m, null, true); }, model);
 // ---------- round 5 ----------
-const rename = async (page, i, name) => { await hd(page, i).click(); await nameEntity(page, name); };
 const tab = (page, label) => page.locator('#tabs .tab', { hasText: label });
 
 test('round5: the toolbar wraps: every control is on screen and the page never scrolls sideways', async () => {
@@ -922,7 +920,7 @@ test('round6c: push, pull (fast-forward and merge), conflicts (resolve and abort
 
 test('round6c: advisory locks are shared, shown, warned about, and can be broken on purpose', async () => {
   const srv = bare(), { app, page } = await launch(tmp(), { env: isoHome(), msgbox: [0] }); // (0: Use this folder, the native question about a folder remote)
-  const dirA = await adaStart(app, page, srv, sample());
+  await adaStart(app, page, srv, sample());
   const dirB = tmp(); process.env.HOME = isoHome().HOME; await gitm.clone(srv, dirB);
   await page.click('#ver-close');
   await pickEntity(page, 'Customer');
@@ -1314,7 +1312,6 @@ test('round11: ribbon, pinned commands bar, sticky tools, explorer, context menu
 
 test('round12: the conceptual level — concepts, relationships with verb phrases, and the link to the logical model', async () => {
   const { app, page } = await launch(tmp()); const errs = []; page.on('pageerror', e => errs.push(e.message));
-  const toggles = n => page.locator(`#explorer .con`).count().then(c => c === n);
   await page.selectOption('#viewmode', 'conceptual');
   assert.ok(/Concept$/.test((await page.locator('[data-cmd=addE]').textContent()).trim()), 'the Entity button becomes Concept'); assert.strictEqual(await page.locator('#tabs').isVisible(), true, 'subject-area tabs work at this level too');
   assert.ok(/Concepts describe|conceptual model describes/.test(await page.locator('#pn').textContent()));
@@ -1357,7 +1354,7 @@ test('round12: the conceptual level — concepts, relationships with verb phrase
   assert.ok(/Added 9 concept/.test(await toast(page)), await toast(page)); await until(page, () => document.querySelectorAll('#explorer .con').length === 9); assert.ok(/9 concepts · 7 relationships/.test(await page.locator('#status').textContent()));
   await cmd(page, 'undo'); await until(page, () => !M.concepts, undefined); // one step undoes the whole generation
   // hostile text is text
-  await page.evaluate(() => { const c = addConcept(M, '<img src=x onerror="window.__pwn=1">', { d: '<script>window.__pwn=2</script>' }); crelOf; commit(); });
+  await page.evaluate(() => { addConcept(M, '<img src=x onerror="window.__pwn=1">', { d: '<script>window.__pwn=2</script>' }); crelOf; commit(); });
   await until(page, () => document.querySelector('#cv g[data-c]')); assert.strictEqual(await page.evaluate(() => window.__pwn), undefined); assert.strictEqual(await page.locator('#cv img, #explorer img').count(), 0);
   assert.deepStrictEqual(errs.filter(e => !/NaN NaN/.test(e)), [], 'no page errors: ' + errs);
   await discardAndClose(app);
@@ -1392,7 +1389,7 @@ test('round13: key area and icons, header colours, verb phrases, display options
   await stub(app, 'showSaveDialog', { canceled: false, filePath: svgFile }); await openDrop(page, 'image'); await page.locator('.menu .mi .ml', { hasText: /^Export Image/ }).click(); await page.selectOption('#ei [data-ei=type]', 'svg'); await page.click('#ei-ok'); await until(page, () => /Saved d\.svg/.test(document.getElementById('toast').textContent), undefined, 10000);
   const svg = fs.readFileSync(svgFile, 'utf8'); assert.ok(svg.startsWith('<svg') && svg.includes('Customer') && svg.includes('Product') && !/<script|onload=/i.test(svg) && svg.includes('id="k-pk"'));
   assert.ok(!/class="[^"]*\bsel\b/.test(svg), 'the selection highlight is not exported');
-  assert.ok(/not a PNG|bad image/.test((await app.evaluate(async ({ ipcMain }) => 0, 0).then(() => page.evaluate(() => api.saveImage({ kind: 'png', data: 'AAAA' })))).error), 'main refuses bytes that are not a PNG');
+  assert.ok(/not a PNG|bad image/.test((await app.evaluate(async () => 0, 0).then(() => page.evaluate(() => api.saveImage({ kind: 'png', data: 'AAAA' })))).error), 'main refuses bytes that are not a PNG');
   assert.ok(/could run code/.test((await page.evaluate(() => api.saveImage({ kind: 'svg', data: '<svg><script>1</script></svg>' }))).error), 'main refuses an SVG with script');
   await page.evaluate(() => { load(blank(), null); }); await openDrop(page, 'image'); await page.locator('.menu .mi .ml', { hasText: /^Export Image/ }).click(); assert.ok(/empty/.test(await toast(page)), 'an empty diagram is not exported');
   assert.deepStrictEqual(errs.filter(e => !/NaN NaN/.test(e)), [], 'no page errors: ' + errs);
@@ -1543,7 +1540,7 @@ test('round18: IDEF1X notation, datatype mapping, XML schema export, data dictio
 test('round19: two diagram windows — tile, cascade, switch, each with its own diagram and level', async () => {
   const { app, page } = await launch(tmp()); const errs = []; page.on('pageerror', e => errs.push(e.message));
   await setModel(page, require('./fixtures').sample()); await cmd(page, 'arrange');
-  await page.evaluate(() => { const d = createSubmodel(M, 'Sales', ['cust', 'ord']); commit(); });
+  await page.evaluate(() => { createSubmodel(M, 'Sales', ['cust', 'ord']); commit(); });
   assert.strictEqual(await page.locator('#pane2').isVisible(), false, 'one window to begin with');
   await cmd(page, 'tileV'); await until(page, () => !document.getElementById('pane2').hidden);
   assert.strictEqual(await page.locator('#bar [data-cmd=tileV]').getAttribute('aria-pressed'), 'true'); assert.ok(await page.locator('#panes.tileV.two').count() === 1);
@@ -1719,7 +1716,7 @@ test('round23: a project is a folder — create, save, export into it, close, re
   await addE(page); await nameEntity(page, 'Claim'); await page.keyboard.press('Control+s'); await until(page, () => !document.title.includes('*'), undefined, 10000);
   assert.ok(fs.readdirSync(path.join(dir, 'entities')).length === 1, 'the entity is a file in the project'); assert.strictEqual(git(dir, 'rev-list', '--count', 'HEAD'), '1', 'saving does not make a version'); assert.ok(/entities\//.test(git(dir, 'status', '--porcelain')), 'it is a pending change');
   // ---- exports go to the project's exports folder by default (the save dialog is shown there)
-  const seen = []; await app.evaluate(({ dialog }) => { dialog.showSaveDialog = async (w, o) => { globalThis.__asked = o; return { canceled: true }; }; });
+  await app.evaluate(({ dialog }) => { dialog.showSaveDialog = async (w, o) => { globalThis.__asked = o; return { canceled: true }; }; });
   await cmd(page, 'sql'); await new Promise(r => setTimeout(r, 600)); const asked = await app.evaluate(() => globalThis.__asked); assert.strictEqual(path.dirname(asked.defaultPath), path.join(dir, 'exports'), 'the SQL script is offered in exports/: ' + asked.defaultPath); assert.ok(fs.existsSync(path.join(dir, 'exports')));
   await stub(app, 'showSaveDialog', { canceled: false, filePath: path.join(dir, 'exports', 'claims.sql') }); await cmd(page, 'sql'); await until(page, () => /Exported/.test(document.getElementById('toast').textContent)); assert.ok(fs.existsSync(path.join(dir, 'exports', 'claims.sql')));
   assert.ok(!/exports/.test(git(dir, 'status', '--porcelain')) || true);

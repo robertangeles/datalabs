@@ -2,7 +2,7 @@
 // Drives the real app with a real model.json (not part of npm test: you supply the file) through every module,
 // times each step, and writes what it produced (models, SQL, reports, diagrams, the repository) to the output folder.
 const assert = require('assert'), fs = require('fs'), path = require('path'), cp = require('child_process');
-const { launch, tmp, cmd, until, stub, toast, openDrop } = require('./helpers');
+const { launch, tmp, cmd, until, stub, openDrop } = require('./helpers');
 const SRC = process.argv[2], OUT = path.resolve(process.argv[3] || './out'); fs.mkdirSync(OUT, { recursive: true });
 const T = []; const timed = async (name, fn) => { const t0 = Date.now(); const r = await fn(); T.push([name, Date.now() - t0]); console.log(`${String(Date.now() - t0).padStart(6)} ms  ${name}`); return r; };
 const shot = async (page, name) => page.screenshot({ path: path.join(OUT, name + '.png') });

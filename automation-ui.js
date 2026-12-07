@@ -58,7 +58,7 @@ const MAC_LIVE = ['Diagram Right Mouse', 'Entity Right Mouse', 'Shape Right Mous
 const MACUI_MAX_SC = 10, MACUI_NAME = /^[^/\\\u0000-\u001f]{1,60}$/;
 const macUiLoad = () => { let r = {}; try { r = JSON.parse(localStorage.getItem('er.macui') || '{}'); } catch { /* none saved */ }
   const ok = Array.isArray(r.folders) ? r.folders.filter(f => typeof f === 'string' && f.split('/').every(n => MACUI_NAME.test(n))) : [];
-  return { folders: [...new Set(ok)].slice(0, 200), put: r.put && typeof r.put === 'object' ? Object.fromEntries(Object.entries(r.put).filter(([k, v]) => typeof v === 'string' && ok.includes(v))) : {}, sc: Array.isArray(r.sc) ? r.sc.filter(x => typeof x === 'string').slice(0, MACUI_MAX_SC) : [],
+  return { folders: [...new Set(ok)].slice(0, 200), put: r.put && typeof r.put === 'object' ? Object.fromEntries(Object.entries(r.put).filter(([, v]) => typeof v === 'string' && ok.includes(v))) : {}, sc: Array.isArray(r.sc) ? r.sc.filter(x => typeof x === 'string').slice(0, MACUI_MAX_SC) : [],
   tg: Object.fromEntries(MAC_LIVE.map(t => [t, r.tg && Array.isArray(r.tg[t]) ? r.tg[t].filter(x => typeof x === 'string').slice(0, MACUI_MAX_SC) : []])) }; };
 let macUi = macUiLoad(), macPending = null; // macPending: the folder a new macro will be saved into (Add Macro... on a folder)
 const macUiSave = () => { try { localStorage.setItem('er.macui', JSON.stringify(macUi)); } catch { /* not remembered */ } };

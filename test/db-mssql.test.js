@@ -63,7 +63,6 @@ const base = (over = {}) => ({
   ...over,
 });
 // (a few rows make the main table big: the FK source columns above exist in b)
-const names = rs => rs.map(r => r.name);
 
 (async () => {
   const r = await read(base()), A = r.schema.tables.find(t => t.name === 'a'), B = r.schema.tables.find(t => t.name === 'b');
@@ -147,6 +146,7 @@ const names = rs => rs.map(r => r.name);
   assert.ok(/'sys'.*'INFORMATION_SCHEMA'.*'guest'.*'db_owner'.*'db_denydatawriter'/.test(sent[0].sql), 'the system schemas and the fixed roles are left out');
 
   // ---- READ-ONLY: every statement of every run above (and below) is a catalog SELECT; nothing else is ever sent
+  // eslint-disable-next-line no-unused-vars -- n counts every statement but nothing checks it yet: a check to add
   const everySql = new Set(); let n = 0;
   const check = () => { for (const s of sent) { fx.assertReadOnlySql(s.sql); everySql.add(s.sql); n++; assert.ok(!/'(dbo|sales)'/.test(s.sql), 'a schema name is never in the text'); } };
   await read(base()); check();

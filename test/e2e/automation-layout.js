@@ -39,9 +39,9 @@ module.exports = test => {
     await select(page, []); r = await runMacro(page, 'Select Parents and Children', async () => {}); assert.ok(r.log.includes('Select one or more entities first.'), r.log); assert.deepStrictEqual(await picked(page), [], 'nothing selected stays nothing selected');
     // Line Up Selected Entities on the Left: no dialog, x 500 for all three, y unchanged
     await select(page, ['src', 'dst', 'third']);
-    r = await runMacro(page, 'Line Up Selected Entities on the Left'); assert.deepStrictEqual(await page.evaluate(() => M.e.map(e => [e.x, e.y])), [[500, 100], [500, 100], [500, 300]]); assert.deepStrictEqual(await picked(page), ['src', 'dst', 'third'], 'the selection stays');
+    await runMacro(page, 'Line Up Selected Entities on the Left'); assert.deepStrictEqual(await page.evaluate(() => M.e.map(e => [e.x, e.y])), [[500, 100], [500, 100], [500, 300]]); assert.deepStrictEqual(await picked(page), ['src', 'dst', 'third'], 'the selection stays');
     // Auto-Color: only Src (it has the foreign key attributes) is purple, and nothing is selected afterwards
-    r = await runMacro(page, 'Highlight Entities with Foreign Keys'); assert.deepStrictEqual(await page.evaluate(() => M.e.map(e => e.bg || null)), ['#ff00ff', null, null]); assert.deepStrictEqual(await picked(page), []);
+    await runMacro(page, 'Highlight Entities with Foreign Keys'); assert.deepStrictEqual(await page.evaluate(() => M.e.map(e => e.bg || null)), ['#ff00ff', null, null]); assert.deepStrictEqual(await picked(page), []);
     await page.evaluate(() => draw()); assert.strictEqual(await page.locator('g[data-e="src"] rect.box').evaluate(e => getComputedStyle(e).fill), 'rgb(255, 0, 255)', 'drawn purple');
     // Auto-Combine: Third then Dst
     await select(page, ['third', 'dst']);
@@ -68,7 +68,7 @@ module.exports = test => {
     r = await runMacro(page, 'Move Keys to the Top', async p => { assert.deepStrictEqual(await p.locator('#ask input[type=checkbox]').evaluateAll(c => c.map(x => [x.parentElement.textContent.trim(), x.checked])), [['Foreign keys', true], ['Primary keys', true]]); });
     assert.deepStrictEqual(await page.evaluate(() => M.e.find(e => e.id === 'third').a.map(a => a.n)), ['TId', 'DName', 'SNote'], 'the primary key column is first, the others keep their order (it was DName, SNote, TId)'); assert.ok(/Moved\./.test(r.log));
     // Describe Lookup Entities: no dialog; its text; Src (no Type) and ThirdType (Type stripped)
-    await select(page, ['src', 'third']); r = await runMacro(page, 'Describe Lookup Entities');
+    await select(page, ['src', 'third']); await runMacro(page, 'Describe Lookup Entities');
     assert.deepStrictEqual(await page.evaluate(() => M.e.map(e => e.d || null)), ['Lists the kinds of Src.', null, 'Lists the kinds of Third.']);
     assert.deepStrictEqual(errs, []); await close(app);
   });
@@ -96,7 +96,7 @@ module.exports = test => {
     assert.deepStrictEqual(await page.evaluate(() => [M.fonts, M.colors, DISP.types, DISP.dom, DISP.detail, document.getElementById('zoom').textContent, M.e[0].fc]), [{ nk: { b: true, u: true } }, { fnk: '#ff00ff' }, true, true, 'all', '50%', { fnk: '#000000' }], 'bold underlined non-key font, purple inherited colour, datatype and domain shown, 50%; black text on a purple entity');
     // a sub model keeps its own display options
     await page.evaluate(() => { DISP.types = false; DISP.dom = false; curDg = 'sm'; draw(); });
-    r = await runMacro(page, 'Detailed Display Style'); assert.deepStrictEqual(await page.evaluate(() => [M.diagrams[0].disp.types, M.diagrams[0].disp.dom, DISP.types, DISP.dom]), [true, true, false, false], 'the active sub model got them, the viewer\'s options did not change');
+    await runMacro(page, 'Detailed Display Style'); assert.deepStrictEqual(await page.evaluate(() => [M.diagrams[0].disp.types, M.diagrams[0].disp.dom, DISP.types, DISP.dom]), [true, true, false, false], 'the active sub model got them, the viewer\'s options did not change');
     assert.deepStrictEqual(errs, []); await close(app);
   });
 };

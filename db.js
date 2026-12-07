@@ -35,7 +35,7 @@ function parseConn(c) {
     if (schemas.length < 2) { c = { ...c, schema: schemas[0] || c.schema }; schemas = undefined; }
   }
   const host = str(c.host, 'host', 253);
-  if (!/^[\w.:\-\[\]]+$/.test(host)) bad('host contains unexpected characters');
+  if (!/^[\w.:\-[\]]+$/.test(host)) bad('host contains unexpected characters');
   let mssql = {};
   if (c.kind === 'sqlserver') {
     const authentication = c.authentication === undefined || c.authentication === null || c.authentication === '' ? 'default' : c.authentication;

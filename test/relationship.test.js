@@ -226,6 +226,7 @@ const role = (name) => ({ action: 'role', name });
   // texts. Containment below the line, constraint name above, business name below, trigger rows D over U with the letters; every text escaped
   const T = M0(E('A', 'a', 'A Id'), E('B', 'b', 'B Id')); T.e[0].n = '<b>"A"</b>'; T.e[1].x = 400; const tr = m.addRel(T, 'a', 'b');
   tr.cnt = { c: true }; tr.cname = 'Con<x>'; tr.bn = 'Biz&1'; tr.trg = { p: { d: 'SD', u: 'C' } };
+  // eslint-disable-next-line no-unused-vars -- gc (the line's geometry) is never checked against the text positions: a check to add
   const out = DG.render({ M: T, dg: null, rcn: true, rbn: true, rtrg: true, rcont: true }), gc = DG.relGeom({ M: T, dg: null }, tr).c;
   assert.ok(out.includes('&lt;B contains &#60;b&#62;&#34;A&#34;&#60;/b&#62;&gt;') || /&#60;B contains /.test(out), 'Containing: <Child contains Parent> below the line, escaped'); assert.ok(!/<b>"A"<\/b>/.test(out.replace(/data-[^>]*/g, '')), 'no raw markup from a name');
   assert.ok(/>D:D</.test(out) && />U:C</.test(out) && !/>D:SD</.test(out), 'Set Default is D, Cascade is C'); assert.ok(/>Con&#60;x&#62;</.test(out) && />Biz&#38;1</.test(out), 'constraint and business names are escaped');

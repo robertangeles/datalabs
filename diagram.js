@@ -93,7 +93,7 @@ const DG = (() => {
   const dt = (ctx, a) => (ctx.phys ? D.ptype(ctx.M, a, ctx.target) : MD.type(ctx.M, a));
   // Box width: pure code cannot measure text, so estimate it per character, deliberately a little wide (fonts differ by platform),
   // rounded up so layouts are stable. The e2e suite measures the real rendered text and fails if any line outgrows its box.
-  const cw = c => c === 'W' ? 14 : c === 'M' ? 11 : c === 'm' || c === 'w' ? 9.5 : /[A-Z]/.test(c) ? 8 : /[iljtIf.,:;'|!]/.test(c) ? 4.2 : c === ' ' ? 3.8 : /[r()\[\]\-]/.test(c) ? 5.2 : /[0-9]/.test(c) ? 6.6 : 6;
+  const cw = c => c === 'W' ? 14 : c === 'M' ? 11 : c === 'm' || c === 'w' ? 9.5 : /[A-Z]/.test(c) ? 8 : /[iljtIf.,:;'|!]/.test(c) ? 4.2 : c === ' ' ? 3.8 : /[r()[\]-]/.test(c) ? 5.2 : /[0-9]/.test(c) ? 6.6 : 6;
   const textW = (s, bold) => [...String(s)].reduce((w, c) => w + cw(c), 0) * (bold ? 1.2 : 1);
   const PAD = 22;
   const ICON = 26, GAP = 22, COLGAP = 14;

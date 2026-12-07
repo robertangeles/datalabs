@@ -94,7 +94,7 @@ module.exports = test => {
 
   test('attrorder8: the Move tool refusal matrix: refused when the Display Level kind differs from the Attribute Order, allowed when they match, the physical view never refused', async () => {
     const { app, page } = await launch(tmp()); const errs = []; page.on('pageerror', e => errs.push(String(e)));
-    const HEAD = 28, ROW = 20, rowPos = (page, ent, attr) => page.evaluate(([ent, attr]) => { const e = M.e.find(x => x.n === ent), box = document.querySelector(`#cv g[data-e="${e.id}"] .box`).getBoundingClientRect(), s = V.s, level = ctx().detail, i = e.a.findIndex(a => a.n === attr);
+    const rowPos = (page, ent, attr) => page.evaluate(([ent, attr]) => { const e = M.e.find(x => x.n === ent), box = document.querySelector(`#cv g[data-e="${e.id}"] .box`).getBoundingClientRect(), s = V.s, level = ctx().detail, i = e.a.findIndex(a => a.n === attr);
       let ly; if (level === 'physical' || VIEW === 'physical') ly = 28 + i * 20 + 13; else { const ks = e.a.filter(a => a.pk), os = e.a.filter(a => !a.pk), a = e.a[i]; ly = a.pk ? 28 + ks.indexOf(a) * 20 + 13 : 28 + ks.length * 20 + (ks.length ? 9 : 3) + os.indexOf(a) * 20 + 10; }
       return { x: box.left + 70 * s, y: box.top + ly * s }; }, [ent, attr]);
     const drag = async (from, to) => { await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 4 }); await page.mouse.move(to.x, to.y, { steps: 4 }); await page.mouse.up(); };

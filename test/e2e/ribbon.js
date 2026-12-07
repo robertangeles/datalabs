@@ -1,7 +1,7 @@
 // The ribbon by task: tab and group ids, the Exchange and Govern tabs, the Edit commands on Home and the drawing tools on Design, the Select drop-down
 // with Select All Objects of Selected Types, Import File / Export File drop-downs (Generate Reports is grey while the model has nothing in it).
 const assert = require('assert');
-const { launch, tmp, until, stub } = require('../helpers');
+const { launch, tmp, stub } = require('../helpers');
 
 module.exports = test => {
   test('ribbon: Edit group, Select drop-down, Select All Objects of Selected Types, Import File and Export File, Tools group', async () => {

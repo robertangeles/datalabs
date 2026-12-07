@@ -72,7 +72,7 @@ const LAYOUT = (() => {
     const row = new Map(), L = layers.filter(Boolean), vert = h.orient === 'tb' || h.orient === 'bt';
     const across = id => (vert ? N.get(id).w : N.get(id).h), along = id => (vert ? N.get(id).h : N.get(id).w), gapA = vert ? h.hC : h.vC, gapL = vert ? h.vC : h.hC;
     const bary = (id, side) => { const ps = (side === 'up' ? G.inn : G.out).get(id).map(q => row.get(q)).filter(v => v !== undefined); return ps.length ? ps.reduce((a, b) => a + b, 0) / ps.length : Infinity; };
-    L.forEach((layer, li) => { layer.sort((a, b) => bary(a, 'up') - bary(b, 'up') || N.get(a).i - N.get(b).i); layer.forEach((id, i) => row.set(id, i)); });
+    L.forEach(layer => { layer.sort((a, b) => bary(a, 'up') - bary(b, 'up') || N.get(a).i - N.get(b).i); layer.forEach((id, i) => row.set(id, i)); });
     for (let sweep = 0; sweep < 2; sweep++) for (let li = L.length - 2; li >= 0; li--) { const layer = L[li]; layer.sort((a, b) => bary(a, 'down') - bary(b, 'down') || row.get(a) - row.get(b)); layer.forEach((id, i) => row.set(id, i)); }
     const widths = L.map(layer => layer.reduce((s, id) => s + across(id), 0) + gapA * (layer.length - 1)), W = Math.max(...widths), res = new Map();
     let m = 0;

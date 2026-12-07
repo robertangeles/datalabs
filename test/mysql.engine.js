@@ -242,12 +242,12 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
     // an AUTO_INCREMENT column leaves the key and allows NULL: MODIFY ... NULL does nothing while the column is in the key, so it is repeated once the key has changed
     each(await go('column leaves the key and allows NULL', small([k('a', { pk: true, ai: true }), k('b', { nn: true })]), small([k('a'), k('b', { pk: true })])), (r, gen) => assert.deepStrictEqual([r.error, r.left, r.manual], [undefined, [], []], `${gen}: ${r.error}\n${r.sql}`));
     assert.strictEqual(await q("SELECT is_nullable FROM information_schema.columns WHERE table_schema='t' AND table_name='T' AND column_name='a'"), 'YES');
-    await keys(intro, apply, GENS, each);
+    await keys(intro, apply, GENS);
     note(`${tag}: compare siblings — changed type, renames, mandatory/dropped keys, dropped tables, key moves, AUTO_INCREMENT moves and renames, a key that leaves the primary key, a unique key or index under a foreign key, a renamed key that is also bounced: scriptFor and modifyScript converge on a real server`, 'VERIFIED');
   }
 
   // A unique key or index that a foreign key needs (ERROR 1553 on DROP INDEX), and a foreign key renamed in the same script as one that is dropped and added back.
-  async function keys(intro, apply, GENS, each) {
+  async function keys(intro, apply, GENS) {
     // MySQL 8.4 and later accept a foreign key only on a primary or unique key (ERROR 6125), so the key that is lost is a key of the child table, or the referenced unique key goes with its foreign key
     const CH = x => `CREATE TABLE p (id INT PRIMARY KEY) ENGINE=INNODB; CREATE TABLE c (id INT PRIMARY KEY, k INT${x}, CONSTRAINT f_k FOREIGN KEY (k) REFERENCES p(id)) ENGINE=INNODB`;
     const PA = (x, fk) => `CREATE TABLE p (id INT PRIMARY KEY, alt VARCHAR(10) NOT NULL${x}) ENGINE=INNODB; CREATE TABLE c (id INT PRIMARY KEY, k VARCHAR(10)${fk}) ENGINE=INNODB`, FK = ', CONSTRAINT f_k FOREIGN KEY (k) REFERENCES p(alt)';

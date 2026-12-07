@@ -1,7 +1,7 @@
 // DDL leftovers (browser): Users and Roles, the Permissions tab, Generate Database users / roles tabs, rules / defaults as objects, multiple files, Capacity Planning,
 // check constraint name, PostgreSQL identity, empty trigger editors.
 const assert = require('assert'), fs = require('fs'), path = require('path');
-const { launch, stub, tmp, until, cmd, toast, gdFinishTo } = require('../helpers');
+const { launch, stub, tmp, until, cmd, gdFinishTo } = require('../helpers');
 
 const model = target => ({ v: 2, target, name: 'Shop', r: [], e: [{ id: 'cu', n: 'Customer', x: 0, y: 0, a: [{ id: 'cu_0', n: 'Customer Id', t: 'CHAR(10)', pk: true }, { id: 'cu_1', n: 'Age', t: 'INTEGER' }, { id: 'cu_2', n: 'Amt', t: 'INTEGER' }] }] });
 const openTab = async (page, tab) => { await page.selectOption('#viewmode', 'physical'); await page.evaluate(t => openEe('cu', t), tab); await until(page, () => document.getElementById('ee').open); };

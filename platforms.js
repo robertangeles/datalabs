@@ -1,3 +1,4 @@
+// @ts-check
 // Database platform registry (pure data + lookups). A FAMILY (22 in Change Target Database, plus the two wizard-only document formats and our own SQLite) has VERSIONS;
 // every version names the logical-to-physical datatype mapping it uses (maps: a grid of 66 cells in typemap.js LOGICAL_LIST order) and the dialect flags the DDL generator reads.
 // One file per family in platforms/ registers itself here, so a later batch
@@ -24,11 +25,15 @@
 //   (test/engines.js, oracle.engine.js, db2.engine.js) run every cell against a real server and fail on a cell that is refused but not listed here, or listed but accepted. A grid with no entry lists none (not run against a server).
 // version.legacy: the key of the grid an old file (no platform named) keeps: null cells are written as typed, as before platforms existed
 //   ours     flag names not known for this version itself (copied from another version of the family)
+/** @typedef {(string | null)[]} PlatformGrid 66 physical type cells in LOGICAL_LIST order (null: a cell an old file's grid leaves open) */
+/** @typedef {{ name: string, map: string, def?: boolean, legacy?: string, flags?: Object<string, any> }} PlatformVersion */
+/** @typedef {{ id: string, name: string, dialect: string | null, gen: boolean, wizardOnly?: boolean, ours?: boolean, why?: string, flags?: Object<string, any>, maps: Object<string, PlatformGrid>, rejects?: Object<string, string[]>, versions: PlatformVersion[] }} PlatformFamily */
 const PLAT = (() => {
   const ORDER = ['redshift', 'databricks', 'firebird', 'generic', 'bigquery', 'greenplum', 'hive', 'db2', 'sqlserver', 'mysql', 'oracle',
     'postgres', 'snowflake', 'sybase-asa', 'sybase-ase', 'teradata', 'mongodb', 'json', 'sqlite'];
-  const fams = new Map(), cache = new Map();
+  const fams = /** @type {Map<string, PlatformFamily>} */ (new Map()), cache = new Map();
   const mergeFlags = (a = {}, b = {}) => ({ ...a, ...b, ...(a.gen || b.gen ? { gen: { ...a.gen, ...b.gen } } : {}), ...(a.lock || b.lock ? { lock: [...new Set([...(b.lock || a.lock || [])])] } : {}) });
+  /** @param {PlatformFamily} f */
   function register(f) {
     if (!f || typeof f.id !== 'string' || !Array.isArray(f.versions) || !f.versions.length) throw new Error('bad platform family');
     fams.set(f.id, f); cache.clear();
@@ -74,6 +79,7 @@ const PLAT = (() => {
 })();
 if (typeof module !== 'undefined') {
   module.exports = PLAT; // (set before the families load: each one requires this file back)
+  // eslint-disable-next-line no-undef -- Node only (inside typeof module)
   const fs = require('fs'), path = require('path'), dir = path.join(__dirname, 'platforms');
   for (const f of fs.readdirSync(dir).sort()) if (/^[\w-]+\.js$/.test(f)) require(path.join(dir, f));
 }

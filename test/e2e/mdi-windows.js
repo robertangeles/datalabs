@@ -1,7 +1,7 @@
 // Browser tests for the Window group: the document windows, Tile Horizontal / Vertical, Cascade, Window Control, Switch Windows (stage 4 of the multi-document work).
 const assert = require('assert'), fs = require('fs'), path = require('path');
 const { launch, stub, tmp, until, cmd, openDrop } = require('../helpers');
-const { addTo, labels, newDoc, quit, answers, asked, entModel } = require('./mdi-ui.js').helpers;
+const { addTo, labels, newDoc, quit, answers, entModel } = require('./mdi-ui.js').helpers;
 const rects = page => page.evaluate(() => { const a = document.getElementById('panes').getBoundingClientRect(); return [...document.querySelectorAll('#mdi .mdiw')].map(w => { const r = w.getBoundingClientRect(); return { id: w.dataset.doc, name: w.querySelector('.mdin').textContent, x: Math.round(r.left - a.left), y: Math.round(r.top - a.top), w: Math.round(r.width), h: Math.round(r.height), min: w.classList.contains('min'), on: w.classList.contains('on'), z: +w.style.zIndex }; }); });
 const area = page => page.evaluate(() => { const a = document.getElementById('panes'); return { W: a.clientWidth, H: a.clientHeight }; });
 const menuItems = async (page, drop) => { await openDrop(page, drop); const l = await page.evaluate(() => [...document.querySelectorAll('.menu .mi')].map(m => ({ text: m.querySelector('.ml').textContent, checked: m.getAttribute('aria-checked') === 'true' || m.querySelector('.mk').textContent === '✓', off: m.classList.contains('off') }))); return l; };

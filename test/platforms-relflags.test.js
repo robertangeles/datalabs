@@ -94,7 +94,6 @@ const fkPart = t => t.slice(t.indexOf('ALTER TABLE')).replace(/\r/g, ''); // the
 // ---- 6. Compare and Merge (item 1.5, 1.6) between two SQL Server physical models: option tree, rows, scripts
 const walk = (nodes, f) => nodes.forEach(n => { f(n); if (n.kids) walk(n.kids, f); });
 const node = (label, parent) => { let r; walk(parent || CMP.CMP_PROPS, n => { if (n.label === label && !r) r = n; }); return r; };
-const ID = (label, parentLabel) => node(label, parentLabel && node(parentLabel).kids).id;
 {
   const rel = node('Relationships');
   assert.deepStrictEqual(rel.kids.map(k => k.label), ['Relationship Name', 'Relationship Business Name', 'Cardinality', 'Do Not Generate', 'Phrases', 'Triggers', 'Definition', 'Notes', 'Custom Properties', 'Physical Only', 'NoCheck', 'Not For Replication'], 'the Relationships options of cmpopt_rel.png, in order');

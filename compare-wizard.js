@@ -265,7 +265,7 @@ function cwScriptHtml() {
 }
 
 function cwRender() {
-  const pages = cwPages(), i = pages.indexOf(cw.page), p = cw.page, last = i === pages.length - 1;
+  const pages = cwPages(), i = pages.indexOf(cw.page), p = cw.page;
   $('cw-body').innerHTML = (p !== 'target' && cw.liveNotes && cw.liveNotes.length ? `<p class="chk-warn cw-live-notes" role="status">${cw.liveNotes.map(esc).join('<br>')}</p>` : '') + { target: cwTargetHtml, model: cwModelHtml, options: cwOptionsHtml, objects: cwObjectsHtml, results: cwResultsHtml, script: cwScriptHtml }[p]();
   if (p === 'target' && $('cw-ssl')) dbSync('cw', cw.target.db);
   $('cw-back').disabled = i === 0;
@@ -415,7 +415,7 @@ async function cwFinish() {
   if (cw.level === 'logical') return cwFinishLogical();
   cwErr(); const { target, current } = CMP.chosen(cw.rows), items = cwStrip(current);
   if (!target.length && !items.length) return cwErr('Every resolution is Ignore: nothing to do.');
-  let script = '', merged = null; const toLogical = cwIsLogical();
+  let script, merged = null; const toLogical = cwIsLogical();
   if (target.length && !toLogical && cwCanWrite() && cw.upd) { // Merge into Target of a model file: build and check the new file first, so a bad result stops before anything is written
     merged = CMP.mergeIntoFile(cw.file.model, cw.models[cw.modelPick].id, cwStrip(target), cw.dialect, { validate, sync: GLO.sync, activatePhysical, mount: mountOwned, rootOf });
     if (merged.error) return cwErr(merged.error);

@@ -767,7 +767,7 @@ function ruleValueProblem(type, v) {
   if (type === 'time') return /^\d{2}:\d{2}:\d{2}$/.test(v) ? null : 'is not a time';
   return null;
 }
-function lineageProblem(M, ids, aids) {
+function lineageProblem(M) {
   const isObj = o => o && typeof o === 'object' && !Array.isArray(o), str = s => typeof s === 'string', L = LINEAGE_LIMITS;
   const idOk = s => str(s) && /^[\w-]{1,64}$/.test(s), name = s => str(s) && s.length > 0 && s.length <= 200 && !CONTROL.test(s), txt = o => o === undefined || (str(o) && o.length <= 5000);
   const note = o => o === undefined || (str(o) && o.length <= 5000 && !NOTE_BAD.test(o)), oneLine = o => o === undefined || name(o), only = (o, keys) => Object.keys(o).every(k => keys.includes(k));
@@ -1451,6 +1451,7 @@ function metaProblem(M) {
   const sfxp = name(M, 'sfx', 'model'); if (sfxp) return sfxp;
   if (M.dn !== undefined) { const dp = denormProblem(M.dn, 'model', M); if (dp) return dp; }
   { const up = udmProblem(M); if (up) return up; }
+  // eslint-disable-next-line no-undef -- QL is index.html's (quicklaunch.js); the automation host never validates, so it never gets here
   if (M.ql !== undefined) { const qp = (typeof require === 'function' ? require('./quicklaunch.js') : QL).problem(M.ql); if (qp) return qp; } // Quick Launch settings kept in the diagram (quicklaunch.js; loaded on demand: it needs nothing of this file)
   const genOk = g => g === undefined || (isPlain(g) && Object.values(g).every(v => typeof v === 'boolean' || (typeof v === 'string' && v.length <= 12))); // the Generate Database options (ddl.js cleanGen keeps only the ones it knows)
   if (!genOk(M.gen)) return 'bad generation options';
@@ -1766,7 +1767,7 @@ function validateModel(M) {
   }
   for (const e of M.e) for (const a of e.a) if (a.fk && fkLinks(a).some(l => !aids.has(l.ref) || !rids.has(l.rel))) return 'dangling foreign key in ' + e.n;
   { const cyc = fkCircle(M); if (cyc) return 'foreign key columns in ' + cyc + ' copy one another in a circle'; }
-  const lin = lineageProblem(M, ids, aids);
+  const lin = lineageProblem(M);
   if (lin) return lin;
   const meta = metaProblem(M); if (meta) return meta;
   const raw = rawProblems(M);

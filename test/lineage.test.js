@@ -97,7 +97,7 @@ const withLineage = () => {
 
 // ---- output: CSV, SVG, report. Hostile text stays text.
 {
-  const { M, crm } = withLineage();
+  const { M } = withLineage();
   const evil = clone(M); evil.systems[0].n = '<img src=x onerror=alert(1)>'; evil.flows[0].rule = '=HYPERLINK("http://x","y")'; evil.flows[1].d = '</td><script>alert(1)</script>'; find(evil, 'cust').n = '"><svg onload=alert(2)>';
   assert.strictEqual(m.validate(evil), null);
   const csv = LIN.csv(evil), rows = csv.trimEnd().split('\n');

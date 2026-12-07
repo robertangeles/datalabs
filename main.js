@@ -1,3 +1,4 @@
+// @ts-check
 const { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, screen, shell } = require('electron');
 const { Worker } = require('worker_threads');
 const fs = require('fs');
@@ -35,6 +36,7 @@ const openDocs = new Map(); // docId -> {dirty, path, dir}
 const isDocId = s => typeof s === 'string' && /^[\w-]{1,64}$/.test(s); // a document id is part of a recovery file name
 const anyDirty = () => [...openDocs.values()].some(d => d.dirty);
 const realOf = p => { try { return fs.realpathSync(p); } catch { return p; } };
+/** @param {{ path?: string, dir?: string }} where */
 function docHolding({ path: p, dir }) { for (const [id, d] of openDocs) if ((p && d.path && realOf(d.path) === realOf(p)) || (dir && d.dir && realOf(d.dir) === realOf(dir))) return id; return null; } // the document that already has this file (or project folder), if any
 
 function loadModelFile(p) {
@@ -53,7 +55,7 @@ function listExamples() {
   const st = readJson(dataFile('settings.json'), {}), dir = isStr(st.examplesDir) && fs.existsSync(st.examplesDir) && fs.statSync(st.examplesDir).isDirectory() ? st.examplesDir : null;
   if (!dir) return { dir: null, files: [] };
   const files = [];
-  const walk = (d, depth) => { let ents = []; try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch { return; } for (const n of ents) { if (files.length >= 300) return; if (n.isFile() && /\.(erm|json)$/i.test(n.name) && !n.name.startsWith('.')) files.push({ name: path.relative(dir, path.join(d, n.name)).split(path.sep).join('/'), size: fs.statSync(path.join(d, n.name)).size }); else if (n.isDirectory() && depth < 2 && !n.name.startsWith('.')) walk(path.join(d, n.name), depth + 1); } };
+  const walk = (d, depth) => { let ents; try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch { return; } for (const n of ents) { if (files.length >= 300) return; if (n.isFile() && /\.(erm|json)$/i.test(n.name) && !n.name.startsWith('.')) files.push({ name: path.relative(dir, path.join(d, n.name)).split(path.sep).join('/'), size: fs.statSync(path.join(d, n.name)).size }); else if (n.isDirectory() && depth < 2 && !n.name.startsWith('.')) walk(path.join(d, n.name), depth + 1); } };
   walk(dir, 0); files.sort((a, b) => a.name.localeCompare(b.name));
   return { dir, files };
 }
@@ -135,6 +137,8 @@ async function openWritten(file) {
 const isStr = s => typeof s === 'string' && s.length > 0 && s.length < 4096;
 const pickedModels = new Map(); // path -> sha256 of the text 'file:pick' read
 const sha256 = t => crypto.createHash('sha256').update(t).digest('hex');
+// Renderer payloads are untrusted, so `any`: each handler validates its own argument.
+/** @type {Record<string, (arg?: any) => Promise<any>>} */
 const handlers = {
   'options:get': async () => options(),
   'options:set': async v => { // refused, not repaired: the page validated what it sends
@@ -673,6 +677,7 @@ async function trustLocalRemote(dir, remoteOrUrl, isName) {
   if (r.response !== 0) throw new Error('A folder is only used as a remote after you approve it.');
   localRemotesOk.add(`${dir}\0${url}`);
 }
+/** @param {(arg?: any) => Promise<any>} fn */
 function guard(fn) { return async arg => { try { return await fn(arg); } catch (e) { return { error: e.message }; } }; } // a declaration: the handler table below calls it while it is being built. Expected failures reach the page as {error}
 async function repoStatus(model) {
   const bad = validate(model); if (bad) throw new Error(bad);

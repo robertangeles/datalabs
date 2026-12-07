@@ -1,7 +1,7 @@
 // run: node test/diagram.test.js — how entities and relationships are drawn (pure SVG text), and the model rules behind colours and verb phrases.
 const assert = require('assert');
 const DG = require('../diagram.js'), m = require('../model.js');
-const { sample, clone, find, att } = require('./fixtures');
+const { sample, clone, find } = require('./fixtures');
 const ctx = (M, o = {}) => ({ M, dg: null, phys: false, target: 'postgres', ...o });
 const group = (svg, id) => svg.slice(svg.indexOf(`data-e="${id}"`), svg.indexOf('</g>', svg.indexOf(`data-e="${id}"`)));
 

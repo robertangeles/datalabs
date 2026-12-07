@@ -10,7 +10,7 @@ const OBJ = 4002;
 const install = (rows, fail = []) => {
   calls = []; closed = 0; conns = []; getFails = [];
   const fake = { thin: true, OUT_FORMAT_OBJECT: OBJ,
-    getConnection: async p => {
+    getConnection: async () => {
       const f = getFails.shift(); if (f) throw f;
       const conn = { callTimeout: undefined, module: undefined, oracleServerVersionString: serverVersion,
         execute: async (sql, binds, opts) => {
@@ -40,7 +40,7 @@ const K = (t, n, type, o = {}, owner = 'ERTEST') => ({ OWNER: owner, CONSTRAINT_
 const KC = (n, cols, owner = 'ERTEST') => cols.map((c, i) => ({ OWNER: owner, CONSTRAINT_NAME: n, COLUMN_NAME: c, POSITION: i + 1 }));
 const CK = (t, n, x, o = {}, owner = 'ERTEST') => ({ OWNER: owner, CONSTRAINT_NAME: n, TABLE_NAME: t, SEARCH_CONDITION: x, STATUS: 'ENABLED', DEFERRABLE: 'NOT DEFERRABLE', DEFERRED: 'IMMEDIATE', VALIDATED: 'VALIDATED', ...o });
 const IX = (t, n, o = {}, owner = 'ERTEST') => ({ OWNER: owner, INDEX_NAME: n, TABLE_OWNER: owner, TABLE_NAME: t, INDEX_TYPE: 'NORMAL', UNIQUENESS: 'NONUNIQUE', VISIBILITY: 'VISIBLE', ...o });
-const IC = (n, cols, owner = 'ERTEST', desc = []) => cols.map((c, i) => ({ INDEX_OWNER: owner, INDEX_NAME: n, COLUMN_NAME: c, DESCEND: desc.includes(c) ? 'DESC' : 'ASC' }));
+const IC = (n, cols, owner = 'ERTEST', desc = []) => cols.map(c => ({ INDEX_OWNER: owner, INDEX_NAME: n, COLUMN_NAME: c, DESCEND: desc.includes(c) ? 'DESC' : 'ASC' }));
 
 const base = (over = {}) => ({
   'CURRENT_SCHEMA': [{ S: 'ERTEST' }],
@@ -173,7 +173,7 @@ const base = (over = {}) => ({
   assert.ok(/^SET TRANSACTION READ ONLY$/.test(calls[0].sql) && /ORACLE_MAINTAINED = 'N'/.test(calls[1].sql) && closed === 1);
   install({ 'FROM ALL_USERS': [{ USERNAME: 'ERTEST' }] }); assert.deepStrictEqual(await db.listSchemasOracle(cfgOf({ host: 'db.example.com', plain: true })), { schemas: ['ERTEST'], warnings: [db.plainWarning(cfgOf({ host: 'db.example.com', plain: true }))] }); delete require.cache[real];
   // an error on a plain connection (a catalog query, the schema list, a wrong password) carries the notice; on a local or encrypted one it adds nothing
-  const NOTE = `(${db.plainWarning(cfgOf({ host: 'db.example.com', plain: true }))})`, eq = orac => Object.assign(new Error('ORA-00942: table or view does not exist'), { code: 'ORA-00942' });
+  const NOTE = `(${db.plainWarning(cfgOf({ host: 'db.example.com', plain: true }))})`, eq = () => Object.assign(new Error('ORA-00942: table or view does not exist'), { code: 'ORA-00942' });
   await assert.rejects(read(base(), { host: 'db.example.com', plain: true }, [[/FROM ALL_TAB_COLS/, eq()]]), e => e.message.endsWith(NOTE) && /^ORA-00942/.test(e.message), 'a catalog query');
   install({}, [[/FROM ALL_USERS/, eq()]]); await assert.rejects(db.listSchemasOracle(cfgOf({ host: 'db.example.com', plain: true })), e => e.message.endsWith(NOTE), 'the schema list'); delete require.cache[real];
   install({}); getFails.push(Object.assign(new Error('ORA-01017: invalid credential'), { code: 'ORA-01017' })); await assert.rejects(db.introspectOracle(cfgOf({ host: 'db.example.com', plain: true })), e => /^ORA-01017/.test(e.message) && e.message.endsWith(NOTE), 'a wrong password'); delete require.cache[real];

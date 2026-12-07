@@ -225,7 +225,7 @@ const bpValue = (a, i, v) => (a.vt === 'bool' ? `<select data-bpv="${esc(i.id)}"
   : a.vt === 'list' ? `<select data-bpv="${esc(i.id)}">${(a.opts || []).map(o => `<option ${v === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
   : `<input data-bpv="${esc(i.id)}" type="${{ date: 'date', num: 'number', time: 'time' }[a.vt] || 'text'}" ${a.vt === 'time' ? 'step="1"' : ''} value="${esc(v)}">`);
 // returns true when the event was a bind-control event (the caller re-renders)
-function bpEvent(ev, kind, x, st, cls, M0 = M) {
+function bpEvent(ev, kind, x, st) {
   const f = bpField(kind), t = ev.target;
   if (ev.type === 'click') {
     const b = t.closest('[data-bp]'); if (!b) return false; const [a, id] = b.dataset.bp.split(':');
@@ -269,7 +269,7 @@ const typeBox = (pfx, t, off, label = 'Datatype') => { const s = typeSplit(t); r
 const nullsRadio = p => `<label>Allow Nulls?</label>${dRadio(p, [['no', 'Yes'], ['yes', 'No']])}`; // the model keeps nn (NOT NULL); the radios read: Yes = allows nulls
 const REND = {
   domain(T) {
-    const o = ddO(), M0 = ddS.M, bd = id => (DDO.find(M0, 'default', id) || {}).x, br = id => (DDO.find(M0, 'rule', id) || {}).x, s = typeSplit(o.t);
+    const o = ddO(), M0 = ddS.M, bd = id => (DDO.find(M0, 'default', id) || {}).x, br = id => (DDO.find(M0, 'rule', id) || {}).x;
     if (T === 'Datatype') return `${typeBox('o', o.t)}<label>Allow Nulls?</label><label class="chk"><input type="radio" name="dn" data-nn="0" ${!o.nn ? 'checked' : ''}> Yes</label> <label class="chk"><input type="radio" name="dn" data-nn="1" ${o.nn ? 'checked' : ''}> No</label>
       <fieldset><legend>Identity Property</legend><label class="chk"><input type="checkbox" data-idn="on" ${o.idn ? 'checked' : ''} ${typeof identityType === 'function' && identityType(o.t) ? '' : 'disabled'}> Identity Column</label><div class="two"><div><label>Seed</label><input data-idn="seed" value="${esc((o.idn || {}).seed ?? 1)}" ${o.idn ? '' : 'disabled'}></div><div><label>Increment</label><input data-idn="inc" value="${esc((o.idn || {}).inc ?? 1)}" ${o.idn ? '' : 'disabled'}></div></div></fieldset>`;
     if (T === 'Default Value') return `<label>Default Value Binding</label><select data-d="df">${dictOpts('default', M0).map(([v, t]) => `<option value="${esc(v)}" ${(o.df || '') === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>${o.df ? `<label>Bound Default Value Definition:</label><input value="${esc(bd(o.df) || '')}" disabled>` : ''}${dIn('def', 'Declarative Default:', { off: !!o.df })}`;
@@ -279,7 +279,7 @@ const REND = {
     if (T === 'Definition') return dTa('d', 'Definition');
     if (T === 'Note') return dTa('note', 'Note');
     if (T === 'Override Controls') {
-      const oc = o.oc || {}, allow = (k, l) => `<tr><td>${l}</td><td>${dRadio('oc.' + k, [['', 'Allow'], ['disallow', 'Disallow']], { def: '' })}</td></tr>`;
+      const allow = (k, l) => `<tr><td>${l}</td><td>${dRadio('oc.' + k, [['', 'Allow'], ['disallow', 'Disallow']], { def: '' })}</td></tr>`;
       return `<fieldset><legend>General Overrides</legend><table>${[['dt', 'Datatype'], ['def', 'Default Value'], ['rule', 'Validation Rule'], ['d', 'Definition'], ['note', 'Note'], ['terms', 'Terms']].map(([k, l]) => allow(k, l)).join('')}</table></fieldset>
         <fieldset><legend>Name Synchronization</legend><label>Attribute: </label>${dRadio('oc.an', [['', 'Partial Sync'], ['never', 'Never Sync']], { def: '' })} <label>Column: </label>${dRadio('oc.cn', [['', 'Partial Sync'], ['never', 'Never Sync']], { def: '' })}</fieldset>
         <fieldset><legend>Custom Property Synchronization</legend><label>Custom Property Migration to bound</label>${dRadio('oc.att', [['', 'Initially Migrate'], ['always', 'Always Migrate'], ['never', 'Never Migrate']], { def: '' })}</fieldset>`;
@@ -324,7 +324,7 @@ function refBind(o, M0, who = 'Domain') {
   return `<label>Bind Allowed Value</label><select data-d="rv">${[['', '<None>'], ...DDO.list(M0, 'refval').map(r => [r.id, r.n])].map(([v, t]) => `<option value="${esc(v)}" ${(o.rv || '') === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>${rv ? `<p class="hint">Displayed Allowed Value is bound directly to the ${who}.</p>` + (rv.k === 'list' ? `<table><tr><th>Value</th><th>Value Description</th></tr>${(rv.items || []).map(i => `<tr><td>${esc(i.v)}</td><td>${esc(i.d || '')}</td></tr>`).join('')}</table>` : `<div class="two"><div><label>Minimum Value</label><input value="${esc(rv.min || '')}" disabled></div><div><label>Maximum Value</label><input value="${esc(rv.max || '')}" disabled></div></div>`) : ''}`;
 }
 const nstTab = (o, M0) => `<label>Naming Convention</label><select data-d="nt">${dictOpts('nst', M0).map(([v, t]) => `<option value="${esc(v)}" ${(o.nt || '') === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>${dChk('frz', 'Freeze Names')}<p class="hint">A template bound here overrides the one picked in Apply Naming Convention or Generate Physical Model. Freeze Names keeps any naming standard from changing the name.</p>`;
-function valueTab(kind) {
+function valueTab() {
   const o = ddO(), vt = o.vt || 'text';
   const val = vt === 'bool' ? dSel('v', 'Value:', [['', 'None'], ['true', 'True'], ['false', 'False']]) : vt === 'date' ? dIn('v', 'Value:', { ty: 's' }).replace('<input', '<input type="date"') : vt === 'time' ? dIn('v', 'Value:').replace('<input', '<input type="time" step="1"') : vt === 'num' ? dIn('v', 'Value:').replace('<input', '<input type="number"') : vt === 'file' ? dIn('v', 'Value:', { ph: 'path of the file' }) : vt === 'text' ? dTa('v', 'Value:')
     : `<label>Value:</label><ul class="plist">${(o.opts || []).map((x, i) => `<li data-lv="${i}" class="${ddS.lsel === i ? 'on' : ''}">${o.def === x ? '&#10003; ' : ''}${esc(x)}</li>`).join('')}</ul><p><input data-newopt="1" placeholder="new value"> <button type="button" data-lo="add">Add</button> <button type="button" data-lo="del">Delete</button> <button type="button" data-lo="def">Set as Default</button> <button type="button" data-lo="up">Up</button> <button type="button" data-lo="down">Down</button></p>`;
@@ -333,7 +333,7 @@ function valueTab(kind) {
 
 // ---- events of the editor body
 function ddInput(ev) {
-  const t = ev.target, o = ddO(), ds = t.dataset, k = ddS.kind, M0 = ddS.M;
+  const t = ev.target, o = ddO(), ds = t.dataset, k = ddS.kind;
   if (ds.d !== undefined) {
     let v = t.type === 'checkbox' ? (ds.inv ? !t.checked ? false : '' : t.checked) : t.type === 'radio' ? ds.rv : t.value;
     if (ds.inv) { if (t.checked) delete o[ds.d]; else o[ds.d] = false; } else if (ds.d.startsWith('_')) o[ds.d] = v; // _sync / _nul: actions for OK, not stored

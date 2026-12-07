@@ -55,7 +55,7 @@ th{background:#eef2f7}tr{break-inside:avoid}code,pre{font:11px ui-monospace,mono
     parts.push('<h2 id="entities">Entities</h2>');
     for (const e of M.e) {
       const rows = e.a.map((a, i) => {
-        const r = MD.root(M, a), dm = MD.domainOf(M, a);
+        const dm = MD.domainOf(M, a);
         const rel = a.fk && M.r.find(x => x.id === a.fk.rel);
         const nullable = MD.fkNul(a) !== undefined ? MD.fkNul(a) : !(a.pk || a.nn || (dm && dm.nn) || (rel && !rel.opt));
         return `<tr><td>${i + 1}</td><td>${esc(a.n)}</td><td>${esc(DDL.cname(a))}</td><td>${esc(logical(a))}</td><td>${esc(physical(a))}</td>
@@ -215,7 +215,7 @@ th{background:#eef2f7}tr{break-inside:avoid}code,pre{font:11px ui-monospace,mono
       has('s.name') ? table('Entities and Views', ['Name', 'Kind'], d.objs.map(x => { const e = M.e.find(q => q.id === x.id), v = (M.views || []).find(q => q.id === x.id); return [e ? e.n : v ? v.n : '?', e ? 'Entity' : v ? 'View' : '']; })) : null].filter(Boolean) })));
     // entities
     push('ents', 'Entities', M.e.filter(e => want('e:' + e.id)).map(e => {
-      const rels = r => [r.p, r.c], parent = M.r.filter(r => r.c === e.id), child = M.r.filter(r => r.p === e.id), pk = e.a.filter(a => a.pk);
+      const parent = M.r.filter(r => r.c === e.id), child = M.r.filter(r => r.p === e.id), pk = e.a.filter(a => a.pk);
       const att = (M.attach || []).filter(d => e.att && e.att[d.id] !== undefined), blocks = [];
       const g = kv(e.n, [['e.type', 'EntityType', dep(e) ? 'Dependent' : 'Independent'], ['e.entityName', 'Logical Entity Name', e.n], ['e.tableName', 'Default Table Name', DDL.tname(e)], ['e.lo', 'Logical Only', e.lo ? 'YES' : 'NO'], ['e.owner', 'Owner', e.sc || ''], ...(kind === 'rtf' ? [['e.pk', 'Primary Keys', pk.map(a => a.n).join(', ')]] : []), ['e.def', 'Definition', rich(e.d)], ['e.note', 'Note', rich(e.note)]]); // (the HTML page has no Primary Keys row; the RTF detail has one)
       if (g) blocks.push(g);
@@ -325,7 +325,7 @@ th{background:#eef2f7}tr{break-inside:avoid}code,pre{font:11px ui-monospace,mono
   function buildSite(M, o0) {
     const o = { ...reportDefaults(M), ...o0 }; o.fmt = { def: 'preserve', note: 'preserve', ...(o0 && o0.fmt) }; o.info = { ...reportDefaults(M).info, ...(o0 && o0.info) };
     const doc = buildDoc(M, o), files = [], add = (p, t) => files.push({ path: p, text: t }), C = 'Content/', info = doc.info;
-    const entry = it => C + it.file + '.htm', imgs = o.images || {}, imgFiles = (o.imageFiles || []).filter(f => /^[\w.-]{1,80}$/.test(f.name));
+    const entry = it => C + it.file + '.htm', imgFiles = (o.imageFiles || []).filter(f => /^[\w.-]{1,80}$/.test(f.name));
     const logo = o.logo && /^[\w.-]{1,80}$/.test(o.logo.name) ? o.logo : null;
     // content pages
     for (const sec of doc.sections) for (const it of sec.items) {
@@ -374,6 +374,7 @@ th{background:#eef2f7}tr{break-inside:avoid}code,pre{font:11px ui-monospace,mono
   // A PNG (base64) as an RTF picture; anything that is not a well-formed PNG within the size bound is left out. -> '' | the \pict group
   function rtfPicture(b64, maxW) {
     if (typeof b64 !== 'string' || b64.length > 40e6 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64) || !b64.startsWith('iVBORw0KGgo')) return '';
+    // eslint-disable-next-line no-undef -- Node's Buffer only behind the typeof check; the page uses atob
     const hex = typeof Buffer !== 'undefined' ? Buffer.from(b64, 'base64').toString('hex') : Array.from(atob(b64), c => c.charCodeAt(0).toString(16).padStart(2, '0')).join('');
     const w = parseInt(hex.slice(32, 40), 16), h = parseInt(hex.slice(40, 48), 16); if (!(w > 0 && h > 0 && w < 30000 && h < 30000)) return '';
     const k = Math.min(1, maxW / (w * 15)), gw = Math.round(w * 15 * k), gh = Math.round(h * 15 * k);

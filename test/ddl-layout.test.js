@@ -4,7 +4,7 @@ const assert = require('assert');
 const m = require('../model.js'), ddl = require('../ddl.js');
 const E = (id, n, sc, attrs) => ({ id, n, sc, x: 0, y: 0, a: attrs.map(([an, t, o], i) => ({ id: id + an.replace(/\W/g, '') + (i ? '_' + i : ''), n: an, t, ...(o || {}) })) });
 // Created in this order: Zebra (owner b), apple (owner z), Mango (owner a), Kiwi (owner b). Relationships: 1 Zebra->Mango, 2 apple->Mango, 3 Zebra->apple.
-const model = (uc, c = x => x) => { // uc: capitalised names (PostgreSQL quotes them, so only Oracle and the like are asked for them)
+const model = uc => { // uc: capitalised names (PostgreSQL quotes them, so only Oracle and the like are asked for them)
   const N = n => (uc ? n[0].toUpperCase() + n.slice(1) : n), id = uc ? 'Id' : 'id';
   const M = { v: 2, e: [E('ze', N('zebra'), 'b_owner', [[id, 'INTEGER', { pk: true }]]), E('ap', 'apple', 'z_owner', [[id, 'INTEGER', { pk: true }]]), E('ma', N('mango'), 'a_owner', [[id, 'INTEGER', { pk: true }]]), E('ki', N('kiwi'), 'b_owner', [[id, 'INTEGER', { pk: true }]])], r: [], views: [] };
   m.addRel(M, 'ze', 'ma', {}); m.addRel(M, 'ap', 'ma', {}); m.addRel(M, 'ze', 'ap', {});

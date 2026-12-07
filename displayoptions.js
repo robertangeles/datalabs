@@ -34,7 +34,7 @@ const dspChk = (k, t, off) => `<label class="chk${off ? ' off' : ''}"><input typ
 const dspRad = (k, v, t, off) => `<label class="chk${off ? ' off' : ''}"><input type="radio" name="dsp-${k}" data-o="${k}" value="${v}" ${dspD[k] === v ? 'checked' : ''} ${off ? 'disabled' : ''}> ${t}</label>`;
 function dspRender() {
   const D = dspD, P = phys(), lk = P ? 'pdetail' : 'detail'; $('dsp-tabs').innerHTML = DSP_TABS.map(([k, tt]) => [k, P && k === 'entity' ? 'Table' : tt]).map(([k, t]) => `<button type="button" role="tab" data-dt="${k}" class="${dspTab === k ? 'on' : ''}" aria-selected="${dspTab === k}">${t}</button>`).join('');
-  let h = '';
+  let h;
   if (dspTab === 'diagram') h = `<fieldset><legend>Diagram Display Preferences</legend>${dspChk('pgb', 'Show Page Boundaries', true)}${dspChk('pgc', 'Auto-center Diagram over Pages', true)}</fieldset>
     <fieldset><legend>Diagram Grid Preferences</legend>${dspChk('grid', 'Display and Enable Snap to Grid')}
     <div class="rrow"><label>Grid Step Size <input type="number" data-o="gstep" min="0.01" max="100" step="any" value="${D.gstep}" style="width:6em"></label><label>Grid Steps Per Line <input type="number" data-o="gper" min="1" max="99" step="1" value="${D.gper}" style="width:6em"></label>

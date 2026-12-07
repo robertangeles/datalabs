@@ -58,7 +58,7 @@ const full = () => { // the full setup
   assert.strictEqual(D.toSchema(M, 'mysql').tables[0].columns.find(c => c.name === 'Amt').nullable, false, 'the user datatype supplies NOT NULL');
 }
 { // deleting a dictionary object unbinds and the columns keep what it gave
-  const { M, df, u, dom } = full(); X.del(M, 'default', df.id);
+  const { M, df, u } = full(); X.del(M, 'default', df.id);
   assert.strictEqual(col(M, 'Def Col').df, undefined); assert.strictEqual(M.domains[0].df, undefined);
   X.del(M, 'udt', u.id); assert.strictEqual(col(M, 'Amt').udt, undefined); assert.strictEqual(col(M, 'Amt').t, 'DECIMAL(12,2)'); assert.strictEqual(col(M, 'Amt').nn, true);
   const d = X.add(M, 'domain', { n: 'DelDom', an: 'Del Attr', cn: 'Del Col', t: 'VARCHAR(30)', nn: true, def: "'x'", d: 'Domain definition text' }); const f = X.add(M, 'folder', { n: 'DomFolder' }); d.fo = f.id; M.e[0].a.push({ id: 'z1', n: 'Del Attr', t: 'CHAR(10)', dom: d.id });

@@ -1,7 +1,7 @@
 // Browser tests for the relationship / attribute / display leftovers: the foreign key attribute form, Create Domain, Units, physical display defaults,
 // relationship texts, Relationship Color submenu, Colors & Fonts, key-less non-specific relationships.
 const assert = require('assert');
-const { cancelEe, launch, stub, tmp, until, cmd, relTool, editAttribute, openDisplay } = require('../helpers');
+const { cancelEe, launch, stub, tmp, until, relTool, editAttribute, openDisplay } = require('../helpers');
 
 const ENT = (id, n, x, y, extra = {}) => ({ id, n, x, y, a: [{ id: id + '1', n: n + ' Id', t: 'CHAR(10)', pk: true }], ...extra });
 const MODEL = (more = []) => ({ v: 2, target: 'postgres', views: [], e: [ENT('p', 'P', 80, 60), ENT('c', 'C', 440, 140), ...more], r: [{ id: 'r1', p: 'p', c: 'c', ident: false, card: '1:N', opt: false }] });

@@ -1,6 +1,6 @@
 // The Model Explorer lists EVERY object of a model of real size (no cap of 400 rows), fast: a synthetic model of 90 entities, 510 relationships and 3000 attributes.
 const assert = require('assert');
-const { launch, stub, tmp, until } = require('../helpers'), { bigModel } = require('../bigmodel');
+const { launch, stub, tmp } = require('../helpers'), { bigModel } = require('../bigmodel');
 
 module.exports = test => {
   test('big-explorer: the 500th relationship is in the explorer and can be selected; filter, scroll, Home and End work; each step stays fast', async () => {

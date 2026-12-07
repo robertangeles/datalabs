@@ -96,7 +96,7 @@ const asObjects = () => { const out = new Set(); for (const id of [...multi, ...
 const asDraw = () => { const all = M.draw || [], out = new Set(); for (const id of [...multi, ...(sel ? [sel] : [])]) { const o = all.find(x => x.id === id); if (!o) continue; out.add(o.id); if (o.k === 'line') { out.add(o.a); out.add(o.b); } } return all.filter(o => out.has(o.id) && ['shape', 'text', 'title', 'line'].includes(o.k)); };
 const asSame = (a, b) => a.k === b.k && a.x === b.x && a.y === b.y && (a.t || a.n || '') === (b.t || b.n || '') && (a.lv || '') === (b.lv || '');
 function asCopyDraw(dgId) { // -> how many copies were made in submodel dgId
-  const src = asDraw(), map = new Map(), made = []; let n = 0;
+  const src = asDraw(), map = new Map(); let n = 0;
   for (const o of src.filter(x => x.k !== 'line')) {
     const have = (M.draw || []).find(x => x.dg === dgId && asSame(x, o)); if (have) { map.set(o.id, have.id); continue; }
     const c = JSON.parse(JSON.stringify(o)); c.id = uid(); c.dg = dgId; M.draw.push(c); map.set(o.id, c.id); n++;

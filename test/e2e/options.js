@@ -142,8 +142,8 @@ module.exports = test => {
     await until(page, () => document.getElementById('opt-msg').open); assert.ok(/under 1|from 1 to 1440/.test(await page.textContent('#opt-msg .opt-tx'))); await page.click('#opt-msg-ok'); await page.fill('[data-k="app.autoSaveMin"]', '1'); await ok(page);
     assert.ok(await page.evaluate(() => optTimer !== null), 'the timer runs');
     await page.evaluate(() => { M.e[0].n = 'Renamed'; commit(); }); await page.evaluate(() => optsAutoSave()); assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).e[0].n, 'Renamed'); assert.ok(!(await page.evaluate(() => dirty)));
-    let asked = 0; await app.evaluate(({ dialog }) => { dialog.showSaveDialog = async () => { global.__asked = (global.__asked || 0) + 1; return { canceled: true }; }; });
-    await cmd(page, 'new'); await page.evaluate(() => { M.name = 'untitled work'; commit(); }); await page.evaluate(() => optsAutoSave()); asked = await app.evaluate(() => global.__asked || 0); assert.strictEqual(asked, 0, 'no dialog from auto-save');
+    await app.evaluate(({ dialog }) => { dialog.showSaveDialog = async () => { global.__asked = (global.__asked || 0) + 1; return { canceled: true }; }; });
+    await cmd(page, 'new'); await page.evaluate(() => { M.name = 'untitled work'; commit(); }); await page.evaluate(() => optsAutoSave()); const asked = await app.evaluate(() => global.__asked || 0); assert.strictEqual(asked, 0, 'no dialog from auto-save');
     await open(page); await page.uncheck('[data-k="app.autoSave"]'); await ok(page); assert.ok(await page.evaluate(() => optTimer === null), 'switched off: no timer'); await close(app);
   });
 

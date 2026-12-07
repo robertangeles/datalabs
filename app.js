@@ -117,6 +117,7 @@ function fit() {
   V.tx = (W - (b.x1 - b.x0) * V.s) / 2 - b.x0 * V.s; V.ty = (Hh - (b.y1 - b.y0) * V.s) / 2 - b.y0 * V.s;
   applyView();
 }
+// eslint-disable-next-line no-redeclare -- shadows window.screen on purpose; shell.js and diagram-objects-dialogs.js call this screen()
 const screen = ev => { const b = cv.getBoundingClientRect(); return { x: ev.clientX - b.left, y: ev.clientY - b.top }; };
 const world = ev => { const p = screen(ev); return { x: (p.x - V.tx) / V.s, y: (p.y - V.ty) / V.s }; };
 
@@ -1369,7 +1370,7 @@ const verByHash = h => versions.find(v => v.hash === h);
 const vdesc = v => `“${v.subject}” (${v.hash.slice(0, 7)})`;
 // Show what changed from `older` to `newer` (models + titles). Two layers: which objects changed, and what that means for the database.
 function verShowDiff(olderM, newerM, title) {
-  const d = tgt(), objs = [], items = [];
+  const d = tgt(), objs = [];
   const fa = REPO.toFiles(olderM), fb = REPO.toFiles(newerM), paths = new Set([...fa.keys(), ...fb.keys()]);
   for (const p of [...paths].sort()) if (fa.get(p) !== fb.get(p)) objs.push(`<li><b>${!fa.has(p) ? 'added' : !fb.has(p) ? 'removed' : 'changed'}</b> ${esc(pathLabel(p, [newerM, olderM]))}</li>`);
   let res;

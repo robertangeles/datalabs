@@ -6,7 +6,7 @@ const run = async fn => { const app = await _electron.launch({ args: [root, '--d
   const a = await run(app => app.evaluate(async ({ safeStorage }) => ({ avail: await safeStorage.isAsyncEncryptionAvailable(), backend: safeStorage.getSelectedStorageBackend?.() ?? 'n/a', enc: (await safeStorage.encryptStringAsync('s3cret-Pw!')).toString('base64') })));
   assert.ok(a.avail, 'the OS key store is available'); assert.ok(a.enc && !Buffer.from(a.enc, 'base64').toString('latin1').includes('s3cret-Pw!'), 'the stored bytes do not contain the password');
   fs.writeFileSync(file, a.enc);
-  const b = await run(app => app.evaluate(async ({ safeStorage }, enc) => { const ok = (await safeStorage.decryptStringAsync(Buffer.from(enc, 'base64'))).result; let bad = null; try { bad = (await safeStorage.decryptStringAsync(Buffer.from('AAAA', 'base64'))).result; } catch { bad = 'threw'; } return { ok, bad }; }, fs.readFileSync(file, 'utf8')));
+  const b = await run(app => app.evaluate(async ({ safeStorage }, enc) => { const ok = (await safeStorage.decryptStringAsync(Buffer.from(enc, 'base64'))).result; let bad; try { bad = (await safeStorage.decryptStringAsync(Buffer.from('AAAA', 'base64'))).result; } catch { bad = 'threw'; } return { ok, bad }; }, fs.readFileSync(file, 'utf8')));
   assert.strictEqual(b.ok, 's3cret-Pw!', 'a second run of the app decrypts what the first one stored'); assert.notStrictEqual(b.bad, 's3cret-Pw!');
   console.log(`keyring ok (backend ${a.backend}); second run decrypted: yes`);
 })().catch(e => { console.error(e.stack || e); process.exit(1); });

@@ -1,7 +1,7 @@
 // run: node test/concept.test.js — the conceptual level and its links to the logical one (pure model code; the page and files are covered elsewhere).
 const assert = require('assert');
 const m = require('../model.js'), REPO = require('../repo.js');
-const { sample, clone, find } = require('./fixtures');
+const { sample, find } = require('./fixtures');
 
 // ---- generate concepts from a logical model: one per entity, one per relationship, all linked
 {

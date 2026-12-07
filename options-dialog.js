@@ -169,7 +169,7 @@ function optControl(c, gi, ci) {
   return `<label class="opt-f${off}"${ti}><span class="opt-lb">${optEsc(c.l)}</span>${box}</label>`;
 }
 function optUndoPage() {
-  const rows = OPT_UNDO.map(([l, k], i) => `<label class="chk${k ? '' : ' off'}"${k ? '' : ` title="${OPT_NA.nowarn}"`}><input type="checkbox" ${k ? `data-k="${k}"` : 'disabled'} ${k ? (optD[k] ? 'checked' : '') : 'checked'}> Show Undo Warning For ${optEsc(l)}</label>`).join('');
+  const rows = OPT_UNDO.map(([l, k]) => `<label class="chk${k ? '' : ' off'}"${k ? '' : ` title="${OPT_NA.nowarn}"`}><input type="checkbox" ${k ? `data-k="${k}"` : 'disabled'} ${k ? (optD[k] ? 'checked' : '') : 'checked'}> Show Undo Warning For ${optEsc(l)}</label>`).join('');
   return `<div class="opt-undo"><div class="opt-list" role="group" aria-label="Undo warnings">${rows}</div><div class="opt-side"><button type="button" data-act="all">${OPT_TEXT.selectAll}</button><button type="button" data-act="none">${OPT_TEXT.deselectAll}</button></div></div>
     <label class="opt-f"><span class="opt-lb">Maximum number of undo</span><input type="text" inputmode="numeric" data-k="undo.max" value="${optEsc(optD['undo.max'])}" maxlength="6" aria-label="Maximum number of undo" style="width:5em"></label>
     <p class="hint" style="white-space:pre-wrap">Enter a number from 0 to 64. 0 turns Undo off.</p>`;

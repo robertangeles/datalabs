@@ -336,7 +336,7 @@ const DOBUI = (() => {
     if (PW.ora && ex) for (const e of uwTables()) for (const [, p] of UW_PERMS) { const v = permCell(e, ex.n, p); if (v) PW.perm[e.id + '|' + p] = v; }
     principalRender(); mkDialog('dpw').showModal(); const f = $('dpw').querySelector('[data-f=n]'); if (f) f.focus();
   }
-  function uwPage(d) {
+  function uwPage() {
     const x = PW.x, pg = PW.page, esc2 = esc;
     const legend = '<fieldset class="uw-legend"><legend>Legend</legend><p>✔ Granted &nbsp; ✖ Revoked</p></fieldset>';
     if (pg === 1) {
@@ -356,7 +356,7 @@ const DOBUI = (() => {
   }
   function principalRender() {
     const d = mkDialog('dpw'), user = PW.kind === 'user', word = user ? 'User' : 'Role', ok = !!PW.n.trim();
-    d.innerHTML = `<h3>${word} Wizard${PW.ora ? ` - Page ${PW.page} of 5` : ''}</h3>${PW.ora ? uwPage(d) : `<div class="two"><fieldset><legend>Properties</legend><label>${word} Name<input data-f="n" maxlength="128" autocomplete="off" value="${esc(PW.n)}"></label></fieldset>
+    d.innerHTML = `<h3>${word} Wizard${PW.ora ? ` - Page ${PW.page} of 5` : ''}</h3>${PW.ora ? uwPage() : `<div class="two"><fieldset><legend>Properties</legend><label>${word} Name<input data-f="n" maxlength="128" autocomplete="off" value="${esc(PW.n)}"></label></fieldset>
       <fieldset><legend>${user ? 'Roles' : 'Users'}</legend><ul class="dob-ents" data-f="members"></ul><button type="button" disabled title="Membership is not modelled">Add</button> <button type="button" disabled title="Membership is not modelled">Drop</button></fieldset></div>`}
       <p class="err dob-err" role="alert"></p><menu><button type="button" data-act="cancel">Cancel</button><button type="button" data-act="help">Help</button><button type="button" data-act="back" ${PW.ora && PW.page > 1 ? '' : 'disabled'}>Back</button><button type="button" data-act="next" ${PW.ora && ok && PW.page < 5 ? '' : 'disabled'}>Next</button><button type="button" data-act="ok" ${ok ? '' : 'disabled'}>Finish</button></menu>`;
     if (d._wired) return; d._wired = true;

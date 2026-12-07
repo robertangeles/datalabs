@@ -1,3 +1,4 @@
+// @ts-check
 // JSON Instance: versions and the logical-to-physical datatype mapping of each. Generated, then hand-edited only where its notes say.
 // A cell is the physical type for the logical type of the same position in LOGICAL_LIST (typemap.js); {L} {P} {S} take the column's length, precision and scale ({L=18}: with that default).
 // Not generated: gen is false, so this family is listed but cannot be chosen as a physical model's platform; why says so in the wizard's tooltip.

@@ -1,7 +1,7 @@
 // Shared pieces of the fuzz tests (plain Node, no dependency): a seeded PRNG, invented-name pools, a stable stringify,
 // the random model builder that mirrors the page's edits (app.js commit()), and the invariant checks.
 // Everything is reproducible by seed: Math.random is replaced by the seeded stream while a sequence runs (model.js uid() uses it).
-const MD = require('../../model.js'), DDL = require('../../ddl.js'), TM = require('../../typemap.js'), PL = require('../../platforms.js'), AMV = require('../../attrmove.js'), P = require('../../ddlparse.js');
+const MD = require('../../model.js'), DDL = require('../../ddl.js'), PL = require('../../platforms.js'), AMV = require('../../attrmove.js'), P = require('../../ddlparse.js');
 
 // ---- seeded PRNG (mulberry32) ----
 function rng(seed) {
@@ -122,9 +122,6 @@ const BAG = OP_NAMES.flatMap(n => Array(Math.round((WEIGHT[n] || 1) * 2)).fill(n
 const REL_KINDS = ['ident', 'nonid', 'nonido', 'one', 'nm', 'recursive', 'om', 'n'];
 
 // ---- invariants ----
-function refIds(M) { // every id an object may name
-  const s = new Set([...M.e.map(e => e.id), ...M.e.flatMap(e => e.a.map(a => a.id)), ...M.r.map(r => r.id)]); return s;
-}
 function wrap(msg, S, step, extra) { const e = new Error(`${msg}\n  seed=${S.seed} step=${step} ops=${S.log.slice(-6).join(' > ')}${extra ? '\n' + extra : ''}${process.env.ER_FUZZ_DUMP ? '\n  before the step: ' + S.before + '\n  after: ' + JSON.stringify(S.M) : ''}`); e.fuzz = true; return e; }
 function invariants(S, step) {
   const M = S.M, fail = (m, x) => { throw wrap(m, S, step, x); };

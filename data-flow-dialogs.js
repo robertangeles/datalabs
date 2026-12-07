@@ -299,7 +299,7 @@ function lnRuleDraw() {
   if (R.tab === 'info') body = `<label>Rule Name:<input data-lr="n" value="${esc(R.n)}" maxlength="200" autocomplete="off"></label><label>Rule Type:<select data-lr="type">${LN.RULE_TYPES.map(([k, l]) => `<option value="${k}" ${R.type === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>${lnValueHtml(R.D)}`;
   else {
     const q = R.only, mark = (k, id) => R.bound[k].has(id), cls = [['a', 'Attribute'], ['e', 'Entity'], ['t', 'Transformations']];
-    let tree = '';
+    let tree;
     if (R.cls === 'e') tree = `<div>Diagram</div><div style="margin-left:14px">Logical</div>` + M.e.filter(e => !q || mark('e', e.id)).map(e => `<label style="margin-left:28px"><input type="checkbox" data-lb="e:${esc(e.id)}" ${mark('e', e.id) ? 'checked' : ''}> ${esc(e.n)}</label>`).join(''); // the tree: Diagram > Logical > entities
     else if (R.cls === 'a') tree = M.e.filter(e => !q || e.a.some(a => mark('a', a.id))).map(e => `<div><span class="tw" data-lb="open:${esc(e.id)}" style="cursor:pointer">${R.open.has(e.id) ? '▾' : '▸'}</span> ${esc(e.n)}</div>${R.open.has(e.id) || q ? e.a.filter(a => !q || mark('a', a.id)).map(a => `<label style="margin-left:20px"><input type="checkbox" data-lb="a:${esc(a.id)}" ${mark('a', a.id) ? 'checked' : ''}> ${esc(a.n)}</label>`).join('') : ''}`).join('');
     else tree = (M.dflows || []).map(df => `<div>${esc(df.n)}</div>${df.tr.filter(t => !q || mark('t', t.id)).map(t => `<label style="margin-left:20px"><input type="checkbox" data-lb="t:${esc(t.id)}" ${mark('t', t.id) ? 'checked' : ''}> ${esc(t.n)}</label>`).join('')}`).join('');
@@ -358,7 +358,7 @@ function lnRuleOk() {
 let lnT = null;
 const lnColInfo = ep => {
   const d = LN.describe(M, ep), col = LN.tableColumns(M, ep.c !== undefined ? { s: ep.s, t: ep.t } : { e: ep.e }).find(c => LN.key(c.ep) === LN.key(ep));
-  let def = ''; if (ep.e !== undefined) { const a = attr(M, ep.a); def = (a && a.d) || ''; } else { const s = (M.systems || []).find(x => x.id === ep.s), t = LN.tableOf(s, ep.t), c = t && t.cols.find(x => lnLc(LN.colName(x)) === lnLc(ep.c)); def = (c && c.d) || ''; }
+  let def; if (ep.e !== undefined) { const a = attr(M, ep.a); def = (a && a.d) || ''; } else { const s = (M.systems || []).find(x => x.id === ep.s), t = LN.tableOf(s, ep.t), c = t && t.cols.find(x => lnLc(LN.colName(x)) === lnLc(ep.c)); def = (c && c.d) || ''; }
   return { model: ep.e !== undefined ? lnModelName() : d.system, table: d.table, col: d.col, type: (col && col.t) || '', def };
 };
 function lnTrEdit(dfId, id) {
@@ -558,7 +558,7 @@ function lnEeSave() { // the mappings edited in the attribute editors go in with
   if (JSON.stringify(lnFl) === JSON.stringify(M.flows || [])) return;
   if (lnFl.length) M.flows = lnFl; else delete M.flows; pruneFlows(M);
 }
-function lnEntityTab(D, e) {
+function lnEntityTab(D) {
   const used = USE.whereUsed(M, eeId).uses.filter(u => u.kind === 'flow');
   return `<fieldset><legend>Data Sourcing</legend><label>How often is the data sourced<input data-p="lin.freq" value="${esc(getP(D, 'lin.freq') ?? 'Unknown')}" maxlength="200"></label><label>When was it last sourced<input data-p="lin.last" value="${esc(getP(D, 'lin.last') ?? 'Unknown')}" maxlength="200"></label></fieldset>
     <fieldset><legend>Transfer Details Rules</legend>${lnRulesHtml(lnEeHost())}</fieldset>
@@ -570,7 +570,7 @@ const lnAeHost = () => ({ get: () => (aeD.lin || {}).rules, set: l => { if (l &&
 const lnAeM = () => ({ ...M, flows: lnFl, e: M.e.map(e => (e.id === eeId ? { ...e, a: eeD.a.map(a => (a.id === aeD.id ? aeD : a)) } : e)) }); // the model as the open editors would leave it
 const lnAeEp = () => ({ e: eeId, a: aeD.id });
 const LN_SUB = [['Direct Sources', 'source', 'direct', 'src', 'd', 'Source'], ['Secondary Sources', 'source', 'secondary', 'src', 's', 'Source'], ['Direct Targets', 'target', 'direct', 'tgt', 'd', 'Target'], ['Secondary Targets', 'target', 'secondary', 'tgt', 's', 'Target']];
-function lnAttrTab(T, a) {
+function lnAttrTab(T) {
   if (T === 'Transfer Details Rules') return lnRulesHtml(lnAeHost());
   const X = lnAeM(), m = phys() && M.pm ? M.pm : 'L', ep = lnAeEp(), cur = LN_SUB.find(s => s[0] === LNS.aTab) || LN_SUB[0];
   const subs = LN_SUB.map(s => { const f = (s[1] === 'source' ? LN.sourcesOf : LN.targetsOf)(X, ep, s[2]); return { s, f, on: LN.registered(M, m, s[3], s[4]).length > 0 }; }), at = subs.find(x => x.s === cur);
@@ -599,7 +599,7 @@ function lnMapEdit() {
   lnMapDraw(); $('lnmap').showModal();
 }
 function lnMapDraw() {
-  const Q = lnM, d = lnDlg('lnmap', 'wide'), X = lnAeM(), me = describe0(Q.ep);
+  const Q = lnM, d = lnDlg('lnmap', 'wide'), me = describe0(Q.ep);
   const refs = LN.registered(M, Q.m, Q.cur[3], Q.cur[4]);
   const trees = refs.map(r => {
     if (r.s !== undefined) { const s = (M.systems || []).find(x => x.id === r.s); if (!s) return ''; return `<div><b>${esc(s.n)}</b> <span class="hint">${esc((LN.SRC_TYPES.find(x => x[0] === LN.typeOf(s)) || [0, ''])[1])}</span></div>${(s.tables || []).map(t => { const k = 's:' + s.id + ':' + t.n; return `<div style="margin-left:14px"><span class="tw" data-lm="open:${esc(k)}" style="cursor:pointer">${Q.open.has(k) ? '▾' : '▸'}</span> ${esc(t.n)}</div>${Q.open.has(k) ? t.cols.map(c => { const ep = { s: s.id, t: t.n, c: LN.colName(c) }; return `<label style="margin-left:34px"><input type="checkbox" data-lm="tick:${esc(LN.key(ep))}" data-ep="${esc(JSON.stringify(ep))}" ${Q.ticks.has(LN.key(ep)) ? 'checked' : ''}> ${esc(LN.colName(c))}</label>`; }).join('') : ''}`; }).join('')}`; }

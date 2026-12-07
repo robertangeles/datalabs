@@ -133,7 +133,7 @@ module.exports = test => {
   test('props6: Name Handling shows what the Generate Physical Model wizard applied', async () => {
     const { app, page } = await launch(tmp()); const errs = []; page.on('pageerror', e => errs.push(String(e)));
     await setModel(page, MODEL());
-    await page.evaluate(() => { const o = PGEN.defaults(M); o.name = 'Phys'; o.platform = 'sqlserver'; o.spaces = 'underscore'; o.case = 'upper'; o.invalid = 'underscore'; const r = PGEN.generate(M, o); commit(); }); await cmd(page, 'levelPhysical');
+    await page.evaluate(() => { const o = PGEN.defaults(M); o.name = 'Phys'; o.platform = 'sqlserver'; o.spaces = 'underscore'; o.case = 'upper'; o.invalid = 'underscore'; PGEN.generate(M, o); commit(); }); await cmd(page, 'levelPhysical');
     await open(page, 'modelProps'); await page.click('#mp [data-mt=nh]');
     assert.deepStrictEqual(await page.locator('#mp fieldset input').evaluateAll(l => l.map(i => i.value)), ['Replace with underscores _', 'Convert to upper case', 'Replace with underscores']);
     await page.click('#mp-cancel'); await until(page, () => !document.getElementById('mp').open); await close(app, errs);

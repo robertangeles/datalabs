@@ -47,7 +47,7 @@ async function rvqClick(k) {
   }
 }
 function rvRender() {
-  const b = $('rv').querySelector('.g4-body'), S = rv.res.schema; $('rv').querySelector('h3').textContent = `Reverse Engineer Wizard - Page ${rv.page} of 5`; $('rv').querySelector('p.chk-error').textContent = '';
+  const b = $('rv').querySelector('.g4-body'); $('rv').querySelector('h3').textContent = `Reverse Engineer Wizard - Page ${rv.page} of 5`; $('rv').querySelector('p.chk-error').textContent = '';
   if (rv.page === 2) b.innerHTML = `<div class="g4-two" style="grid-template-columns:1fr 1fr"><div><label>Datasource Name <input readonly value="${esc(rv.db)}"></label><label>Datasource Type <input readonly value="${esc(PLATFORM[rvDialect()] || rvDialect())}"></label>
     ${rv.owner ? `<label>${rv.kind === 'mysql' ? 'Database' : 'Owner'} List <input readonly value="${esc(rv.owner)}"></label>` : ''}</div>
     <fieldset><legend>Include</legend>${RV_KINDS.map(([k, l]) => `<label class="chk"><input type="checkbox" data-rvinc="${k}" ${rv.inc[k] ? 'checked' : ''}> ${l} (${rvNames(k).length})</label>`).join('')}
@@ -83,7 +83,7 @@ async function rvFinish() {
   const model = r.model; if (o.dom) notes.push(`Created ${INF.inferDomains(model, uid)} domain(s).`);
   const warnings = [...rv.res.read, ...r.warnings, ...notes];
   $('rv').close(); intoDoc(model, null, true, warnings); // a new document
-  let crowd = ''; if (o.layout !== 'hierarchical') { await layoutApply(o.layout); crowd = crowdNote(); } else crowd = layoutImported(); // (the hierarchical default: Auto-Arrange for the boxes as drawn)
+  let crowd; if (o.layout !== 'hierarchical') { await layoutApply(o.layout); crowd = crowdNote(); } else crowd = layoutImported(); // (the hierarchical default: Auto-Arrange for the boxes as drawn)
   toast(`Imported ${model.e.length} table(s), ${model.r.length} relationship(s), ${model.views.length} view(s).${warnings.length ? ` ${warnings.length} note(s) in the side panel.` : ''}${crowd ? ' ' + crowd : ''}`, true);
   rv = null;
 }

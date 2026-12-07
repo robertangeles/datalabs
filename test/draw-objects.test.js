@@ -113,7 +113,7 @@ const bad = M => m.validate(M), svg = (M, x = {}) => DG.standalone({ M, ...x });
 }
 // ---- Colors & Fonts > Colors roles of the objects: a role colours an object with no colour of its own; its own colour wins
 {
-  const M = mk(); const sh = O.addShape(M, 'rect', { x: 10, y: 400 }); sh.t = 'Shape text'; const tx = O.addText(M, { x: 200, y: 400 }, { w: 90, h: 30 }, 'Hi'); const ln = O.addLine(M, sh.id, tx.id); const b = O.bdoAdd(M, { x: 400, y: 400 });
+  const M = mk(); const sh = O.addShape(M, 'rect', { x: 10, y: 400 }); sh.t = 'Shape text'; const tx = O.addText(M, { x: 200, y: 400 }, { w: 90, h: 30 }, 'Hi'); O.addLine(M, sh.id, tx.id); O.bdoAdd(M, { x: 400, y: 400 });
   M.colors = { shb: '#aa0000', shf: '#00aa00', shx: '#0000aa', sht: '#123456', tf: '#654321', ln: '#abcdef', bot: '#fedcba', bof: '#111111', bob: '#222222' };
   const s = svg(M, { dnames: true });
   for (const c of ['fill="#aa0000" stroke="#00aa00"', 'fill:#0000aa', 'fill:#123456', 'fill:#654321', 'stroke="#abcdef"', 'fill="#fedcba"', 'stroke="#111111"', 'fill="#222222"']) assert.ok(s.includes(c), c);
