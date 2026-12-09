@@ -3,15 +3,15 @@ const assert = require('assert');
 const m = require('../model.js'), d = require('../ddl.js'), U = require('../usage.js'), REPO = require('../repo.js'), MJ = require('../modeljson.js'), C = require('../compare.js');
 const { sample, modelJson, clone } = require('./fixtures');
 
-const M = sample(); M.target = 'postgres'; M.e[0].sc = 'sales';
+const M = sample(); M.target = 'postgres'; M.e[0].sc = 'sales'; const base = d.sql(M, 'postgres');
 assert.strictEqual(m.delPhysical(M, 'nope'), false, 'a model without physical models has nothing to delete');
 const dev = m.addPhysical(M, 'Dev', { catalog: 'shop', sfx: '_dev' }), snow = m.addPhysical(M, 'Snow', { target: 'snowflake', catalog: 'SHOP', sfx: '_prod' });
 assert.deepStrictEqual(M.physical.map(p => p.n), ['Physical model', 'Dev', 'Snow'], 'the first call records the existing settings as the first model');
 assert.strictEqual(M.pm, M.physical[0].id); assert.strictEqual(m.validate(M), null);
 { const X = clone(M); m.addPhysical(X, 'Bad').target = 'nope'; assert.ok(m.validate(X), 'an unknown target is refused'); }
 // one logical model, three physical models, three scripts
-// eslint-disable-next-line no-unused-vars -- first (the base script) is never checked: a check to add
 const first = d.sql(M, 'postgres'), devSql = d.sql(m.physicalView(M, dev.id), 'postgres', { owner: true }), snowSql = d.sql(m.physicalView(M, snow.id), 'snowflake'); // owner: schemas are written only with Generate Owner (PostgreSQL)
+assert.strictEqual(first, base, 'adding physical models leaves the existing script as it was');
 assert.ok(/CREATE SCHEMA IF NOT EXISTS "sales_dev"/.test(devSql) || devSql.includes('sales_dev'), 'the suffix is on every schema of the dev model');
 assert.ok(!d.sql(M, 'postgres', { owner: true }).includes('sales_dev') && snowSql.includes('sales_prod'));
 assert.strictEqual(m.physicalView(M, dev.id).pm, dev.id); assert.strictEqual(M.pm, M.physical[0].id, 'a view never changes the original');

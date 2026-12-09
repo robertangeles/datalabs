@@ -48,8 +48,7 @@ const USE = (() => {
       return { title: `Entity ${e.n}`, uses, tree: modelTree(M, id, e, from) };
     }
     for (const o of M.e) { const a = o.a.find(x => x.id === id); if (!a) continue;
-      // eslint-disable-next-line no-unused-vars -- r is unused: each referencing column is listed once per relationship: a known bug, to fix
-      for (const r of M.r) for (const p of M.e) for (const b of p.a) if (b.fk && MD.fkLinks(b).some(l => l.ref === id)) push('column', `${p.n}.${b.n} references it`, p.id);
+      for (const p of M.e) for (const b of p.a) if (b.fk && MD.fkLinks(b).some(l => l.ref === id)) push('column', `${p.n}.${b.n} references it`, p.id);
       for (const i of o.idx || []) if (i.cols.includes(id)) push('index', `Index ${i.n}`, o.id);
       for (const f of M.flows || []) for (const ep of [f.from, f.to]) if (ep.a === id) push('flow', `Lineage mapping${f.rule ? `: ${f.rule}` : ''}`, f.id);
       if (a.dom) push('domain', `Domain ${((M.domains || []).find(d => d.id === a.dom) || { n: '?' }).n}`, a.dom);

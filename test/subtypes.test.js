@@ -122,8 +122,7 @@ const a = (M, id, n) => M.e.find(e => e.id === id).a.find(x => x.n === n);
   const D = animals(); m.addRel(D, 'an', 'fish', { ident: true }); D.r[0].inh = true;
   const out = ddl.tableDdl(D, 'fish', 'postgres'); hasN(out, 'CREATE TABLE "Fish"(\n    "Fish Id"  character(10)  NOT NULL,\n    CONSTRAINT "PK5" PRIMARY KEY ("Fish Id")\n) INHERITS ("Animal")'); lacks(out, '"Animal Id"'); lacks(out, 'FOREIGN KEY');
   D.r[0].inh = 'yes'; assert.ok(/bad relationship inh/.test(m.validate(D)));
-  // eslint-disable-next-line no-unused-vars -- ph (the physical render before inh is set) is never checked: a check to add
-  const ph = DG.render({ M: D, phys: true, target: 'postgres', dg: null }); D.r[0].inh = true; assert.ok(/marker-start="url\(#mk-triS\)"/.test(DG.render({ M: D, phys: true, target: 'postgres', dg: null })), 'a hollow triangle at the parent end'); assert.ok(!/triS/.test(DG.render({ M: D, phys: false, target: 'postgres', dg: null })), 'only in the physical model');
+  D.r[0].inh = false; assert.ok(!/mk-triS/.test(DG.render({ M: D, phys: true, target: 'postgres', dg: null })), 'no triangle without Inherits'); D.r[0].inh = true; assert.ok(/marker-start="url\(#mk-triS\)"/.test(DG.render({ M: D, phys: true, target: 'postgres', dg: null })), 'a hollow triangle at the parent end'); assert.ok(!/triS/.test(DG.render({ M: D, phys: false, target: 'postgres', dg: null })), 'only in the physical model');
 }
 
 // ---- referential actions

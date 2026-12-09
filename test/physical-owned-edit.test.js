@@ -105,10 +105,10 @@ const throws = (M, fn, re, why) => { const before = JSON.stringify(M); assert.th
 
 // ---- readers see the edited tables: reports (HTML, site, RTF) physical sections, the object tree, capacity, compare, the diagram
 {
-  // eslint-disable-next-line no-unused-vars -- tree0 (the tree before the edit) is never compared: a check to add
   const M = made(), tree0 = RP.objectTree(M);
   d.ownedEdit(M, null, Y => { Y.e.find(x => x.n === 'Customer').n = 'Client'; Y.e.find(x => x.n === 'Client').pn = 'ClientTbl'; Y.e.push({ id: m.uid(), n: 'Audit', pn: 'AuditTbl', x: 1, y: 1, a: [{ id: m.uid(), n: 'Audit Id', t: 'INTEGER', pk: true }] }); });
   const labels = t => JSON.stringify(t); const pm = RP.objectTree(M).diagram[0].kids[1];
+  assert.ok(labels(tree0.diagram[0].kids[1]).includes('"Customer"') && !labels(tree0.diagram[0].kids[1]).includes('ClientTbl'), 'before the edit the physical branch listed the old table');
   assert.ok(labels(pm).includes('ClientTbl') && labels(pm).includes('AuditTbl') && !labels(pm).includes('"Customer"'), 'the physical branch of the object tree lists the independent tables');
   assert.ok(labels(RP.objectTree(M).diagram[0].kids[0]).includes('Customer'), 'the logical branch still lists the logical entities');
   const all = () => RP.objectTree(M).diagram[0].kids[1].kids[0].kids.find(x => x.key === 'g:t').kids.map(x => x.key);

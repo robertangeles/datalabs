@@ -28,8 +28,7 @@ const at = (style, props) => Object.fromEntries([...L.run(chain, chainE, style, 
 { const h = at('hierarchical'); assert.ok(h.c.y < h.o.y && h.o.y < h.l.y && h.c.x === h.o.x, 'Hierarchical: top to bottom by default'); }
 { const lr = at('hierarchical', { hier: { orient: 'lr' } }), bt = at('hierarchical', { hier: { orient: 'bt' } }), rl = at('hierarchical', { hier: { orient: 'rl' } });
   assert.ok(lr.c.x < lr.o.x && lr.o.x < lr.l.x && lr.c.y === lr.o.y, 'Left to Right'); assert.ok(bt.c.y > bt.o.y && bt.o.y > bt.l.y, 'Bottom to Top'); assert.ok(rl.c.x > rl.o.x && rl.o.x > rl.l.x, 'Right to Left'); }
-// eslint-disable-next-line no-unused-vars -- q is never read: the every() check tests no point: a check to add
-{ const o = at('orthogonal'); const xs = new Set(Object.values(o).map(q => q.x)), ys = new Set(Object.values(o).map(q => q.y)); assert.ok(Object.values(o).every(q => (xs.size > 1 || ys.size > 1)), 'Orthogonal: on a grid'); }
+{ const o = at('orthogonal'); assert.strictEqual(new Set(Object.values(o).map(q => q.x + ',' + q.y)).size, 3, 'Orthogonal: no two entities on the same point'); }
 { const o = at('orthogonal'); // customer -> order -> line is a 2x2 grid: line and order on the upper row, customer below the order
   assert.ok(o.l.y === o.o.y && o.l.x < o.o.x && o.c.y > o.o.y && o.c.x === o.o.x, 'Orthogonal: 2x2 grid ' + JSON.stringify(o)); }
 assert.strictEqual(L.LINES.hierarchical, 'orthogonal'); assert.strictEqual(L.LINES.orthogonal, 'orthogonal'); assert.strictEqual(L.LINES.tree, 'straight'); assert.strictEqual(L.LINES.circular, 'straight');

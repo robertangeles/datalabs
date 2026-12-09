@@ -51,10 +51,11 @@ assert.ok(d.lint(M, 'snowflake').some(w => /metric view/.test(w.msg)), 'Snowflak
 }
 // ---- save it as a repository and read it back (every level, links, metadata)
 {
-  const files = REPO.toFiles(M), back = REPO.fromFiles(files).model;
+  const N = JSON.parse(JSON.stringify(M)); m.syncFks(N); // numbered as the app does on load: PK<n> and Ref<Parent><n> come from these numbers
+  const files = REPO.toFiles(N), back = REPO.fromFiles(files).model;
   assert.ok([...files.keys()].some(p => p.startsWith('metrics/')) && [...files.keys()].some(p => p.startsWith('concepts/'))); assert.strictEqual(back.concepts.length, 5); assert.strictEqual(back.e.length, 5); assert.strictEqual(back.metrics.length, 1); assert.strictEqual(back.catalog, 'shop_cat'); assert.deepStrictEqual(back.schemas, M.schemas);
-  // eslint-disable-next-line no-unused-vars -- stm's assertion sits inside the trailing comment, so it never runs: a check to add
-  assert.strictEqual(back.diagrams.length, 4); assert.strictEqual(back.diagrams[0].objs.length, 4); assert.strictEqual(back.e.find(e => e.n === 'Customer').a.find(a => d.cname(a) === 'email').gt, 'Email Address'); const stm = x => x.replace(/CONSTRAINT PK\d+ /g, 'CONSTRAINT PK<n> ').split('\n\n').sort().join('\n\n'); // PK<n> is the table's ordinal in model order, and a repository lists entities by name assert.strictEqual(stm(d.sql(back, 'databricks')), stm(d.sql(M, 'databricks')), 'the same statements (a repository lists entities by name)');
+  assert.strictEqual(back.diagrams.length, 4); assert.strictEqual(back.diagrams[0].objs.length, 4); assert.strictEqual(back.e.find(e => e.n === 'Customer').a.find(a => d.cname(a) === 'email').gt, 'Email Address');
+  assert.strictEqual(d.sql(back, 'databricks'), d.sql(N, 'databricks'), 'the same script: the constraint numbers survive the repository');
 }
 { // facts found in the real industry models: long value patterns, free-text "tags", and ids that must never collide in a model with tens of thousands of attributes
   const J = JSON.parse(JSON.stringify(make())), prod = J.model.domains[0].products[0], a0 = prod.attributes[0], a1 = prod.attributes[1];

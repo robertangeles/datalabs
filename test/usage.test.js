@@ -19,6 +19,7 @@ const crm = L.addSystem(M, { n: 'CRM Customers', kind: 'database' }); L.addFlow(
   assert.deepStrictEqual(w.tree.physical.map(p => p.table), w.tree.physical.map(() => 'Customer'), 'the table name per physical model');
   const prod = U.whereUsed(M, 'prod'); assert.ok(prod.uses.some(u => u.kind === 'view' && /Expensive Products/.test(u.label)), 'a view that selects from the table');
   const col = U.whereUsed(M, att(M, 'cust', 'Id').id); assert.ok(/^Column Customer\.Id/.test(col.title) && col.uses.some(u => /references it/.test(u.label)), 'a key column: who references it');
+  assert.deepStrictEqual(col.uses.filter(u => /references it/.test(u.label)).map(u => u.label), ['Customer Order.Customer_Id references it', 'Person.Customer_Id references it'], 'each referencing column once, not once per relationship in the model');
   assert.ok(U.whereUsed(M, att(M, 'cust', 'Email').id).uses.some(u => u.kind === 'flow'));
   assert.strictEqual(U.whereUsed(M, 'nope'), null); assert.deepStrictEqual(U.whereUsed(M, 'stu').uses.filter(u => u.kind === 'view'), []);
   // a name with regex characters does not break the view search
