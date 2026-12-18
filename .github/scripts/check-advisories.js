@@ -47,9 +47,9 @@ function compare(a, b) {
 }
 function inRange(version, range) {
   if (typeof range !== 'string' || !range.trim()) throw new Error('advisory has no vulnerable version range');
-  return range.split(',').every(part => {
-    const m = /^\s*(<=|>=|<|>|=)?\s*(\S+)\s*$/.exec(part);
-    if (!m) throw new Error(`cannot read range "${range}"`);
+  const parts = [...range.matchAll(/(<=|>=|<|>|=)?\s*([^\s,<>=]+)/g)];
+  if (!parts.length || range.replace(/(<=|>=|<|>|=)?\s*([^\s,<>=]+)|[\s,]/g, '') !== '') throw new Error(`cannot read range "${range}"`);
+  return parts.every(m => {
     const c = compare(version, m[2]);
     switch (m[1] || '=') {
       case '<': return c < 0;
@@ -90,14 +90,17 @@ async function evaluate({ deps, sources, advisoriesFor, repositoryOf, exceptions
     if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(src.repo)) { problems.push(`${name}: source "${src.repo}" is not owner/repo`); rows.push({ name, version, status: 'NOT CHECKED (bad source)' }); continue; }
     const declared = repositoryOf(name);
     const declaredRepo = declared && (/github\.com[/:]([^/]+\/[^/#]+?)(?:\.git)?(?:[/#].*)?$/i.exec(declared) || [])[1];
-    if (!declaredRepo || declaredRepo.toLowerCase() !== src.repo.toLowerCase()) {
-      problems.push(`${name}: its package metadata names "${declared || '(nothing)'}" but advisory-sources.json says ${src.repo}; check which is right before trusting either`);
+    if (!declared) problems.push(`${name}: the installed package declares no repository, so advisory-sources.json (${src.repo}) cannot be cross-checked; confirm the source and set "repositoryUnchecked": true on its entry`);
+    else if (!src.repositoryUnchecked && (!declaredRepo || declaredRepo.toLowerCase() !== src.repo.toLowerCase())) {
+      problems.push(`${name}: its package metadata names "${declared}" but advisory-sources.json says ${src.repo}; check which is right before trusting either`);
     }
     let list;
     try { list = await advisoriesFor(src.repo); } catch (e) {
       problems.push(`${name}: advisory lookup for ${src.repo} failed: ${e.message}`);
       rows.push({ name, version, status: 'NOT CHECKED (lookup failed)' }); continue;
     }
+    const min = Number.isInteger(src.minAdvisories) ? src.minAdvisories : 0;
+    if (list.length < min) problems.push(`${name}: ${src.repo} returned ${list.length} published advisories, fewer than the ${min} recorded in advisory-sources.json. Either the list is hidden from this token (check access) or the project withdrew an advisory; if withdrawn, lower "minAdvisories" for ${name} to ${list.length} in a PR`);
     const hits = [];
     for (const a of list) {
       for (const v of a.vulnerabilities || []) {
@@ -118,13 +121,26 @@ async function evaluate({ deps, sources, advisoriesFor, repositoryOf, exceptions
   return { rows, problems, ok: problems.length === 0 };
 }
 
+// one retry for a network error or a 5xx; every request gives up after 20 s
+async function fetchRetry(url, opts) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const res = await fetch(url, { ...opts, signal: AbortSignal.timeout(20000) });
+      if (res.status >= 500 && attempt < 2) continue;
+      return res;
+    } catch (e) {
+      if (attempt >= 2) throw new Error(`request failed: ${e.name === 'TimeoutError' ? 'timed out after 20 s' : e.message}`);
+    }
+  }
+}
+
 // ---- GitHub API (paged; any non-200 is a failure, not an empty list) ----
 async function fetchAdvisories(repo, token) {
   const all = [];
   let url = `https://api.github.com/repos/${repo}/security-advisories?state=published&per_page=100`;
   for (let page = 0; url; page++) {
     if (page > 20) throw new Error('more than 20 pages');
-    const res = await fetch(url, { headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'datalabs-advisory-check', ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
+    const res = await fetchRetry(url, { headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'datalabs-advisory-check', ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
     if (res.status !== 200) throw new Error(`HTTP ${res.status}${res.headers.get('x-ratelimit-remaining') === '0' ? ' (rate limited)' : ''}`);
     const body = await res.json();
     if (!Array.isArray(body)) throw new Error('response is not a list');

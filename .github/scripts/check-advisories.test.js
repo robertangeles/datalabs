@@ -53,6 +53,25 @@ const MYSQL2 = require('./fixtures/mysql2-advisories.json'); // GET /repos/sidor
   assert.strictEqual(explicit.ok, true);
   assert.ok(/not checked: no GitHub repository/.test(explicit.rows[0].status));
 
+  // ranges written with spaces instead of commas still read; nonsense does not
+  assert.ok(inRange('3.23.0', '>= 3.22.0 < 3.26.0'));
+  assert.throws(() => inRange('3.23.0', '>= 3.22.0 || < 1.0.0'), /cannot read (range|version)/);
+
+  // minimum count: a list that shrinks below the recorded count fails, with the withdrawn-advisory hint
+  const shrunk = await run('3.27.0', { sources: { mysql2: { repo: 'sidorares/node-mysql2', minAdvisories: MYSQL2.length } }, advisoriesFor: async () => MYSQL2.slice(1) });
+  assert.strictEqual(shrunk.ok, false);
+  assert.ok(/returned 12 .* fewer than the 13 .* lower "minAdvisories"/.test(shrunk.problems[0]));
+  const hidden = await run('3.27.0', { sources: { mysql2: { repo: 'sidorares/node-mysql2', minAdvisories: 13 } }, advisoriesFor: async () => [] });
+  assert.strictEqual(hidden.ok, false, 'an empty 200 from a source that had advisories fails');
+  const same = await run('3.27.0', { sources: { mysql2: { repo: 'sidorares/node-mysql2', minAdvisories: 13 } } });
+  assert.strictEqual(same.ok, true);
+
+  // no declared repository: its own message, not the tampering one; repositoryUnchecked accepts it after review
+  const nodecl = await run('3.27.0', { repositoryOf: () => undefined });
+  assert.ok(/declares no repository/.test(nodecl.problems[0]) && !/check which is right/.test(nodecl.problems[0]));
+  const unchecked = await run('3.27.0', { repositoryOf: () => 'git+https://github.com/elsewhere/x.git', sources: { mysql2: { repo: 'sidorares/node-mysql2', repositoryUnchecked: true } } });
+  assert.strictEqual(unchecked.ok, true);
+
   // a range or severity it cannot read is a failure, not a skip
   const odd = await run('3.27.0', { advisoriesFor: async () => [{ ghsa_id: 'GHSA-aaaa-bbbb-cccc', severity: 'high', vulnerabilities: [{ package: { ecosystem: 'npm', name: 'mysql2' }, vulnerable_version_range: '^3.0.0' }] }] });
   assert.strictEqual(odd.ok, false);
