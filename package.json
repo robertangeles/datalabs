@@ -29,7 +29,7 @@
   "dependencies": {
     "@justybase/db2": "0.1.0-alpha.4",
     "mysql2": "^3.27.0",
-    "oracledb": "26.0.0",
+    "oracledb": "26.1.0",
     "pg": "^8.23.1",
     "sql.js": "^1.12.0",
     "tedious": "20.6.0"
