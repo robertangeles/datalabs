@@ -4,18 +4,23 @@ on:
   workflow_dispatch:
   push:
     branches: [db2-live]
+permissions:
+  contents: read
+
 jobs:
   db2:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 24 }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version-file: .nvmrc }
       - run: npm ci
       - name: Start Db2
         run: |
-          PW="Aa1$(openssl rand -hex 12)"; echo "::add-mask::$PW"; echo "DB2_PASSWORD=$PW" >> "$GITHUB_ENV"
+          PW="Aa1$(openssl rand -hex 12)" # random per run, for a throwaway container on this runner; not a repository secret
+          echo "::add-mask::$PW" # nosemgrep: unsafe-add-mask-workflow-command
+          echo "DB2_PASSWORD=$PW" >> "$GITHUB_ENV"
           for i in 1 2 3 4 5 6; do docker pull icr.io/db2_community/db2:12.1.5.0 && break; echo "pull failed, retry $i"; sleep 30; done
           docker run -d --name db2 --privileged -p 127.0.0.1:50000:50000 -p 127.0.0.1:50001:50001 -e LICENSE=accept -e DB2INSTANCE=db2inst1 -e DB2INST1_PASSWORD="$PW" -e DBNAME=testdb icr.io/db2_community/db2:12.1.5.0
           for i in $(seq 1 240); do docker logs db2 2>&1 | grep -q "Setup has completed" && break; sleep 5; done
@@ -23,15 +28,17 @@ jobs:
       - name: Turn on TLS in Db2 (a self-signed certificate for 127.0.0.1 and localhost, port 50001)
         run: |
           D="$RUNNER_TEMP/db2tls"; mkdir -p "$D"; cd "$D"
+          export KP="$(openssl rand -hex 16)" # keystore password, made per run and never printed: passed by env and by a 0600 file, never on a command line the log echoes
           openssl req -x509 -newkey rsa:2048 -nodes -keyout server.key -out server.crt -days 3 -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1,DNS:localhost"
-          openssl pkcs12 -export -inkey server.key -in server.crt -out server.p12 -name dbsrv -passout pass:KeyPw123x -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -macalg sha1
+          openssl pkcs12 -export -inkey server.key -in server.crt -out server.p12 -name dbsrv -passout env:KP -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -macalg sha1
           docker exec -u root db2 bash -c 'if command -v microdnf >/dev/null; then microdnf install -y libicu; elif command -v dnf >/dev/null; then dnf install -y libicu; else yum install -y libicu; fi' 2>&1 | tail -3 || true
-          docker exec db2 mkdir -p /tmp/ssl && docker cp server.p12 db2:/tmp/ssl/server.p12 && docker exec db2 chown -R db2inst1 /tmp/ssl
+          (umask 077; printf '%s' "$KP" > kp)
+          docker exec db2 mkdir -p /tmp/ssl && docker cp server.p12 db2:/tmp/ssl/server.p12 && docker cp kp db2:/tmp/ssl/kp && docker exec db2 chown -R db2inst1 /tmp/ssl && docker exec db2 chmod 600 /tmp/ssl/kp && rm -f kp
           docker exec db2 su - db2inst1 -c '
-            set -e; G=/opt/ibm/db2/V12.1/gskit/bin/gsk9certutil_64; export LD_LIBRARY_PATH=/opt/ibm/db2/V12.1/lib64/gskit_db2:/opt/ibm/db2/V12.1/lib64:$LD_LIBRARY_PATH;
-            $G -keydb -create -db /tmp/ssl/server.kdb -pw KeyPw123x -type cms -stash
-            $G -cert -import -file /tmp/ssl/server.p12 -type pkcs12 -pw KeyPw123x -target /tmp/ssl/server.kdb -target_pw KeyPw123x -target_type cms -label dbsrv
-            $G -cert -list -db /tmp/ssl/server.kdb -pw KeyPw123x
+            set -e; KP=$(cat /tmp/ssl/kp); G=/opt/ibm/db2/V12.1/gskit/bin/gsk9certutil_64; export LD_LIBRARY_PATH=/opt/ibm/db2/V12.1/lib64/gskit_db2:/opt/ibm/db2/V12.1/lib64:$LD_LIBRARY_PATH;
+            $G -keydb -create -db /tmp/ssl/server.kdb -pw "$KP" -type cms -stash
+            $G -cert -import -file /tmp/ssl/server.p12 -type pkcs12 -pw "$KP" -target /tmp/ssl/server.kdb -target_pw "$KP" -target_type cms -label dbsrv
+            $G -cert -list -db /tmp/ssl/server.kdb -pw "$KP"
             db2 update dbm cfg using SSL_SVR_KEYDB /tmp/ssl/server.kdb SSL_SVR_STASH /tmp/ssl/server.sth SSL_SVR_LABEL dbsrv SSL_SVCENAME 50001 SSL_VERSIONS TLSV12
             db2set DB2COMM=SSL,TCPIP
             db2stop force; db2start' 

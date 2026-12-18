@@ -1,13 +1,24 @@
 name: build
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request: # PR commits build once, here, not again as a branch push
+concurrency: # a newer commit on the same PR cancels the older build; main and tags always finish
+  group: build-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
+
 jobs:
   # Its own job, so a lint slip does not hide the test and build results. The result does not depend on the OS.
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version-file: .nvmrc }
       - run: npm ci --ignore-scripts # neither tool needs Electron's binary
       - run: npm run lint
       - run: npm run typecheck
@@ -17,10 +28,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version-file: .nvmrc }
       - run: npm ci
       - run: npm test
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 # Ubuntu 24.04 runners refuse Electron's sandbox otherwise ("Process failed to launch")
@@ -28,7 +40,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y xvfb libxml2-utils fonts-noto-core && npm run test:e2e
         if: runner.os == 'Linux'
       - run: npx electron-builder --publish never
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: archos-datalabs-${{ matrix.os }}
           retention-days: 14 # ~380 MB a run; the default 90 days filled the storage quota
