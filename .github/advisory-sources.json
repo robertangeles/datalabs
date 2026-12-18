@@ -1,0 +1,11 @@
+{
+  "about": "Where .github/scripts/check-advisories.js reads security advisories for each runtime dependency (package.json `dependencies`). Decided here and reviewed in a PR, never taken from a package's own metadata. A dependency missing from this list fails the check. Use {\"repo\": null, \"reason\": \"...\"} only for a dependency with no GitHub repository to read; it is then listed as not checked.",
+  "sources": {
+    "@justybase/db2": { "repo": "justybase/JustyBase.Db2.Node" },
+    "mysql2": { "repo": "sidorares/node-mysql2" },
+    "oracledb": { "repo": "oracle/node-oracledb" },
+    "pg": { "repo": "brianc/node-postgres" },
+    "sql.js": { "repo": "sql-js/sql.js" },
+    "tedious": { "repo": "tediousjs/tedious" }
+  }
+}
