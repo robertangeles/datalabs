@@ -6,14 +6,17 @@ on:
     inputs:
       only: { description: 'round names to run (space separated); empty = all', required: false, default: '' }
       resolution: { description: 'display size to set; the runner starts at 1024x768, smaller than the windows the tests open (the app window cannot exceed the screen)', required: false, default: '1920x1080' }
+permissions:
+  contents: read
+
 jobs:
   e2e:
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 24 }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version-file: .nvmrc }
       - run: npm ci
       - name: Display
         shell: pwsh
