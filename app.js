@@ -251,7 +251,8 @@ const fail = r => r && r.error && (toast(r.error), true);
 const ask = (message, yes, no, defaultNo) => track(api.confirm({ message, yes, no, ...(defaultNo ? { defaultNo: true } : {}) })); // defaultNo: Enter answers No ("Ignore changes?") // (a question being answered is a command in flight)
 const doSave = tracked(async saveAs => {
   if (repo && !saveAs) { // in a repository, Save writes the working files; committing is a separate, deliberate step
-    const s = await api.repoStatus({ model: rootOf(M) }); if (fail(s)) return false;
+    const at = repo.dir, s = await api.repoStatus({ model: rootOf(M) }); if (fail(s)) return false;
+    if (!sameRepo(at)) return true; // the files are written; the project was closed meanwhile
     repo = { ...repo, ...s }; markSaved(); return true;
   }
   const r = await api.save({ path: cur, model: rootOf(M), saveAs: !!saveAs });
@@ -259,6 +260,7 @@ const doSave = tracked(async saveAs => {
   cur = r.path; markSaved(); recents();
   return true;
 });
+const sameRepo = dir => !!repo && repo.dir === dir; // a git reply that lands after Close Project (or after another project opened) belongs to a project that is gone: it must not bring it back
 const okToDiscard = async () => !dirty || (await ask('Discard unsaved changes?', 'Discard', 'Cancel')); // (only where a document's own content is replaced in place: Close Project, restoring a version)
 const doOpen = tracked(async p => {
   const r = p ? await api.openRecent(p) : await api.open();
@@ -1292,8 +1294,9 @@ function verRender() {
   if (repo.merging) $('ver-files').insertAdjacentHTML('afterbegin', '<li class="chk-warn">A merge is in progress. Resolve it on the Sync tab first.</li>');
 }
 async function verRefresh() {
-  const r = await api.repoStatus({ model: rootOf(M) });
+  const at = repo && repo.dir, r = await api.repoStatus({ model: rootOf(M) });
   if (r.error) return verErr(r.error);
+  if (!sameRepo(at)) return;
   repo = { ...repo, ...r }; verErr(''); title(); verRender();
   if (repo.merging) verShow('sync');
 }
@@ -1327,8 +1330,9 @@ $('ver-commit').addEventListener('click', async () => {
   verErr('');
   const message = $('ver-msg').value.trim();
   if (!message) return verErr('Describe the change in a few words first.');
-  const r = await api.repoCommit({ model: rootOf(M), message, author: { name: $('ver-name').value, email: $('ver-email').value } });
+  const at = repo && repo.dir, r = await api.repoCommit({ model: rootOf(M), message, author: { name: $('ver-name').value, email: $('ver-email').value } });
   if (r.error) return verErr(r.error);
+  if (!sameRepo(at)) return toast(r.committed ? `Saved as version ${r.head.slice(0, 7)}.` : 'Nothing to commit.', true); // the version is saved; the project was closed meanwhile
   repo = { ...repo, dir: r.dir, branch: r.branch, head: r.head, changes: r.changes };
   $('ver-msg').value = ''; markSaved(); title(); verRender(); myEmail = $('ver-email').value.trim();
   toast(r.committed ? `Saved as version ${r.head.slice(0, 7)}.` : 'Nothing to commit.', true);
@@ -1507,8 +1511,9 @@ function verBranchesRender() {
     || '<li class="hint">No branches yet: save a first version on the Changes tab.</li>';
 }
 $('ver-branch-new').addEventListener('click', async () => {
-  verErr(''); const r = await api.repoNewBranch({ name: $('ver-branch-name').value.trim(), model: rootOf(M) });
+  verErr(''); const at = repo && repo.dir, r = await api.repoNewBranch({ name: $('ver-branch-name').value.trim(), model: rootOf(M) });
   if (r.error) return verErr(r.error);
+  if (!sameRepo(at)) return;
   $('ver-branch-name').value = ''; repo = { ...repo, ...r, sync: null }; branchList = r.branches; title(); verRender(); verBranchesRender(); toast(`Now on branch ${r.branch}. Changes you had not committed are still pending.`, true);
 });
 $('ver-branch-list').addEventListener('click', async ev => {
