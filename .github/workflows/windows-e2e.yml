@@ -17,10 +17,13 @@ jobs:
       - run: npm ci
       - name: Display
         shell: pwsh
+        env: # inputs reach the script as data, never as script text
+          RESOLUTION: ${{ inputs.resolution }}
         run: |
           Add-Type -AssemblyName System.Windows.Forms
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; "before: $($b.Width)x$($b.Height)"
-          if ('${{ inputs.resolution }}') {
+          if ($env:RESOLUTION) {
+            if ($env:RESOLUTION -notmatch '^\d{3,5}x\d{3,5}$') { Write-Error "resolution must look like 1920x1080"; exit 1 }
             Add-Type @'
           using System; using System.Runtime.InteropServices;
           public class Res {
@@ -30,15 +33,17 @@ jobs:
             public static int Set(int w, int h) { DEVMODE dm = new DEVMODE(); dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE)); EnumDisplaySettings(null, -1, ref dm); dm.dmPelsWidth = w; dm.dmPelsHeight = h; dm.dmFields = 0x80000 | 0x100000; return ChangeDisplaySettings(ref dm, 0); }
           }
           '@
-            $w, $h = '${{ inputs.resolution }}'.Split('x'); "ChangeDisplaySettings -> $([Res]::Set([int]$w, [int]$h)) (0 = ok)"
+            $w, $h = $env:RESOLUTION.Split('x'); "ChangeDisplaySettings -> $([Res]::Set([int]$w, [int]$h)) (0 = ok)"
             $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; "after: $($b.Width)x$($b.Height)"
           }
       - name: What the app gets from the display
         run: node test/win/diag.js
       - name: End-to-end tests
         shell: pwsh
-        env: { ER_E2E_FULL: '1' }
+        env: # inputs reach the script as data, never as script text
+          ER_E2E_FULL: '1'
+          ONLY: ${{ inputs.only }}
         run: |
-          $only = '${{ inputs.only }}'.Trim()
+          $only = "$env:ONLY".Trim()
           if (-not $only) { node test/e2e.js; exit $LASTEXITCODE }
           $bad = 0; foreach ($n in $only -split '\s+') { node test/e2e.js $n; if ($LASTEXITCODE -ne 0) { $bad++ } }; if ($bad) { exit 1 }
