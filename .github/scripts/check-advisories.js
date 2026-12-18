@@ -47,11 +47,18 @@ function compare(a, b) {
 }
 function inRange(version, range) {
   if (typeof range !== 'string' || !range.trim()) throw new Error('advisory has no vulnerable version range');
-  const parts = [...range.matchAll(/(<=|>=|<|>|=)?\s*([^\s,<>=]+)/g)];
-  if (!parts.length || range.replace(/(<=|>=|<|>|=)?\s*([^\s,<>=]+)|[\s,]/g, '') !== '') throw new Error(`cannot read range "${range}"`);
-  return parts.every(m => {
-    const c = compare(version, m[2]);
-    switch (m[1] || '=') {
+  // Read and check every comparator before testing any of them, so an unsupported part (`||`, `^`, `~`, `x`) always
+  // fails, whatever the version: evaluating as we go would let a short-circuit skip it.
+  const parts = range.split(/\s*,\s*|\s+(?=[<>=])/).filter(Boolean).map(part => {
+    const m = /^(<=|>=|<|>|=)?\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/.exec(part.trim());
+    if (!m) throw new Error(`cannot read range "${range}"`);
+    parseVersion(m[2]);
+    return [m[1] || '=', m[2]];
+  });
+  if (!parts.length) throw new Error(`cannot read range "${range}"`);
+  return parts.every(([op, v]) => {
+    const c = compare(version, v);
+    switch (op) {
       case '<': return c < 0;
       case '<=': return c <= 0;
       case '>': return c > 0;
@@ -90,7 +97,7 @@ async function evaluate({ deps, sources, advisoriesFor, repositoryOf, exceptions
     if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(src.repo)) { problems.push(`${name}: source "${src.repo}" is not owner/repo`); rows.push({ name, version, status: 'NOT CHECKED (bad source)' }); continue; }
     const declared = repositoryOf(name);
     const declaredRepo = declared && (/github\.com[/:]([^/]+\/[^/#]+?)(?:\.git)?(?:[/#].*)?$/i.exec(declared) || [])[1];
-    if (!declared) problems.push(`${name}: the installed package declares no repository, so advisory-sources.json (${src.repo}) cannot be cross-checked; confirm the source and set "repositoryUnchecked": true on its entry`);
+    if (!declared && !src.repositoryUnchecked) problems.push(`${name}: the installed package declares no repository, so advisory-sources.json (${src.repo}) cannot be cross-checked; confirm the source and set "repositoryUnchecked": true on its entry`);
     else if (!src.repositoryUnchecked && (!declaredRepo || declaredRepo.toLowerCase() !== src.repo.toLowerCase())) {
       problems.push(`${name}: its package metadata names "${declared}" but advisory-sources.json says ${src.repo}; check which is right before trusting either`);
     }

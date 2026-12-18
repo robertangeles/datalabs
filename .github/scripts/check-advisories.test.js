@@ -16,7 +16,7 @@ const MYSQL2 = require('./fixtures/mysql2-advisories.json'); // GET /repos/sidor
   assert.ok(!inRange('3.21.9', '>= 3.22.0, < 3.26.0'));
   assert.ok(inRange('20.4.1', '>= 2.1.0, < 20.6.0'));
   assert.throws(() => inRange('3.24.6', ''), /no vulnerable version range/);
-  assert.throws(() => inRange('3.24.6', '~3.24'), /cannot read version/);
+  assert.throws(() => inRange('3.24.6', '~3.24'), /cannot read range/);
 
   const src = { mysql2: { repo: 'sidorares/node-mysql2' } };
   const meta = () => 'git+https://github.com/sidorares/node-mysql2.git';
@@ -55,7 +55,13 @@ const MYSQL2 = require('./fixtures/mysql2-advisories.json'); // GET /repos/sidor
 
   // ranges written with spaces instead of commas still read; nonsense does not
   assert.ok(inRange('3.23.0', '>= 3.22.0 < 3.26.0'));
-  assert.throws(() => inRange('3.23.0', '>= 3.22.0 || < 1.0.0'), /cannot read (range|version)/);
+  // unsupported syntax fails for every version, never only for some (an `every` short-circuit must not skip it)
+  for (const v of ['0.5.0', '1.5.0', '3.0.0', '9.9.9']) {
+    for (const r of ['< 1.0.0 || >= 2.0.0', '>= 3.22.0 || < 1.0.0', '^3.0.0', '~3.24', '3.x', '>= 1.0.0, *', '< 1.0.0, garbage']) {
+      assert.throws(() => inRange(v, r), /cannot read range/, `${v} in "${r}"`);
+    }
+  }
+  assert.ok(inRange('2.0.0', '>=1.0.0,<3.0.0'), 'no spaces');
 
   // minimum count: a list that shrinks below the recorded count fails, with the withdrawn-advisory hint
   const shrunk = await run('3.27.0', { sources: { mysql2: { repo: 'sidorares/node-mysql2', minAdvisories: MYSQL2.length } }, advisoriesFor: async () => MYSQL2.slice(1) });
@@ -71,6 +77,8 @@ const MYSQL2 = require('./fixtures/mysql2-advisories.json'); // GET /repos/sidor
   assert.ok(/declares no repository/.test(nodecl.problems[0]) && !/check which is right/.test(nodecl.problems[0]));
   const unchecked = await run('3.27.0', { repositoryOf: () => 'git+https://github.com/elsewhere/x.git', sources: { mysql2: { repo: 'sidorares/node-mysql2', repositoryUnchecked: true } } });
   assert.strictEqual(unchecked.ok, true);
+  const uncheckedNone = await run('3.27.0', { repositoryOf: () => undefined, sources: { mysql2: { repo: 'sidorares/node-mysql2', repositoryUnchecked: true } } });
+  assert.deepStrictEqual(uncheckedNone.problems, [], 'a confirmed source is accepted when the package declares no repository');
 
   // a range or severity it cannot read is a failure, not a skip
   const odd = await run('3.27.0', { advisoriesFor: async () => [{ ghsa_id: 'GHSA-aaaa-bbbb-cccc', severity: 'high', vulnerabilities: [{ package: { ecosystem: 'npm', name: 'mysql2' }, vulnerable_version_range: '^3.0.0' }] }] });
