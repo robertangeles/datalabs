@@ -19,8 +19,8 @@ jobs:
           $cmds = @(node -e "console.log(JSON.stringify(require('./package.json').scripts.test.split(/\s*&&\s*/).filter(Boolean).map(c => c.trim().split(/\s+/))))" | ConvertFrom-Json)
           $failed = @()
           foreach ($c in $cmds) {
-            $exe, $rest = $c; $line = $c -join ' '
-            $out = & $exe @rest 2>&1 | Out-String
+            $exe = $c[0]; $rest = @($c | Select-Object -Skip 1); $line = $c -join ' '
+            $out = & $exe $rest 2>&1 | Out-String # an array passed to a native command becomes one argument per element
             if ($LASTEXITCODE -ne 0) { $failed += $line; Write-Host "FAIL $line"; ($out -split "`n" | Select-Object -Last 25) | ForEach-Object { Write-Host "    $_" } } # the failing run's own output: a second run can pass and hide why
           }
           Write-Host "$($cmds.Count) commands, $($failed.Count) failed"
