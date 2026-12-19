@@ -241,7 +241,7 @@ function openDoc(model, path, restored, importNotes = [], repoInfo = null, id = 
 // A model from a file, a project, an import or a reverse engineering: shown in a new document, or in the active one when that is still an unnamed, untouched blank (nothing is replaced).
 const pristine = () => docs.includes(curDoc) && !dirty && !cur && !repo && !notes.length;
 function intoDoc(model, path, restored, importNotes = [], repoInfo = null) { if (pristine()) { load(model, path, restored, importNotes, repoInfo); return curDoc; } return openDoc(model, path, restored, importNotes, repoInfo); }
-const markSaved = () => { saved = hist[hi]; refresh(); };
+const markSaved = (snapshot = hist[hi]) => { saved = snapshot; refresh(); };
 async function recents() {
   const list = await api.recents();
   $('recent').innerHTML = '<option value="">Recent…</option>' + list.map(p => `<option value="${esc(p)}">${esc(base(p))}</option>`).join('');
@@ -251,14 +251,16 @@ function toast(msg, ok) { const t = $('toast'); t.textContent = msg; t.classList
 const fail = r => r && r.error && (toast(r.error), true);
 const ask = (message, yes, no, defaultNo) => track(api.confirm({ message, yes, no, ...(defaultNo ? { defaultNo: true } : {}) })); // defaultNo: Enter answers No ("Ignore changes?") // (a question being answered is a command in flight)
 const doSave = tracked(async saveAs => {
+  const snapshot = hist[hi], model = rootOf(M); // edits made while saving still need saving
   if (repo && !saveAs) { // in a repository, Save writes the working files; committing is a separate, deliberate step
-    const at = repoNow(), s = await api.repoStatus({ model: rootOf(M) }); if (fail(s)) return false;
-    if (!sameRepo(at)) return true; // the files are written; the project was closed meanwhile
-    repo = { ...repo, ...s }; markSaved(); return true;
+    const at = repoNow(), s = await api.repoStatus({ model });
+    if (gone(at)) return !s.error; // report success to the caller, but not errors to a different project
+    if (fail(s)) return false;
+    repo = { ...repo, ...s }; markSaved(snapshot); return true;
   }
-  const r = await api.save({ path: cur, model: rootOf(M), saveAs: !!saveAs });
+  const r = await api.save({ path: cur, model, saveAs: !!saveAs });
   if (!r || fail(r)) return false;
-  cur = r.path; markSaved(); recents();
+  cur = r.path; markSaved(snapshot); recents();
   return true;
 });
 // A git reply that lands after Close Project, after another project opened, or after the same folder was closed and opened again belongs to a project
@@ -1300,8 +1302,8 @@ function verRender() {
 }
 async function verRefresh() {
   const at = repoNow(), r = await track(api.repoStatus({ model: rootOf(M) }));
+  if (gone(at)) return;
   if (r.error) return verErr(r.error);
-  if (!sameRepo(at)) return;
   repo = { ...repo, ...r }; verErr(''); title(); verRender();
   if (repo.merging) verShow('sync');
 }
@@ -1335,12 +1337,14 @@ $('ver-commit').addEventListener('click', async () => {
   verErr('');
   const message = $('ver-msg').value.trim();
   if (!message) return verErr('Describe the change in a few words first.');
-  const at = repoNow(), r = await track(api.repoCommit({ model: rootOf(M), message, author: { name: $('ver-name').value, email: $('ver-email').value } }));
+  const at = repoNow(), snapshot = hist[hi], author = typedAuthor();
+  const r = await track(api.repoCommit({ model: rootOf(M), message, author }));
+  const note = r.error ? '' : r.committed ? `Saved as version ${r.head.slice(0, 7)}.` : 'Nothing to commit.';
+  if (gone(at, note)) return; // a commit to a closed project still happened on disk
   if (r.error) return verErr(r.error);
-  if (!sameRepo(at)) return toast(r.committed ? `Saved as version ${r.head.slice(0, 7)}.` : 'Nothing to commit.', true); // the version is saved; the project was closed meanwhile
   repo = { ...repo, dir: r.dir, branch: r.branch, head: r.head, changes: r.changes };
-  $('ver-msg').value = ''; markSaved(); title(); verRender(); myEmail = $('ver-email').value.trim();
-  toast(r.committed ? `Saved as version ${r.head.slice(0, 7)}.` : 'Nothing to commit.', true);
+  $('ver-msg').value = ''; markSaved(snapshot); title(); verRender(); myEmail = author.email;
+  toast(note, true);
 });
 // ---- history (6b) ----
 let verTab = 'changes', versions = [], picked2 = new Set();
@@ -1518,9 +1522,24 @@ function verBranchesRender() {
 }
 $('ver-branch-new').addEventListener('click', async () => {
   verErr(''); const at = repoNow(), r = await track(api.repoNewBranch({ name: $('ver-branch-name').value.trim(), model: rootOf(M) }));
+  if (gone(at)) return;
   if (r.error) return verErr(r.error);
-  if (!sameRepo(at)) return;
   $('ver-branch-name').value = ''; repo = { ...repo, ...r, sync: null }; branchList = r.branches; title(); verRender(); verBranchesRender(); toast(`Now on branch ${r.branch}. Changes you had not committed are still pending.`, true);
+});
+// A switch writes the working tree and then reloads it. Keep a second switch out until both finish,
+// even if the same folder was reopened; a different folder can still switch independently.
+const switchingRepos = new Set();
+const switchRepoBranch = tracked(async (name, at) => {
+  if (!sameRepo(at)) return;
+  const dir = repo.dir;
+  if (switchingRepos.has(dir)) return verErr('Wait for the branch switch in progress to finish.');
+  switchingRepos.add(dir);
+  try {
+    const r = await api.repoSwitchBranch({ name, model: rootOf(M) });
+    if (gone(at, r.error ? '' : `The project that was closed is now on branch ${r.branch}.`)) return; if (r.error) return verErr(r.error);
+    repo.branch = r.branch; repo.sync = null; branchList = r.branches;
+    await reloadFrom({ ...r, sync: null }, `Switched to branch ${r.branch}.`); if (!gone(at)) verBranchesRender();
+  } finally { switchingRepos.delete(dir); }
 });
 $('ver-branch-list').addEventListener('click', async ev => {
   const b = ev.target.closest('[data-bact]'); if (!b) return;
@@ -1539,10 +1558,7 @@ $('ver-branch-list').addEventListener('click', async ev => {
     if (r.status === 'conflicts') { repo.merging = true; conflictList = r.conflicts; verShow('sync'); return toast('Some changes conflict. Choose how to resolve them.'); }
     await reloadFrom({ ...r, sync: null }, `Merged "${name}" into ${into}.`); return gone(at) ? undefined : verBranchesLoad();
   }
-  const r = await track(api.repoSwitchBranch({ name, model: rootOf(M) }));
-  if (gone(at, r.error ? '' : `The project that was closed is now on branch ${r.branch}.`)) return; if (r.error) return verErr(r.error);
-  repo.branch = r.branch; repo.sync = null; branchList = r.branches;
-  await reloadFrom({ ...r, sync: null }, `Switched to branch ${r.branch}.`); if (!gone(at)) verBranchesRender();
+  await switchRepoBranch(name, at);
 });
 async function lockAction(act) {
   const id = sel; if (!ent(M, id)) return;

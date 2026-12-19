@@ -10,11 +10,13 @@ const git = (d, ...a) => cp.execFileSync('git', a, { cwd: d, encoding: 'utf8' })
 const gated = (...chs) => ({ env: { ER_TEST_IPC_DELAY: JSON.stringify(Object.fromEntries(chs.map(c => [c, 'gate']))) } });
 const held = (app, ch) => app.evaluate((_e, c) => process.__ipcHeld[c] || 0, ch);
 const waitHeld = async (app, ch) => { for (let i = 0; i < 200 && (await held(app, ch)) !== 1; i++) await new Promise(r => setTimeout(r, 50)); assert.strictEqual(await held(app, ch), 1, `the ${ch} reply is done and held`); };
-const release = async (app, page, ch) => { // let the held reply go, then give the page time to run what follows it
-  assert.strictEqual(await app.evaluate((_e, c) => process.__ipcRelease(c), ch), 1, `one ${ch} reply was still waiting`);
-  for (let i = 0; i < 100 && !(await app.evaluate((_e, c) => process.__ipcSent[c] || 0, ch)); i++) await new Promise(r => setTimeout(r, 20));
-  await page.evaluate(() => api.repoInfo()); await new Promise(r => setTimeout(r, 500));
+const letGo = async (app, ch) => assert.strictEqual(await app.evaluate((_e, c) => process.__ipcRelease(c), ch), 1, `one ${ch} reply was still waiting`);
+const release = async (app, page, ch) => {
+  await letGo(app, ch);
+  await until(page, () => busy === 0); // renderer continuation completed, not merely IPC delivery
 };
+const gate = (app, ch, enabled) => app.evaluate((_e, [c, on]) => process.__ipcGate(c, on), [ch, enabled]);
+const editName = (page, name) => page.evaluate(n => { M.name = n; commit(); }, name);
 const newProject = async (app, page, name) => {
   const dir = path.join(tmp(), name); fs.mkdirSync(dir);
   await page.keyboard.press('Control+n'); await until(page, () => document.getElementById('pnew').open); await page.fill('#pn-name', name);
@@ -42,6 +44,65 @@ const finish = async (app, errs) => { assert.deepStrictEqual(errs, [], 'no page 
 const start = async (...chs) => { const { app, page } = await launch(tmp(), gated(...chs)); const errs = []; page.on('pageerror', e => errs.push(e.message)); return { app, page, errs }; };
 
 module.exports = test => {
+  test('projclose8: concurrent switches wait through reply and reload, then retry on UI and disk', async () => {
+    const { app, page, errs } = await start('repo:switchBranch', 'repo:status');
+    await gate(app, 'repo:status', false);
+    const dir = await newProject(app, page, 'switch-serial'); await commitVersion(page, 'Start');
+    await newBranch(page, 'other'); await newBranch(page, 'feature');
+    await page.click('[data-bact=switch][data-b=main]'); await waitHeld(app, 'repo:switchBranch');
+    const blocked = async target => {
+      await page.click(`[data-bact=switch][data-b=${target}]`);
+      assert.match(await page.locator('#ver-err').textContent(), /switch.*progress|wait.*switch/i, 'blocked click explains the in-flight switch');
+      assert.strictEqual(await app.evaluate(() => process.__ipcCalls['repo:switchBranch']), 1, 'second click never reached Git');
+      assert.strictEqual(git(dir, 'branch', '--show-current'), 'main');
+    };
+    await blocked('other');
+    assert.strictEqual(await page.evaluate(() => repo.branch), 'feature', 'UI awaits first reply');
+    await gate(app, 'repo:status', true); await letGo(app, 'repo:switchBranch'); await waitHeld(app, 'repo:status');
+    await blocked('other'); // first reply arrived, but reload has not finished
+    await release(app, page, 'repo:status'); await gate(app, 'repo:status', false);
+    await until(page, () => repo.branch === 'main' && /Switched to branch main/.test(document.getElementById('toast').textContent));
+    await page.click('[data-bact=switch][data-b=other]'); await waitHeld(app, 'repo:switchBranch');
+    await release(app, page, 'repo:switchBranch');
+    assert.strictEqual(await page.evaluate(() => repo.branch), 'other');
+    assert.strictEqual(git(dir, 'branch', '--show-current'), 'other'); await finish(app, errs);
+  });
+
+  for (const operation of ['save', 'commit', 'file']) test(`projclose9-${operation}: late edits stay dirty and undo to the sent snapshot is clean`, async () => {
+    const ch = operation === 'commit' ? 'repo:commit' : operation === 'file' ? 'file:save' : 'repo:status';
+    const { app, page, errs } = await start(ch);
+    if (operation !== 'file') await newProject(app, page, 'snapshot-' + operation);
+    await editName(page, 'Sent snapshot');
+    if (operation === 'commit') {
+      await versionsTab(page, 'changes'); await page.fill('#ver-name', 'Ada'); await page.fill('#ver-email', 'ada@example.com'); await page.fill('#ver-msg', 'Sent snapshot');
+      await page.click('#ver-commit');
+    } else {
+      if (operation === 'file') await stub(app, 'showSaveDialog', { canceled: false, filePath: path.join(tmp(), 'snapshot.erm') });
+      await page.evaluate(() => { void doSave(false); });
+    }
+    await waitHeld(app, ch);
+    if (operation === 'commit') await page.click('#ver-close');
+    const snapshot = await page.evaluate(() => hist[hi]);
+    await editName(page, 'Late edit'); await release(app, page, ch);
+    assert.strictEqual(await page.evaluate(() => dirty), true, 'late edit is not marked saved');
+    assert.strictEqual(await page.evaluate(() => saved), snapshot, 'saved marker matches the sent snapshot');
+    await page.evaluate(() => CMDS.undo());
+    assert.deepStrictEqual(await page.evaluate(() => [M.name, dirty, document.title.includes('*')]), ['Sent snapshot', false, false]);
+    await finish(app, errs);
+  });
+
+  test('projclose10: stale duplicate-branch failure leaves replacement errors untouched; current failure still shows', async () => {
+    const { app, page, errs } = await start('repo:newBranch');
+    await newProject(app, page, 'error-a'); await versionsTab(page, 'branches');
+    await page.fill('#ver-branch-name', 'main'); await page.click('#ver-branch-new'); await waitHeld(app, 'repo:newBranch');
+    await closeProject(app, page); await newProject(app, page, 'error-b'); await versionsTab(page, 'branches');
+    const before = await page.evaluate(() => [document.getElementById('ver-err').textContent, document.getElementById('toast').textContent]);
+    await release(app, page, 'repo:newBranch');
+    assert.deepStrictEqual(await page.evaluate(() => [document.getElementById('ver-err').textContent, document.getElementById('toast').textContent]), before, 'stale Git failure sets neither visible nor latent errors');
+    await page.fill('#ver-branch-name', 'main'); await page.click('#ver-branch-new'); await waitHeld(app, 'repo:newBranch'); await release(app, page, 'repo:newBranch');
+    assert.match(await page.locator('#ver-err').textContent(), /already a branch called "main"/); await finish(app, errs);
+  });
+
   test('projclose1: Close Project right after Commit: the version is saved and the project stays closed when the reply comes late', async () => {
     const { app, page, errs } = await start('repo:commit');
     const dir = await newProject(app, page, 'late-commit');
