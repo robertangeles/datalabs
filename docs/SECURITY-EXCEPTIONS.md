@@ -37,3 +37,7 @@ The chain is electron-builder 26.18.1, then app-builder-lib, then the packages b
 - **Why we accept them:** these are build and packaging tools only. None of them is in `dependencies`, none goes into the asar, and none reaches a user's machine (`npm audit --omit=dev` reports 0). The inputs they see are our own build config, file globs and paths, not untrusted data.
 - **Who is exposed:** developer machines and the CI runners that package the app.
 - **When to revisit:** when electron-builder releases a version above 27.0.0-alpha.15 that clears the chain, upgrade it and remove this section. If one of these packages gets a fixed release that its parent's semver range accepts, add an override for it here. If any of them becomes high or critical, the CI gate fails and the exception has to be reviewed again.
+
+## Accepted until reader isolation lands: a driver parser hang freezes the app
+
+Until the live database readers run in a worker (fix list item 10), any parser-level hang in any of the five database drivers freezes the whole app, and keeping each driver on a version without a known hang (for example tedious 20.6.0, GHSA-wwm4-gmj2-446j) is the only protection. The readers run in the Electron main process (`main.js` `LIVE_READERS`), so the row cap, the request timeout, cancel and close cannot run during such a hang. Exposure: a hostile or compromised database server the user connects to, or an impersonated one when "No encryption" or skip-verification is ticked. Remove this section when item 10 merges. Recorded 2026-12-18; review by 2027-01-31.
