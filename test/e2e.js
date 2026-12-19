@@ -898,7 +898,9 @@ test('round6c: push, pull (fast-forward and merge), conflicts (resolve and abort
   await page.click('[data-vtab=changes]'); assert.strictEqual(await page.locator('#ver-commit').isDisabled(), true, 'no committing mid-merge'); await until(page, () => /merge is in progress/.test(document.getElementById('ver-files').textContent));
   await syncTab(page);
   // abort first: the model is exactly as it was
-  await page.click('#ver-abort'); await until(page, () => document.getElementById('ver-conflicts').hidden);
+  // (wait for the abort's own end, its toast: the Sync tab's refresh from syncTab can still be in flight and hide the conflicts panel while git is mid-abort)
+  await page.click('#ver-abort'); await until(page, () => /Merge aborted/.test(document.getElementById('toast').textContent) && !repo.merging && document.getElementById('ver-conflicts').hidden);
+  if (fs.existsSync(path.join(dirA, '.git', 'MERGE_HEAD'))) { const t = Date.now(); await new Promise(r => setTimeout(r, 3000)); console.log('DIAG round6c MERGE_HEAD-left ' + JSON.stringify({ t, stillThere3s: fs.existsSync(path.join(dirA, '.git', 'MERGE_HEAD')), git: await app.evaluate(() => (process.__gitlog || []).slice(-25)), lock: fs.existsSync(path.join(dirA, '.git', 'index.lock')), toast: await page.evaluate(() => document.getElementById('toast').textContent) })); } // DIAG
   assert.strictEqual(await page.evaluate(() => M.e.find(e => e.id === 'prod').a.find(a => a.n === 'Sku').t), 'VARCHAR(60)'); assert.ok(!fs.existsSync(path.join(dirA, '.git', 'MERGE_HEAD')));
   // again, and take theirs
   await page.click('#ver-pull'); await until(page, () => !document.getElementById('ver-conflicts').hidden);

@@ -141,8 +141,9 @@ async function run(dir, args, { input, timeout = 60000, allowFail = false, buffe
   if (check) { const bad = await configProblem(dir); if (bad) throw new Error(bad); }
   return new Promise((resolve, reject) => {
     const git = resolveGit(); if (!git) return reject(new Error('Git is not installed (or not on the PATH). Install git to use version control.'));
-    const env = cleanEnv(); if (ceiling) env.GIT_CEILING_DIRECTORIES = path.dirname(dir);
+    const env = cleanEnv(); if (ceiling) env.GIT_CEILING_DIRECTORIES = path.dirname(dir); const t0d = Date.now(); // DIAG round6c
     const child = execFile(git, ['-C', dir, ...baseArgs(pin ? dir : null), ...extra, ...args], { cwd: os.tmpdir(), env, timeout, maxBuffer: 128 * 1024 * 1024, encoding: buffer ? 'buffer' : 'utf8', windowsHide: true }, (err, stdout, stderr) => {
+      if (process.env.ER_E2E_FULL) { (process.__gitlog = process.__gitlog || []).push([t0d, Date.now() - t0d, args.slice(0, 3).join(' '), err ? (err.code || 'err') : 0, String(stderr || '').trim().slice(0, 300), fs.existsSync(path.join(dir, '.git', 'MERGE_HEAD'))]); if (process.__gitlog.length > 300) process.__gitlog.shift(); } // DIAG round6c
       if (!err) return resolve({ code: 0, stdout, stderr: String(stderr || '') });
       if (allowFail && typeof err.code === 'number') return resolve({ code: err.code, stdout, stderr: String(stderr || '') });
       if (err.code === 'ENOENT') return reject(new Error('Git is not installed (or not on the PATH). Install git to use version control.'));
