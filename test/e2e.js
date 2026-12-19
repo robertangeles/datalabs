@@ -1,6 +1,18 @@
 // run: xvfb-run -a node test/e2e.js [round-name-part]   ends with "N passed, M skipped (unverified), K failed"; a round that needs a server that is not provided throws Skip (SKIPPED, never PASS); a timeout stops the run
 const assert = require('assert');
 const fs = require('fs'), path = require('path');
+
+const shard = process.env.E2E_SHARD;
+let shardIndex, shardTotal;
+if (shard !== undefined) {
+  const match = /^(\d+)\/(\d+)$/.exec(shard);
+  if (match) [, shardIndex, shardTotal] = match.map(Number);
+  if (!Number.isSafeInteger(shardIndex) || !Number.isSafeInteger(shardTotal) || shardIndex < 1 || shardIndex > shardTotal) {
+    console.error(`Invalid E2E_SHARD ${JSON.stringify(shard)}: expected i/n with integers 1 <= i <= n (e.g. 2/4)`);
+    process.exit(1);
+  }
+}
+
 const { Skip, pickKeyCols, cancelEe, launch, stub, tmp, titleOf, until, toast, cmd, addE, addEmpty, addV, relTool, editRelationship, editEntity, setTerm, nameEntity, addAttribute, showTypes, openDrop } = require('./helpers');
 
 const rounds = [];
@@ -2020,10 +2032,20 @@ test('round34: foreign keys — the parent key\'s own name, unify a duplicate, a
 
 (async () => {
   const only = process.argv[2];
+  let selected = rounds.filter(([name]) => !only || name.includes(only));
+  if (only && selected.length === 0) { console.log(`FAIL no round matches "${only}"`); process.exit(1); }
+  if (shard !== undefined) {
+    const eligible = selected.length;
+    // Compare names by code unit, not by the machine's locale. Unsharded runs keep registration order.
+    selected = selected.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+      .filter((_, i) => i % shardTotal === shardIndex - 1);
+    const total = only ? ` (${rounds.length} total before filtering)` : '';
+    console.log(`E2E shard ${shard}: selected ${selected.length} of ${eligible} rounds${total}`);
+    for (const [name] of selected) console.log(`  SELECTED ${name}`);
+  }
   let passed = 0, skipped = 0, failed = 0;
   const summary = () => console.log(`\n${passed} passed, ${skipped} skipped (unverified), ${failed} failed`);
-  for (const [name, fn, ms] of rounds) {
-    if (only && !name.includes(only)) continue;
+  for (const [name, fn, ms] of selected) {
     let timer, timedOut = false;
     try {
       // a round may return a short text for its PASS line (the server version a live round ran against)
@@ -2036,6 +2058,5 @@ test('round34: foreign keys — the parent key\'s own name, unify a duplicate, a
       if (timedOut) { console.log('   the run stops here: a round that timed out is still running and must not overlap the next one'); summary(); process.exit(1); }
     } finally { clearTimeout(timer); }
   }
-  if (only && passed + skipped + failed === 0) { console.log(`FAIL no round matches "${only}"`); process.exit(1); }
   summary(); process.exit(failed ? 1 : 0);
 })();
