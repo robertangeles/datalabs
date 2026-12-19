@@ -3,6 +3,7 @@
 // The script ends every table ENGINE=INNODB (deliberately not MYISAM); the same script with ENGINE=MYISAM (MYI) accepts FOREIGN KEY clauses and drops them.
 const assert = require('assert');
 const MY_NO_TYPE = require('../platforms.js').resolve('mysql', 'mysql', 'MySQL 8.x').rejects; // the one list, in platforms/mysql.js (the app's lint warns on exactly these): MySQL 8.x cells that are null in the grid: written as typed, which no MySQL knows
+const KEY_ERR = /^This MySQL account uses caching_sha2_password, which needs TLS for a password login: .*the password was NOT sent in clear text\. Tick "Use TLS" \(and "Skip certificate verification" for a self-signed server\), or use an account with mysql_native_password\.$/; // db.js myKeyError (review t_8627bf15 A2)
 const MYI = s => s.replace(/ENGINE=INNODB/g, 'ENGINE=MYISAM'); // the app writes InnoDB; MyISAM is what a hand-edited script has
 // Everything the importer reads or must report, in one database: odd names, every column kind, keys of every action, what it cannot represent, a second database for a cross-database key.
 const ODD = `
@@ -463,17 +464,23 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
   async function connection() {
     await fresh(); await q("CREATE USER 'pwuser'@'%' IDENTIFIED BY 'secret1'; CREATE USER 'tlsuser'@'%' IDENTIFIED BY 'secret2' REQUIRE SSL; GRANT SELECT ON t.* TO 'pwuser'@'%'; GRANT SELECT ON t.* TO 'tlsuser'@'%'", '');
     await q('CREATE TABLE x (id INT PRIMARY KEY)');
-    const ok = await read({ user: 'pwuser', password: 'secret1' }); assert.deepStrictEqual([ok.warnings, ok.schema.tables.length], [[], 1], 'plain local TCP: no warning on this computer (an explicit choice)');
-    const wrong = await read({ user: 'pwuser', password: 'pwuser' }).then(() => null, e => e); // the password equals the user name, which the server's message repeats
+    await q("CREATE USER 'nopw'@'%'; GRANT SELECT ON t.* TO 'nopw'@'%'", '');
+    // review t_8627bf15 A5 (iii): a password login on caching_sha2_password over plain TCP needs the server's RSA key; mysql2 refuses to fetch it unencrypted (PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED) and so do we:
+    // the key error with what works, no retry. FLUSH PRIVILEGES empties the server's caching_sha2 cache first: after one TLS login the account would pass plain by fast auth (QA t_cc72ffc6).
+    await q('FLUSH PRIVILEGES', '');
+    await assert.rejects(read({ user: 'pwuser', password: 'secret1' }), e => e.code === 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED' && KEY_ERR.test(e.message) && !/allowPublicKeyRetrieval|serverPublicKey/.test(e.message), 'plain local TCP, caching_sha2 password login: the key error');
+    // (iv) an account without a password needs no key: plain local TCP works, no warning on this computer (an explicit choice)
+    const ok = await read({ user: 'nopw' }); assert.deepStrictEqual([ok.warnings, ok.schema.tables.length], [[], 1], 'plain local TCP: no warning on this computer (an explicit choice)');
+    const wrong = await read({ user: 'pwuser', password: 'pwuser', ssl: true, sslInsecure: true }).then(() => null, e => e); // the password equals the user name, which the server's message repeats (over TLS: plain stops at the key)
     assert.ok(wrong && wrong.code === 'ER_ACCESS_DENIED_ERROR' && /pwuser/.test(wrong.message), wrong && wrong.message);
     assert.ok(!/pwuser/.test(db.scrub(wrong, 'pwuser')) && /\*\*\*/.test(db.scrub(wrong, 'pwuser')), db.scrub(wrong, 'pwuser'));
-    await assert.rejects(read({ user: 'tlsuser', password: 'secret2' }), e => e.code === 'ER_ACCESS_DENIED_ERROR', 'the login that requires TLS refuses the unencrypted connection');
+    await assert.rejects(read({ user: 'tlsuser', password: 'secret2' }), e => e.code === 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED' && KEY_ERR.test(e.message), 'the login that requires TLS, over plain TCP: stopped at the key request (cold cache), before the server refuses it for REQUIRE SSL');
     await assert.rejects(read({ user: 'tlsuser', password: 'secret2', ssl: true }), e => /self.signed|CERT|UNABLE_TO/i.test(`${e.code} ${e.message}`), 'TLS verifies the certificate: the auto-generated one is refused');
     assert.strictEqual((await read({ user: 'tlsuser', password: 'secret2', ssl: true, sslInsecure: true })).schema.tables.length, 1, 'TLS with verification skipped (self-signed dev server)');
     // a host that is not this computer: TLS first, verified; a certificate problem is an error with the way out, never a reason to go plain
     const named = await read({ host: 'localhost.', user: 'pwuser', password: 'secret1' }).then(() => null, e => e);
     assert.ok(named && /Tick "Use TLS" and "Skip certificate verification"/.test(named.message), named && named.message);
-    note(`${tag}: connection — plain local TCP, TLS required/verified/skipped, certificate error with its hint, wrong password scrubbed from the message`, 'VERIFIED');
+    note(`${tag}: connection — plain local TCP (a caching_sha2 password login stopped at the key request with what works; no password: works), TLS required/verified/skipped, certificate error with its hint, wrong password scrubbed from the message`, 'VERIFIED');
   }
 
   // A server that has no TLS at all: a host that is not this computer is refused unless No encryption is ticked, and then the import says so, in db.js words.
@@ -486,8 +493,12 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
       const r = await db.introspectMysql(cfg({ plain: true }));
       assert.deepStrictEqual(r.warnings, [db.plainWarning({ host: 'localhost.' })]);
       assert.strictEqual(r.warnings[0], 'The connection to localhost. was not encrypted (No encryption is ticked): the password and the schema crossed the network in plain text.');
-      await assert.rejects(db.introspectMysql(cfg({ plain: true, password: 'wrong' })), e => e.code === 'ER_ACCESS_DENIED_ERROR' && e.message.endsWith(`(${db.plainWarning({ host: 'localhost.' })})`), 'a wrong password over a plain connection carries the notice');
-      note(`${tag}: connection — a server without TLS: the connection stops with the refusal; with No encryption ticked, plain with the notice, exactly (also on an error)`, 'VERIFIED');
+      // a password on this caching_sha2 account (root has none, so any password is wrong) needs a full login, which mysql2 refuses before anything is sent (review t_8627bf15 A3, A5 vi): the key error, never
+      // ER_ACCESS_DENIED (the driver stops at the key request, before the server checks the password), and no plain notice (nothing crossed the network)
+      await assert.rejects(db.introspectMysql(cfg({ plain: true, password: 'wrong' })), e => e.code === 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED' && KEY_ERR.test(e.message) && !/allowPublicKeyRetrieval|serverPublicKey/.test(e.message) && !e.message.includes(db.plainWarning({ host: 'localhost.' })), 'a wrong password over a plain connection: the key error, no notice');
+      // any other error of a plain connection still carries the notice
+      await assert.rejects(db.introspectMysql(cfg({ plain: true, database: 'nope' })), e => e.code === 'ER_BAD_DB_ERROR' && e.message.endsWith(`(${db.plainWarning({ host: 'localhost.' })})`), 'another error over a plain connection carries the notice');
+      note(`${tag}: connection — a server without TLS: the connection stops with the refusal; with No encryption ticked, plain with the notice, exactly (also on an error); a password login refused for key retrieval, without the notice`, 'VERIFIED');
     } finally { s.stop(); }
   }
 };
