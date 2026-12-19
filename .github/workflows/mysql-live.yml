@@ -44,3 +44,13 @@ jobs:
       - name: Live MySQL (real driver, real server)
         run: node test/engines.js
         env: { ENGINES_ONLY: mysql, LINES: '40' }
+      - name: Advisory condition, NO_BACKSLASH_ESCAPES (installed mysql2 must pass)
+        if: always()
+        run: node test/mysql.advisory.live.js
+      - name: Negative control, the same case on mysql2 3.24.6 must fail
+        if: always()
+        run: |
+          d="$RUNNER_TEMP/mysql2-old"; mkdir -p "$d" && cd "$d" && npm init -y >/dev/null && npm install --ignore-scripts --no-audit --no-fund mysql2@3.24.6 >/dev/null
+          cd "$GITHUB_WORKSPACE"
+          if MYSQL2_FROM="$d" node test/mysql.advisory.live.js; then echo "::error::mysql2 3.24.6 passed the NO_BACKSLASH_ESCAPES case: the test no longer detects the advisory"; exit 1; fi
+          echo "3.24.6 fails the case, as it should"
