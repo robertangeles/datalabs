@@ -115,6 +115,42 @@ const read = async (rows, fail) => { install(rows, fail); try { return await db.
     await assert.rejects(db.introspectMysql(remote({ plain: true })), e => /^Query inactivity timeout \(The connection to db\.example\.com was not encrypted \(No encryption is ticked\)/.test(e.message) && e.message.endsWith('plain text.)'), 'a query error');
     wrapped(base(), null, Object.assign(new Error("Access denied for user 'u'"), { code: 'ER_ACCESS_DENIED_ERROR' })); await assert.rejects(db.introspectMysql(remote({ plain: true })), e => /^Access denied for user 'u' \(The connection to db\.example\.com was not encrypted/.test(e.message), 'a wrong password');
     await assert.rejects(read(base(), [[/information_schema\.COLUMNS/, new Error('boom')]]), e => e.message === 'boom', 'a local connection adds nothing');
+
+    // ---- review t_8627bf15: a password login without TLS that mysql2 3.27 refuses (caching_sha2_password / sha256_password full login: the server's RSA key cannot be fetched safely) stays refused.
+    // The message says what works, never the driver's advice to switch key retrieval on; one connection, nothing retried or changed; no plain-text notice (the login stopped before the password was sent).
+    const driverText = plugin => `Server requested authentication using ${plugin}, which needs the server's RSA public key. Retrieving that key over a connection without TLS lets anyone on the network path substitute their own key and recover the password, so it is disabled by default. Connect over TLS (\`ssl\` option), provide the trusted key with the \`serverPublicKey\` option, or set \`allowPublicKeyRetrieval\` to \`true\` to accept this risk.`;
+    const keyRefused = (plugin = 'caching_sha2_password') => Object.assign(new Error(driverText(plugin)), { code: 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED', fatal: true });
+    const keyMsg = plugin => `This MySQL account uses ${plugin}, which needs TLS for a password login: without TLS the server's key cannot be trusted, so the login was stopped and the password was NOT sent in clear text. Tick "Use TLS" (and "Skip certificate verification" for a self-signed server), or use an account with mysql_native_password.`;
+    const local = o => db.parseConn({ kind: 'mysql', host: '127.0.0.1', port: 3306, user: 'u', password: 'pw-secret-9', database: 'd', ...o });
+    const seen = [], refuse = err => { install(base()); fake.createConnection = async o => { seen.push(o); throw err; }; };
+    for (const [what, cfg, plugin] of [['this computer', local({}), 'caching_sha2_password'], ['localhost', local({ host: 'localhost' }), 'caching_sha2_password'], ['a remote host, No encryption', remote({ plain: true }), 'caching_sha2_password'],
+      ['sha256_password, No encryption', remote({ plain: true }), 'sha256_password']]) {
+      seen.length = 0; refuse(keyRefused(plugin));
+      await assert.rejects(db.introspectMysql(cfg), e => {
+        assert.strictEqual(e.message, keyMsg(plugin), what); assert.strictEqual(e.code, 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED', what + ': the code is kept');
+        assert.ok(!/allowPublicKeyRetrieval|serverPublicKey|accept this risk/.test(e.message), what + ': not the driver advice'); assert.ok(!/crossed the network|pw-secret-9/.test(e.message), what + ': no plain-text notice, no password');
+        return true;
+      }, what);
+      assert.strictEqual(seen.length, 1, what + ': exactly one connection, no retry'); assert.strictEqual(seen[0].ssl, undefined, what + ': the connection the user chose (no TLS), nothing changed');
+    }
+    // (an unknown plugin name in the driver text: the account is still named after the 8.x default; a frozen driver error is not touched)
+    seen.length = 0; refuse(Object.freeze(Object.assign(new Error('needs the key'), { code: 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED' })));
+    await assert.rejects(db.introspectMysql(local({})), e => e.message === keyMsg('caching_sha2_password') && e.code === 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED'); assert.strictEqual(seen.length, 1);
+    // other plain failures keep the notice unchanged (S2 above), and TLS failures are not touched
+    seen.length = 0; refuse(Object.assign(new Error("Access denied for user 'u'"), { code: 'ER_ACCESS_DENIED_ERROR' }));
+    await assert.rejects(db.introspectMysql(remote({ plain: true })), e => e.message === `Access denied for user 'u' (${db.plainWarning(remote({ plain: true }))})`); assert.strictEqual(seen.length, 1);
+    seen.length = 0; refuse(Object.assign(new Error('self-signed certificate'), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' }));
+    await assert.rejects(db.introspectMysql(remote({})), e => e.code === 'DEPTH_ZERO_SELF_SIGNED_CERT' && /Tick "Use TLS" and "Skip certificate verification"/.test(e.message)); assert.deepStrictEqual(seen.map(o => o.ssl), [{ rejectUnauthorized: true }], 'no plain retry after a TLS failure');
+    seen.length = 0; await assert.rejects(db.introspectMysql(remote({ ssl: true })), e => e.code === 'DEPTH_ZERO_SELF_SIGNED_CERT'); assert.deepStrictEqual(seen.map(o => o.ssl), [{ rejectUnauthorized: true }], 'Use TLS: verified, one connection');
+
+    // ---- review t_8627bf15 A4: no connection ever asks for the server's key, whatever is ticked; the TLS options are the policy's (verified unless "Skip certificate verification" is ticked)
+    for (const [what, cfg, ssl] of [['remote, nothing ticked', remote({}), { rejectUnauthorized: true }], ['Use TLS', remote({ ssl: true }), { rejectUnauthorized: true }],
+      ['Use TLS, skip verification', remote({ ssl: true, sslInsecure: true }), { rejectUnauthorized: false }], ['No encryption', remote({ plain: true }), undefined], ['this computer', local({}), undefined], ['this computer, Use TLS', local({ ssl: true }), { rejectUnauthorized: true }]]) {
+      seen.length = 0; install(base()); const inner = fake.createConnection; fake.createConnection = async o => { seen.push(o); return inner(o); };
+      await db.introspectMysql(cfg);
+      assert.strictEqual(seen.length, 1, what + ': one connection'); assert.deepStrictEqual(seen[0].ssl, ssl, what + ': ssl');
+      for (const k of ['allowPublicKeyRetrieval', 'serverPublicKey']) { assert.ok(!(k in seen[0]), `${what}: no ${k}`); assert.ok(!(seen[0].ssl && k in seen[0].ssl), `${what}: no ${k} in ssl`); }
+    }
   } finally { delete require.cache[real]; }
   // ---- S3: a query returns at most db.LIMITS.rows rows, a run reads at most db.LIMITS.tables tables (the table query itself is limited to one more)
   const keep = { ...db.LIMITS };

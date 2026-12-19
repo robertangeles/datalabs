@@ -86,7 +86,9 @@ const plainWarning = cfg => (cfg.kind === 'sqlserver'
   ? `The connection to ${cfg.host} was not encrypted (No encryption is ticked): the schema crossed the network in plain text, and the login was not TLS-protected either (TDS only scrambles the password with a reversible obfuscation).`
   : `The connection to ${cfg.host} was not encrypted (No encryption is ticked): the password and the schema crossed the network in plain text.`);
 // A failure after (or while) a plain connection was made keeps the notice: a wrong password or a timeout does not undo what already crossed the network. (EENCRYPT: the server refused in the pre-login, nothing was sent.)
-const tagPlain = (e, cfg) => { if (e && typeof e === 'object' && e.code !== 'EENCRYPT') try { e.message = `${scrub(e, cfg.password)} (${plainWarning(cfg)})`; } catch { /* a frozen error keeps its text */ } return e; };
+// (PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED: mysql2 stopped the login before the password was sent, see myKeyError; the plain-text notice would be false.)
+const NOTHING_SENT = new Set(['EENCRYPT', 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED']);
+const tagPlain = (e, cfg) => { if (e && typeof e === 'object' && !NOTHING_SENT.has(e.code)) try { e.message = `${scrub(e, cfg.password)} (${plainWarning(cfg)})`; } catch { /* a frozen error keeps its text */ } return e; };
 // open(ssl) connects with ssl = false or the TLS options and returns the connection; noTls(error) tells "this server has no TLS" from every other failure.
 async function openWithTls(cfg, open, noTls) {
   const plan = tlsPlan(cfg);
@@ -103,6 +105,15 @@ async function openWithTls(cfg, open, noTls) {
   }
 }
 const pgNoTls = e => /does not support SSL/i.test(String(e && e.message)), myNoTls = e => !!e && e.code === 'HANDSHAKE_NO_SSL_SUPPORT';
+// MySQL password login without TLS (review t_8627bf15). An account on caching_sha2_password (the 8.x default) or sha256_password that needs a full login wants the password encrypted with the server's RSA key; without TLS
+// mysql2 would have to fetch that key over the open connection, where anyone on the path can substitute their own and recover the password. mysql2 refuses (PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED) before the password is sent, and so do we:
+// key retrieval is never switched on, no other connection is tried, and the user is told what works. (The driver's own text proposes switching retrieval on: it is not shown.)
+const myKeyError = e => {
+  const plugin = (/\b(caching_sha2_password|sha256_password)\b/.exec(String(e.message)) || [])[1] || 'caching_sha2_password';
+  return Object.assign(new Error(`This MySQL account uses ${plugin}, which needs TLS for a password login: without TLS the server's key cannot be trusted, so the login was stopped and the password was NOT sent in clear text. `
+    + 'Tick "Use TLS" (and "Skip certificate verification" for a self-signed server), or use an account with mysql_native_password.'), { code: e.code });
+};
+const myOpen = open => async ssl => { try { return await open(ssl); } catch (e) { throw e && e.code === 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED' ? myKeyError(e) : e; } };
 const pgClient = cfg => openWithTls(cfg, async ssl => { const { Client } = require('pg'); const c = new Client({ host: cfg.host, port: cfg.port, user: cfg.user, password: cfg.password, database: cfg.database, ssl,
   connectionTimeoutMillis: 10000, statement_timeout: 30000, query_timeout: 35000, application_name: 'archos-datalabs' }); try { await c.connect(); } catch (e) { c.end().catch(() => {}); throw e; } return c; }, pgNoTls);
 // Driver errors can echo connection details; never let the password reach the UI.
@@ -366,8 +377,8 @@ async function listSchemasPostgres(cfg) {
 // ---------- MySQL / MariaDB ----------
 async function introspectMysql(cfg) {
   const mysql = require('mysql2/promise');
-  const { conn: c, plain } = await openWithTls(cfg, ssl => mysql.createConnection({ host: cfg.host, port: cfg.port, user: cfg.user, password: cfg.password, database: cfg.database,
-    ssl: ssl || undefined, connectTimeout: 10000, multipleStatements: false }), myNoTls);
+  const { conn: c, plain } = await openWithTls(cfg, myOpen(ssl => mysql.createConnection({ host: cfg.host, port: cfg.port, user: cfg.user, password: cfg.password, database: cfg.database,
+    ssl: ssl || undefined, connectTimeout: 10000, multipleStatements: false })), myNoTls);
   try {
     await c.query('SET SESSION TRANSACTION READ ONLY');
     const Q = async (sql) => { const rows = (await c.query({ sql, timeout: 30000 }, [cfg.database]))[0]; if (rows.length > LIMITS.rows) throw rowsCapError(); return rows; }; // (checked when the driver has the rows)
