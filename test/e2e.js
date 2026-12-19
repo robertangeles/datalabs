@@ -898,7 +898,9 @@ test('round6c: push, pull (fast-forward and merge), conflicts (resolve and abort
   await page.click('[data-vtab=changes]'); assert.strictEqual(await page.locator('#ver-commit').isDisabled(), true, 'no committing mid-merge'); await until(page, () => /merge is in progress/.test(document.getElementById('ver-files').textContent));
   await syncTab(page);
   // abort first: the model is exactly as it was
-  await page.click('#ver-abort'); await until(page, () => document.getElementById('ver-conflicts').hidden);
+  const d6 = async tag => console.log('DIAG round6c ' + tag + ' ' + JSON.stringify({ page: await page.evaluate(() => ({ t: Date.now(), conflictsHidden: document.getElementById('ver-conflicts').hidden, abortBtn: !!document.getElementById('ver-abort'), merging: repo && repo.merging, toast: document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent, verErr: (document.getElementById('ver-err') || {}).textContent, sku: (M.e.find(e => e.id === 'prod').a.find(a => a.n === 'Sku') || {}).t })), mergeHead: fs.existsSync(path.join(dirA, '.git', 'MERGE_HEAD')), main: await app.evaluate(() => ({ t: Date.now(), ipc: (process.__ipclog || []).filter(x => /repo:/.test(x[0])).slice(-8) })) })); // DIAG
+  await d6('before-click'); await page.click('#ver-abort'); await until(page, () => document.getElementById('ver-conflicts').hidden); await d6('after-wait');
+  if (fs.existsSync(path.join(dirA, '.git', 'MERGE_HEAD'))) { await new Promise(r => setTimeout(r, 3000)); await d6('mergehead-still-there+3s'); } // DIAG
   assert.strictEqual(await page.evaluate(() => M.e.find(e => e.id === 'prod').a.find(a => a.n === 'Sku').t), 'VARCHAR(60)'); assert.ok(!fs.existsSync(path.join(dirA, '.git', 'MERGE_HEAD')));
   // again, and take theirs
   await page.click('#ver-pull'); await until(page, () => !document.getElementById('ver-conflicts').hidden);
