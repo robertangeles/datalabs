@@ -41,7 +41,13 @@ jobs:
           echo "MYSQL_HOME=$RUNNER_TEMP/mysql" >> "$GITHUB_ENV"
       - name: mysql2 version under test
         run: npm ls mysql2
-      - name: Live MySQL (real driver, real server)
+      - name: Live reader only, TLS and plain (db.introspectMysql)
+        # its own step so the reader's result is readable apart from the type grid; a failure here fails the job like any other
+        id: reader
+        run: node test/engines.js
+        env: { ENGINES_ONLY: mysql, MYSQL_CHECKS: 'connection,plainServer', LINES: '40' }
+      - name: Live MySQL, every check (real driver, real server)
+        if: ${{ !cancelled() && (steps.reader.outcome == 'success' || steps.reader.outcome == 'failure') }} # runs whatever the reader did, but not when the server never came up
         run: node test/engines.js
         env: { ENGINES_ONLY: mysql, LINES: '40' }
       - name: Advisory condition, NO_BACKSLASH_ESCAPES (installed mysql2 must pass)

@@ -28,11 +28,20 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
   const target = (grid = true) => { const M = sample(); M.target = 'mysql'; if (grid) Object.assign(M, { platform: 'mysql', version: 'MySQL 8.x' }); return M; };
   const GENS = { scriptFor: items => CMP.scriptFor(items, 'mysql'), modifyScript: (items, live) => CMP.modifyScript(items, 'mysql', { target: live, rebuild: true, pre: false, post: false, rand: () => 'abcd1234' }) }; // scriptFor: the version comparison; modifyScript: what the Compare wizard writes (sections, tables with a changed type rebuilt)
   let ver, tag;
+  // Each check runs on its own: one that fails (e.g. the type grid in executes) no longer hides the result of the others, the live reader over TLS (connection)
+  // and over plain (plainServer) above all. Nothing is swallowed: every failure is printed here and the section still fails at the end, naming each one.
+  // MYSQL_CHECKS=connection,plainServer runs only those (the CI step that reports the live reader by itself).
+  const pick = process.env.MYSQL_CHECKS ? process.env.MYSQL_CHECKS.split(',').map(s => s.trim()).filter(Boolean) : null, failed = [];
+  const CHECKS = { executes, importsScript, importsEverything, roundTrip, compare, siblings, live, actions, connection }, AFTER = { plainServer };
+  const unknown = (pick || []).filter(n => !(n in CHECKS) && !(n in AFTER));
+  if (unknown.length) { my.stop(); throw new Error(`MYSQL_CHECKS names no check: ${unknown.join(', ')} (checks: ${[...Object.keys(CHECKS), ...Object.keys(AFTER)].join(', ')})`); } // (nothing ran: never a pass)
+  const run = async (n, f) => { if (pick && !pick.includes(n)) return; try { await f(); console.log(`PASS      mysql/${n}`); } catch (e) { failed.push(n); console.log(`FAIL      mysql/${n}\n  ` + String(e.stack || e).split('\n').slice(0, +process.env.LINES || 5).join('\n  ')); } };
   try {
     ver = await q('SELECT VERSION()', ''); tag = 'mysql ' + ver;
-    await executes(); await importsScript(); await importsEverything(); await roundTrip(); await compare(); await siblings(); await live(); await actions(); await connection();
+    for (const [n, f] of Object.entries(CHECKS)) await run(n, f);
   } finally { my.stop(); }
-  await plainServer();
+  for (const [n, f] of Object.entries(AFTER)) await run(n, f);
+  if (failed.length) throw new Error(`${failed.length} mysql check(s) FAILED: ${failed.join(', ')} (each one's error is printed above)`);
 
   // The script executes. Both platform grids: a model that names MySQL 8.x (the full grid) and an old file that names none (the legacy grid, most cells written as typed).
   async function executes() {
