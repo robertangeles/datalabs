@@ -66,7 +66,7 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
       await q("INSERT INTO Person (Party_Id, Name) VALUES (1, 'p')");
       await assert.rejects(q('INSERT INTO Person (Party_Id) VALUES (1)'), /ERROR 1062/, 'subtype key is the PK');
       const col = (t, c, f) => q(`SELECT ${f} FROM information_schema.columns WHERE table_schema='t' AND table_name='${t}' AND column_name='${c}'`);
-      assert.strictEqual(await col('Customer', 'Email', 'column_type'), 'varchar(120)'); assert.strictEqual(await col('Customer', 'Joined', 'column_type'), 'timestamp');
+      assert.strictEqual(await col('Customer', 'Email', 'column_type'), 'varchar(120)'); assert.deepStrictEqual([await col('Customer', 'Joined', 'column_type'), await col('Customer', 'Joined', 'column_default')], named ? ['datetime(6)', 'CURRENT_TIMESTAMP(6)'] : ['datetime', 'CURRENT_TIMESTAMP'], g + ': TIMESTAMP is a wall-clock DATETIME (datagov t_f2db2d15); a DATETIME(6) default carries (6), else ERROR 1067 (QA t_cc72ffc6)');
       assert.strictEqual(await col('Product', 'Price', 'column_type'), 'decimal(10,2)');
       assert.strictEqual(await col('Customer', 'Email', 'column_comment'), "Login address (it's unique) \\ really", 'column comment with a quote and a backslash survives');
       assert.strictEqual(await q("SELECT table_comment FROM information_schema.tables WHERE table_schema='t' AND table_name='Customer'"), 'A person who buys things');
@@ -84,6 +84,12 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
       await fresh(); try { await q(ddl.sql(M, 'mysql', { header: false })); } catch (e) { bad.push(t); }
     }
     assert.deepStrictEqual(bad, MY_NO_TYPE);
+    // a current-time default and ON UPDATE on a fractional DATETIME / TIMESTAMP: the script carries the column's precision, and the server accepts it (ERROR 1067 without it)
+    { const at = (id, t, def) => ({ id, n: id, t, pk: false, def });
+      const M = { v: 2, e: [{ id: 'e', n: 'T', x: 0, y: 0, a: [{ id: 'k', n: 'Id', t: 'INTEGER', pk: true, ai: true }, at('a', 'TIMESTAMP', 'CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP'), at('b', 'DATETIMEOFFSET', 'now()'), at('c', 'TIMESTAMP LOCAL TZ', 'CURRENT_TIMESTAMP')] }], r: [], views: [], target: 'mysql', platform: 'mysql', version: 'MySQL 8.x' };
+      await fresh(); await q(ddl.sql(M, 'mysql', { header: false }));
+      assert.strictEqual(await q("SELECT group_concat(concat_ws(' ', column_name, column_type, column_default, extra) ORDER BY column_name SEPARATOR ' | ') FROM information_schema.columns WHERE table_schema='t' AND table_name='T' AND column_name<>'Id'"),
+        'a datetime(6) CURRENT_TIMESTAMP(6) DEFAULT_GENERATED on update CURRENT_TIMESTAMP(6) | b datetime(6) CURRENT_TIMESTAMP(6) DEFAULT_GENERATED | c timestamp(6) CURRENT_TIMESTAMP(6) DEFAULT_GENERATED'); }
     note(`${tag}: DDL executes in a real server (InnoDB as written; the MyISAM variant loses its keys); FKs, NOT NULL, UNIQUE, auto_increment, types behave`, 'VERIFIED');
   }
 
@@ -98,7 +104,7 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
       assert.deepStrictEqual([t('Customer').pk, t('OrderLine').pk, t('Student Course').pk, t('Person').pk], [['Id'], ['Id', 'Customer Order_Id', 'Product_Id'], ['Student Id', 'Course Id'], ['Party_Id']], 'primary keys, composite ones in order');
       assert.deepStrictEqual([c('Customer', 'Id').ai, c('Customer', 'Id').type, c('Customer', 'Id').nullable], [true, 'int', false], 'auto_increment');
       assert.deepStrictEqual([c('Customer', 'Email').type, c('Customer', 'Email').nullable, c('Customer', 'Email').comment], ['varchar(120)', false, "Login address (it's unique) \\ really"]);
-      assert.deepStrictEqual([c('Customer', 'Joined').type, c('Customer', 'Joined').def], ['timestamp', 'CURRENT_TIMESTAMP']);
+      assert.deepStrictEqual([c('Customer', 'Joined').type, c('Customer', 'Joined').def], ['datetime(6)', 'CURRENT_TIMESTAMP(6)'], 'the MySQL 8.x grid: TIMESTAMP is DATETIME(6), its default carries (6)');
       assert.strictEqual(c('Customer', 'Active').type, 'bit(1)');
       assert.deepStrictEqual([c('Product', 'Price').type, c('Product', 'Price').def, c('Product', 'Price').comment], ['decimal(10,2)', '0.00', 'Unit price'], 'the server stores DEFAULT 0 of a DECIMAL(10,2) as 0.00');
       assert.strictEqual(t('Customer').comment, 'A person who buys things');
