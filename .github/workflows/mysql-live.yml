@@ -1,0 +1,46 @@
+name: mysql-live
+# The real mysql2 driver against a real MySQL server: test/engines.js section `mysql` (test/mysql.engine.js: generated DDL, the live
+# reader db.introspectMysql over TLS and plain, round trip, Compare, referential actions). Without MYSQL_HOME that section only prints
+# UNVERIFIED, which is why it never ran in CI before. Server: the Oracle MySQL Community 8.4 LTS minimal tarball, checksum pinned.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['package.json', 'package-lock.json', 'db.js', 'test/mysql*.js', 'test/engines.js', '.github/workflows/mysql-live.yml']
+  push:
+    branches: [main]
+    paths: ['package.json', 'package-lock.json', 'db.js', 'test/mysql*.js', 'test/engines.js', '.github/workflows/mysql-live.yml']
+  schedule:
+    - cron: '41 20 * * 0' # weekly, Mondays 07:41 Melbourne
+permissions:
+  contents: read
+concurrency:
+  group: mysql-live-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  mysql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MYSQL_TARBALL: mysql-8.4.13-linux-glibc2.28-x86_64-minimal.tar.xz
+      # sha256 of the tarball whose MD5 (fb536f5d26e3e43e933aec34679c0740) matches the one Oracle publishes on downloads.mysql.com/archives/community
+      MYSQL_SHA256: 5dfbb764f731df40ef9e4f5d69aed32bdac8ba1af20bd96b7d40a942d83d4ed2
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version-file: .nvmrc }
+      - run: npm ci --ignore-scripts # the drivers used here are pure JavaScript; no Electron needed
+      - name: MySQL 8.4.13 (checksum verified)
+        run: |
+          sudo apt-get update && sudo apt-get install -y libaio1t64 libncurses6
+          # the tarball's mysqld asks for libaio.so.1; Ubuntu 24.04 ships it as libaio.so.1t64
+          [ -e /usr/lib/x86_64-linux-gnu/libaio.so.1 ] || sudo ln -s /usr/lib/x86_64-linux-gnu/libaio.so.1t64 /usr/lib/x86_64-linux-gnu/libaio.so.1
+          curl -sSfL -o "$RUNNER_TEMP/$MYSQL_TARBALL" "https://cdn.mysql.com/Downloads/MySQL-8.4/$MYSQL_TARBALL" || curl -sSfL -o "$RUNNER_TEMP/$MYSQL_TARBALL" "https://downloads.mysql.com/archives/get/p/23/file/$MYSQL_TARBALL"
+          echo "$MYSQL_SHA256  $RUNNER_TEMP/$MYSQL_TARBALL" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/mysql" && tar -xJf "$RUNNER_TEMP/$MYSQL_TARBALL" -C "$RUNNER_TEMP/mysql" --strip-components=1
+          "$RUNNER_TEMP/mysql/bin/mysqld" --version
+          echo "MYSQL_HOME=$RUNNER_TEMP/mysql" >> "$GITHUB_ENV"
+      - name: mysql2 version under test
+        run: npm ls mysql2
+      - name: Live MySQL (real driver, real server)
+        run: node test/engines.js
+        env: { ENGINES_ONLY: mysql, LINES: '40' }
