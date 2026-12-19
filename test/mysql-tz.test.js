@@ -1,0 +1,64 @@
+// run: node test/mysql-tz.test.js — MySQL time-zone cells as the script writes them, the lint notes that declare their loss, and Compare's MANUAL step for a change of time-zone class
+// (datagov decision t_f2db2d15: D1 cells, D2 info-level lint, D3 legacy grid + no silent ALTER, D4 DATETIME(6) with UTC by convention). Pure: no server (the live check is test/mysql.engine.js).
+'use strict';
+const assert = require('assert');
+const m = require('../model.js'), ddl = require('../ddl.js'), CMP = require('../compare.js');
+
+const TYPES = [['ts', 'TIMESTAMP'], ['dt', 'DATETIME'], ['dn', 'DATETIMN'], ['sdt', 'SMALLDATETIME'], ['tz', 'TIMESTAMPTZ'], ['ltz', 'TIMESTAMP LOCAL TZ'], ['dto', 'DATETIMEOFFSET'], ['d', 'DATE'], ['tm', 'TIME']];
+// an invented table with one column per temporal logical type; v8: MySQL 8.x (the default version), else an old file (no platform named: the legacy grid)
+const model = (v8, extra = {}) => {
+  const M = { v: 2, target: 'mysql', ...(v8 ? { platform: 'mysql', version: 'MySQL 8.x' } : {}), e: [{ id: 'ev', n: 'Event', x: 0, y: 0, a: [{ id: 'id', n: 'id', t: 'INTEGER', pk: true }, ...TYPES.map(([n, t]) => ({ id: n, n, t, ...(extra[n] || {}) }))] }], r: [], views: [] };
+  assert.strictEqual(m.validate(M), null); return M;
+};
+const cols = M => Object.fromEntries(ddl.toSchema(M, 'mysql').tables[0].columns.map(c => [c.name, c.type]));
+const create = M => ddl.sql(M, 'mysql', { banner: { project: 'P', when: 'D' } }).replace(/\r/g, '').match(/CREATE TABLE[\s\S]*?\n\)[^\n]*\n?;/)[0];
+
+// 1. MySQL 8.x (D1, D4): zone-less date-times keep microseconds on a wall clock; TIMESTAMPTZ / DATETIMEOFFSET are DATETIME(6) (UTC by convention); TIMESTAMP LOCAL TZ is TIMESTAMP(6)
+{
+  const M = model(true);
+  assert.deepStrictEqual(cols(M), { id: 'INT', ts: 'DATETIME(6)', dt: 'DATETIME(6)', dn: 'DATETIME(6)', sdt: 'DATETIME', tz: 'DATETIME(6)', ltz: 'TIMESTAMP(6)', dto: 'DATETIME(6)', d: 'DATE', tm: 'TIME' });
+  const s = create(M); console.log('--- MySQL 8.x\n' + s);
+  for (const [n, ty] of [['ts', 'DATETIME(6)'], ['tz', 'DATETIME(6)'], ['ltz', 'TIMESTAMP(6)'], ['dto', 'DATETIME(6)']]) assert.ok(new RegExp(`^\\s+${n}\\s+${ty.replace(/[()]/g, '\\$&')}`, 'm').test(s), `${n} ${ty} in\n${s}`);
+}
+
+// 2. old files (mysql-legacy, D3): only the class changes (TIMESTAMP and TIMESTAMPTZ were session-zone TIMESTAMP, now DATETIME); precision stays as the legacy grid had it
+{
+  const M = model(false), c = cols(M);
+  assert.deepStrictEqual([c.ts, c.dt, c.tz, c.dto], ['DATETIME', 'DATETIME', 'DATETIME', 'DATETIME']);
+  console.log('--- MySQL, old file (legacy grid)\n' + create(M));
+}
+
+// 3. lint (D2): no "refuses" warning for TIMESTAMPTZ / TIMESTAMP LOCAL TZ (the server accepts them: the PR #14 CI failure), and one info note per lossy column; nothing about the zone-less ones
+{
+  for (const v8 of [true, false]) {
+    const L = ddl.lint(model(v8), 'mysql'), tz = L.filter(x => /\((TIMESTAMPTZ|TIMESTAMP LOCAL TZ|DATETIMEOFFSET)\)/.test(x.msg) || /refuses/.test(x.msg));
+    console.log(`--- lint, ${v8 ? 'MySQL 8.x' : 'old file'}\n` + L.map(x => `${x.level}: ${x.msg}`).join('\n'));
+    assert.ok(!L.some(x => x.refused), 'no column is refused');
+    assert.ok(tz.every(x => x.level === 'info'), 'temporal loss is info, never a warning or an error');
+    const by = n => tz.filter(x => x.msg.startsWith(`Event.${n} `)).map(x => x.msg);
+    for (const n of ['tz', 'dto']) assert.ok(by(n).length === 1 && /UTC offset/.test(by(n)[0]) && /time_zone '\+00:00'/.test(by(n)[0]), `${n}: offset lost, UTC by convention: ${by(n)}`);
+    if (v8) assert.ok(by('ltz').length === 1 && /2038-01-19 03:14:07 UTC/.test(by('ltz')[0]), `ltz: the TIMESTAMP range: ${by('ltz')}`);
+    else assert.deepStrictEqual(by('ltz'), [], 'old file: TIMESTAMP LOCAL TZ is written as typed, not TIMESTAMP');
+    for (const n of ['ts', 'dt', 'dn', 'sdt', 'd', 'tm']) assert.deepStrictEqual(by(n), [], `${n}: nothing to declare`);
+    assert.strictEqual(ddl.lintCounts(L), `${L.filter(x => x.level === 'error').length} error(s), ${L.filter(x => x.level === 'warn').length} warning(s), ${tz.length} note(s)`);
+  }
+  assert.strictEqual(ddl.lintCounts([{ level: 'warn', msg: 'w' }]), '0 error(s), 1 warning(s)', 'no notes: the text is as before');
+  // a column the user typed as MySQL TIMESTAMP for TIMESTAMPTZ keeps the instant (TIMESTAMP is one) but not the offset, and has the 2038 range
+  const L = ddl.lint(model(true, { tz: { pt: { mysql: 'TIMESTAMP(3)' } } }), 'mysql').filter(x => x.msg.startsWith('Event.tz '));
+  assert.ok(L.length === 2 && /only the instant is kept/.test(L[0].msg) && /2038/.test(L[1].msg), L.map(x => x.msg).join('\n'));
+  // other dialects: no temporal note (PostgreSQL timestamptz is not flagged, D2)
+  assert.deepStrictEqual(ddl.lint(model(true), 'postgres').filter(x => x.level === 'info'), []);
+}
+
+// 4. Compare (D3): TIMESTAMP <-> DATETIME is not a silent MODIFY: a MANUAL step that names the session time_zone and the possible data loss. A precision-only change stays a MODIFY.
+{
+  const live = model(true), S = ddl.toSchema(live, 'mysql'); S.tables[0].columns.find(c => c.name === 'ts').type = 'TIMESTAMP'; S.tables[0].columns.find(c => c.name === 'dt').type = 'DATETIME';
+  const r = CMP.scriptFor(CMP.diffSchemas(S, ddl.toSchema(live, 'mysql'), 'mysql').items, 'mysql');
+  console.log('--- Compare: database TIMESTAMP / DATETIME, model DATETIME(6)\n' + r.sql.replace(/\r/g, ''));
+  assert.strictEqual(r.manual.length, 1, r.manual.join('\n'));
+  assert.ok(/Event\.ts changes from TIMESTAMP to DATETIME\(6\).*time-zone class.*data loss.*SET time_zone = '\+00:00'; ALTER TABLE Event MODIFY COLUMN ts\s+DATETIME\(6\)/s.test(r.manual[0]), r.manual[0]);
+  const stmts = r.sql.split('\n').filter(l => /^ALTER/.test(l));
+  assert.ok(!stmts.some(l => /MODIFY COLUMN ts\b/.test(l)), 'no ALTER for the class change: ' + stmts.join('\n'));
+  assert.ok(stmts.some(l => /MODIFY COLUMN dt\s+DATETIME\(6\)/.test(l)), 'DATETIME -> DATETIME(6) is precision only: a MODIFY: ' + stmts.join('\n'));
+}
+console.log('mysql-tz: OK');

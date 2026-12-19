@@ -145,9 +145,9 @@ async function gdFinish() {
   gdnStore(gdOpt); const d = gdDiff(gdOpt); if (JSON.stringify(d) !== JSON.stringify(M.gen || {})) { if (Object.keys(d).length) M.gen = d; else delete M.gen; commit('gen'); }
   const errs = L.filter(x => x.level === 'error').length, names = gdTables().filter(e => !gdSkip.has(e.id)).map(tname), sec = (t, on = true) => (on ? [t, ...names.map(n => '  ' + n), ''] : []);
   gdLog = [`Starting time: ${gdWhen()}`, '', ...sec('Generating Tables ...'), ...sec('Generating Indexes ...', gdOpt.idxCreate || gdOpt.idxDrop), ...sec('Generating Foreign Keys ...', gdOpt.ri !== 'none'), `Ending time: ${gdWhen()}`, '',
-    ...L.slice(0, 20).map(x => `${x.level === 'error' ? 'Error' : 'Warning'}: ${x.msg}`), ...(L.length ? [''] : []), gdMulti ? `Wrote ${r.count} file(s) to '${r.dir}'.` : `Wrote the script '${r.path.split(/[\\/]/).pop()}' to '${r.dir}'.`];
+    ...L.slice(0, 20).map(x => `${x.level === 'error' ? 'Error' : x.level === 'info' ? 'Note' : 'Warning'}: ${x.msg}`), ...(L.length ? [''] : []), gdMulti ? `Wrote ${r.count} file(s) to '${r.dir}'.` : `Wrote the script '${r.path.split(/[\\/]/).pop()}' to '${r.dir}'.`];
   gdRender();
-  toast(L.length ? `Generated for ${tgt()} with ${errs} error(s), ${L.length - errs} warning(s). First: ${L[0].msg}` : `Generated for ${tgt()}.`, !errs);
+  toast(L.length ? `Generated for ${tgt()} with ${lintCounts(L)}. First: ${L[0].msg}` : `Generated for ${tgt()}.`, !errs);
 }
 $('gd-close').addEventListener('click', () => { $('gd').close(); });
 $('gd').addEventListener('close', () => { gdLog = null; });

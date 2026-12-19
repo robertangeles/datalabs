@@ -193,7 +193,7 @@ assert.strictEqual(ddl.physName('  '), 'unnamed');
 const ty = (t, d) => ddl.mapType(t, d);
 assert.deepStrictEqual(['postgres', 'mysql', 'sqlite'].map(d => ty('VARCHAR(40)', d)), ['varchar(40)', 'VARCHAR(40)', 'TEXT']);
 assert.deepStrictEqual(['postgres', 'mysql', 'sqlite'].map(d => ty('varchar', d)), ['varchar(18)', 'VARCHAR(18)', 'TEXT'], 'an unsized text type gets the mapping default length 18');
-assert.deepStrictEqual(['postgres', 'mysql', 'sqlite'].map(d => ty('TIMESTAMP', d)), ['timestamp(6)', 'TIMESTAMP', 'TEXT']);
+assert.deepStrictEqual(['postgres', 'mysql', 'sqlite'].map(d => ty('TIMESTAMP', d)), ['timestamp(6)', 'DATETIME', 'TEXT'], 'an old file (no platform): MySQL TIMESTAMP is a wall clock, DATETIME (t_f2db2d15 D3)');
 assert.deepStrictEqual(['postgres', 'mysql', 'sqlite'].map(d => ty('NUMERIC(10,2)', d)), ['numeric(10, 2)', 'DECIMAL(10, 2)', 'NUMERIC']);
 assert.deepStrictEqual(['postgres', 'mysql', 'sqlite'].map(d => ty('bool', d)), ['boolean', 'BIT(1)', 'INTEGER'], 'an old logical name (bool) is the logical BIT');
 assert.strictEqual(ty('ltree', 'postgres'), 'ltree', 'unknown passes through');
@@ -208,7 +208,7 @@ assert.strictEqual(ty('', 'mysql'), '');
     { id: 'c3', n: 'note', pn: 'NOTE_TXT', t: 'VARCHAR(10)', pk: false }] });
   const pg = ddl.sql(M, 'postgres'), my = ddl.sql(M, 'mysql'), lite = ddl.sql(M, 'sqlite');
   has(pg, 'CREATE TABLE "Customer Order"('); hasRx(pg, /"Order Id" +integer GENERATED ALWAYS AS IDENTITY \(START WITH 1 INCREMENT BY 1\),/); // PostgreSQL identity: ALWAYS, START WITH / INCREMENT BY, no NOT NULL hasRx(pg, /"placed at" +TIMESTAMPTZ/); hasRx(pg, /"NOTE_TXT" +varchar\(10\)/);
-  has(my, 'CREATE TABLE `Customer Order`('); hasRx(my, /`Order Id` +INT AUTO_INCREMENT,/); hasRx(my, /`placed at` +TIMESTAMP,/); lacks(my, 'TIMESTAMPTZ'); // MySQL: an identity column is written without NOT NULL
+  has(my, 'CREATE TABLE `Customer Order`('); hasRx(my, /`Order Id` +INT AUTO_INCREMENT,/); hasRx(my, /`placed at` +DATETIME,/); lacks(my, 'TIMESTAMPTZ'); // MySQL: an identity column is written without NOT NULL
   hasRx(lite, /"Order Id" +INTEGER +PRIMARY KEY AUTOINCREMENT/); lacks(lite, 'PRIMARY KEY ("Order Id")'); hasRx(lite, /NOTE_TXT +TEXT/);
   assert.strictEqual(ddl.sql(M), pg, 'default target is postgres');
   M.target = 'mysql';

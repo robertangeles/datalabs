@@ -382,6 +382,12 @@ const CMP = (() => {
     }
     return out;
   }
+  // MySQL TIMESTAMP <-> DATETIME is a change of time-zone class (datagov t_f2db2d15 D3: never a silent in-place ALTER). MODIFY converts every stored value through the session's time_zone
+  // (TIMESTAMP is an instant shown in the session zone, DATETIME a wall clock), so the result depends on the session that runs it: a MANUAL step that says how, not a statement.
+  const tzBase = t => String((t && t.type) || '').replace(/\(.*$/, '').trim().toUpperCase();
+  const mysqlTzClassChange = (from, to) => { const a = tzBase(from), b = tzBase(to); return a !== b && ['TIMESTAMP', 'DATETIME'].includes(a) && ['TIMESTAMP', 'DATETIME'].includes(b); };
+  const mysqlTzNote = (o, T, def) => `MySQL: ${o.table}.${o.to.name} changes from ${o.from.type} to ${o.to.type}, a different time-zone class. MODIFY converts every stored value through the session's time_zone, `
+    + `and the offset a value was written with is not stored anywhere (possible data loss). Run it in a session with the zone the data must keep (UTC by this tool's convention): SET time_zone = '+00:00'; ALTER TABLE ${T} MODIFY COLUMN ${def}; then check the values.`;
   const hasRename = d => d === 'postgres' || d === 'oracle' || d === 'snowflake';
   // A definition (comment) change or a new table's comments. MySQL and Databricks write them inside CREATE TABLE / ALTER COLUMN; SQLite has none.
   function commentSql(o, d, g) {
@@ -430,6 +436,7 @@ const CMP = (() => {
       case 'alterColumn': {
         const c = o.to, col = q(c.name), ch = o.changes;
         if (d === 'sqlite') return MAN(`SQLite cannot alter column ${o.table}.${c.name}. Recreate the table.`);
+        if (d === 'mysql' && ch.type && mysqlTzClassChange(o.from, c)) return MAN(mysqlTzNote(o, T, D.colDef(c, d, g)));
         if (d === 'mysql') return `ALTER TABLE ${T} MODIFY COLUMN ${D.colDef(c, d, g)};`;
         if (D.LAKE[d]) return alterLake(o, d, T, col);
         if (d === 'oracle' || d === 'sqlserver' || d === 'db2') return alterOther(o, d, T, col);

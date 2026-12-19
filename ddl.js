@@ -670,8 +670,17 @@ const COL_FAULTS = { sqlserver: [
   c => (c.def && /^(timestamp|rowversion)$/i.test(String(c.type).replace(/\(.*$/, '').trim()) ? 'a DEFAULT on a timestamp (rowversion) column (Msg 1755)' : ''),
   c => (c.nullable && /\bIDENTITY\b/i.test(c.type) ? 'IDENTITY on a column that allows NULL (Msg 8147)' : ''),
 ] };
+// Temporal semantic loss (datagov t_f2db2d15 D2, level info: the script is valid and runs; the column cannot keep everything the logical type means). Per dialect: [logical types, physical base types, why].
+// Only the column's type as the platform writes it counts (MySQL has no type with an offset, so any DATETIME / TIMESTAMP holding these logical types loses it). Not flagged: PostgreSQL timestamptz for TIMESTAMPTZ (its canonical instant type).
+const TZ_LOSS = { mysql: [
+  [['DATETIMEOFFSET', 'TIMESTAMPTZ'], /^DATETIME$/, ty => `${ty} does not keep the writer's UTC offset (MySQL has no type with one), and keeps the instant only by convention: every writer's session must use time_zone '+00:00' (UTC).`],
+  [['DATETIMEOFFSET', 'TIMESTAMPTZ'], /^TIMESTAMP$/, ty => `${ty} does not keep the writer's UTC offset (MySQL has no type with one); only the instant is kept.`],
+  [['DATETIMEOFFSET', 'TIMESTAMPTZ', 'TIMESTAMP LOCAL TZ'], /^TIMESTAMP$/, ty => `MySQL ${ty} holds only 1970-01-01 00:00:01 to 2038-01-19 03:14:07 UTC; a later date (an expiry, a term) is refused or stored as zero.`],
+] };
 // An index on the same ordered column list as the table's primary key or a unique key (the constraint builds that index already). The script is not changed (SQL stays as written); lint says what the server does: Oracle ORA-01408 (the statement fails), Db2 SQL0605W (accepted, one index built).
 const DUP_INDEX = { oracle: { level: 'error', refused: true, then: 'the server refuses it: ORA-01408; the statement fails' }, db2: { level: 'warn', then: 'the server accepts it with SQL0605W and builds one index' } };
+// "2 error(s), 1 warning(s)" for a lint list, and ", 3 note(s)" when it has info items (temporal semantic loss: the script runs; nothing to fix, something to know).
+const lintCounts = L => { const n = lv => L.filter(x => x.level === lv).length, info = n('info'); return `${n('error')} error(s), ${L.length - n('error') - info} warning(s)${info ? `, ${info} note(s)` : ''}`; };
 function lint(M00, d = M00.target || 'postgres') {
   const M0 = MD.activeView(M00), M = JSON.parse(JSON.stringify(M0)); // (an independent physical model is linted as itself)
   M.r.filter(r => relDdl(r).nm).forEach(r => MD.resolveNM(M, r.id));
@@ -700,6 +709,7 @@ function lint(M00, d = M00.target || 'postgres') {
         if (lg && prof.rejects.includes(lg) && ty === TM.mapLogical(src.t, d, prof)) refuse(at, `the datatype ${ty} (logical type ${lg})`); // (a type the model maps itself, Datatype Mapping or a physical type of the column, is the user's)
         for (const f of faults) { const why = f({ type: ty, nullable: isNullable(M, a), def: writtenDef(DC.ddlFacts(M, a, d, gen).def, gen) }); if (why) refuse(at, why); }
       }
+      if (TZ_LOSS[d]) { const lg = TM.logicalOf(MD.typeSrc(M, a).t); for (const [lgs, re, why] of TZ_LOSS[d]) if (lg && lgs.includes(lg) && re.test(base)) add('info', `${at} (${lg}): ${why(ty)}`); }
       if (a.ai && !isIdentity(M, a)) add('warn', `${at}: an identity column must be an integer or decimal type and not a foreign key; it is ignored.`);
       if (a.ai && d === 'sqlite' && pks.length > 1) add('warn', `${e.n}: SQLite auto-increment needs a single-column primary key; it is ignored.`);
       if (d === 'mysql' && /^(TEXT|BLOB|JSON)$/i.test(String(ty).replace(/\(.*$/, '')) && (a.pk || a.uq)) add('error', `${at}: MySQL cannot index ${ty} without a length.`);
@@ -758,4 +768,4 @@ function lint(M00, d = M00.target || 'postgres') {
   else for (const v of M.views || []) if (!v.lo && !(MD.isStructured(v) ? v.tb.length && (v.vc || []).length : v.sql && v.sql.trim())) add('warn', `View ${v.n} has no SQL and is not exported.`);
   return out;
 }
-if (typeof module !== 'undefined') module.exports = { oracleUser, bannerOf, hasViews, RI_ACTIONS, riUnwritten, commentStmts, emitGrants, LAKE, GEN, GEN_ENUM, cleanGen, genOf, mapTypeM, UPPER, NAMEMAX, TX, PLATFORM, fold, isNullable, isIdentity, strLit, quoteId, quoteName, needsQuote, RESERVED, DIALECTS, physName, tname, cname, mapType, ptype, canon, toSchema, physicalSchema, physicalModel, materialize, ownedEdit, colDef, colParts, emit, emitParts, filesOf, sqlFiles, scriptFile, modifyFile, tableChecks, riClause, dqIf, emitTable, tableStmt, tableDdl, emitFk, emitIndex, emitView, viewDdl, sql, lint, LOGICAL_TYPES, PHYSICAL_TYPES, pkNameOf, fkNameOf, fkNameIn, fkIndexName };
+if (typeof module !== 'undefined') module.exports = { oracleUser, bannerOf, lintCounts, hasViews, RI_ACTIONS, riUnwritten, commentStmts, emitGrants, LAKE, GEN, GEN_ENUM, cleanGen, genOf, mapTypeM, UPPER, NAMEMAX, TX, PLATFORM, fold, isNullable, isIdentity, strLit, quoteId, quoteName, needsQuote, RESERVED, DIALECTS, physName, tname, cname, mapType, ptype, canon, toSchema, physicalSchema, physicalModel, materialize, ownedEdit, colDef, colParts, emit, emitParts, filesOf, sqlFiles, scriptFile, modifyFile, tableChecks, riClause, dqIf, emitTable, tableStmt, tableDdl, emitFk, emitIndex, emitView, viewDdl, sql, lint, LOGICAL_TYPES, PHYSICAL_TYPES, pkNameOf, fkNameOf, fkNameIn, fkIndexName };

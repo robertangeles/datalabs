@@ -78,7 +78,7 @@ for (const [code, fam, ver] of [['N2DB2_off', 'db2', 'IBM Db2 for LUW 11.x-12.x'
   const WANT = {
     'oracle|Oracle 19c': ['CHAR(5)', 'CHAR(10)', 'CHAR(18)', 'VARCHAR2(30)', 'VARCHAR2(10)', 'VARCHAR2(18)', 'CLOB', 'BLOB', 'NUMBER(12, 2)', 'NUMBER(10, 0)', 'NUMBER(18, 0)', 'TIMESTAMP(6)'],
     'postgres|PostgreSQL 13.x-16.x': ['character(5)', 'character(10)', 'character(18)', 'varchar(30)', 'varchar(10)', 'varchar(18)', 'text', 'bytea', 'decimal(12, 2)', 'decimal(10, 0)', 'decimal(18, 0)', 'timestamp(6)'],
-    'mysql|MySQL 8.x': ['CHAR(5)', 'CHAR(10)', 'CHAR(18)', 'VARCHAR(30)', 'VARCHAR(10)', 'VARCHAR(18)', 'TEXT', 'BLOB', 'DECIMAL(12, 2)', 'DECIMAL(10, 0)', 'DECIMAL(18, 0)', 'TIMESTAMP'],
+    'mysql|MySQL 8.x': ['CHAR(5)', 'CHAR(10)', 'CHAR(18)', 'VARCHAR(30)', 'VARCHAR(10)', 'VARCHAR(18)', 'TEXT', 'BLOB', 'DECIMAL(12, 2)', 'DECIMAL(10, 0)', 'DECIMAL(18, 0)', 'DATETIME(6)'],
     'sqlserver|Microsoft SQL Server 2022': ['char(5)', 'char(10)', 'char(18)', 'varchar(30)', 'varchar(10)', 'varchar(18)', 'text', 'image', 'decimal(12, 2)', 'decimal(10, 0)', 'decimal(18, 0)', 'timestamp'],
     'db2|IBM Db2 for LUW 11.x-12.x': ['CHAR(5)', 'CHAR(10)', 'CHAR(18)', 'VARCHAR(30)', 'VARCHAR(10)', 'VARCHAR(18)', 'CLOB(1M)', 'BLOB(1M)', 'DECIMAL(12, 2)', 'DECIMAL(10, 0)', 'DECIMAL(18, 0)', 'TIMESTAMP(6)'],
   };

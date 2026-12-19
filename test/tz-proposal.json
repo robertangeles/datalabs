@@ -1,7 +1,8 @@
 {
-  "_": "PROPOSED native time-zone cells, for datagov review (t_51a6f610). Not applied to platforms/*.js. test/tz-mapping.test.js reads this with TZ_PROPOSAL=1 to prove the proposal satisfies the rules. Each entry: grid -> logical -> proposed cell. 'rejectsRemove': names to take out of that grid's rejects list (the server accepts the cell).",
+  "_": "Native time-zone cells, approved with amendments by datagov (t_f2db2d15: MySQL TIMESTAMPTZ and DATETIMEOFFSET are DATETIME(6), UTC by convention). The MySQL cells are applied to platforms/mysql.js (t_b6953089); the others are not yet. test/tz-mapping.test.js reads this with TZ_PROPOSAL=1 to prove the proposal satisfies the rules. Each entry: grid -> logical -> proposed cell. 'rejectsRemove': names to take out of that grid's rejects list (the server accepts the cell).",
   "cells": {
-    "mysql-8": { "TIMESTAMP": "DATETIME(6)", "DATETIME": "DATETIME(6)", "DATETIMN": "DATETIME(6)", "TIMESTAMPTZ": "TIMESTAMP(6)", "TIMESTAMP LOCAL TZ": "TIMESTAMP(6)", "DATETIMEOFFSET": "TIMESTAMP(6)" },
+    "mysql-8": { "TIMESTAMP": "DATETIME(6)", "DATETIME": "DATETIME(6)", "DATETIMN": "DATETIME(6)", "TIMESTAMPTZ": "DATETIME(6)", "TIMESTAMP LOCAL TZ": "TIMESTAMP(6)", "DATETIMEOFFSET": "DATETIME(6)" },
+    "mysql-legacy": { "TIMESTAMP": "DATETIME", "TIMESTAMPTZ": "DATETIME" },
     "sqlserver-2017": { "TIMESTAMP": "datetime2(7)", "TIMESTAMPTZ": "datetimeoffset(7)", "TIMESTAMP LOCAL TZ": "datetimeoffset(7)" },
     "sqlserver-2019": { "TIMESTAMP": "datetime2(7)", "TIMESTAMPTZ": "datetimeoffset(7)", "TIMESTAMP LOCAL TZ": "datetimeoffset(7)", "DATETIMEOFFSET": "datetimeoffset(7)" },
     "sqlserver-2025": { "TIMESTAMP": "datetime2(7)", "TIMESTAMPTZ": "datetimeoffset(7)", "TIMESTAMP LOCAL TZ": "datetimeoffset(7)" },

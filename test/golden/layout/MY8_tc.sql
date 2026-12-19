@@ -2,7 +2,7 @@
 CREATE TABLE Customer(
     Id         INT AUTO_INCREMENT,
     Name       VARCHAR(100)          NOT NULL,
-    Created    TIMESTAMP,
+    Created    DATETIME(6),
     Amount     DECIMAL(12, 2),
     CONSTRAINT ckAmount CHECK (Amount > 0),
     CONSTRAINT tkAmt CHECK (Amount < 1000000),
