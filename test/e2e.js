@@ -2,6 +2,13 @@
 const assert = require('assert');
 const fs = require('fs'), path = require('path');
 
+// Piped stdio is asynchronous. Flush queued diagnostics before the explicit exit
+// (which is still needed to stop any handles left by a timed-out round).
+const exitAfterOutput = async code => {
+  await Promise.all([process.stdout, process.stderr].map(stream => new Promise(resolve => stream.write('', resolve))));
+  process.exit(code);
+};
+
 const shard = process.env.E2E_SHARD;
 let shardIndex, shardTotal;
 if (shard !== undefined) {
@@ -9,7 +16,7 @@ if (shard !== undefined) {
   if (match) [, shardIndex, shardTotal] = match.map(Number);
   if (!Number.isSafeInteger(shardIndex) || !Number.isSafeInteger(shardTotal) || shardIndex < 1 || shardIndex > shardTotal) {
     console.error(`Invalid E2E_SHARD ${JSON.stringify(shard)}: expected i/n with integers 1 <= i <= n (e.g. 2/4)`);
-    process.exit(1);
+    return void exitAfterOutput(1);
   }
 }
 
@@ -2033,7 +2040,7 @@ test('round34: foreign keys — the parent key\'s own name, unify a duplicate, a
 (async () => {
   const only = process.argv[2];
   let selected = rounds.filter(([name]) => !only || name.includes(only));
-  if (only && selected.length === 0) { console.log(`FAIL no round matches "${only}"`); process.exit(1); }
+  if (only && selected.length === 0) { console.log(`FAIL no round matches "${only}"`); return exitAfterOutput(1); }
   if (shard !== undefined) {
     const eligible = selected.length;
     // Compare names by code unit, not by the machine's locale. Unsharded runs keep registration order.
@@ -2055,8 +2062,8 @@ test('round34: foreign keys — the parent key\'s own name, unify a duplicate, a
       if (e instanceof Skip) { skipped++; console.log(`SKIPPED ${name}: ${e.message}`); continue; } // (unverified: said so, counted, and never a PASS)
       failed++; console.log('FAIL', name, '\n  ', e.stack.split('\n').slice(0, process.env.ER_E2E_FULL ? 40 : 4).join('\n   '));
       // a round that timed out is still running (its window, its server): the next rounds must not run under it. Stop here; the cluster helpers stop their servers when the process exits.
-      if (timedOut) { console.log('   the run stops here: a round that timed out is still running and must not overlap the next one'); summary(); process.exit(1); }
+      if (timedOut) { console.log('   the run stops here: a round that timed out is still running and must not overlap the next one'); summary(); return exitAfterOutput(1); }
     } finally { clearTimeout(timer); }
   }
-  summary(); process.exit(failed ? 1 : 0);
+  summary(); return exitAfterOutput(failed ? 1 : 0);
 })();
