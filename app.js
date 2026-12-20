@@ -4,6 +4,7 @@ const APP_VERSION = '1.3.4'; // the About box and the SQL banner; test/page.test
 let VIEW = 'logical'; // UI state, not part of the model
 let M = blank(), cur = null, sel = null, mode = null, pend = null, pendSc = null, drag = null, pan = null, recTimer = 0;
 let repo = null; // {dir, branch, head, changes} while the model lives in a git repository
+let repoOpens = 0; // repo.opened: which opening of a project this is (closing and reopening the same folder is a new one)
 let dirty = false, hist = [], hi = 0, saved = '', lastKey = '', lastT = 0, notes = []; // notes: import warnings for the current model
 const $ = id => document.getElementById(id);
 const V = { s: 1, tx: 0, ty: 0 }; // view transform (not part of the model, so it never dirties it)
@@ -180,7 +181,7 @@ function boxesOverlap(d, detail) { // do any two boxes of this diagram (null = t
 function load(model, path, restored, importNotes = [], repoInfo = null) {
   syncFks(model); // models from before role names keep their foreign key names as role names
   if (repo && !repoInfo) api.repoClose(); // leaving the repository: the main process forgets it too
-  repo = repoInfo; M = mountFor(model); GLO.sync(M); syncConcepts(M); cur = path; notes = importNotes; sel = mode = pend = null; curDg = null; PANES[1].dg = null; multi.clear(); resetHistory();
+  repo = repoInfo && { ...repoInfo, opened: repoInfo.opened || ++repoOpens }; M = mountFor(model); GLO.sync(M); syncConcepts(M); cur = path; notes = importNotes; sel = mode = pend = null; curDg = null; PANES[1].dg = null; multi.clear(); resetHistory();
   saved = restored ? null : hist[0]; dirty = !restored; refresh(); syncBar(); hint(); panel(); fit();
   setTimeout(() => { const note = crowdNote(); if (note) toast(note); }, 0); // after the caller's own "Opened ..." message, which would hide this one
 }
@@ -240,7 +241,7 @@ function openDoc(model, path, restored, importNotes = [], repoInfo = null, id = 
 // A model from a file, a project, an import or a reverse engineering: shown in a new document, or in the active one when that is still an unnamed, untouched blank (nothing is replaced).
 const pristine = () => docs.includes(curDoc) && !dirty && !cur && !repo && !notes.length;
 function intoDoc(model, path, restored, importNotes = [], repoInfo = null) { if (pristine()) { load(model, path, restored, importNotes, repoInfo); return curDoc; } return openDoc(model, path, restored, importNotes, repoInfo); }
-const markSaved = () => { saved = hist[hi]; refresh(); };
+const markSaved = (snapshot = hist[hi]) => { saved = snapshot; refresh(); };
 async function recents() {
   const list = await api.recents();
   $('recent').innerHTML = '<option value="">Recent…</option>' + list.map(p => `<option value="${esc(p)}">${esc(base(p))}</option>`).join('');
@@ -250,15 +251,23 @@ function toast(msg, ok) { const t = $('toast'); t.textContent = msg; t.classList
 const fail = r => r && r.error && (toast(r.error), true);
 const ask = (message, yes, no, defaultNo) => track(api.confirm({ message, yes, no, ...(defaultNo ? { defaultNo: true } : {}) })); // defaultNo: Enter answers No ("Ignore changes?") // (a question being answered is a command in flight)
 const doSave = tracked(async saveAs => {
+  const snapshot = hist[hi], model = rootOf(M); // edits made while saving still need saving
   if (repo && !saveAs) { // in a repository, Save writes the working files; committing is a separate, deliberate step
-    const s = await api.repoStatus({ model: rootOf(M) }); if (fail(s)) return false;
-    repo = { ...repo, ...s }; markSaved(); return true;
+    const at = repoNow(), s = await api.repoStatus({ model });
+    if (gone(at)) return !s.error; // report success to the caller, but not errors to a different project
+    if (fail(s)) return false;
+    repo = { ...repo, ...s }; markSaved(snapshot); return true;
   }
-  const r = await api.save({ path: cur, model: rootOf(M), saveAs: !!saveAs });
+  const r = await api.save({ path: cur, model, saveAs: !!saveAs });
   if (!r || fail(r)) return false;
-  cur = r.path; markSaved(); recents();
+  cur = r.path; markSaved(snapshot); recents();
   return true;
 });
+// A git reply that lands after Close Project, after another project opened, or after the same folder was closed and opened again belongs to a project
+// that is gone: it must not bring it back or change the one open now. A handler notes repoNow() before it awaits and checks sameRepo() after.
+const repoNow = () => (repo ? repo.opened : 0);
+const sameRepo = at => !!repo && !!at && repo.opened === at;
+const gone = (at, note) => { if (sameRepo(at)) return false; if (note) toast(note, true); return true; }; // note: what was done in the folder all the same
 const okToDiscard = async () => !dirty || (await ask('Discard unsaved changes?', 'Discard', 'Cancel')); // (only where a document's own content is replaced in place: Close Project, restoring a version)
 const doOpen = tracked(async p => {
   const r = p ? await api.openRecent(p) : await api.open();
@@ -1292,7 +1301,8 @@ function verRender() {
   if (repo.merging) $('ver-files').insertAdjacentHTML('afterbegin', '<li class="chk-warn">A merge is in progress. Resolve it on the Sync tab first.</li>');
 }
 async function verRefresh() {
-  const r = await api.repoStatus({ model: rootOf(M) });
+  const at = repoNow(), r = await track(api.repoStatus({ model: rootOf(M) }));
+  if (gone(at)) return;
   if (r.error) return verErr(r.error);
   repo = { ...repo, ...r }; verErr(''); title(); verRender();
   if (repo.merging) verShow('sync');
@@ -1302,14 +1312,14 @@ async function openVersions() {
   const info = await api.repoInfo();
   if (info.identity) { $('ver-name').value = info.identity.name; $('ver-email').value = info.identity.email; }
   if (repo) await verRefresh(); // refresh BEFORE showing: never flash a stale list of changes
-  if (repo) { const lk = await api.repoLocks(); if (!lk.error) repo.locks = lockMap(lk.locks); if (info.identity) myEmail = info.identity.email; }
+  if (repo) { const at = repoNow(), lk = await api.repoLocks(); if (!gone(at) && !lk.error) repo.locks = lockMap(lk.locks); if (info.identity) myEmail = info.identity.email; }
   verRender(); verShow(repo && repo.merging ? 'sync' : 'changes', false); $('ver-diff').hidden = true; ver.showModal(); // already refreshed above
 }
 $('ver-init').addEventListener('click', async () => {
   verErr('');
   const r = await api.repoChooseInit({ model: rootOf(M) });
   if (!r) return; if (r.error) return verErr(r.error);
-  repo = { dir: r.dir, branch: r.branch, head: r.head, changes: r.changes, merging: false }; cur = null; markSaved(); title(); verRender(); loadMeta();
+  repo = { dir: r.dir, branch: r.branch, head: r.head, changes: r.changes, merging: false, opened: ++repoOpens }; cur = null; markSaved(); title(); verRender(); loadMeta();
 });
 $('ver-open').addEventListener('click', async () => {
   verErr('');
@@ -1327,11 +1337,14 @@ $('ver-commit').addEventListener('click', async () => {
   verErr('');
   const message = $('ver-msg').value.trim();
   if (!message) return verErr('Describe the change in a few words first.');
-  const r = await api.repoCommit({ model: rootOf(M), message, author: { name: $('ver-name').value, email: $('ver-email').value } });
+  const at = repoNow(), snapshot = hist[hi], author = typedAuthor();
+  const r = await track(api.repoCommit({ model: rootOf(M), message, author }));
+  const note = r.error ? '' : r.committed ? `Saved as version ${r.head.slice(0, 7)}.` : 'Nothing to commit.';
+  if (gone(at, note)) return; // a commit to a closed project still happened on disk
   if (r.error) return verErr(r.error);
   repo = { ...repo, dir: r.dir, branch: r.branch, head: r.head, changes: r.changes };
-  $('ver-msg').value = ''; markSaved(); title(); verRender(); myEmail = $('ver-email').value.trim();
-  toast(r.committed ? `Saved as version ${r.head.slice(0, 7)}.` : 'Nothing to commit.', true);
+  $('ver-msg').value = ''; markSaved(snapshot); title(); verRender(); myEmail = author.email;
+  toast(note, true);
 });
 // ---- history (6b) ----
 let verTab = 'changes', versions = [], picked2 = new Set();
@@ -1344,7 +1357,7 @@ function verShow(tab, refresh = true) {
 document.querySelector('#ver .ver-tabs').addEventListener('click', ev => { const b = ev.target.closest('[data-vtab]'); if (b) verShow(b.dataset.vtab); });
 async function verLoadHistory() {
   verErr('');
-  const r = await api.repoLog();
+  const at = repoNow(), r = await api.repoLog(); if (gone(at)) return;
   if (r.error) return verErr(r.error);
   versions = r.versions; picked2 = new Set([...picked2].filter(h => versions.some(v => v.hash === h))); verListRender();
 }
@@ -1362,10 +1375,10 @@ $('ver-list').addEventListener('change', ev => {
 });
 $('ver-list').addEventListener('click', async ev => {
   const t = ev.target.closest('[data-untag]'); if (!t) return;
-  const r = await api.repoUntag({ name: t.dataset.untag }); if (r.error) return verErr(r.error);
+  const at = repoNow(), r = await api.repoUntag({ name: t.dataset.untag }); if (gone(at)) return; if (r.error) return verErr(r.error);
   versions = r.versions; verListRender();
 });
-const verModel = async hash => { const r = await api.repoReadAt({ hash }); if (r.error) { verErr(r.error); return null; } return r.model; };
+const verModel = async hash => { const at = repoNow(), r = await api.repoReadAt({ hash }); if (gone(at)) return null; if (r.error) { verErr(r.error); return null; } return r.model; };
 const verByHash = h => versions.find(v => v.hash === h);
 const vdesc = v => `“${v.subject}” (${v.hash.slice(0, 7)})`;
 // Show what changed from `older` to `newer` (models + titles). Two layers: which objects changed, and what that means for the database.
@@ -1394,15 +1407,15 @@ $('ver-cmp-two').addEventListener('click', async () => {
 $('ver-restore').addEventListener('click', async () => {
   verErr(''); const v = verByHash([...picked2][0]);
   if (!(await okToDiscard())) return;
-  const r = await api.repoReadAt({ hash: v.hash }); if (r.error) return verErr(r.error);
+  const at = repoNow(), r = await track(api.repoReadAt({ hash: v.hash })); if (gone(at)) return; if (r.error) return verErr(r.error);
   load(r.model, null, true, r.warnings, { ...repo }); // unsaved: committing it records the restore as a new version, history is never rewritten
   $('ver-msg').value = `Restore version ${v.hash.slice(0, 7)}: ${v.subject}`; verShow('changes'); await verRefresh();
   toast(`Version ${v.hash.slice(0, 7)} is loaded in the editor. Commit to keep it as the newest version.`, true);
 });
 $('ver-tag').addEventListener('click', async () => {
   verErr(''); const v = verByHash([...picked2][0]);
-  const r = await api.repoTag({ name: $('ver-label').value.trim(), hash: v.hash, message: $('ver-label-note').value.trim() });
-  if (r.error) return verErr(r.error);
+  const at = repoNow(), r = await api.repoTag({ name: $('ver-label').value.trim(), hash: v.hash, message: $('ver-label-note').value.trim() });
+  if (gone(at)) return; if (r.error) return verErr(r.error);
   versions = r.versions; $('ver-label').value = ''; $('ver-label-note').value = ''; verListRender();
 });
 // ---- teamwork (6c) ----
@@ -1411,9 +1424,9 @@ const typedAuthor = () => ({ name: $('ver-name').value.trim(), email: $('ver-ema
 const remoteName = () => $('ver-rname').value.trim() || (repo.remotes && repo.remotes[0] ? repo.remotes[0].name : 'origin');
 const useRemote = () => (repo.remotes && repo.remotes.length ? ($('ver-remotes').dataset.sel || repo.remotes[0].name) : remoteName());
 async function loadMeta() { // who am I, and who has locked what
-  const [info, lk] = await Promise.all([api.repoInfo(), api.repoLocks()]);
+  const at = repoNow(), [info, lk] = await Promise.all([api.repoInfo(), api.repoLocks()]);
   if (info.identity) myEmail = info.identity.email;
-  if (repo && !lk.error) repo.locks = lockMap(lk.locks);
+  if (sameRepo(at) && !lk.error) repo.locks = lockMap(lk.locks);
   draw(); panel();
 }
 function verSyncRender() {
@@ -1429,46 +1442,47 @@ function verSyncRender() {
 }
 async function verSyncLoad() {
   verErr('');
-  const r = await api.repoRemotes(); if (r.error) return verErr(r.error);
+  const at = repoNow(), r = await api.repoRemotes(); if (gone(at)) return; if (r.error) return verErr(r.error);
   repo.remotes = r.remotes; verSyncRender();
   if (repo.merging) await verConflictsLoad(); else { conflictList = []; verConflictsRender(); }
 }
 $('ver-radd').addEventListener('click', async () => {
-  verErr(''); const r = await api.repoAddRemote({ name: $('ver-rname').value.trim(), url: $('ver-rurl').value.trim() });
-  if (r.error) return verErr(r.error);
+  verErr(''); const at = repoNow(), r = await api.repoAddRemote({ name: $('ver-rname').value.trim(), url: $('ver-rurl').value.trim() });
+  if (gone(at)) return; if (r.error) return verErr(r.error);
   repo.remotes = r.remotes; $('ver-rurl').value = ''; verSyncRender();
 });
 $('ver-remotes').addEventListener('click', async ev => {
   const x = ev.target.closest('[data-rm]'); if (!x) return;
-  const r = await api.repoRemoveRemote({ name: x.dataset.rm }); if (r.error) return verErr(r.error);
+  const at = repoNow(), r = await api.repoRemoveRemote({ name: x.dataset.rm }); if (gone(at)) return; if (r.error) return verErr(r.error);
   repo.remotes = r.remotes; repo.sync = null; verSyncRender();
 });
 $('ver-fetch').addEventListener('click', async () => {
   verErr(''); $('ver-fetch').disabled = true;
-  const r = await api.repoSync({ remote: useRemote() });
-  if (r.error) { verSyncRender(); return verErr(r.error); }
+  const at = repoNow(), r = await api.repoSync({ remote: useRemote() });
+  if (gone(at)) return; if (r.error) { verSyncRender(); return verErr(r.error); }
   repo.sync = r.sync; repo.remotes = r.remotes; verSyncRender();
 });
 $('ver-push').addEventListener('click', async () => {
-  verErr(''); const r = await api.repoPush({ remote: useRemote() });
-  if (r.error) return verErr(r.error);
+  verErr(''); const at = repoNow(), r = await api.repoPush({ remote: useRemote() });
+  if (gone(at, r.error ? '' : 'Pushed.')) return; if (r.error) return verErr(r.error);
   repo.sync = r.sync; verSyncRender(); toast('Pushed.', true);
 });
 async function reloadFrom(r, note) { // the editor takes exactly what is on disk now
   load(r.model, null, false, r.warnings || [], { ...repo, merging: false, head: r.head || repo.head, sync: 'sync' in r ? r.sync : repo.sync });
-  conflictList = []; verConflictsRender(); await verRefresh(); await loadMeta(); verSyncRender();
+  const at = repoNow(); conflictList = []; verConflictsRender(); await verRefresh(); await loadMeta(); if (gone(at)) return; verSyncRender();
   if (note) toast(note, true);
 }
 $('ver-pull').addEventListener('click', async () => {
   verErr(''); $('ver-pull').disabled = true;
-  const r = await api.repoPull({ remote: useRemote(), model: rootOf(M), author: typedAuthor() });
+  const at = repoNow(), r = await track(api.repoPull({ remote: useRemote(), model: rootOf(M), author: typedAuthor() }));
+  if (gone(at, r.error || r.status === 'up-to-date' ? '' : r.status === 'conflicts' ? 'The pull stopped on conflicts in the project that was closed. Open it again to resolve them.' : 'The team\'s changes are in the project that was closed.')) return;
   if (r.error) { verSyncRender(); return verErr(r.error); }
   if (r.status === 'up-to-date') { verSyncRender(); return toast(r.note || 'Already up to date.', true); }
   if (r.sync) repo.sync = r.sync;
   if (r.status === 'conflicts') { repo.merging = true; conflictList = r.conflicts; verSyncRender(); verConflictsRender(); return toast('Some changes conflict. Choose how to resolve them.'); }
   await reloadFrom(r, r.status === 'merged' ? 'Merged the team\'s changes into your model.' : 'Brought in the team\'s changes.');
 });
-async function verConflictsLoad() { const r = await api.repoConflicts(); if (r.error) return verErr(r.error); conflictList = r.conflicts; verConflictsRender(); }
+async function verConflictsLoad() { const at = repoNow(), r = await api.repoConflicts(); if (gone(at)) return; if (r.error) return verErr(r.error); conflictList = r.conflicts; verConflictsRender(); }
 let chosen = {};
 function verConflictsRender() {
   const box = $('ver-conflicts'); box.hidden = !conflictList.length;
@@ -1487,55 +1501,70 @@ $('ver-conflicts').addEventListener('change', ev => { const p = ev.target.datase
 $('ver-conflicts').addEventListener('click', async ev => {
   const id = ev.target.id;
   if (id === 'ver-finish') {
-    verErr(''); const r = await api.repoResolve({ choices: { ...chosen }, author: typedAuthor() });
-    if (r.error) return verErr(r.error);
+    verErr(''); const at = repoNow(), r = await track(api.repoResolve({ choices: { ...chosen }, author: typedAuthor() }));
+    if (gone(at, r.error ? '' : 'Merge finished in the project that was closed.')) return; if (r.error) return verErr(r.error);
     for (const k of Object.keys(chosen)) delete chosen[k];
     await reloadFrom(r, 'Merge finished.');
   } else if (id === 'ver-abort') {
-    verErr(''); const r = await api.repoAbortMerge();
-    if (r.error) return verErr(r.error);
+    verErr(''); const at = repoNow(), r = await track(api.repoAbortMerge());
+    if (gone(at, r.error ? '' : 'Merge aborted in the project that was closed.')) return; if (r.error) return verErr(r.error);
     for (const k of Object.keys(chosen)) delete chosen[k];
     await reloadFrom(r, 'Merge aborted. Your model is as it was.');
   }
 });
 // ---- branches ----
 let branchList = [];
-async function verBranchesLoad() { verErr(''); const r = await api.repoBranches(); if (r.error) return verErr(r.error); branchList = r.branches; verBranchesRender(); }
+async function verBranchesLoad() { verErr(''); const at = repoNow(), r = await api.repoBranches(); if (gone(at)) return; if (r.error) return verErr(r.error); branchList = r.branches; verBranchesRender(); }
 function verBranchesRender() {
   $('ver-branch-list').innerHTML = branchList.map(b => `<li class="${b.current ? 'cur' : ''}"><b>${esc(b.name)}</b> ${b.current ? '<span class="tagchip">current</span>' : b.remote ? `<span class="hint">only on ${esc(b.remote)}</span>` : ''} <span class="hint">${esc(b.hash.slice(0, 7))}</span>
     ${b.current ? '' : `<button type="button" data-bact="switch" data-b="${esc(b.name)}">Switch to it</button>${b.remote ? '' : ` <button type="button" data-bact="merge" data-b="${esc(b.name)}">Merge into the current branch</button> <button type="button" data-bact="delete" data-b="${esc(b.name)}">Delete</button>`}`}</li>`).join('')
     || '<li class="hint">No branches yet: save a first version on the Changes tab.</li>';
 }
 $('ver-branch-new').addEventListener('click', async () => {
-  verErr(''); const r = await api.repoNewBranch({ name: $('ver-branch-name').value.trim(), model: rootOf(M) });
+  verErr(''); const at = repoNow(), r = await track(api.repoNewBranch({ name: $('ver-branch-name').value.trim(), model: rootOf(M) }));
+  if (gone(at)) return;
   if (r.error) return verErr(r.error);
   $('ver-branch-name').value = ''; repo = { ...repo, ...r, sync: null }; branchList = r.branches; title(); verRender(); verBranchesRender(); toast(`Now on branch ${r.branch}. Changes you had not committed are still pending.`, true);
 });
+// A switch writes the working tree and then reloads it. Keep a second switch out until both finish,
+// even if the same folder was reopened; a different folder can still switch independently.
+const switchingRepos = new Set();
+const switchRepoBranch = tracked(async (name, at) => {
+  if (!sameRepo(at)) return;
+  const dir = repo.dir;
+  if (switchingRepos.has(dir)) return verErr('Wait for the branch switch in progress to finish.');
+  switchingRepos.add(dir);
+  try {
+    const r = await api.repoSwitchBranch({ name, model: rootOf(M) });
+    if (gone(at, r.error ? '' : `The project that was closed is now on branch ${r.branch}.`)) return; if (r.error) return verErr(r.error);
+    repo.branch = r.branch; repo.sync = null; branchList = r.branches;
+    await reloadFrom({ ...r, sync: null }, `Switched to branch ${r.branch}.`); if (!gone(at)) verBranchesRender();
+  } finally { switchingRepos.delete(dir); }
+});
 $('ver-branch-list').addEventListener('click', async ev => {
   const b = ev.target.closest('[data-bact]'); if (!b) return;
-  const name = b.dataset.b, act = b.dataset.bact; verErr('');
+  const name = b.dataset.b, act = b.dataset.bact, at = repoNow(); verErr('');
   if (act === 'delete') {
-    if (!(await ask(`Delete the branch "${name}"? Only possible when its versions are merged somewhere else.`, 'Delete', 'Cancel'))) return;
-    const r = await api.repoDeleteBranch({ name }); if (r.error) return verErr(r.error);
+    if (!(await ask(`Delete the branch "${name}"? Only possible when its versions are merged somewhere else.`, 'Delete', 'Cancel')) || gone(at)) return;
+    const r = await track(api.repoDeleteBranch({ name })); if (gone(at)) return; if (r.error) return verErr(r.error);
     branchList = r.branches; return verBranchesRender();
   }
   if (act === 'merge') {
-    if (!(await ask(`Merge "${name}" into the current branch (${repo.branch})?`, 'Merge', 'Cancel'))) return;
-    const r = await api.repoMergeBranch({ name, model: rootOf(M), author: typedAuthor() }); if (r.error) return verErr(r.error);
+    if (!(await ask(`Merge "${name}" into the current branch (${repo.branch})?`, 'Merge', 'Cancel')) || gone(at)) return;
+    const into = repo.branch, r = await track(api.repoMergeBranch({ name, model: rootOf(M), author: typedAuthor() }));
+    if (gone(at, r.error || r.status === 'up-to-date' ? '' : r.status === 'conflicts' ? `Merging "${name}" stopped on conflicts in the project that was closed. Open it again to resolve them.` : `Merged "${name}" into ${into} in the project that was closed.`)) return; if (r.error) return verErr(r.error);
     if (r.branches) branchList = r.branches;
     if (r.status === 'up-to-date') { verBranchesRender(); return toast('Nothing to merge: everything is already in this branch.', true); }
     if (r.status === 'conflicts') { repo.merging = true; conflictList = r.conflicts; verShow('sync'); return toast('Some changes conflict. Choose how to resolve them.'); }
-    await reloadFrom({ ...r, sync: null }, `Merged "${name}" into ${repo.branch}.`); return verBranchesLoad();
+    await reloadFrom({ ...r, sync: null }, `Merged "${name}" into ${into}.`); return gone(at) ? undefined : verBranchesLoad();
   }
-  const r = await api.repoSwitchBranch({ name, model: rootOf(M) }); if (r.error) return verErr(r.error);
-  repo.branch = r.branch; repo.sync = null; branchList = r.branches;
-  await reloadFrom({ ...r, sync: null }, `Switched to branch ${r.branch}.`); verBranchesRender();
+  await switchRepoBranch(name, at);
 });
 async function lockAction(act) {
   const id = sel; if (!ent(M, id)) return;
   if (act === 'breaklock' && !(await ask('Break the lock? The other person may still be editing this entity.', 'Break lock', 'Cancel'))) return;
-  const r = await api.repoLock({ id, release: act !== 'lock', force: act === 'breaklock', author: typedAuthor() });
-  if (r.error) return toast(r.error);
+  const at = repoNow(), r = await api.repoLock({ id, release: act !== 'lock', force: act === 'breaklock', author: typedAuthor() });
+  if (gone(at)) return; if (r.error) return toast(r.error);
   repo.locks = lockMap(r.locks); if (typedAuthor().email) myEmail = typedAuthor().email; draw(); panel();
   toast(act === 'lock' ? (r.shared === true ? 'Locked, and shared with your team.' : `Locked on this computer${r.shared ? ' (could not share it yet: ' + r.shared + ')' : ''}.`) : 'Unlocked.', true);
 }
@@ -1603,7 +1632,7 @@ $('pprop-close').addEventListener('click', () => $('pprop').close());
 $('pprop-show').addEventListener('click', () => api.projectReveal());
 async function openProjectProps() {
   if (!repo) return toast('No project is open. Use New Project or Open Project first.');
-  const sm = await api.projectSummary(); if (sm.error) return toast(sm.error);
+  const at = repoNow(), sm = await api.projectSummary(); if (gone(at)) return; if (sm.error) return toast(sm.error);
   const chk = USE.threadCheck(M), n = (a, b) => `${a} ${a === 1 ? b[0] : b[1]}`, atts = M.e.reduce((c, e) => c + e.a.length, 0), cons = M.concepts || [], sch = new Set(M.e.map(e => e.sc).filter(Boolean));
   const row = (k, v) => `<tr><td>${esc(k)}</td><td>${v}</td></tr>`;
   $('pprop-title').textContent = `Project: ${M.name || base(repo.dir)}`;

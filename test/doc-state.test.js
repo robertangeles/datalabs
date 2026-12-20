@@ -42,7 +42,8 @@ const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
 // Shared by every document, or transient and not a document's: a new top-level `let` of app.js must be put here on purpose or in docstate.js NAMES.
 const SHARED = new Set(['cv', // (derived from `active`: the canvas of the pane in use)
   'toastTimer', 'myEmail', 'askingFk', 'linSvg', 'macSaved', 'macId', 'macOut', 'macBusy', 'pnFile', 'pnExample', 'glSel', 'glSg', // timers and dialogs: a dialog is closed before the document changes
-  'mvClip', 'docSeq', 'modelSeq', 'curDoc', 'busy', 'tabsHtml']); // the document machinery itself
+  'mvClip', 'docSeq', 'modelSeq', 'curDoc', 'busy', 'tabsHtml', // the document machinery itself
+  'repoOpens']); // numbers every opening of a project across all documents (repo.opened is per document, inside repo)
 const declared = [];
 for (const m of src.matchAll(/^let /gm)) { // each statement: names before `=` at bracket depth 0, up to the `;`
   let i = m.index + 4, depth = 0, q = '', start = i;
