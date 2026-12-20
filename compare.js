@@ -41,7 +41,7 @@ const CMP = (() => {
       .join('').trim();
     let u = t;
     while (/^\(.*\)$/.test(u) && MD.balanced(u.slice(1, -1))) u = u.slice(1, -1).trim();
-    return u.replace(/^current (date|time)$/, 'current_$1').replace(/^(now\(\)|current[_ ]timestamp(\(\d*\))?|getdate\(\)|sysdatetime\(\))$/, 'current_timestamp').replace(/^(-?\d+)\.0+$|^(-?\d+\.\d*[1-9])0+$/, '$1$2'); // a server stores DEFAULT 0 of a DECIMAL(10,2) as 0.00 (MySQL)
+    return u.replace(/^current (date|time)$/, 'current_$1').replace(/^(now\(\d*\)|current[_ ]timestamp(\(\d*\))?|getdate\(\)|sysdatetime\(\))$/, 'current_timestamp').replace(/^(-?\d+)\.0+$|^(-?\d+\.\d*[1-9])0+$/, '$1$2'); // a server stores DEFAULT 0 of a DECIMAL(10,2) as 0.00 (MySQL)
   }
   const normView = s => lc(s).replace(/\s+/g, ' ').replace(/;\s*$/, '').trim();
 

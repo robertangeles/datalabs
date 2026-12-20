@@ -9,9 +9,17 @@ const diff = (A, B, d) => CMP.diffSchemas(ddl.toSchema(A, d), ddl.toSchema(B, d)
 {
   const n = CMP.normDef, same = (a, b) => assert.strictEqual(n(a), n(b), `${a} == ${b}`), diffr = (a, b) => assert.notStrictEqual(n(a), n(b), `${a} != ${b}`);
   same("'new'::text", "'new'"); same('(0)::numeric', '0'); same('NOW()', 'CURRENT_TIMESTAMP'); same('current_timestamp()', 'CURRENT_TIMESTAMP'); same('((1))', '1'); same(undefined, '');
+  same('NOW(6)', 'CURRENT_TIMESTAMP(6)'); same('NOW(0)', 'NOW()');
+  diffr("'NOW(6)'", 'NOW(6)'); diffr('NOW(6) + 1', 'NOW(6)');
   same("'x'::character varying", "'x'");
   same('0.00', '0'); same('1.500', '1.5'); same('-2.0', '-2'); diffr('1.5', '15'); diffr('10', '1'); // a DECIMAL(10,2) default 0 is stored as 0.00
   diffr("'A'", "'a'"); diffr('1', '2'); diffr("'a b'", "'a  b'"); diffr('now()', 'null_default');
+}
+
+// MySQL DDL adds the column's precision to NOW(); comparing it back must be a no-op.
+{
+  const schema = def => ({ tables: [{ name: 'Event', columns: [{ name: 'at', type: 'DATETIME(6)', def, nullable: true }], pk: [], uniques: [], indexes: [], fks: [] }], views: [] });
+  assert.deepStrictEqual(CMP.diffSchemas(schema('NOW()'), schema('NOW(6)'), 'mysql').items, []);
 }
 
 // ---- a schema read from a live MySQL server has no model keys: it cannot tell UNIQUE from a unique index, and it holds an index named as each foreign key (the server makes it, even for MyISAM, which drops the key)
