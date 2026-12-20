@@ -103,5 +103,25 @@ const create = M => ddl.sql(M, 'mysql', { banner: { project: 'P', when: 'D' } })
   assert.strictEqual(emit('`CURRENT_TIMESTAMP`'), 'at DATETIME(6) DEFAULT `CURRENT_TIMESTAMP`');
   assert.strictEqual(emit('(DATE(NOW()))'), 'at DATETIME(6) DEFAULT (DATE(NOW()))', 'non-clause expressions are not rewritten');
   assert.strictEqual(emit('CURRENT_TIMESTAMP(3)', 'DATETIME'), 'at DATETIME DEFAULT CURRENT_TIMESTAMP(0)');
+
+  const expr = `(CAST(CONCAT('2000-01-01 ', LEFT("00:00:00 ) ON UPDATE NOW(0)", 8)) AS DATETIME))`;
+  const literal = "_utf8mb4'2000-01-01 00:00:00'";
+  const clauses = model(true, {
+    dt: now('CURRENT_TIMESTAMP(00)'), ts: now(`${expr} ON UPDATE CURRENT_TIMESTAMP`),
+    tz: { pt: { mysql: 'TIMESTAMP(3)' }, def: `${literal} oN  UpDaTe Now ( 00 )` },
+  });
+  const saved = JSON.stringify(clauses);
+  const sql = create(clauses);
+  assert.ok(sql.includes('DEFAULT CURRENT_TIMESTAMP(6)'), sql);
+  assert.ok(sql.includes(`DEFAULT ${expr} ON UPDATE CURRENT_TIMESTAMP(6)`), sql);
+  assert.ok(sql.includes(`DEFAULT ${literal} oN  UpDaTe Now(3)`), sql);
+  const paddedNotes = ddl.lint(clauses, 'mysql').filter(x => /precision.*DDL/.test(x.msg));
+  assert.deepStrictEqual(paddedNotes.map(x => [x.level, x.msg.split(':')[0]]), [['info', 'Event.dt'], ['info', 'Event.tz']]);
+  assert.match(paddedNotes[0].msg, /adjusted \(0 to 6\).*DATETIME\(6\)/);
+  assert.match(paddedNotes[1].msg, /adjusted \(0 to 3\).*TIMESTAMP\(3\)/);
+  assert.strictEqual(JSON.stringify(clauses), saved, 'generation and lint preserve the entire stored model');
+  assert.strictEqual(emit(expr), `at DATETIME(6) DEFAULT ${expr}`);
+  assert.strictEqual(emit("'ON UPDATE NOW(0)'"), "at DATETIME(6) DEFAULT 'ON UPDATE NOW(0)'");
+  assert.strictEqual(emit('CURRENT_TIMESTAMP(03)', 'TIMESTAMP(3)'), 'at TIMESTAMP(3) DEFAULT CURRENT_TIMESTAMP(03)', 'matching padded precision stays as written');
 }
 console.log('mysql-tz: OK');

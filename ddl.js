@@ -256,21 +256,29 @@ const CK_DIALECT = { postgres: { ckNoName: 1, ckColFirst: 1 }, mysql: { ckNoName
 const ckf = (g, d, k, flags = fl(g)) => (flags[k] !== undefined ? !!flags[k] : !(g && g.pf) && !!(CK_DIALECT[d] && CK_DIALECT[d][k]));
 const writtenDef = (def, g) => g.colDefault !== false && def; // the default a column's DDL carries: none when Generate Column Default is off (colParts and lint's server-refusal check)
 // MySQL requires the current-time DEFAULT and ON UPDATE functions to match the emitted column's precision.
-// Match only top-level clauses. Copy literal defaults (including NULL and numeric dates) as written, and leave expressions alone.
-const MY_CLOCK = String.raw`(CURRENT_TIMESTAMP|LOCALTIMESTAMP|LOCALTIME|NOW)(\s*\(\s*([0-6]?)\s*\))?`;
-const MY_DEFAULT_LITERAL = String.raw`(NULL|[+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?|'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*")`;
-const MY_TIME_DEFAULT = new RegExp(String.raw`^(\s*)(?:${MY_CLOCK}|${MY_DEFAULT_LITERAL})(?:(\s+ON\s+UPDATE\s+)${MY_CLOCK})?(\s*)$`, 'i');
+const MY_CLOCK = String.raw`(CURRENT_TIMESTAMP|LOCALTIMESTAMP|LOCALTIME|NOW)(\s*\(\s*(?:0*([0-6]))?\s*\))?`;
+const MY_TIME_DEFAULT = new RegExp(String.raw`^(\s*)${MY_CLOCK}(\s*)$`, 'i');
+const MY_TIME_UPDATE = new RegExp(String.raw`^(ON\s+UPDATE\s+)${MY_CLOCK}(\s*)$`, 'i');
+function myTimeUpdateAt(def) {
+  // Find the clause boundary without parsing the preceding default. Quoted text/identifiers are single tokens, and an expression's parentheses keep its words out of scope.
+  let depth = 0;
+  for (const { 0: token, index } of def.matchAll(/'(?:[^'\\]|\\[\s\S]|'')*'|"(?:[^"\\]|\\[\s\S]|"")*"|`(?:[^`]|``)*`|[()]|[\w$\u0080-\uffff]+/g)) {
+    if (token === '(') depth++;
+    else if (token === ')') depth--;
+    else if (depth === 0 && /^ON$/i.test(token) && MY_TIME_UPDATE.test(def.slice(index))) return index;
+  }
+  return def.length;
+}
 const fspDef = (def, type, d, explicitMismatch) => {
-  const n = d === 'mysql' && /^\s*(?:DATETIME|TIMESTAMP)(?:\s*\(\s*([0-6])\s*\))?\s*$/i.exec(String(type || ''));
+  const n = d === 'mysql' && /^\s*(?:DATETIME|TIMESTAMP)(?:\s*\(\s*0*([0-6])\s*\))?\s*$/i.exec(String(type || ''));
   if (!n || !def) return def;
-  const target = n[1] || '0';
-  const precision = (fn, args, digit) => {
-    if ((digit || '0') === target || (!args && /^now$/i.test(fn))) return fn + (args || '');
+  const target = n[1] || '0', text = String(def), at = myTimeUpdateAt(text);
+  const precision = (clause, lead, fn, args, digit, tail) => {
+    if ((digit || '0') === target || (!args && /^now$/i.test(fn))) return clause;
     if (digit) explicitMismatch?.(digit, target);
-    return `${fn}(${target})`;
+    return `${lead}${fn}(${target})${tail}`;
   };
-  return String(def).replace(MY_TIME_DEFAULT, (_, lead, init, args, digit, literal, on, update, updateArgs, updateDigit, tail) =>
-    lead + (literal || precision(init, args, digit)) + (on ? on + precision(update, updateArgs, updateDigit) : '') + tail);
+  return text.slice(0, at).replace(MY_TIME_DEFAULT, precision) + text.slice(at).replace(MY_TIME_UPDATE, precision);
 };
 const named = (g, n, body) => (!n ? body : `CONSTRAINT ${n} ${body}`); // a constraint with its name (already quoted)
 const IMPLIES_NN = { oracle: 1, sqlserver: 1, mysql: 1, db2: 1, snowflake: 1, postgres: 1 }; // an identity column is written without NOT NULL there; Databricks keeps it

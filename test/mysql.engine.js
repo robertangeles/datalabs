@@ -91,23 +91,31 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
   async function temporalDefaults() {
     const cases = [
       ['ExplicitZero', 'DATETIMEOFFSET', 'CURRENT_TIMESTAMP(0)', 'datetime(6)', 'CURRENT_TIMESTAMP(6)', false],
+      ['PaddedZero', 'DATETIME', 'CURRENT_TIMESTAMP(00)', 'datetime(6)', 'CURRENT_TIMESTAMP(6)', false],
       ['NullUpdate', 'DATETIME', 'NULL ON UPDATE CURRENT_TIMESTAMP', 'datetime(6)', null, true],
       ['NumericUpdate', 'DATETIME', '20000101000000 ON UPDATE CURRENT_TIMESTAMP(3)', 'datetime(6)', "'2000-01-01 00:00:00.000000'", true],
+      ['ExpressionUpdate', 'DATETIME', "(CAST('2000-01-01 00:00:00' AS DATETIME)) ON UPDATE CURRENT_TIMESTAMP", 'datetime(6)', null, true, '2000-01-01 00:00:00.000000'],
+      ['IntroducedUpdate', 'DATETIME', "_utf8mb4'2000-01-01 00:00:00' ON UPDATE CURRENT_TIMESTAMP", 'datetime(6)', "'2000-01-01 00:00:00.000000'", true],
       ['BareUpdate', 'TIMESTAMP LOCAL TZ', 'CURRENT_TIMESTAMP ON UPDATE NOW()', 'timestamp(6)', 'CURRENT_TIMESTAMP(6)', true],
       ['BareNow', 'DATETIMEOFFSET', 'NOW()', 'datetime(6)', 'CURRENT_TIMESTAMP(6)', false],
+      ['PhysicalOverride', 'DATETIME', 'CURRENT_TIMESTAMP(0) ON UPDATE NOW(00)', 'timestamp(3)', 'CURRENT_TIMESTAMP(3)', true, undefined, 'TIMESTAMP(03)'],
     ];
     const errors = [];
-    for (const [name, t, def, type, expected, update] of cases) {
-      const M = { v: 2, e: [{ id: 'e', n: name, x: 0, y: 0, a: [{ id: 'ts', n: 'Stamp', t, def }] }], r: [], views: [], target: 'mysql', platform: 'mysql', version: 'MySQL 8.x' };
+    for (const [name, t, def, type, expected, update, inserted, override] of cases) {
+      const M = { v: 2, e: [{ id: 'e', n: name, x: 0, y: 0, a: [{ id: 'ts', n: 'Stamp', t, def, ...(override ? { pt: { mysql: override } } : {}) }] }], r: [], views: [], target: 'mysql', platform: 'mysql', version: 'MySQL 8.x' };
+      const precision = type.match(/\(\d\)/)[0];
       try {
         await fresh(); await q(ddl.sql(M, 'mysql', { header: false }));
         const column = (await read()).schema.tables[0].columns[0];
-        assert.deepStrictEqual([column.type, column.def ?? null], [type, expected]);
-        assert.strictEqual(await q(`SELECT LOWER(extra) LIKE '%on update current_timestamp(6)%' FROM information_schema.columns WHERE table_schema='t' AND table_name='${name}' AND column_name='Stamp'`), update ? '1' : '0');
+        assert.strictEqual(column.type, type);
+        if (inserted === undefined) assert.strictEqual(column.def ?? null, expected);
+        else assert.strictEqual(await q(`INSERT INTO ${name} () VALUES (); SELECT CAST(Stamp AS CHAR) FROM ${name}`), inserted);
+        const extra = await q(`SELECT LOWER(extra) FROM information_schema.columns WHERE table_schema='t' AND table_name='${name}' AND column_name='Stamp'`);
+        assert.strictEqual(extra.match(/on update current_timestamp(?:\(\d\))?/)?.[0], update ? `on update current_timestamp${precision}` : undefined);
       } catch (e) { errors.push(`${name}: ${e.message}`); }
     }
     assert.deepStrictEqual(errors, [], errors.join('\n'));
-    note(`${tag}: generated fractional temporal defaults and ON UPDATE accepted; explicit zero normalized and NULL retained`, 'VERIFIED');
+    note(`${tag}: ${cases.length} generated temporal defaults accepted; precision matched and literal/expression defaults retained`, 'VERIFIED');
   }
 
   // Reverse engineering the app's own script, as InnoDB (the default) and as MyISAM (a hand-edited script: no key survives, and the import says so).
