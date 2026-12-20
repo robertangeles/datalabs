@@ -255,14 +255,21 @@ const hasViews = (d, M) => VIEWS[d] !== false && (PL.resolve(d, M && M.platform,
 const CK_DIALECT = { postgres: { ckNoName: 1, ckColFirst: 1 }, mysql: { ckNoName: 1, ckColFirst: 1, ckTlOnly: 1 }, snowflake: { ckNoName: 1 } };
 const ckf = (g, d, k, flags = fl(g)) => (flags[k] !== undefined ? !!flags[k] : !(g && g.pf) && !!(CK_DIALECT[d] && CK_DIALECT[d][k]));
 const writtenDef = (def, g) => g.colDefault !== false && def; // the default a column's DDL carries: none when Generate Column Default is off (colParts and lint's server-refusal check)
-// MySQL: a DATETIME(n) / TIMESTAMP(n) column takes a current-time default (and ON UPDATE) only with the same precision: DATETIME(6) DEFAULT CURRENT_TIMESTAMP is ERROR 1067
-// (Invalid default value). A bare CURRENT_TIMESTAMP / LOCALTIMESTAMP / LOCALTIME / NOW() (with or without empty parentheses) outside a quoted literal gets the column's (n);
-// a precision the user wrote is kept as written. QA t_cc72ffc6 (the MySQL 8.x grid writes DATETIME(6) since datagov t_f2db2d15).
-const fspDef = (def, type, d) => {
-  const n = d === 'mysql' && /^\s*(DATETIME|TIMESTAMP)\s*\(\s*([1-6])\s*\)/i.exec(String(type || ''));
+// MySQL requires the current-time DEFAULT and ON UPDATE functions to match the emitted column's precision.
+// Match only top-level clauses. Never rewrite quoted values or expressions, and keep a literal NULL before ON UPDATE.
+const MY_CLOCK = String.raw`(CURRENT_TIMESTAMP|LOCALTIMESTAMP|LOCALTIME|NOW)(\s*\(\s*([0-6]?)\s*\))?`;
+const MY_TIME_DEFAULT = new RegExp(String.raw`^(\s*)(?:${MY_CLOCK}|(NULL|'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"))(?:(\s+ON\s+UPDATE\s+)${MY_CLOCK})?(\s*)$`, 'i');
+const fspDef = (def, type, d, explicitMismatch) => {
+  const n = d === 'mysql' && /^\s*(?:DATETIME|TIMESTAMP)(?:\s*\(\s*([0-6])\s*\))?\s*$/i.exec(String(type || ''));
   if (!n || !def) return def;
-  return String(def).split(/('(?:[^'\\]|\\.|'')*')/).map((seg, i) => (i % 2 ? seg
-    : seg.replace(/\b(CURRENT_TIMESTAMP|LOCALTIMESTAMP|LOCALTIME|NOW)\b(\s*\(\s*\))?(?!\s*\()/gi, (m, f, p) => (p || !/^now$/i.test(f) ? `${f}(${n[2]})` : m)))).join('');
+  const target = n[1] || '0';
+  const precision = (fn, args, digit) => {
+    if ((digit || '0') === target || (!args && /^now$/i.test(fn))) return fn + (args || '');
+    if (digit) explicitMismatch?.(digit, target);
+    return `${fn}(${target})`;
+  };
+  return String(def).replace(MY_TIME_DEFAULT, (_, lead, init, args, digit, literal, on, update, updateArgs, updateDigit, tail) =>
+    lead + (literal || precision(init, args, digit)) + (on ? on + precision(update, updateArgs, updateDigit) : '') + tail);
 };
 const named = (g, n, body) => (!n ? body : `CONSTRAINT ${n} ${body}`); // a constraint with its name (already quoted)
 const IMPLIES_NN = { oracle: 1, sqlserver: 1, mysql: 1, db2: 1, snowflake: 1, postgres: 1 }; // an identity column is written without NOT NULL there; Databricks keeps it
@@ -718,7 +725,13 @@ function lint(M00, d = M00.target || 'postgres') {
         if (lg && prof.rejects.includes(lg) && ty === TM.mapLogical(src.t, d, prof)) refuse(at, `the datatype ${ty} (logical type ${lg})`); // (a type the model maps itself, Datatype Mapping or a physical type of the column, is the user's)
         for (const f of faults) { const why = f({ type: ty, nullable: isNullable(M, a), def: writtenDef(DC.ddlFacts(M, a, d, gen).def, gen) }); if (why) refuse(at, why); }
       }
-      if (TZ_LOSS[d]) { const lg = TM.logicalOf(MD.typeSrc(M, a).t); for (const [lgs, re, why] of TZ_LOSS[d]) if (lg && lgs.includes(lg) && re.test(base)) add('info', `${at} (${lg}): ${why(ty)}`); }
+      if (TZ_LOSS[d]) {
+        const lg = TM.logicalOf(MD.typeSrc(M, a).t);
+        for (const [lgs, re, why] of TZ_LOSS[d]) if (lg && lgs.includes(lg) && re.test(base)) add('info', `${at} (${lg}): ${why(ty)}`);
+        const adjusted = new Set(), def = writtenDef(DC.ddlFacts(M, a, d, gen).def, gen);
+        fspDef(def, ty, d, (from, to) => adjusted.add(`${from} to ${to}`));
+        if (adjusted.size) add('info', `${at}: MySQL current-time DEFAULT or ON UPDATE precision is adjusted (${[...adjusted].join(', ')}) in generated DDL to match ${ty}. The model is unchanged.`);
+      }
       if (a.ai && !isIdentity(M, a)) add('warn', `${at}: an identity column must be an integer or decimal type and not a foreign key; it is ignored.`);
       if (a.ai && d === 'sqlite' && pks.length > 1) add('warn', `${e.n}: SQLite auto-increment needs a single-column primary key; it is ignored.`);
       if (d === 'mysql' && /^(TEXT|BLOB|JSON)$/i.test(String(ty).replace(/\(.*$/, '')) && (a.pk || a.uq)) add('error', `${at}: MySQL cannot index ${ty} without a length.`);

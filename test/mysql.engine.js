@@ -28,11 +28,20 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
   const target = (grid = true) => { const M = sample(); M.target = 'mysql'; if (grid) Object.assign(M, { platform: 'mysql', version: 'MySQL 8.x' }); return M; };
   const GENS = { scriptFor: items => CMP.scriptFor(items, 'mysql'), modifyScript: (items, live) => CMP.modifyScript(items, 'mysql', { target: live, rebuild: true, pre: false, post: false, rand: () => 'abcd1234' }) }; // scriptFor: the version comparison; modifyScript: what the Compare wizard writes (sections, tables with a changed type rebuilt)
   let ver, tag;
+  const checks = { executes, temporalDefaults, importsScript, importsEverything, roundTrip, compare, siblings, live, actions, connection, plainServer };
+  const names = Object.keys(checks), pick = process.env.MYSQL_CHECKS ? process.env.MYSQL_CHECKS.split(',').map(s => s.trim()).filter(Boolean) : names, failed = [];
+  const run = async n => {
+    if (!pick.includes(n)) return;
+    try { await checks[n](); console.log(`PASS      mysql/${n}`); }
+    catch (e) { failed.push(n); console.log(`FAIL      mysql/${n}\n  ` + String(e.stack || e).split('\n').slice(0, +process.env.LINES || 5).join('\n  ')); }
+  };
   try {
+    if (!pick.length || pick.some(n => !names.includes(n))) throw new Error(`MYSQL_CHECKS must name one or more of: ${names.join(', ')}`);
     ver = await q('SELECT VERSION()', ''); tag = 'mysql ' + ver;
-    await executes(); await importsScript(); await importsEverything(); await roundTrip(); await compare(); await siblings(); await live(); await actions(); await connection();
+    for (const n of names) if (n !== 'plainServer') await run(n);
   } finally { my.stop(); }
-  await plainServer();
+  await run('plainServer');
+  if (failed.length) throw new Error(`${failed.length} mysql check(s) FAILED: ${failed.join(', ')} (see above)`);
 
   // The script executes. Both platform grids: a model that names MySQL 8.x (the full grid) and an old file that names none (the legacy grid, most cells written as typed).
   async function executes() {
@@ -56,7 +65,8 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
       await q("INSERT INTO Person (Party_Id, Name) VALUES (1, 'p')");
       await assert.rejects(q('INSERT INTO Person (Party_Id) VALUES (1)'), /ERROR 1062/, 'subtype key is the PK');
       const col = (t, c, f) => q(`SELECT ${f} FROM information_schema.columns WHERE table_schema='t' AND table_name='${t}' AND column_name='${c}'`);
-      assert.strictEqual(await col('Customer', 'Email', 'column_type'), 'varchar(120)'); assert.strictEqual(await col('Customer', 'Joined', 'column_type'), 'timestamp');
+      assert.strictEqual(await col('Customer', 'Email', 'column_type'), 'varchar(120)');
+      assert.deepStrictEqual([await col('Customer', 'Joined', 'column_type'), await col('Customer', 'Joined', 'column_default')], named ? ['datetime(6)', 'CURRENT_TIMESTAMP(6)'] : ['datetime', 'CURRENT_TIMESTAMP'], g);
       assert.strictEqual(await col('Product', 'Price', 'column_type'), 'decimal(10,2)');
       assert.strictEqual(await col('Customer', 'Email', 'column_comment'), "Login address (it's unique) \\ really", 'column comment with a quote and a backslash survives');
       assert.strictEqual(await q("SELECT table_comment FROM information_schema.tables WHERE table_schema='t' AND table_name='Customer'"), 'A person who buys things');
@@ -73,10 +83,30 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
       const M = { v: 2, e: [{ id: 'e', n: 'T', x: 0, y: 0, a: [{ id: 'k', n: 'Id', t: 'INTEGER', pk: true, ai: true }, { id: 'c', n: 'C', t, pk: false }] }], r: [], views: [], target: 'mysql', platform: 'mysql', version: 'MySQL 8.x' };
       await fresh(); try { await q(ddl.sql(M, 'mysql', { header: false })); } catch (e) { bad.push(t); }
     }
-    // These two temporal cells already resolve to native types on trunk. Keep the exact
-    // rejection check for all other cells while the application grid metadata is corrected separately.
-    assert.deepStrictEqual(bad, MY_NO_TYPE.filter(t => !['TIMESTAMPTZ', 'TIMESTAMP LOCAL TZ'].includes(t)));
+    assert.deepStrictEqual(bad, MY_NO_TYPE);
     note(`${tag}: DDL executes in a real server (InnoDB as written; the MyISAM variant loses its keys); FKs, NOT NULL, UNIQUE, auto_increment, types behave`, 'VERIFIED');
+  }
+
+  // Generate each existing logical default separately so one invalid clause cannot hide the other.
+  async function temporalDefaults() {
+    const cases = [
+      ['ExplicitZero', 'DATETIMEOFFSET', 'CURRENT_TIMESTAMP(0)', 'datetime(6)', 'CURRENT_TIMESTAMP(6)', false],
+      ['NullUpdate', 'DATETIME', 'NULL ON UPDATE CURRENT_TIMESTAMP', 'datetime(6)', null, true],
+      ['BareUpdate', 'TIMESTAMP LOCAL TZ', 'CURRENT_TIMESTAMP ON UPDATE NOW()', 'timestamp(6)', 'CURRENT_TIMESTAMP(6)', true],
+      ['BareNow', 'DATETIMEOFFSET', 'NOW()', 'datetime(6)', 'CURRENT_TIMESTAMP(6)', false],
+    ];
+    const errors = [];
+    for (const [name, t, def, type, expected, update] of cases) {
+      const M = { v: 2, e: [{ id: 'e', n: name, x: 0, y: 0, a: [{ id: 'ts', n: 'Stamp', t, def }] }], r: [], views: [], target: 'mysql', platform: 'mysql', version: 'MySQL 8.x' };
+      try {
+        await fresh(); await q(ddl.sql(M, 'mysql', { header: false }));
+        const column = (await read()).schema.tables[0].columns[0];
+        assert.deepStrictEqual([column.type, column.def ?? null], [type, expected]);
+        assert.strictEqual(await q(`SELECT LOWER(extra) LIKE '%on update current_timestamp(6)%' FROM information_schema.columns WHERE table_schema='t' AND table_name='${name}' AND column_name='Stamp'`), update ? '1' : '0');
+      } catch (e) { errors.push(`${name}: ${e.message}`); }
+    }
+    assert.deepStrictEqual(errors, [], errors.join('\n'));
+    note(`${tag}: generated fractional temporal defaults and ON UPDATE accepted; explicit zero normalized and NULL retained`, 'VERIFIED');
   }
 
   // Reverse engineering the app's own script, as InnoDB (the default) and as MyISAM (a hand-edited script: no key survives, and the import says so).
@@ -90,7 +120,7 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
       assert.deepStrictEqual([t('Customer').pk, t('OrderLine').pk, t('Student Course').pk, t('Person').pk], [['Id'], ['Id', 'Customer Order_Id', 'Product_Id'], ['Student Id', 'Course Id'], ['Party_Id']], 'primary keys, composite ones in order');
       assert.deepStrictEqual([c('Customer', 'Id').ai, c('Customer', 'Id').type, c('Customer', 'Id').nullable], [true, 'int', false], 'auto_increment');
       assert.deepStrictEqual([c('Customer', 'Email').type, c('Customer', 'Email').nullable, c('Customer', 'Email').comment], ['varchar(120)', false, "Login address (it's unique) \\ really"]);
-      assert.deepStrictEqual([c('Customer', 'Joined').type, c('Customer', 'Joined').def], ['timestamp', 'CURRENT_TIMESTAMP']);
+      assert.deepStrictEqual([c('Customer', 'Joined').type, c('Customer', 'Joined').def], ['datetime(6)', 'CURRENT_TIMESTAMP(6)']);
       assert.strictEqual(c('Customer', 'Active').type, 'bit(1)');
       assert.deepStrictEqual([c('Product', 'Price').type, c('Product', 'Price').def, c('Product', 'Price').comment], ['decimal(10,2)', '0.00', 'Unit price'], 'the server stores DEFAULT 0 of a DECIMAL(10,2) as 0.00');
       assert.strictEqual(t('Customer').comment, 'A person who buys things');

@@ -274,7 +274,7 @@ const CMP = (() => {
           add('alter-column', name, ct.name, `Change ${name}.${ct.name}: ${parts.join('; ')}${viewOps.length ? ' (dependent views are dropped and recreated)' : ''}`,
             [...(Object.keys(ch).length ? [{ phase: late ? 86 : 80, op: 'alterColumn', table: name, from: cf, to: ct, changes: ch, ftable: f.name, ...(late && { late }) }] : []),
               // (MySQL: a column that leaves a key that holds an AUTO_INCREMENT column keeps NOT NULL until the key is changed, in one statement at phase 85: it is modified again after)
-              ...(aiKey && ch.nullable && ct.nullable && t.pk.length && inF && !inT ? [{ phase: 87, op: 'alterColumn', table: name, from: cf, to: ct, changes: ch, ftable: f.name, late: true, aux: true }] : []), ...(cm ? [{ phase: 110, op: 'comment', table: name, col: ct.name, text: ct.comment || '', tbl: t, to: ct }] : []), ...viewOps, ...(ch.type || ch.ai ? bounce(f, cs => cs.some(c => lc(c) === lc(cf.name))) : [])],
+              ...(aiKey && ch.nullable && ct.nullable && t.pk.length && inF && !inT ? [{ phase: 87, op: 'alterColumn', table: name, from: cf, to: ct, changes: ch, ftable: f.name, late: true, aux: true }] : []), ...(cm ? [{ phase: 110, op: 'comment', table: name, col: ct.name, text: ct.comment || '', tbl: t, from: cf, to: ct }] : []), ...viewOps, ...(ch.type || ch.ai ? bounce(f, cs => cs.some(c => lc(c) === lc(cf.name))) : [])],
             { ...(ch.type || (ch.nullable && !ct.nullable) ? { risky: 'Existing rows may not convert or may contain NULLs.' } : {}), rk: rk('C', cc), show: [colText(cf), colText(ct)] });
         }
       }
@@ -504,8 +504,16 @@ const CMP = (() => {
   const mysqlTzHold = (ops, d) => {
     if (d !== 'mysql') return null;
     const base = c => String(c.type || '').replace(/\(.*$/, '').trim().toUpperCase();
-    const manual = ops.filter(o => o.op === 'alterColumn' && o.changes.type && ['TIMESTAMP:DATETIME', 'DATETIME:TIMESTAMP'].includes(`${base(o.from)}:${base(o.to)}`))
-      .map(o => oneLine(`MySQL: ${o.table}.${o.to.name} changes from ${o.from.type} to ${o.to.type}. Conversion uses the session's time_zone and can cause data loss. Choose the intended zone (UTC by this tool's convention), check ranges and values, and migrate manually. Deselect this change to generate the other statements separately.`));
+    const conflicts = new Map();
+    for (const o of ops) {
+      // MySQL MODIFY restates the type for defaults, nullability and comments as well as explicit type changes.
+      if (!(o.op === 'alterColumn' || o.op === 'comment' && o.col) || !o.from || !o.to || !['TIMESTAMP:DATETIME', 'DATETIME:TIMESTAMP'].includes(`${base(o.from)}:${base(o.to)}`)) continue;
+      const key = JSON.stringify([o.table, o.to.name]);
+      if (!conflicts.has(key) || o.changes?.type) conflicts.set(key, o);
+    }
+    const manual = [...conflicts.values()].map(o => oneLine(`MySQL: ${o.table}.${o.to.name} would change from ${o.from.type} to ${o.to.type}. Conversion uses the session's time_zone and can cause data loss. ` + (o.changes?.type
+      ? `Choose the intended zone (UTC by this tool's convention), check ranges and values, and migrate manually.`
+      : `Datatype change was not selected. Apply the selected property change manually using the existing ${o.from.type} type.`) + ' Deselect this row to generate the other statements separately.'));
     return manual.length ? { sql: `-- MySQL schema update held for manual migration. No statements generated.\n${manual.map(m => `-- MANUAL: ${m}`).join('\n')}\n`, manual } : null;
   };
   function scriptFor(items, d, opts = {}) {

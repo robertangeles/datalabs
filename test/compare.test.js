@@ -42,6 +42,32 @@ const diff = (A, B, d) => CMP.diffSchemas(ddl.toSchema(A, d), ddl.toSchema(B, d)
   assert.match(CMP.scriptFor(items, 'mysql').sql, /^ALTER TABLE .* MODIFY COLUMN .*DATETIME\(6\)/m);
 }
 
+// MySQL MODIFY (including a definition-only change) restates the whole type even when Datatype is off.
+{
+  const schema = (type, other, props = {}) => ({ tables: [{ name: 'Event', columns: [{ name: 'at', type, nullable: true, ...props }, { name: 'n', type: other }], pk: [], uniques: [], indexes: [], fks: [] }], views: [], has: { comments: true } });
+  const selected = (...ids) => ({ props: new Set(['tbl', 'col', ...ids]) });
+  const scripts = (items, from) => [CMP.scriptFor(items, 'mysql'), ...[false, true].map(rebuild => CMP.modifyScript(items, 'mysql', { target: from, rebuild, rand: () => 'abcd1234' }))];
+  const cases = [];
+  for (const [a, b] of [['TIMESTAMP(3)', 'DATETIME(6)'], ['DATETIME(6)', 'TIMESTAMP(3)']]) {
+    const from = schema(a, 'INT');
+    for (const [prop, change] of [['col.nullability', { nullable: false }], ['col.definition', { comment: 'updated' }], ['col.default', { def: 'CURRENT_TIMESTAMP' }]]) {
+      const items = CMP.diffSchemas(from, schema(b, 'INT', change), 'mysql', selected(prop)).items;
+      assert.strictEqual(items.length, 1, prop);
+      for (const r of scripts(items, from)) cases.push([`${a} → ${b}: ${prop}`, r]);
+      // An unrelated selected change can trigger a rebuild even though this row has no changes.type.
+      const withRebuild = CMP.diffSchemas(from, schema(b, 'BIGINT', change), 'mysql', selected(prop, 'col.datatype')).items;
+      const other = withRebuild.find(i => i.ops.some(o => o.op === 'alterColumn' && o.to.name === 'n'));
+      assert.ok(other, 'selected datatype change on n');
+      cases.push([`${a} → ${b}: ${prop} with a selected rebuild`, CMP.modifyScript([...items, other], 'mysql', { target: from, rebuild: true, rand: () => 'abcd1234' })]);
+      const clean = CMP.modifyScript([other], 'mysql', { target: from, rebuild: true, rand: () => 'abcd1234' });
+      assert.deepStrictEqual(clean.manual, [], clean.sql);
+      assert.ok(clean.sql.includes(a) && !clean.sql.includes(b) && /^INSERT INTO Event/m.test(clean.sql), clean.sql);
+    }
+  }
+  const escaped = cases.filter(([, r]) => r.manual.length !== 1 || !/Datatype.*not selected/.test(r.manual[0]) || /^(ALTER|RENAME|CREATE|INSERT|DROP)\b/m.test(r.sql));
+  assert.deepStrictEqual(escaped.map(([n]) => n), [], escaped.map(([n, r]) => n + '\n' + r.sql).join('\n'));
+}
+
 // ---- MySQL refuses to change a column a foreign key uses (ERROR 1833, 3780) and DROP PRIMARY KEY beside an AUTO_INCREMENT column (1075): the script drops those keys first and adds them back, and joins the key change
 {
   const A = sample(), B = clone(A), script = (x, y) => CMP.scriptFor(CMP.diffSchemas(ddl.toSchema(x, 'mysql'), ddl.toSchema(y, 'mysql'), 'mysql').items, 'mysql').sql.split('\n').filter(l => /^(ALTER|DROP)/.test(l));

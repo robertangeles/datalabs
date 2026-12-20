@@ -53,25 +53,25 @@ const create = M => ddl.sql(M, 'mysql', { banner: { project: 'P', when: 'D' } })
 // 4. Compare (D3): TIMESTAMP <-> DATETIME is not a silent MODIFY: a MANUAL step that names the session time_zone and the possible data loss. A precision-only change stays a MODIFY.
 {
   const live = model(true), S = ddl.toSchema(live, 'mysql'); S.tables[0].columns.find(c => c.name === 'ts').type = 'TIMESTAMP'; S.tables[0].columns.find(c => c.name === 'dt').type = 'DATETIME';
-  const r = CMP.scriptFor(CMP.diffSchemas(S, ddl.toSchema(live, 'mysql'), 'mysql').items, 'mysql');
+  const items = CMP.diffSchemas(S, ddl.toSchema(live, 'mysql'), 'mysql').items, r = CMP.scriptFor(items, 'mysql');
   console.log('--- Compare: database TIMESTAMP / DATETIME, model DATETIME(6)\n' + r.sql.replace(/\r/g, ''));
   assert.strictEqual(r.manual.length, 1, r.manual.join('\n'));
-  assert.ok(/Event\.ts changes from TIMESTAMP to DATETIME\(6\).*time-zone class.*data loss.*SET time_zone = '\+00:00'; ALTER TABLE Event MODIFY COLUMN ts\s+DATETIME\(6\)/s.test(r.manual[0]), r.manual[0]);
+  assert.match(r.manual[0], /Event\.ts would change from TIMESTAMP to DATETIME\(6\).*time_zone.*data loss.*UTC.*migrate manually/);
   const stmts = r.sql.split('\n').filter(l => /^ALTER/.test(l));
-  assert.ok(!stmts.some(l => /MODIFY COLUMN ts\b/.test(l)), 'no ALTER for the class change: ' + stmts.join('\n'));
-  assert.ok(stmts.some(l => /MODIFY COLUMN dt\s+DATETIME\(6\)/.test(l)), 'DATETIME -> DATETIME(6) is precision only: a MODIFY: ' + stmts.join('\n'));
+  assert.deepStrictEqual(stmts, [], 'the selection is held, including dependent statements');
+  assert.match(CMP.scriptFor(items.filter(i => i.ops.some(o => o.to?.name === 'dt')), 'mysql').sql, /^ALTER.*MODIFY COLUMN dt\s+DATETIME\(6\)/m, 'deselecting the conversion allows the precision-only MODIFY');
 }
 // 5. A current-time default carries the column's fractional precision (QA t_cc72ffc6): MySQL refuses DATETIME(6) DEFAULT CURRENT_TIMESTAMP (ERROR 1067 Invalid default value),
 // and the same for ON UPDATE. The live check is test/mysql.engine.js (executes, Customer.Joined of the sample model).
 {
   const line = (M, n) => create(M).split('\n').find(l => new RegExp(`^\\s+${n}\\s`).test(l)).replace(/\s+/g, ' ').trim().replace(/,$/, '');
   const now = def => ({ def });
-  const M = model(true, { ts: now('CURRENT_TIMESTAMP'), dt: now('CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP'), dn: now('now()'), ltz: now('LOCALTIMESTAMP()'), tz: now('CURRENT_TIMESTAMP(3)'), sdt: now('CURRENT_TIMESTAMP'), dto: now("'2040-01-01 00:00:00'") });
+  const M = model(true, { ts: now('CURRENT_TIMESTAMP'), dt: now('CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP'), dn: now('now()'), ltz: now('LOCALTIMESTAMP()'), tz: now('CURRENT_TIMESTAMP(6)'), sdt: now('CURRENT_TIMESTAMP'), dto: now("'2040-01-01 00:00:00'") });
   assert.strictEqual(line(M, 'ts'), 'ts DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6)');
   assert.strictEqual(line(M, 'dt'), 'dt DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)', 'ON UPDATE too');
   assert.strictEqual(line(M, 'dn'), 'dn DATETIME(6) DEFAULT now(6)', 'NOW() is a synonym: same rule');
   assert.strictEqual(line(M, 'ltz'), 'ltz TIMESTAMP(6) DEFAULT LOCALTIMESTAMP(6)');
-  assert.strictEqual(line(M, 'tz'), 'tz DATETIME(6) DEFAULT CURRENT_TIMESTAMP(3)', 'a precision the user wrote is kept (the server says if it does not fit)');
+  assert.strictEqual(line(M, 'tz'), 'tz DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6)', 'matching explicit precision is kept');
   assert.strictEqual(line(M, 'sdt'), 'sdt DATETIME DEFAULT CURRENT_TIMESTAMP', 'no precision on the column: none on the default');
   assert.strictEqual(line(M, 'dto'), "dto DATETIME(6) DEFAULT '2040-01-01 00:00:00'", 'a literal is untouched');
   // legacy grid (old file): DATETIME, as before
@@ -83,5 +83,24 @@ const create = M => ddl.sql(M, 'mysql', { banner: { project: 'P', when: 'D' } })
   const live = model(true), S = ddl.toSchema(live, 'mysql'), to = ddl.toSchema(model(true, { dt: now('CURRENT_TIMESTAMP') }), 'mysql');
   const r = CMP.scriptFor(CMP.diffSchemas(S, to, 'mysql').items, 'mysql');
   assert.ok(/MODIFY COLUMN dt\s+DATETIME\(6\)\s+DEFAULT CURRENT_TIMESTAMP\(6\)/.test(r.sql), r.sql);
+  const migrated = model(true, {
+    dt: now('CURRENT_TIMESTAMP(0)'), ts: now('NULL ON UPDATE CURRENT_TIMESTAMP'),
+    tz: { pt: { mysql: 'TIMESTAMP(3)' }, def: 'CURRENT_TIMESTAMP(0) ON UPDATE NOW(6)' },
+  });
+  const before = JSON.stringify(migrated);
+  assert.deepStrictEqual(['dt', 'ts', 'tz'].map(n => line(migrated, n)), [
+    'dt DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6)',
+    'ts DATETIME(6) DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP(6)',
+    'tz TIMESTAMP(3) DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE NOW(3)',
+  ], 'explicit defaults match the emitted type, including the physical override, and NULL is retained');
+  const notes = ddl.lint(migrated, 'mysql').filter(x => /precision.*DDL/.test(x.msg));
+  assert.deepStrictEqual(notes.map(x => [x.level, x.msg.split(':')[0]]), [['info', 'Event.dt'], ['info', 'Event.tz']]);
+  assert.strictEqual(JSON.stringify(migrated), before, 'SQL generation does not edit the stored type or default');
+  const emit = (def, type = 'DATETIME(6)') => ddl.colDef({ name: 'at', type, nullable: true, def }, 'mysql');
+  assert.strictEqual(emit("'2040-01-01 00:00:00' ON UPDATE NOW()"), "at DATETIME(6) DEFAULT '2040-01-01 00:00:00' ON UPDATE NOW(6)");
+  assert.strictEqual(emit('"CURRENT_TIMESTAMP"'), 'at DATETIME(6) DEFAULT "CURRENT_TIMESTAMP"');
+  assert.strictEqual(emit('`CURRENT_TIMESTAMP`'), 'at DATETIME(6) DEFAULT `CURRENT_TIMESTAMP`');
+  assert.strictEqual(emit('(DATE(NOW()))'), 'at DATETIME(6) DEFAULT (DATE(NOW()))', 'non-clause expressions are not rewritten');
+  assert.strictEqual(emit('CURRENT_TIMESTAMP(3)', 'DATETIME'), 'at DATETIME DEFAULT CURRENT_TIMESTAMP(0)');
 }
 console.log('mysql-tz: OK');
