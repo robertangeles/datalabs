@@ -23,6 +23,19 @@ jobs:
       - run: npm audit --omit=dev --audit-level=moderate
       # Whole tree incl. build tooling: high and critical fail; the moderates in the electron-builder chain are accepted exceptions (see the exceptions note).
       - run: npm audit --audit-level=high
+  # Advisories a runtime dependency's own repository publishes, which the global feed `npm audit` reads can miss. Fails closed (see the script).
+  advisories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version-file: .nvmrc }
+      - run: npm ci --omit=dev --ignore-scripts # runtime packages only, for their declared repository; nothing is built or run
+      - run: node .github/scripts/check-advisories.test.js
+      - run: node .github/scripts/check-advisories.js
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
   gitleaks:
     runs-on: ubuntu-latest
     timeout-minutes: 10
