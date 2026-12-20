@@ -71,7 +71,7 @@ text{font-size:12px} .t{font-weight:600;font-size:13px} .pk{font-weight:700}
 #toast{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);background:#7a1f1f;color:#fff;padding:8px 14px;border-radius:4px;z-index:9;max-width:70%}
 #toast[hidden]{display:none}
 .box.view{fill:#e6e6e6}.hd.view{fill:#d2d2d2}
-.chk-error{color:#a11}.chk-warn{color:#8a5a00}.chk-ok{color:#2a6b2a}
+.chk-error{color:#a11}.chk-warn{color:#8a5a00}.chk-info{color:#2b5d8a}.chk-ok{color:#2a6b2a}
 #pn ul{padding-left:18px;margin:4px 0}
 #toast.ok{background:#245c2d}
 #pn textarea{font:12px ui-monospace,monospace;min-height:140px}

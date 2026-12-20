@@ -282,7 +282,7 @@ test('round2: logical vs physical view shows derived names and per-target types'
   assert.ok(t.includes('Customer Order') && t.includes('Placed At|timestamp(6)'), t);
   await page.selectOption('#target', 'mysql');
   t = (await nodeText(page, 'g[data-e] text')).join('|');
-  assert.ok(t.includes('Placed At|TIMESTAMP'), 'MySQL maps TIMESTAMP to TIMESTAMP: ' + t);
+  assert.ok(t.includes('Placed At|DATETIME'), 'MySQL maps TIMESTAMP (a wall clock) to DATETIME, t_f2db2d15: ' + t);
   await page.selectOption('#target', 'sqlite');
   assert.ok((await nodeText(page, 'g[data-e] text')).join('|').includes('Placed At|TEXT'));
   await page.selectOption('#viewmode', 'logical');
@@ -304,7 +304,7 @@ test('round2: physical edits (names, type override, auto-increment) reach the ex
   const pg = await exportSql(app, page, 'postgres');
   assert.ok(pg.includes('CREATE TABLE orders(') && /id +integer GENERATED ALWAYS AS IDENTITY \(START WITH 1 INCREMENT BY 1\),/.test(pg) /* PostgreSQL identity */ && /"Placed At" +TIMESTAMPTZ/.test(pg), pg);
   const my = await exportSql(app, page, 'mysql');
-  assert.ok(my.includes('CREATE TABLE orders(') && /id +INT AUTO_INCREMENT/.test(my) && /`Placed At` +TIMESTAMP/.test(my) && !my.includes('TIMESTAMPTZ'), my);
+  assert.ok(my.includes('CREATE TABLE orders(') && /id +INT AUTO_INCREMENT/.test(my) && /`Placed At` +DATETIME,/.test(my) && !my.includes('TIMESTAMPTZ'), my); // (TIMESTAMP is a wall clock, t_f2db2d15; this model names no platform: the legacy grid's DATETIME)
   const lite = await exportSql(app, page, 'sqlite');
   assert.ok(/id +INTEGER +PRIMARY KEY AUTOINCREMENT/.test(lite), lite);
   // the file the UI produced must execute in real SQLite

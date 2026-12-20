@@ -60,7 +60,7 @@ const lint = (xsd, xml) => { const a = path.join(tmp, 'a.xsd'), b = path.join(tm
 {
   const M = sample(); M.target = 'postgres'; const ts = att(M, 'cust', 'Joined'), em = att(M, 'cust', 'Email');
   assert.strictEqual(ddl.ptype(M, ts, 'postgres'), 'timestamp(6)'); M.typemap = { postgres: { TIMESTAMP: 'TIMESTAMPTZ', VARCHAR: 'CITEXT' } };
-  assert.strictEqual(ddl.ptype(M, ts, 'postgres'), 'TIMESTAMPTZ'); assert.strictEqual(ddl.ptype(M, em, 'postgres'), 'CITEXT(120)', 'a mapping without parentheses keeps the column length'); assert.strictEqual(ddl.ptype(M, ts, 'mysql'), 'TIMESTAMP', 'other databases are untouched');
+  assert.strictEqual(ddl.ptype(M, ts, 'postgres'), 'TIMESTAMPTZ'); assert.strictEqual(ddl.ptype(M, em, 'postgres'), 'CITEXT(120)', 'a mapping without parentheses keeps the column length'); assert.strictEqual(ddl.ptype(M, ts, 'mysql'), 'DATETIME', 'other databases are untouched (MySQL: its own cell, DATETIME)');
   M.typemap.postgres.VARCHAR = 'VARCHAR(30)'; assert.strictEqual(ddl.ptype(M, em, 'postgres'), 'VARCHAR(30)', 'a mapping with parentheses replaces them');
   assert.ok(/"Joined" +TIMESTAMPTZ/.test(ddl.sql(M, 'postgres')), 'the SQL script follows'); assert.ok(!ddl.sql(sample(), 'postgres').includes('TIMESTAMPTZ'));
   assert.strictEqual(m.validate(M), null); assert.ok(ddl.LOGICAL_TYPES.includes('TIMESTAMP') && ddl.LOGICAL_TYPES.length === 66);

@@ -9,9 +9,23 @@ const diff = (A, B, d) => CMP.diffSchemas(ddl.toSchema(A, d), ddl.toSchema(B, d)
 {
   const n = CMP.normDef, same = (a, b) => assert.strictEqual(n(a), n(b), `${a} == ${b}`), diffr = (a, b) => assert.notStrictEqual(n(a), n(b), `${a} != ${b}`);
   same("'new'::text", "'new'"); same('(0)::numeric', '0'); same('NOW()', 'CURRENT_TIMESTAMP'); same('current_timestamp()', 'CURRENT_TIMESTAMP'); same('((1))', '1'); same(undefined, '');
+  same('NOW(6)', 'CURRENT_TIMESTAMP(6)'); same('NOW(0)', 'NOW()');
+  diffr("'NOW(6)'", 'NOW(6)'); diffr('NOW(6) + 1', 'NOW(6)');
   same("'x'::character varying", "'x'");
   same('0.00', '0'); same('1.500', '1.5'); same('-2.0', '-2'); diffr('1.5', '15'); diffr('10', '1'); // a DECIMAL(10,2) default 0 is stored as 0.00
   diffr("'A'", "'a'"); diffr('1', '2'); diffr("'a b'", "'a  b'"); diffr('now()', 'null_default');
+}
+
+// MySQL DDL adds the column's precision to NOW(); comparing it back must be a no-op.
+{
+  const schema = def => ({ tables: [{ name: 'Event', columns: [{ name: 'at', type: 'DATETIME(6)', def, nullable: true }], pk: [], uniques: [], indexes: [], fks: [] }], views: [] });
+  const changes = (from, to) => CMP.diffSchemas(schema(from), schema(to), 'mysql').items;
+  assert.deepStrictEqual(changes('NOW()', 'NOW(6)'), []);
+  assert.strictEqual(changes('(NOW(3))', '(NOW(6))').length, 1, 'expression precision changes on the same DATETIME(6) column');
+  assert.strictEqual(changes('(( NOW(3) ))', '(CURRENT_TIMESTAMP(6))').length, 1);
+  assert.strictEqual(changes('(NOW(3))', 'NOW(6)').length, 1);
+  assert.deepStrictEqual(changes('(( NOW(6) ))', '(CURRENT_TIMESTAMP(6))'), []);
+  assert.deepStrictEqual(changes('(NOW())', '(NOW(0))'), []);
 }
 
 // ---- a schema read from a live MySQL server has no model keys: it cannot tell UNIQUE from a unique index, and it holds an index named as each foreign key (the server makes it, even for MyISAM, which drops the key)
@@ -25,6 +39,47 @@ const diff = (A, B, d) => CMP.diffSchemas(ddl.toSchema(A, d), ddl.toSchema(B, d)
   const noFk = clone(live); noFk.tables.forEach(t => { t.fks = []; }); // MyISAM: the indexes are there, the keys are not
   assert.deepStrictEqual(D(noFk, S).every(l => /^Add foreign key/.test(l)), true, 'only the keys are missing');
   assert.strictEqual(D(noFk, S).length, 8, 'and all eight of them (every() alone is true for an empty diff)');
+}
+
+// ---- MySQL temporal class conversions require a reviewed migration, including with Rebuild enabled.
+{
+  const S = type => ({ tables: [{ name: 'Event', columns: [{ name: 'at', type, nullable: true }], pk: [], uniques: [], indexes: [], fks: [] }], views: [] });
+  for (const [a, b] of [['TIMESTAMP(3)', 'DATETIME(6)'], ['DATETIME(6)', 'TIMESTAMP(3)']]) {
+    const from = S(a), items = CMP.diffSchemas(from, S(b), 'mysql').items;
+    for (const r of [CMP.scriptFor(items, 'mysql'), ...[false, true].map(rebuild => CMP.modifyScript(items, 'mysql', { target: from, rebuild }))]) {
+      assert.strictEqual(r.manual.length, 1, r.sql);
+      assert.match(r.manual[0], /session.*time_zone.*data loss/);
+      assert.doesNotMatch(r.sql, /^(ALTER|RENAME|CREATE|INSERT|DROP)\b/m);
+    }
+  }
+  const from = S('DATETIME(3)'), items = CMP.diffSchemas(from, S('DATETIME(6)'), 'mysql').items;
+  assert.match(CMP.scriptFor(items, 'mysql').sql, /^ALTER TABLE .* MODIFY COLUMN .*DATETIME\(6\)/m);
+}
+
+// MySQL MODIFY (including a definition-only change) restates the whole type even when Datatype is off.
+{
+  const schema = (type, other, props = {}) => ({ tables: [{ name: 'Event', columns: [{ name: 'at', type, nullable: true, ...props }, { name: 'n', type: other }], pk: [], uniques: [], indexes: [], fks: [] }], views: [], has: { comments: true } });
+  const selected = (...ids) => ({ props: new Set(['tbl', 'col', ...ids]) });
+  const scripts = (items, from) => [CMP.scriptFor(items, 'mysql'), ...[false, true].map(rebuild => CMP.modifyScript(items, 'mysql', { target: from, rebuild, rand: () => 'abcd1234' }))];
+  const cases = [];
+  for (const [a, b] of [['TIMESTAMP(3)', 'DATETIME(6)'], ['DATETIME(6)', 'TIMESTAMP(3)']]) {
+    const from = schema(a, 'INT');
+    for (const [prop, change] of [['col.nullability', { nullable: false }], ['col.definition', { comment: 'updated' }], ['col.default', { def: 'CURRENT_TIMESTAMP' }]]) {
+      const items = CMP.diffSchemas(from, schema(b, 'INT', change), 'mysql', selected(prop)).items;
+      assert.strictEqual(items.length, 1, prop);
+      for (const r of scripts(items, from)) cases.push([`${a} → ${b}: ${prop}`, r]);
+      // An unrelated selected change can trigger a rebuild even though this row has no changes.type.
+      const withRebuild = CMP.diffSchemas(from, schema(b, 'BIGINT', change), 'mysql', selected(prop, 'col.datatype')).items;
+      const other = withRebuild.find(i => i.ops.some(o => o.op === 'alterColumn' && o.to.name === 'n'));
+      assert.ok(other, 'selected datatype change on n');
+      cases.push([`${a} → ${b}: ${prop} with a selected rebuild`, CMP.modifyScript([...items, other], 'mysql', { target: from, rebuild: true, rand: () => 'abcd1234' })]);
+      const clean = CMP.modifyScript([other], 'mysql', { target: from, rebuild: true, rand: () => 'abcd1234' });
+      assert.deepStrictEqual(clean.manual, [], clean.sql);
+      assert.ok(clean.sql.includes(a) && !clean.sql.includes(b) && /^INSERT INTO Event/m.test(clean.sql), clean.sql);
+    }
+  }
+  const escaped = cases.filter(([, r]) => r.manual.length !== 1 || !/Datatype.*not selected/.test(r.manual[0]) || /^(ALTER|RENAME|CREATE|INSERT|DROP)\b/m.test(r.sql));
+  assert.deepStrictEqual(escaped.map(([n]) => n), [], escaped.map(([n, r]) => n + '\n' + r.sql).join('\n'));
 }
 
 // ---- MySQL refuses to change a column a foreign key uses (ERROR 1833, 3780) and DROP PRIMARY KEY beside an AUTO_INCREMENT column (1075): the script drops those keys first and adds them back, and joins the key change

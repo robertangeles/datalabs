@@ -937,7 +937,7 @@ const CMDS = new Proxy({
     const L = lint(M, tgt()), r = await api.exportText({ name: 'model.sql', text: scriptFile(text, M) });
     if (fail(r) || !r) return;
     const errs = L.filter(x => x.level === 'error').length;
-    toast(L.length ? `Exported for ${tgt()} with ${errs} error(s), ${L.length - errs} warning(s). First: ${L[0].msg}` : `Exported for ${tgt()}.`, !errs);
+    toast(L.length ? `Exported for ${tgt()} with ${lintCounts(L)}. First: ${L[0].msg}` : `Exported for ${tgt()}.`, !errs);
   },
   // Make Independent (opt-in, see docs in help.js). The physical model keeps its own copy of its tables (the model's active one, or the one the Physical Models dialog has selected). One undo step; asks first.
   makeIndependent: async id => {

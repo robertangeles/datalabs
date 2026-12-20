@@ -1,0 +1,65 @@
+name: mysql-live
+# Only reviewed main runs the real-server suite; no PR, schedule or dispatch triggers.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/mysql-live.yml'
+      - '.nvmrc'
+      - '*.js'
+      - 'platforms/**'
+      - 'test/**'
+      - 'package.json'
+      - 'package-lock.json'
+permissions:
+  contents: read
+jobs:
+  mysql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      MYSQL_TARBALL: mysql-8.4.13-linux-glibc2.28-x86_64-minimal.tar.xz
+      MYSQL_SHA256: 5dfbb764f731df40ef9e4f5d69aed32bdac8ba1af20bd96b7d40a942d83d4ed2
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version-file: .nvmrc }
+      - name: Install only the supported lockfile driver
+        shell: bash
+        run: |
+          jq -e '
+            [.packages | to_entries[] | select(.key | test("(^|/)node_modules/mysql2$"))] as $drivers
+            | ($drivers | map(.key)) == ["node_modules/mysql2"]
+            and ($drivers[0].value.version | test("^3\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$") and (split(".")[1] | tonumber >= 27))
+          ' package-lock.json
+          npm ci --ignore-scripts
+          npm ls mysql2
+      - name: Set up the checksum-pinned MySQL fixture (no sudo)
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          mkdir -p mysql-runtime/lib mysql-runtime/server
+          cd mysql-runtime
+          # Keep APT state in the runner's temp directory; don't depend on a populated system cache.
+          mkdir -p apt-lists/partial
+          apt_opts=(-o "Dir::State::lists=$PWD/apt-lists" -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache=)
+          apt-get "${apt_opts[@]}" update
+          apt-get "${apt_opts[@]}" download libaio1t64 libncurses6 libtinfo6 libnuma1
+          for pkg in ./*.deb; do dpkg-deb -x "$pkg" lib; done
+          libs="$PWD/lib/usr/lib/x86_64-linux-gnu"
+          ln -s libaio.so.1t64 "$libs/libaio.so.1"
+          curl --proto '=https' --fail --silent --show-error --location --max-time 90 -o "$MYSQL_TARBALL" "https://cdn.mysql.com/Downloads/MySQL-8.4/$MYSQL_TARBALL" ||
+            curl --proto '=https' --fail --silent --show-error --location --max-time 90 -o "$MYSQL_TARBALL" "https://downloads.mysql.com/archives/get/p/23/file/$MYSQL_TARBALL"
+          printf '%s  %s\n' "$MYSQL_SHA256" "$MYSQL_TARBALL" | sha256sum -c -
+          tar -xJf "$MYSQL_TARBALL" -C server --strip-components=1
+          printf 'MYSQL_HOME=%s/server\n' "$PWD" >> "$GITHUB_ENV"
+          printf 'MYSQL_TEST_LIBS=%s\n' "$libs" >> "$GITHUB_ENV"
+      - name: Ordinary MySQL DDL, Compare and read-only imports
+        shell: bash
+        env: { ENGINES_ONLY: mysql, LINES: '40' }
+        run: |
+          export LD_LIBRARY_PATH="$MYSQL_TEST_LIBS"
+          "$MYSQL_HOME/bin/mysqld" --version
+          node test/engines.js | tee "$RUNNER_TEMP/mysql-live.log"
+          grep -Eq '^[1-9][0-9]* verified, 0 unverified$' "$RUNNER_TEMP/mysql-live.log"

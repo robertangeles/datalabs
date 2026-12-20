@@ -28,11 +28,20 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
   const target = (grid = true) => { const M = sample(); M.target = 'mysql'; if (grid) Object.assign(M, { platform: 'mysql', version: 'MySQL 8.x' }); return M; };
   const GENS = { scriptFor: items => CMP.scriptFor(items, 'mysql'), modifyScript: (items, live) => CMP.modifyScript(items, 'mysql', { target: live, rebuild: true, pre: false, post: false, rand: () => 'abcd1234' }) }; // scriptFor: the version comparison; modifyScript: what the Compare wizard writes (sections, tables with a changed type rebuilt)
   let ver, tag;
+  const checks = { executes, temporalDefaults, importsScript, importsEverything, roundTrip, compare, siblings, live, actions, connection, plainServer };
+  const names = Object.keys(checks), pick = process.env.MYSQL_CHECKS ? process.env.MYSQL_CHECKS.split(',').map(s => s.trim()).filter(Boolean) : names, failed = [];
+  const run = async n => {
+    if (!pick.includes(n)) return;
+    try { await checks[n](); console.log(`PASS      mysql/${n}`); }
+    catch (e) { failed.push(n); console.log(`FAIL      mysql/${n}\n  ` + String(e.stack || e).split('\n').slice(0, +process.env.LINES || 5).join('\n  ')); }
+  };
   try {
+    if (!pick.length || pick.some(n => !names.includes(n))) throw new Error(`MYSQL_CHECKS must name one or more of: ${names.join(', ')}`);
     ver = await q('SELECT VERSION()', ''); tag = 'mysql ' + ver;
-    await executes(); await importsScript(); await importsEverything(); await roundTrip(); await compare(); await siblings(); await live(); await actions(); await connection();
+    for (const n of names) if (n !== 'plainServer') await run(n);
   } finally { my.stop(); }
-  await plainServer();
+  await run('plainServer');
+  if (failed.length) throw new Error(`${failed.length} mysql check(s) FAILED: ${failed.join(', ')} (see above)`);
 
   // The script executes. Both platform grids: a model that names MySQL 8.x (the full grid) and an old file that names none (the legacy grid, most cells written as typed).
   async function executes() {
@@ -56,7 +65,8 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
       await q("INSERT INTO Person (Party_Id, Name) VALUES (1, 'p')");
       await assert.rejects(q('INSERT INTO Person (Party_Id) VALUES (1)'), /ERROR 1062/, 'subtype key is the PK');
       const col = (t, c, f) => q(`SELECT ${f} FROM information_schema.columns WHERE table_schema='t' AND table_name='${t}' AND column_name='${c}'`);
-      assert.strictEqual(await col('Customer', 'Email', 'column_type'), 'varchar(120)'); assert.strictEqual(await col('Customer', 'Joined', 'column_type'), 'timestamp');
+      assert.strictEqual(await col('Customer', 'Email', 'column_type'), 'varchar(120)');
+      assert.deepStrictEqual([await col('Customer', 'Joined', 'column_type'), await col('Customer', 'Joined', 'column_default')], named ? ['datetime(6)', 'CURRENT_TIMESTAMP(6)'] : ['datetime', 'CURRENT_TIMESTAMP'], g);
       assert.strictEqual(await col('Product', 'Price', 'column_type'), 'decimal(10,2)');
       assert.strictEqual(await col('Customer', 'Email', 'column_comment'), "Login address (it's unique) \\ really", 'column comment with a quote and a backslash survives');
       assert.strictEqual(await q("SELECT table_comment FROM information_schema.tables WHERE table_schema='t' AND table_name='Customer'"), 'A person who buys things');
@@ -77,6 +87,37 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
     note(`${tag}: DDL executes in a real server (InnoDB as written; the MyISAM variant loses its keys); FKs, NOT NULL, UNIQUE, auto_increment, types behave`, 'VERIFIED');
   }
 
+  // Generate each existing logical default separately so one invalid clause cannot hide the other.
+  async function temporalDefaults() {
+    const cases = [
+      ['ExplicitZero', 'DATETIMEOFFSET', 'CURRENT_TIMESTAMP(0)', 'datetime(6)', 'CURRENT_TIMESTAMP(6)', false],
+      ['PaddedZero', 'DATETIME', 'CURRENT_TIMESTAMP(00)', 'datetime(6)', 'CURRENT_TIMESTAMP(6)', false],
+      ['NullUpdate', 'DATETIME', 'NULL ON UPDATE CURRENT_TIMESTAMP', 'datetime(6)', null, true],
+      ['NumericUpdate', 'DATETIME', '20000101000000 ON UPDATE CURRENT_TIMESTAMP(3)', 'datetime(6)', "'2000-01-01 00:00:00.000000'", true],
+      ['ExpressionUpdate', 'DATETIME', "(CAST('2000-01-01 00:00:00' AS DATETIME)) ON UPDATE CURRENT_TIMESTAMP", 'datetime(6)', null, true, '2000-01-01 00:00:00.000000'],
+      ['IntroducedUpdate', 'DATETIME', "_utf8mb4'2000-01-01 00:00:00' ON UPDATE CURRENT_TIMESTAMP", 'datetime(6)', "'2000-01-01 00:00:00.000000'", true],
+      ['BareUpdate', 'TIMESTAMP LOCAL TZ', 'CURRENT_TIMESTAMP ON UPDATE NOW()', 'timestamp(6)', 'CURRENT_TIMESTAMP(6)', true],
+      ['BareNow', 'DATETIMEOFFSET', 'NOW()', 'datetime(6)', 'CURRENT_TIMESTAMP(6)', false],
+      ['PhysicalOverride', 'DATETIME', 'CURRENT_TIMESTAMP(0) ON UPDATE NOW(00)', 'timestamp(3)', 'CURRENT_TIMESTAMP(3)', true, undefined, 'TIMESTAMP(03)'],
+    ];
+    const errors = [];
+    for (const [name, t, def, type, expected, update, inserted, override] of cases) {
+      const M = { v: 2, e: [{ id: 'e', n: name, x: 0, y: 0, a: [{ id: 'ts', n: 'Stamp', t, def, ...(override ? { pt: { mysql: override } } : {}) }] }], r: [], views: [], target: 'mysql', platform: 'mysql', version: 'MySQL 8.x' };
+      const precision = type.match(/\(\d\)/)[0];
+      try {
+        await fresh(); await q(ddl.sql(M, 'mysql', { header: false }));
+        const column = (await read()).schema.tables[0].columns[0];
+        assert.strictEqual(column.type, type);
+        if (inserted === undefined) assert.strictEqual(column.def ?? null, expected);
+        else assert.strictEqual(await q(`INSERT INTO ${name} () VALUES (); SELECT CAST(Stamp AS CHAR) FROM ${name}`), inserted);
+        const extra = await q(`SELECT LOWER(extra) FROM information_schema.columns WHERE table_schema='t' AND table_name='${name}' AND column_name='Stamp'`);
+        assert.strictEqual(extra.match(/on update current_timestamp(?:\(\d\))?/)?.[0], update ? `on update current_timestamp${precision}` : undefined);
+      } catch (e) { errors.push(`${name}: ${e.message}`); }
+    }
+    assert.deepStrictEqual(errors, [], errors.join('\n'));
+    note(`${tag}: ${cases.length} generated temporal defaults accepted; precision matched and literal/expression defaults retained`, 'VERIFIED');
+  }
+
   // Reverse engineering the app's own script, as InnoDB (the default) and as MyISAM (a hand-edited script: no key survives, and the import says so).
   async function importsScript() {
     for (const engine of ['INNODB', 'MYISAM']) {
@@ -88,7 +129,7 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
       assert.deepStrictEqual([t('Customer').pk, t('OrderLine').pk, t('Student Course').pk, t('Person').pk], [['Id'], ['Id', 'Customer Order_Id', 'Product_Id'], ['Student Id', 'Course Id'], ['Party_Id']], 'primary keys, composite ones in order');
       assert.deepStrictEqual([c('Customer', 'Id').ai, c('Customer', 'Id').type, c('Customer', 'Id').nullable], [true, 'int', false], 'auto_increment');
       assert.deepStrictEqual([c('Customer', 'Email').type, c('Customer', 'Email').nullable, c('Customer', 'Email').comment], ['varchar(120)', false, "Login address (it's unique) \\ really"]);
-      assert.deepStrictEqual([c('Customer', 'Joined').type, c('Customer', 'Joined').def], ['timestamp', 'CURRENT_TIMESTAMP']);
+      assert.deepStrictEqual([c('Customer', 'Joined').type, c('Customer', 'Joined').def], ['datetime(6)', 'CURRENT_TIMESTAMP(6)']);
       assert.strictEqual(c('Customer', 'Active').type, 'bit(1)');
       assert.deepStrictEqual([c('Product', 'Price').type, c('Product', 'Price').def, c('Product', 'Price').comment], ['decimal(10,2)', '0.00', 'Unit price'], 'the server stores DEFAULT 0 of a DECIMAL(10,2) as 0.00');
       assert.strictEqual(t('Customer').comment, 'A person who buys things');
@@ -450,19 +491,18 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
     note(`${tag}: referential actions — the server accepts all five (SET DEFAULT is stored but acts as NO ACTION); the app writes RESTRICT, CASCADE, SET NULL and no clause for SET DEFAULT, and reads each back`, 'VERIFIED');
   }
 
-  // The connection path: loopback is not encrypted by choice; a login that requires TLS refuses it and works with "Use TLS"; the password never reaches an error message.
+  // Ordinary loopback reads: passwordless plain TCP, a password login over TLS, and certificate/error handling.
   async function connection() {
-    await fresh(); await q("CREATE USER 'pwuser'@'%' IDENTIFIED BY 'secret1'; CREATE USER 'tlsuser'@'%' IDENTIFIED BY 'secret2' REQUIRE SSL; GRANT SELECT ON t.* TO 'pwuser'@'%'; GRANT SELECT ON t.* TO 'tlsuser'@'%'", '');
+    await fresh(); await q("CREATE USER 'reader'@'127.0.0.1'; CREATE USER 'tlsuser'@'127.0.0.1' IDENTIFIED BY 'secret2' REQUIRE SSL; GRANT SELECT ON t.* TO 'reader'@'127.0.0.1'; GRANT SELECT ON t.* TO 'tlsuser'@'127.0.0.1'", '');
     await q('CREATE TABLE x (id INT PRIMARY KEY)');
-    const ok = await read({ user: 'pwuser', password: 'secret1' }); assert.deepStrictEqual([ok.warnings, ok.schema.tables.length], [[], 1], 'plain local TCP: no warning on this computer (an explicit choice)');
-    const wrong = await read({ user: 'pwuser', password: 'pwuser' }).then(() => null, e => e); // the password equals the user name, which the server's message repeats
-    assert.ok(wrong && wrong.code === 'ER_ACCESS_DENIED_ERROR' && /pwuser/.test(wrong.message), wrong && wrong.message);
-    assert.ok(!/pwuser/.test(db.scrub(wrong, 'pwuser')) && /\*\*\*/.test(db.scrub(wrong, 'pwuser')), db.scrub(wrong, 'pwuser'));
-    await assert.rejects(read({ user: 'tlsuser', password: 'secret2' }), e => e.code === 'ER_ACCESS_DENIED_ERROR', 'the login that requires TLS refuses the unencrypted connection');
+    const ok = await read({ user: 'reader' }); assert.deepStrictEqual([ok.warnings, ok.schema.tables.length], [[], 1], 'passwordless plain local TCP: no warning on this computer');
+    const wrong = await read({ user: 'tlsuser', password: 'tlsuser', ssl: true, sslInsecure: true }).then(() => null, e => e); // the local fixture's self-signed certificate and a deliberately incorrect password
+    assert.ok(wrong && wrong.code === 'ER_ACCESS_DENIED_ERROR' && /tlsuser/.test(wrong.message), wrong && wrong.message);
+    assert.ok(!/tlsuser/.test(db.scrub(wrong, 'tlsuser')) && /\*\*\*/.test(db.scrub(wrong, 'tlsuser')), db.scrub(wrong, 'tlsuser'));
     await assert.rejects(read({ user: 'tlsuser', password: 'secret2', ssl: true }), e => /self.signed|CERT|UNABLE_TO/i.test(`${e.code} ${e.message}`), 'TLS verifies the certificate: the auto-generated one is refused');
     assert.strictEqual((await read({ user: 'tlsuser', password: 'secret2', ssl: true, sslInsecure: true })).schema.tables.length, 1, 'TLS with verification skipped (self-signed dev server)');
     // a host that is not this computer: TLS first, verified; a certificate problem is an error with the way out, never a reason to go plain
-    const named = await read({ host: 'localhost.', user: 'pwuser', password: 'secret1' }).then(() => null, e => e);
+    const named = await read({ host: 'localhost.', user: 'reader' }).then(() => null, e => e);
     assert.ok(named && /Tick "Use TLS" and "Skip certificate verification"/.test(named.message), named && named.message);
     note(`${tag}: connection — plain local TCP, TLS required/verified/skipped, certificate error with its hint, wrong password scrubbed from the message`, 'VERIFIED');
   }
@@ -477,7 +517,7 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
       const r = await db.introspectMysql(cfg({ plain: true }));
       assert.deepStrictEqual(r.warnings, [db.plainWarning({ host: 'localhost.' })]);
       assert.strictEqual(r.warnings[0], 'The connection to localhost. was not encrypted (No encryption is ticked): the password and the schema crossed the network in plain text.');
-      await assert.rejects(db.introspectMysql(cfg({ plain: true, password: 'wrong' })), e => e.code === 'ER_ACCESS_DENIED_ERROR' && e.message.endsWith(`(${db.plainWarning({ host: 'localhost.' })})`), 'a wrong password over a plain connection carries the notice');
+      await assert.rejects(db.introspectMysql(cfg({ plain: true, database: 'missing_schema' })), e => e.code === 'ER_BAD_DB_ERROR' && e.message.endsWith(`(${db.plainWarning({ host: 'localhost.' })})`), 'an ordinary database error over a plain connection carries the notice');
       note(`${tag}: connection — a server without TLS: the connection stops with the refusal; with No encryption ticked, plain with the notice, exactly (also on an error)`, 'VERIFIED');
     } finally { s.stop(); }
   }

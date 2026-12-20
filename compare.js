@@ -34,14 +34,19 @@ const CMP = (() => {
   }
 
   // Defaults are written differently by engines (casts, parentheses, case, now() vs CURRENT_TIMESTAMP): compare a normal form.
-  function normDef(s) {
+  function normDef(s, d) {
     if (s === undefined || s === null || s === '') return '';
     const t = String(s).split(/('(?:[^']|'')*')/).map((seg, i) => (i % 2 ? seg
       : lc(seg).replace(/::\s*[a-z_][a-z0-9_ ]*(\(\s*\d+\s*(,\s*\d+\s*)?\))?(\[\])?/g, '').replace(/\s+/g, ' ')))
       .join('').trim();
     let u = t;
     while (/^\(.*\)$/.test(u) && MD.balanced(u.slice(1, -1))) u = u.slice(1, -1).trim();
-    return u.replace(/^current (date|time)$/, 'current_$1').replace(/^(now\(\)|current[_ ]timestamp(\(\d*\))?|getdate\(\)|sysdatetime\(\))$/, 'current_timestamp').replace(/^(-?\d+)\.0+$|^(-?\d+\.\d*[1-9])0+$/, '$1$2'); // a server stores DEFAULT 0 of a DECIMAL(10,2) as 0.00 (MySQL)
+    // MySQL preserves precision inside expression defaults; only bare defaults inherit the column precision in our DDL.
+    if (d === 'mysql' && u !== t) {
+      const clock = /^(?:now\(\s*(\d*)\s*\)|current[_ ]timestamp(?:\(\s*(\d*)\s*\))?)$/.exec(u);
+      if (clock) return `(current_timestamp(${clock[1] || clock[2] || '0'}))`;
+    }
+    return u.replace(/^current (date|time)$/, 'current_$1').replace(/^(now\(\d*\)|current[_ ]timestamp(\(\d*\))?|getdate\(\)|sysdatetime\(\))$/, 'current_timestamp').replace(/^(-?\d+)\.0+$|^(-?\d+\.\d*[1-9])0+$/, '$1$2'); // a server stores DEFAULT 0 of a DECIMAL(10,2) as 0.00 (MySQL)
   }
   const normView = s => lc(s).replace(/\s+/g, ' ').replace(/;\s*$/, '').trim();
 
@@ -263,7 +268,7 @@ const CMP = (() => {
         const ch = {};
         if (on('col.datatype') && !cxc.dt && D.canon(cf.type) !== D.canon(ct.type)) ch.type = true;
         if (on('col.nullability') && !cxc.nul && cf.nullable !== ct.nullable) ch.nullable = true;
-        if (on('col.default') && normDef(cf.def) !== normDef(ct.def)) ch.def = true;
+        if (on('col.default') && normDef(cf.def, d) !== normDef(ct.def, d)) ch.def = true;
         if (on('col.identity') && !cxc.idn && !!cf.ai !== !!ct.ai) ch.ai = true;
         const cm = H('comments') && on('col.definition') && (cf.comment || '') !== (ct.comment || ''), late = d === 'mysql' && ch.ai && ct.ai && !inF && inT; // (late: after the key change, which is written after the column changes)
         if (Object.keys(ch).length || cm) {
@@ -274,7 +279,7 @@ const CMP = (() => {
           add('alter-column', name, ct.name, `Change ${name}.${ct.name}: ${parts.join('; ')}${viewOps.length ? ' (dependent views are dropped and recreated)' : ''}`,
             [...(Object.keys(ch).length ? [{ phase: late ? 86 : 80, op: 'alterColumn', table: name, from: cf, to: ct, changes: ch, ftable: f.name, ...(late && { late }) }] : []),
               // (MySQL: a column that leaves a key that holds an AUTO_INCREMENT column keeps NOT NULL until the key is changed, in one statement at phase 85: it is modified again after)
-              ...(aiKey && ch.nullable && ct.nullable && t.pk.length && inF && !inT ? [{ phase: 87, op: 'alterColumn', table: name, from: cf, to: ct, changes: ch, ftable: f.name, late: true, aux: true }] : []), ...(cm ? [{ phase: 110, op: 'comment', table: name, col: ct.name, text: ct.comment || '', tbl: t, to: ct }] : []), ...viewOps, ...(ch.type || ch.ai ? bounce(f, cs => cs.some(c => lc(c) === lc(cf.name))) : [])],
+              ...(aiKey && ch.nullable && ct.nullable && t.pk.length && inF && !inT ? [{ phase: 87, op: 'alterColumn', table: name, from: cf, to: ct, changes: ch, ftable: f.name, late: true, aux: true }] : []), ...(cm ? [{ phase: 110, op: 'comment', table: name, col: ct.name, text: ct.comment || '', tbl: t, from: cf, to: ct }] : []), ...viewOps, ...(ch.type || ch.ai ? bounce(f, cs => cs.some(c => lc(c) === lc(cf.name))) : [])],
             { ...(ch.type || (ch.nullable && !ct.nullable) ? { risky: 'Existing rows may not convert or may contain NULLs.' } : {}), rk: rk('C', cc), show: [colText(cf), colText(ct)] });
         }
       }
@@ -499,9 +504,27 @@ const CMP = (() => {
 
   // A script that drops foreign keys and adds them back (MySQL: a column or key they depend on changes). The server does not roll DDL back, so a failure in between leaves them dropped: say so, and name them.
   const bounceNote = (names, rerun) => names.length && `MySQL DDL is not transactional: this script drops and adds back the foreign key(s) ${[...new Set(names)].slice(0, 8).map(oneLine).join(', ')}${new Set(names).size > 8 ? ', ...' : ''}. If it stops part-way they stay dropped: run ${rerun} for them again.`;
+  // Both MODIFY and rebuilding via INSERT ... SELECT convert through the session zone.
+  // Hold the whole selection: other generated steps can depend on the conversion.
+  const mysqlTzHold = (ops, d) => {
+    if (d !== 'mysql') return null;
+    const base = c => String(c.type || '').replace(/\(.*$/, '').trim().toUpperCase();
+    const conflicts = new Map();
+    for (const o of ops) {
+      // MySQL MODIFY restates the type for defaults, nullability and comments as well as explicit type changes.
+      if (!(o.op === 'alterColumn' || o.op === 'comment' && o.col) || !o.from || !o.to || !['TIMESTAMP:DATETIME', 'DATETIME:TIMESTAMP'].includes(`${base(o.from)}:${base(o.to)}`)) continue;
+      const key = JSON.stringify([o.table, o.to.name]);
+      if (!conflicts.has(key) || o.changes?.type) conflicts.set(key, o);
+    }
+    const manual = [...conflicts.values()].map(o => oneLine(`MySQL: ${o.table}.${o.to.name} would change from ${o.from.type} to ${o.to.type}. Conversion uses the session's time_zone and can cause data loss. ` + (o.changes?.type
+      ? `Choose the intended zone (UTC by this tool's convention), check ranges and values, and migrate manually.`
+      : `Datatype change was not selected. Apply the selected property change manually using the existing ${o.from.type} type.`) + ' Deselect this row to generate the other statements separately.'));
+    return manual.length ? { sql: `-- MySQL schema update held for manual migration. No statements generated.\n${manual.map(m => `-- MANUAL: ${m}`).join('\n')}\n`, manual } : null;
+  };
   function scriptFor(items, d, opts = {}) {
+    const ops = byPhase(items), held = mysqlTzHold(ops.map(x => x.o), d); if (held) return held;
     const out = [], manual = [];
-    for (const { o } of byPhase(items)) {
+    for (const { o } of ops) {
       if (o.inlined) continue; // already part of its CREATE TABLE
       for (const s of [].concat(safeSql(o, d, opts.pf ? { ...CG, pf: opts.pf } : undefined))) { // an operation may need several statements (opts.pf: the platform version, so its literal rules apply)
         if (typeof s === 'object') { const m = oneLine(s.manual); manual.push(m); out.push(`-- MANUAL: ${m}`); } else { out.push(s); if (d === 'sqlserver' && s.startsWith('GO\n')) out.push('GO'); } // names are untrusted: a line break would end the comment; (CREATE VIEW must be alone in its batch: what follows, such as COMMIT, would become part of the view)
@@ -511,7 +534,7 @@ const CMP = (() => {
     const notes = [
       manual.length && 'Statements marked MANUAL could not be generated for this database.',
       !begin && `${LABEL[d] || d} commits DDL statements immediately; a failure part-way leaves earlier changes applied.`,
-      bounceNote(byPhase(items).filter(e => e.o.op === 'addFk' && e.o.aux).map(e => `${e.o.table}.${e.o.fk.name}`), 'their ADD CONSTRAINT statements at the end of the script'),
+      bounceNote(ops.filter(e => e.o.op === 'addFk' && e.o.aux).map(e => `${e.o.table}.${e.o.fk.name}`), 'their ADD CONSTRAINT statements at the end of the script'),
       d === 'sqlserver' && out.some(s => s.startsWith('GO\n')) && 'GO lines separate batches (SSMS, sqlcmd and Azure Data Studio understand them); any other client needs the script split at them.',
       d === 'sqlserver' && out.some(s => / DROP COLUMN /.test(s)) && 'SQL Server refuses DROP COLUMN while the column has a DEFAULT constraint, a CHECK constraint or an index: drop those first.',
     ].filter(Boolean).map(n => '\n-- ' + n).join('');
@@ -587,6 +610,7 @@ const CMP = (() => {
     const bad = o.target && checkSchema(o.target); if (bad) return { sql: `-- Archos DataLabs schema update (${d}). Review before running.\n-- MANUAL: ${oneLine(bad)}; nothing was written.\n`, manual: [oneLine(bad)] };
     const g = { ...CG, inlineComment: false, named: true, ...(o.pf ? { pf: o.pf } : {}) }, q = n => D.quoteId(d, n), rows = [], manual = [], hex = o.rand || (() => Math.random().toString(16).slice(2).padEnd(8, '0').slice(0, 8));
     let ops = byPhase(items).map(x => x.o); if (ops.length && ops.every(op => op.op === 'setFkFlag')) return { sql: '', manual }; // a flag-only difference writes no script at all (the file is 0 bytes)
+    const held = mysqlTzHold(ops, d); if (held) return held;
     const push = (sec, sub, table, st) => rows.push({ sec, sub, table: lc(table || ''), st, i: rows.length });
     const emit = (sec, sub, table, op) => { for (const s of [].concat(safeSql(op, d, g))) push(sec, sub, table, s); if (op.op === 'addPk' && zosOf(g)) for (const s of [].concat(safeSql({ ...op, op: 'pkIndex' }, d, g))) push(7, 0, table, s); }; // Db2 z/OS: the key's unique index follows it, in its own section
     // ---- rebuilt tables
