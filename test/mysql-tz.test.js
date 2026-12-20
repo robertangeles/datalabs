@@ -98,6 +98,7 @@ const create = M => ddl.sql(M, 'mysql', { banner: { project: 'P', when: 'D' } })
   assert.strictEqual(JSON.stringify(migrated), before, 'SQL generation does not edit the stored type or default');
   const emit = (def, type = 'DATETIME(6)') => ddl.colDef({ name: 'at', type, nullable: true, def }, 'mysql');
   assert.strictEqual(emit("'2040-01-01 00:00:00' ON UPDATE NOW()"), "at DATETIME(6) DEFAULT '2040-01-01 00:00:00' ON UPDATE NOW(6)");
+  assert.strictEqual(emit('20000101000000 ON UPDATE CURRENT_TIMESTAMP(3)'), 'at DATETIME(6) DEFAULT 20000101000000 ON UPDATE CURRENT_TIMESTAMP(6)', 'keep a numeric datetime default');
   assert.strictEqual(emit('"CURRENT_TIMESTAMP"'), 'at DATETIME(6) DEFAULT "CURRENT_TIMESTAMP"');
   assert.strictEqual(emit('`CURRENT_TIMESTAMP`'), 'at DATETIME(6) DEFAULT `CURRENT_TIMESTAMP`');
   assert.strictEqual(emit('(DATE(NOW()))'), 'at DATETIME(6) DEFAULT (DATE(NOW()))', 'non-clause expressions are not rewritten');

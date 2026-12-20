@@ -256,9 +256,10 @@ const CK_DIALECT = { postgres: { ckNoName: 1, ckColFirst: 1 }, mysql: { ckNoName
 const ckf = (g, d, k, flags = fl(g)) => (flags[k] !== undefined ? !!flags[k] : !(g && g.pf) && !!(CK_DIALECT[d] && CK_DIALECT[d][k]));
 const writtenDef = (def, g) => g.colDefault !== false && def; // the default a column's DDL carries: none when Generate Column Default is off (colParts and lint's server-refusal check)
 // MySQL requires the current-time DEFAULT and ON UPDATE functions to match the emitted column's precision.
-// Match only top-level clauses. Never rewrite quoted values or expressions, and keep a literal NULL before ON UPDATE.
+// Match only top-level clauses. Copy literal defaults (including NULL and numeric dates) as written, and leave expressions alone.
 const MY_CLOCK = String.raw`(CURRENT_TIMESTAMP|LOCALTIMESTAMP|LOCALTIME|NOW)(\s*\(\s*([0-6]?)\s*\))?`;
-const MY_TIME_DEFAULT = new RegExp(String.raw`^(\s*)(?:${MY_CLOCK}|(NULL|'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"))(?:(\s+ON\s+UPDATE\s+)${MY_CLOCK})?(\s*)$`, 'i');
+const MY_DEFAULT_LITERAL = String.raw`(NULL|[+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?|'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*")`;
+const MY_TIME_DEFAULT = new RegExp(String.raw`^(\s*)(?:${MY_CLOCK}|${MY_DEFAULT_LITERAL})(?:(\s+ON\s+UPDATE\s+)${MY_CLOCK})?(\s*)$`, 'i');
 const fspDef = (def, type, d, explicitMismatch) => {
   const n = d === 'mysql' && /^\s*(?:DATETIME|TIMESTAMP)(?:\s*\(\s*([0-6])\s*\))?\s*$/i.exec(String(type || ''));
   if (!n || !def) return def;

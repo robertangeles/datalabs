@@ -92,6 +92,7 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
     const cases = [
       ['ExplicitZero', 'DATETIMEOFFSET', 'CURRENT_TIMESTAMP(0)', 'datetime(6)', 'CURRENT_TIMESTAMP(6)', false],
       ['NullUpdate', 'DATETIME', 'NULL ON UPDATE CURRENT_TIMESTAMP', 'datetime(6)', null, true],
+      ['NumericUpdate', 'DATETIME', '20000101000000 ON UPDATE CURRENT_TIMESTAMP(3)', 'datetime(6)', "'2000-01-01 00:00:00.000000'", true],
       ['BareUpdate', 'TIMESTAMP LOCAL TZ', 'CURRENT_TIMESTAMP ON UPDATE NOW()', 'timestamp(6)', 'CURRENT_TIMESTAMP(6)', true],
       ['BareNow', 'DATETIMEOFFSET', 'NOW()', 'datetime(6)', 'CURRENT_TIMESTAMP(6)', false],
     ];
