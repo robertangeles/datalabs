@@ -2,6 +2,18 @@
 const { dialog, shell } = require('electron');
 const q = JSON.parse(process.env.ER_TEST_MSGBOX || '[]');
 if (q.length) dialog.showMessageBox = async () => ({ response: q.length > 1 ? q.shift() : q[0] });
+// ER_TEST_IPC_DELAY {"<channel>": ms | "gate"}: that handler does its work, then its reply waits before it reaches the page (a reply that lands
+// after the person has moved on, as on a slow machine). ms: a fixed wait. "gate": the reply waits until the test calls process.__ipcRelease(channel)
+// (app.evaluate); process.__ipcHeld[channel] counts replies done and waiting, process.__ipcSent[channel] replies let go. Used by test/e2e/project-close.js.
+// __ipcGate toggles future holds on a wrapped handler and __ipcCalls counts all its invocations, even with the gate off.
+{ const hold = JSON.parse(process.env.ER_TEST_IPC_DELAY || '{}');
+  if (Object.keys(hold).length) { const { ipcMain } = require('electron'); const handle = ipcMain.handle.bind(ipcMain);
+    process.__ipcGate = (ch, enabled) => { hold[ch] = enabled ? 'gate' : 0; };
+    const calls = process.__ipcCalls = {};
+    const held = process.__ipcHeld = {}, sent = process.__ipcSent = {}, gates = {};
+    process.__ipcRelease = ch => { const g = gates[ch] || []; delete gates[ch]; g.forEach(f => f()); return g.length; };
+    const wait = ch => (hold[ch] === 'gate' ? new Promise(res => (gates[ch] = gates[ch] || []).push(res)) : new Promise(res => setTimeout(res, hold[ch])));
+    ipcMain.handle = (ch, fn) => handle(ch, hold[ch] ? async (...a) => { calls[ch] = (calls[ch] || 0) + 1; const r = await fn(...a); if (!hold[ch]) return r; held[ch] = (held[ch] || 0) + 1; await wait(ch); held[ch]--; sent[ch] = (sent[ch] || 0) + 1; return r; } : fn); } }
 // A test never opens a real program: the app asks 'Open the report now?' and the stub answers Open, and xdg-open reaches the person's own desktop session even under xvfb (LibreOffice windows on their screen). The calls are recorded for tests that want to see them.
 const opened = process.__opened = [];
 shell.openPath = async f => { opened.push(['openPath', f]); return ''; };
