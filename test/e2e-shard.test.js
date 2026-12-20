@@ -7,9 +7,17 @@ const run = (shard, filter, nodeArgs = []) => spawnSync(process.execPath, [...no
   env: { ...process.env, E2E_SHARD: shard }, encoding: 'utf8', timeout: 15000,
 });
 
+// Defer writes until the event loop turns, as with a slow stdout/stderr consumer.
+const backpressure = `
+  for (const stream of [process.stdout, process.stderr]) stream.cork();
+  setImmediate(() => {
+    for (const stream of [process.stdout, process.stderr]) stream.uncork();
+  });
+`;
+
 // Observe real registrations and replace only their callbacks, so the CLI dispatches
 // every selected round without opening Electron or depending on database servers.
-const probe = `
+const makeProbe = (failFirst = false) => `
   const assert = require('node:assert/strict');
   const { registerHooks } = require('node:module');
   const entry = require('node:url').pathToFileURL(process.argv[1]).href;
@@ -19,7 +27,8 @@ const probe = `
     const parts = loaded.source.toString().split('=> rounds.push([name, fn, ms])');
     assert.equal(parts.length, 2, 'expected one round registration callback to instrument');
     return { ...loaded, source: parts.join(
-      "=> { console.log('  REGISTERED', name); rounds.push([name, () => {}, ms]); }"
+      "=> { console.log('  REGISTERED', name); const first = !rounds.length; " +
+      "rounds.push([name, () => { if (${failFirst} && first) throw new Error('synthetic round failure'); }, ms]); }"
     ) };
   } });
   require(process.argv[1]);
@@ -29,7 +38,7 @@ const readNames = (stdout, prefix) => stdout.split(/\r?\n/)
   .filter(line => line.startsWith(prefix)).map(line => line.slice(prefix.length));
 
 const manifest = (shard, filter = '') => {
-  const result = run(shard, filter, ['--eval', probe]);
+  const result = run(shard, filter, ['--eval', makeProbe()]);
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr || result.stdout);
   return {
@@ -72,6 +81,36 @@ test('the unsharded runner dispatches rounds in registration order', () => {
   assert.notDeepEqual(registered, [...registered].sort(), 'the registration order must differ from sorted order');
   assert.deepEqual(dispatched, registered, 'unsharded dispatch matches registration order');
   assert.deepEqual(selected, [], 'no shard manifest is printed for a serial run');
+});
+
+for (const failFirst of [false, true]) {
+  test(`the runner drains output before exit ${Number(failFirst)}`, () => {
+    const result = run(undefined, '', ['--eval', backpressure + makeProbe(failFirst)]);
+    assert.ifError(result.error);
+    assert.equal(result.status, Number(failFirst), result.stderr);
+    const registered = readNames(result.stdout, '  REGISTERED ');
+    assert.ok(registered.length > 1);
+    assert.deepEqual(readNames(result.stdout, 'PASS '), registered.slice(Number(failFirst)));
+    if (failFirst) {
+      assert.ok(result.stdout.includes(`FAIL ${registered[0]}`));
+      assert.match(result.stdout, /Error: synthetic round failure/);
+    }
+    assert.ok(result.stdout.trimEnd().endsWith(
+      `${registered.length - Number(failFirst)} passed, 0 skipped (unverified), ${Number(failFirst)} failed`
+    ));
+  });
+}
+
+test('argument errors drain diagnostics before exit 1', () => {
+  const filter = 'not an actual round name';
+  const invalid = run('', filter, ['--eval', backpressure + 'require(process.argv[1]);']);
+  const unmatched = run(undefined, filter, ['--eval', backpressure + 'require(process.argv[1]);']);
+  for (const result of [invalid, unmatched]) {
+    assert.ifError(result.error);
+    assert.equal(result.status, 1);
+  }
+  assert.match(invalid.stderr, /Invalid E2E_SHARD.*expected i\/n/);
+  assert.match(unmatched.stdout, /FAIL no round matches/);
 });
 
 for (const filter of ['', 'round0:']) {
