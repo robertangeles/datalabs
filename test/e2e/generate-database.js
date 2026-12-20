@@ -118,6 +118,25 @@ module.exports = test => {
     await page.click('#gd-close'); await app.close();
   });
 
+  test('generate-database: MySQL 8.x TIMESTAMPTZ is DATETIME(6), never "refused", and its lost offset is a visible note (Model checks, the Finish log and its toast); the script is unchanged', async () => {
+    const out = path.join(tmp(), 'my.sql'), NOTE = /Customer\.Placed At \(TIMESTAMPTZ\): DATETIME\(6\) does not keep the writer's UTC offset .*time_zone '\+00:00' \(UTC\)\./;
+    const { app, page } = await launch(tmp()); page.setDefaultTimeout(8000);
+    const M = { ...model('mysql'), platform: 'mysql', version: 'MySQL 8.x' }; M.e[0].a.push({ id: 'cu_ts', n: 'Placed At', t: 'TIMESTAMPTZ' });
+    await page.evaluate(x => { load(x, null); }, M);
+    await until(page, () => /Model checks/.test(document.getElementById('pn').textContent));
+    assert.ok(NOTE.test(await page.locator('#pn li.chk-info').allTextContents().then(l => l.join('\n'))), 'Model checks list it as a note');
+    assert.ok(!/refuses/.test(await page.textContent('#pn')), 'MySQL accepts TIMESTAMPTZ as written: no "refuses" warning (the PR #14 CI failure)');
+    assert.strictEqual(await page.locator('#pn li.chk-info').evaluate(e => getComputedStyle(e).color), 'rgb(43, 93, 138)', 'a note has its own colour');
+    await cmd(page, 'genDb'); await until(page, () => document.getElementById('gd').open && !!document.getElementById('gd-path').value);
+    await stub(app, 'showSaveDialog', { canceled: false, filePath: out }); await page.click('#gd-pick'); await until(page, o => document.getElementById('gd-path').value === o, out);
+    while (!(await page.locator('#gd-finish').isVisible())) await page.click('#gd-next');
+    await page.click('#gd-finish'); await until(page, () => !!document.getElementById('gd-log'));
+    const log = await page.textContent('#gd-log'); assert.ok(NOTE.test(log) && /\nNote: Customer\.Placed At/.test(log) && !/\nError:/.test(log), log);
+    assert.ok(/Generated for mysql with 0 error\(s\), \d+ warning\(s\), 1 note\(s\)\. First: /.test(await toast(page)), await toast(page));
+    const sql = fs.readFileSync(out, 'utf8'); assert.ok(/\n    `?Placed At`? +DATETIME\(6\)/.test(sql) && !/offset|time_zone/.test(sql), 'the script: DATETIME(6), no note text in it\n' + sql);
+    await page.click('#gd-close'); await app.close();
+  });
+
   test('generate-database: the Entity Editor DDL tab shows the table with its foreign keys inside; identity is limited to integer and decimal columns', async () => {
     const { app, page } = await launch(tmp()); page.setDefaultTimeout(8000);
     await page.evaluate(x => { load(x, null); }, model('sqlserver'));

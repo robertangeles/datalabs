@@ -499,9 +499,19 @@ const CMP = (() => {
 
   // A script that drops foreign keys and adds them back (MySQL: a column or key they depend on changes). The server does not roll DDL back, so a failure in between leaves them dropped: say so, and name them.
   const bounceNote = (names, rerun) => names.length && `MySQL DDL is not transactional: this script drops and adds back the foreign key(s) ${[...new Set(names)].slice(0, 8).map(oneLine).join(', ')}${new Set(names).size > 8 ? ', ...' : ''}. If it stops part-way they stay dropped: run ${rerun} for them again.`;
+  // Both MODIFY and rebuilding via INSERT ... SELECT convert through the session zone.
+  // Hold the whole selection: other generated steps can depend on the conversion.
+  const mysqlTzHold = (ops, d) => {
+    if (d !== 'mysql') return null;
+    const base = c => String(c.type || '').replace(/\(.*$/, '').trim().toUpperCase();
+    const manual = ops.filter(o => o.op === 'alterColumn' && o.changes.type && ['TIMESTAMP:DATETIME', 'DATETIME:TIMESTAMP'].includes(`${base(o.from)}:${base(o.to)}`))
+      .map(o => oneLine(`MySQL: ${o.table}.${o.to.name} changes from ${o.from.type} to ${o.to.type}. Conversion uses the session's time_zone and can cause data loss. Choose the intended zone (UTC by this tool's convention), check ranges and values, and migrate manually. Deselect this change to generate the other statements separately.`));
+    return manual.length ? { sql: `-- MySQL schema update held for manual migration. No statements generated.\n${manual.map(m => `-- MANUAL: ${m}`).join('\n')}\n`, manual } : null;
+  };
   function scriptFor(items, d, opts = {}) {
+    const ops = byPhase(items), held = mysqlTzHold(ops.map(x => x.o), d); if (held) return held;
     const out = [], manual = [];
-    for (const { o } of byPhase(items)) {
+    for (const { o } of ops) {
       if (o.inlined) continue; // already part of its CREATE TABLE
       for (const s of [].concat(safeSql(o, d, opts.pf ? { ...CG, pf: opts.pf } : undefined))) { // an operation may need several statements (opts.pf: the platform version, so its literal rules apply)
         if (typeof s === 'object') { const m = oneLine(s.manual); manual.push(m); out.push(`-- MANUAL: ${m}`); } else { out.push(s); if (d === 'sqlserver' && s.startsWith('GO\n')) out.push('GO'); } // names are untrusted: a line break would end the comment; (CREATE VIEW must be alone in its batch: what follows, such as COMMIT, would become part of the view)
@@ -511,7 +521,7 @@ const CMP = (() => {
     const notes = [
       manual.length && 'Statements marked MANUAL could not be generated for this database.',
       !begin && `${LABEL[d] || d} commits DDL statements immediately; a failure part-way leaves earlier changes applied.`,
-      bounceNote(byPhase(items).filter(e => e.o.op === 'addFk' && e.o.aux).map(e => `${e.o.table}.${e.o.fk.name}`), 'their ADD CONSTRAINT statements at the end of the script'),
+      bounceNote(ops.filter(e => e.o.op === 'addFk' && e.o.aux).map(e => `${e.o.table}.${e.o.fk.name}`), 'their ADD CONSTRAINT statements at the end of the script'),
       d === 'sqlserver' && out.some(s => s.startsWith('GO\n')) && 'GO lines separate batches (SSMS, sqlcmd and Azure Data Studio understand them); any other client needs the script split at them.',
       d === 'sqlserver' && out.some(s => / DROP COLUMN /.test(s)) && 'SQL Server refuses DROP COLUMN while the column has a DEFAULT constraint, a CHECK constraint or an index: drop those first.',
     ].filter(Boolean).map(n => '\n-- ' + n).join('');
@@ -587,6 +597,7 @@ const CMP = (() => {
     const bad = o.target && checkSchema(o.target); if (bad) return { sql: `-- Archos DataLabs schema update (${d}). Review before running.\n-- MANUAL: ${oneLine(bad)}; nothing was written.\n`, manual: [oneLine(bad)] };
     const g = { ...CG, inlineComment: false, named: true, ...(o.pf ? { pf: o.pf } : {}) }, q = n => D.quoteId(d, n), rows = [], manual = [], hex = o.rand || (() => Math.random().toString(16).slice(2).padEnd(8, '0').slice(0, 8));
     let ops = byPhase(items).map(x => x.o); if (ops.length && ops.every(op => op.op === 'setFkFlag')) return { sql: '', manual }; // a flag-only difference writes no script at all (the file is 0 bytes)
+    const held = mysqlTzHold(ops, d); if (held) return held;
     const push = (sec, sub, table, st) => rows.push({ sec, sub, table: lc(table || ''), st, i: rows.length });
     const emit = (sec, sub, table, op) => { for (const s of [].concat(safeSql(op, d, g))) push(sec, sub, table, s); if (op.op === 'addPk' && zosOf(g)) for (const s of [].concat(safeSql({ ...op, op: 'pkIndex' }, d, g))) push(7, 0, table, s); }; // Db2 z/OS: the key's unique index follows it, in its own section
     // ---- rebuilt tables

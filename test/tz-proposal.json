@@ -1,0 +1,16 @@
+{
+  "_": "Native time-zone cells, approved with amendments by datagov (t_f2db2d15: MySQL TIMESTAMPTZ and DATETIMEOFFSET are DATETIME(6), UTC by convention). The MySQL cells are applied to platforms/mysql.js (t_b6953089); the others are not yet. test/tz-mapping.test.js reads this with TZ_PROPOSAL=1 to prove the proposal satisfies the rules. Each entry: grid -> logical -> proposed cell. 'rejectsRemove': names to take out of that grid's rejects list (the server accepts the cell).",
+  "cells": {
+    "mysql-8": { "TIMESTAMP": "DATETIME(6)", "DATETIME": "DATETIME(6)", "DATETIMN": "DATETIME(6)", "TIMESTAMPTZ": "DATETIME(6)", "TIMESTAMP LOCAL TZ": "TIMESTAMP(6)", "DATETIMEOFFSET": "DATETIME(6)" },
+    "mysql-legacy": { "TIMESTAMP": "DATETIME", "TIMESTAMPTZ": "DATETIME" },
+    "sqlserver-2017": { "TIMESTAMP": "datetime2(7)", "TIMESTAMPTZ": "datetimeoffset(7)", "TIMESTAMP LOCAL TZ": "datetimeoffset(7)" },
+    "sqlserver-2019": { "TIMESTAMP": "datetime2(7)", "TIMESTAMPTZ": "datetimeoffset(7)", "TIMESTAMP LOCAL TZ": "datetimeoffset(7)", "DATETIMEOFFSET": "datetimeoffset(7)" },
+    "sqlserver-2025": { "TIMESTAMP": "datetime2(7)", "TIMESTAMPTZ": "datetimeoffset(7)", "TIMESTAMP LOCAL TZ": "datetimeoffset(7)" },
+    "sqlserver-synapse": { "TIMESTAMPTZ": "datetimeoffset(7)", "TIMESTAMP LOCAL TZ": "datetimeoffset(7)" },
+    "oracle-19c": { "TIMESTAMPTZ": "TIMESTAMP(6) WITH TIME ZONE", "TIMESTAMP LOCAL TZ": "TIMESTAMP(6) WITH LOCAL TIME ZONE", "DATETIMEOFFSET": "TIMESTAMP(7) WITH TIME ZONE" },
+    "oracle-26ai": { "TIMESTAMPTZ": "TIMESTAMP(6) WITH TIME ZONE", "TIMESTAMP LOCAL TZ": "TIMESTAMP(6) WITH LOCAL TIME ZONE", "DATETIMEOFFSET": "TIMESTAMP(7) WITH TIME ZONE" },
+    "postgres-13-16": { "DATETIME": "timestamp(6)", "DATETIMN": "timestamp(6)", "DATETIMEOFFSET": "timestamptz(6)", "TIMESTAMP LOCAL TZ": "timestamptz(6)" },
+    "snowflake": { "TIMESTAMP": "TIMESTAMP_NTZ", "SMALLDATETIME": "TIMESTAMP_NTZ(0)", "DATETIMEOFFSET": "TIMESTAMP_TZ" }
+  },
+  "rejectsRemove": { "mysql-8": ["TIMESTAMPTZ", "TIMESTAMP LOCAL TZ"] }
+}

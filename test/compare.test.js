@@ -27,6 +27,21 @@ const diff = (A, B, d) => CMP.diffSchemas(ddl.toSchema(A, d), ddl.toSchema(B, d)
   assert.strictEqual(D(noFk, S).length, 8, 'and all eight of them (every() alone is true for an empty diff)');
 }
 
+// ---- MySQL temporal class conversions require a reviewed migration, including with Rebuild enabled.
+{
+  const S = type => ({ tables: [{ name: 'Event', columns: [{ name: 'at', type, nullable: true }], pk: [], uniques: [], indexes: [], fks: [] }], views: [] });
+  for (const [a, b] of [['TIMESTAMP(3)', 'DATETIME(6)'], ['DATETIME(6)', 'TIMESTAMP(3)']]) {
+    const from = S(a), items = CMP.diffSchemas(from, S(b), 'mysql').items;
+    for (const r of [CMP.scriptFor(items, 'mysql'), ...[false, true].map(rebuild => CMP.modifyScript(items, 'mysql', { target: from, rebuild }))]) {
+      assert.strictEqual(r.manual.length, 1, r.sql);
+      assert.match(r.manual[0], /session.*time_zone.*data loss/);
+      assert.doesNotMatch(r.sql, /^(ALTER|RENAME|CREATE|INSERT|DROP)\b/m);
+    }
+  }
+  const from = S('DATETIME(3)'), items = CMP.diffSchemas(from, S('DATETIME(6)'), 'mysql').items;
+  assert.match(CMP.scriptFor(items, 'mysql').sql, /^ALTER TABLE .* MODIFY COLUMN .*DATETIME\(6\)/m);
+}
+
 // ---- MySQL refuses to change a column a foreign key uses (ERROR 1833, 3780) and DROP PRIMARY KEY beside an AUTO_INCREMENT column (1075): the script drops those keys first and adds them back, and joins the key change
 {
   const A = sample(), B = clone(A), script = (x, y) => CMP.scriptFor(CMP.diffSchemas(ddl.toSchema(x, 'mysql'), ddl.toSchema(y, 'mysql'), 'mysql').items, 'mysql').sql.split('\n').filter(l => /^(ALTER|DROP)/.test(l));
