@@ -330,7 +330,7 @@ async function mssql() {
       await fresh(); await assert.rejects(q(sql), /Msg 1755/, tag + ': a default on timestamp (rowversion) is refused as generated');
       M.e.flatMap(e => e.a).find(a => a.n === 'Joined').t = 'DATETIME';
       assert.ok(!ddl.lint(M, 'sqlserver').some(x => x.refused), tag + ': and nothing else is warned about');
-      await fresh(); assert.ok(!/FAILED/.test(await q(ddl.sql(M, 'sqlserver', CMT))), tag + ': every object the script checks for exists, the comments as generated');
+      await fresh(); const out = await q(ddl.sql(M, 'sqlserver', CMT)); assert.ok(!/Could not create/.test(out), tag + ': every object the script checks for exists, the comments as generated: ' + out); assert.strictEqual((out.match(/Created table /g) || []).length, 10, tag + ': a verify line per table (the guard above is not vacuous)');
       assert.strictEqual(await q('SELECT count(*) FROM sys.tables'), '10', tag);
       assert.strictEqual(await q('SELECT count(*) FROM sys.foreign_keys'), '8', tag);
       assert.strictEqual(await q("SELECT CONCAT(name COLLATE DATABASE_DEFAULT, ' ', type_desc COLLATE DATABASE_DEFAULT) FROM sys.indexes WHERE object_id = OBJECT_ID('Customer') AND is_primary_key = 1"), 'PK1 NONCLUSTERED', 'the primary key keeps its modelled name');
@@ -400,11 +400,11 @@ async function mssql() {
       }
       assert.ok(want.length || version === 'Microsoft SQL Server 2017', tag + ': some cells are marked (the 2017 grid has none: every cell is a real type)'); assert.deepStrictEqual(bad, want, tag + ': the server refuses what is marked (platforms/sqlserver.js rejects, lint column rules) and nothing else');
     }
-    { // names with [ ] " and ': the existence checks the script writes (OBJECT_ID reads its text as a quoted name) must find the tables and indexes that exist; before the fix every name with [ ] or " said FAILED CREATING
+    { // names with [ ] " and ': the existence checks the script writes (OBJECT_ID reads its text as a quoted name) must find the tables and indexes that exist; before the fix every name with [ ] or " said it could not create the object
       const names = ['a[b', 'c]d', 'e[f]g', 'h"i', "j'k", 'Plain Name'], O = { v: 2, target: 'sqlserver', r: [], e: names.map((n, i) => ({ id: 'e' + i, n, x: 0, y: 0, d: 'the ' + n, a: [{ id: 'k' + i, n: 'Id', t: 'INTEGER', pk: true }, { id: 'c' + i, n: 'col' + n, t: 'INTEGER', pk: false, d: 'col ' + n }], idx: [{ id: 'i' + i, n: 'ix_' + i, cols: ['c' + i], uq: false }] })) };
       for (const owner of [false, true]) {
         O.e.forEach(e => { if (owner) e.sc = 'dbo'; else delete e.sc; }); await fresh(); const out = await q(ddl.sql(O, 'sqlserver', { ...CMT, owner }));
-        assert.ok(!/FAILED/.test(out), 'odd names, owner ' + owner + ': ' + out); assert.strictEqual((out.match(/CREATED TABLE/g) || []).length, names.length); assert.strictEqual((out.match(/CREATED INDEX/g) || []).length, names.length);
+        assert.ok(!/Could not create/.test(out), 'odd names, owner ' + owner + ': ' + out); assert.strictEqual((out.match(/Created table /g) || []).length, names.length, 'odd names, owner ' + owner + ': ' + out); assert.strictEqual((out.match(/Created index /g) || []).length, names.length, 'odd names, owner ' + owner + ': ' + out);
         assert.strictEqual(await q('SELECT count(*) FROM sys.tables'), String(names.length));
       }
     }

@@ -16,35 +16,87 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version-file: .nvmrc }
       - run: npm ci --ignore-scripts # neither tool needs Electron's binary
       - run: npm run lint
       - run: npm run typecheck
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  # Windows: unit tests and the installer build. The job name stays `build (windows-latest)`: it is a required check on main.
+  build-windows:
+    name: build (windows-latest)
+    runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version-file: .nvmrc }
       - run: npm ci
       - run: npm test
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 # Ubuntu 24.04 runners refuse Electron's sandbox otherwise ("Process failed to launch")
-        if: runner.os == 'Linux'
-      - run: sudo apt-get update && sudo apt-get install -y xvfb libxml2-utils fonts-noto-core && npm run test:e2e
-        if: runner.os == 'Linux'
       - run: npx electron-builder --publish never
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: archos-datalabs-${{ matrix.os }}
+          name: archos-datalabs-windows-latest
           retention-days: 14 # ~380 MB a run; the default 90 days filled the storage quota
           path: |
             dist/*.deb
             dist/*.AppImage
             dist/*.exe
+
+  # Linux: unit tests and the AppImage and deb. The browser tests run in the four `e2e` shards below, in parallel.
+  package-linux:
+    name: package (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .nvmrc }
+      - run: npm ci
+      - run: npm test
+      - run: npx electron-builder --publish never
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archos-datalabs-ubuntu-latest
+          retention-days: 14
+          path: |
+            dist/*.deb
+            dist/*.AppImage
+            dist/*.exe
+
+  # test/e2e.js splits its rounds by sorted name (E2E_SHARD=i/n, test/e2e-shard.test.js). Four legs, every round in exactly one.
+  e2e:
+    name: e2e (shard ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false # a failing shard must not hide the others' results
+      matrix:
+        shard: ['1/4', '2/4', '3/4', '4/4']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .nvmrc }
+      - run: npm ci
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 # Ubuntu 24.04 runners refuse Electron's sandbox otherwise ("Process failed to launch")
+      - run: sudo apt-get update && sudo apt-get install -y xvfb libxml2-utils fonts-noto-core
+      - run: npm run test:e2e
+        env:
+          E2E_SHARD: ${{ matrix.shard }}
+
+  # The one check main requires for Linux, under its old name. `if: always()` so it reports when a needed job fails; a skipped or
+  # cancelled job counts as a failure here (a skipped required check would otherwise read as passed).
+  linux-gate:
+    name: build (ubuntu-latest)
+    needs: [package-linux, e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every Linux job succeeded
+        env:
+          PACKAGE: ${{ needs.package-linux.result }}
+          E2E: ${{ needs.e2e.result }}
+        run: |
+          echo "package-linux=$PACKAGE e2e=$E2E"
+          [ "$PACKAGE" = success ] && [ "$E2E" = success ]
