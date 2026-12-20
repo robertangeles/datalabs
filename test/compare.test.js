@@ -19,7 +19,13 @@ const diff = (A, B, d) => CMP.diffSchemas(ddl.toSchema(A, d), ddl.toSchema(B, d)
 // MySQL DDL adds the column's precision to NOW(); comparing it back must be a no-op.
 {
   const schema = def => ({ tables: [{ name: 'Event', columns: [{ name: 'at', type: 'DATETIME(6)', def, nullable: true }], pk: [], uniques: [], indexes: [], fks: [] }], views: [] });
-  assert.deepStrictEqual(CMP.diffSchemas(schema('NOW()'), schema('NOW(6)'), 'mysql').items, []);
+  const changes = (from, to) => CMP.diffSchemas(schema(from), schema(to), 'mysql').items;
+  assert.deepStrictEqual(changes('NOW()', 'NOW(6)'), []);
+  assert.strictEqual(changes('(NOW(3))', '(NOW(6))').length, 1, 'expression precision changes on the same DATETIME(6) column');
+  assert.strictEqual(changes('(( NOW(3) ))', '(CURRENT_TIMESTAMP(6))').length, 1);
+  assert.strictEqual(changes('(NOW(3))', 'NOW(6)').length, 1);
+  assert.deepStrictEqual(changes('(( NOW(6) ))', '(CURRENT_TIMESTAMP(6))'), []);
+  assert.deepStrictEqual(changes('(NOW())', '(NOW(0))'), []);
 }
 
 // ---- a schema read from a live MySQL server has no model keys: it cannot tell UNIQUE from a unique index, and it holds an index named as each foreign key (the server makes it, even for MyISAM, which drops the key)

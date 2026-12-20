@@ -34,13 +34,18 @@ const CMP = (() => {
   }
 
   // Defaults are written differently by engines (casts, parentheses, case, now() vs CURRENT_TIMESTAMP): compare a normal form.
-  function normDef(s) {
+  function normDef(s, d) {
     if (s === undefined || s === null || s === '') return '';
     const t = String(s).split(/('(?:[^']|'')*')/).map((seg, i) => (i % 2 ? seg
       : lc(seg).replace(/::\s*[a-z_][a-z0-9_ ]*(\(\s*\d+\s*(,\s*\d+\s*)?\))?(\[\])?/g, '').replace(/\s+/g, ' ')))
       .join('').trim();
     let u = t;
     while (/^\(.*\)$/.test(u) && MD.balanced(u.slice(1, -1))) u = u.slice(1, -1).trim();
+    // MySQL preserves precision inside expression defaults; only bare defaults inherit the column precision in our DDL.
+    if (d === 'mysql' && u !== t) {
+      const clock = /^(?:now\(\s*(\d*)\s*\)|current[_ ]timestamp(?:\(\s*(\d*)\s*\))?)$/.exec(u);
+      if (clock) return `(current_timestamp(${clock[1] || clock[2] || '0'}))`;
+    }
     return u.replace(/^current (date|time)$/, 'current_$1').replace(/^(now\(\d*\)|current[_ ]timestamp(\(\d*\))?|getdate\(\)|sysdatetime\(\))$/, 'current_timestamp').replace(/^(-?\d+)\.0+$|^(-?\d+\.\d*[1-9])0+$/, '$1$2'); // a server stores DEFAULT 0 of a DECIMAL(10,2) as 0.00 (MySQL)
   }
   const normView = s => lc(s).replace(/\s+/g, ' ').replace(/;\s*$/, '').trim();
@@ -263,7 +268,7 @@ const CMP = (() => {
         const ch = {};
         if (on('col.datatype') && !cxc.dt && D.canon(cf.type) !== D.canon(ct.type)) ch.type = true;
         if (on('col.nullability') && !cxc.nul && cf.nullable !== ct.nullable) ch.nullable = true;
-        if (on('col.default') && normDef(cf.def) !== normDef(ct.def)) ch.def = true;
+        if (on('col.default') && normDef(cf.def, d) !== normDef(ct.def, d)) ch.def = true;
         if (on('col.identity') && !cxc.idn && !!cf.ai !== !!ct.ai) ch.ai = true;
         const cm = H('comments') && on('col.definition') && (cf.comment || '') !== (ct.comment || ''), late = d === 'mysql' && ch.ai && ct.ai && !inF && inT; // (late: after the key change, which is written after the column changes)
         if (Object.keys(ch).length || cm) {
