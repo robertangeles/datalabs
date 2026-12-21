@@ -79,4 +79,73 @@ const WIRES = {
   },
 };
 
-module.exports = { WIRES };
+const hostedTarget = (wire, host, path, auth) => Object.freeze({ wire, host, port: 443, path, auth, enabled: true });
+
+// K-NET-1: main must bind credentials to this exact provider/host pair before sending.
+const TARGETS = Object.freeze({
+  __proto__: null,
+  anthropic: hostedTarget('anthropic', 'api.anthropic.com', '/v1/messages', 'bearer'),
+  openai: hostedTarget('chat', 'api.openai.com', '/v1/chat/completions', 'bearer'),
+  google: hostedTarget('gemini', 'generativelanguage.googleapis.com', '/v1beta/models/{model}:generateContent', 'x-goog-api-key'),
+  xai: hostedTarget('chat', 'api.x.ai', '/v1/chat/completions', 'bearer'),
+  meta: hostedTarget('chat', 'api.meta.ai', '/v1/chat/completions', 'bearer'),
+  // No endpoint until the loopback transport passes review.
+  local: Object.freeze({ wire: 'chat', path: '/v1/chat/completions', enabled: false }),
+});
+
+const googleTerms = 'https://ai.google.dev/gemini-api/terms';
+const metaTerms = 'https://dev.meta.ai/legal/terms-of-service';
+const googleWarning = 'Warning: Google may use unpaid Gemini API prompts and responses to train or improve its models.';
+const metaWarning = 'Warning: Meta may train on inputs and outputs from Contributor (formerly Discounted) Services.';
+const terms = (provider, training, retention, sourceUrl, details = {}) => Object.freeze({
+  provider, text: `${training}\n${retention}`, sourceUrl, checked: '2026-12-21', verified: true, ...details,
+});
+
+// API keys do not identify a tier. The default routes use the conservative Google/Meta copy.
+const PROVIDER_TERMS = Object.freeze({
+  __proto__: null,
+  anthropic: terms('anthropic', 'Anthropic does not train on API inputs or outputs by default; opt-in and feedback are exceptions.',
+    'API inputs and outputs are normally deleted within 30 days; flagged policy violations can be kept for up to 2 years and feedback for up to 5 years.',
+    'https://privacy.claude.com/en/articles/7996868-is-my-data-used-for-model-training', {
+      checked: '2026-12-19', // Older of the training and retention checks.
+      retentionSourceUrl: 'https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data',
+    }),
+  openai: terms('openai', 'OpenAI does not train on API inputs or outputs unless you opt in.',
+    'Abuse monitoring logs are normally retained for up to 30 days.', 'https://developers.openai.com/api/docs/guides/your-data'),
+  'openai-siwc': terms('openai', 'Training terms for Sign in with ChatGPT are unverified.',
+    'Retention for this route is unverified.', 'https://openai.com/policies/sign-in-with-chatgpt-terms', { verified: false }),
+  google: terms('google', googleWarning,
+    'Google may have human reviewers read unpaid content; no fixed retention period is stated. Use Paid Services for API clients in the EEA, UK and Switzerland.', googleTerms),
+  'google-paid': terms('google', googleWarning,
+    'For Paid Services, Google does not use prompts or responses to improve its products and logs them for a limited period for abuse detection and legal obligations.', googleTerms),
+  xai: terms('xai', 'xAI does not train on API inputs or outputs without explicit permission.',
+    'API data is retained for 30 days for abuse monitoring; zero data retention is available.', 'https://docs.x.ai/developers/faq/security'),
+  'xai-oauth': terms('xai', 'Third-party subscription OAuth permission and training terms are unverified.',
+    'Retention for this route is unverified.', 'https://x.ai/legal/terms-of-service', { verified: false }),
+  meta: terms('meta', metaWarning,
+    'Meta retains content as needed to provide the service, meet legal obligations and enforce policies. No fixed period is stated.', metaTerms),
+  'meta-standard': terms('meta', metaWarning,
+    'Standard Services do not train Meta models on your content. Meta may retain content for service, legal and safety purposes; no fixed period is stated.', metaTerms),
+  'meta-muse-code': terms('meta', 'Muse Code defaults to Contributor training terms.',
+    'No fixed retention period is stated. Muse Code credentials cannot be used outside its coding harness.',
+    'https://ai.developer.meta.com/docs/muse-code/subscriptions', { verified: false }),
+  local: terms('local', 'As far as DataLabs is concerned, data stays on this computer.',
+    'You are responsible for your local server’s own logs.', 'https://docs.ollama.com/faq'),
+});
+
+function isProviderSelectable(provider, route = provider) {
+  if (typeof provider !== 'string' || typeof route !== 'string' || TARGETS[provider]?.enabled !== true) return false;
+  const row = PROVIDER_TERMS[route];
+  return row?.provider === provider && row.verified === true;
+}
+
+const DAY_MS = 86_400_000;
+function isTermsDateCurrent(checked, nowMs) {
+  if (typeof checked !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(checked) || !Number.isFinite(nowMs)) return false;
+  const date = new Date(`${checked}T00:00:00Z`);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== checked) return false;
+  const age = Math.floor(nowMs / DAY_MS) - date.getTime() / DAY_MS;
+  return age >= 0 && age <= 90;
+}
+
+module.exports = { WIRES, TARGETS, PROVIDER_TERMS, isProviderSelectable, isTermsDateCurrent };
