@@ -118,7 +118,7 @@ function excludedRefs(M, scope = null, switches = {}) {
   const attrs = new Map(e.map(o => [id(o), new Set(rows(o, 'a').map(id))]));
   const viewCols = new Map(v.map(o => [id(o), byId(rows(o, 'vc'))]));
   const diagramsById = byId(diagrams);
-  byId(rows(M, 'domains'));
+  const domains = rows(M, 'domains'), domainsById = byId(domains);
 
   // A reverse dependency queue visits each affected artifact once. Missing
   // required targets are unsafe too. Nodes are objects, not untyped raw IDs.
@@ -164,7 +164,7 @@ function excludedRefs(M, scope = null, switches = {}) {
     if (keyId !== undefined) needs(rel, rows(parent, 'ak').find(k => id(k) === keyId));
     else for (const col of rows(parent, 'a')) if (own(col, 'pk') === true) needs(rel, col);
     const cluster = own(rel, 'sc');
-    if (cluster !== undefined) component(rel, S.get(cluster));
+    if (cluster !== undefined) needs(rel, S.get(cluster));
   }
   for (const cluster of sc) {
     needs(cluster, E.get(own(cluster, 'p')));
@@ -236,29 +236,39 @@ function excludedRefs(M, scope = null, switches = {}) {
   }
   for (let i = 0; i < queue.length; i++) for (const dependent of dependents.get(queue[i]) ?? []) omit(dependent);
 
+  // A group's surviving links are independent; only a group with no surviving members is withheld.
+  const keptGroups = new Set(), withheldGroups = new Set();
+  for (const rel of r) if (own(rel, 'sc') !== undefined) (withheld.has(rel) ? withheldGroups : keptGroups).add(own(rel, 'sc'));
+  for (const cluster of sc) if (withheldGroups.has(id(cluster)) && !keptGroups.has(id(cluster))) omit(cluster);
+
   // A shared definition is not itself a reference to an excluded owner.
   function omitExclusive(definitions, owners, target) {
     const used = new Set(), hidden = new Set();
     for (const owner of owners) (withheld.has(owner) ? hidden : used).add(target(owner));
     for (const def of definitions) if (hidden.has(def) && !used.has(def)) omit(def);
   }
+  const schemas = rows(M, 'schemas');
+  const schemaKey = s => typeof s === 'string' ? s.toLowerCase() : undefined;
+  const schemaNames = new Map(schemas.map(s => [schemaKey(own(s, 'n')), s]));
+  omitExclusive(domains, a, o => domainsById.get(own(o, 'dom')));
+  omitExclusive(schemas, [...e, ...v], o => schemaNames.get(schemaKey(own(o, 'sc'))));
   const glossary = rows(M, 'glossary'), rules = rows(M, 'dmrules');
   const terms = byId(glossary), termKey = s => typeof s === 'string' ? s.trim().toLowerCase() : undefined;
   const byTerm = new Map(glossary.map(g => [termKey(own(g, 'term')), g])), rulesById = byId(rules);
   omitExclusive(glossary, a, o => terms.get(own(o, 'gi')) ?? byTerm.get(termKey(own(o, 'gt'))));
   omitExclusive(rules, ruleBindings, rule => rulesById.get(own(rule, 'r')));
 
-  const unclassified = e.filter(o => !withheld.has(o) && !own(own(o, 'sec'), 'cls') && own(own(o, 'sec'), 'pii') !== true)
+  const unclassified = e.filter(o => !withheld.has(o) && !overridden.has(id(o)) && !own(own(o, 'sec'), 'cls') && own(own(o, 'sec'), 'pii') !== true)
     .map(o => ({ id: id(o), name: own(o, 'n') }));
   const ids = objects => new Set(objects.filter(o => withheld.has(o)).map(id));
   return { withheld, entities: ids(e), attributes: ids(a), relationships: ids(r), names: deniedNames(e, a, withheld),
-    overridden, unclassified: { count: unclassified.length, entities: unclassified } };
+    withheldGroups, overridden, unclassified: { count: unclassified.length, entities: unclassified } };
 }
 
 // This slice is structure-only even when asked for text. Enabling any text
 // awaits the data rules decisions and the pre-egress controls (DR-8–13).
 function build(M, scope = null, switches = {}) {
-  const { withheld, unclassified, overridden } = excludedRefs(M, scope, switches);
+  const { withheld, withheldGroups, unclassified, overridden } = excludedRefs(M, scope, switches);
   const kept = (o, key) => rows(o, key).filter(row => !withheld.has(row));
   const e = kept(M, 'e'), r = kept(M, 'r'), sc = kept(M, 'sc'), domains = kept(M, 'domains'), views = kept(M, 'views');
   const E = numbered(e, 'E'), A = new Map(e.flatMap(o => [...numbered(kept(o, 'a'), `${E.get(own(o, 'id'))}.`)]));
@@ -271,7 +281,7 @@ function build(M, scope = null, switches = {}) {
     origins.set(id, new Map(tb.map(t => [own(t, 'id'), own(t, 'e')])));
   }
   const aliasMap = new Map([E, A, maps.R].flatMap(m => [...m].map(([id, alias]) => [alias, id])));
-  const top = { e, r, sc, domains, views };
+  const top = { e, r, sc, domains, views, schemas: kept(M, 'schemas') };
 
   function project(kind, data, view) {
     if (!object(data) || withheld.has(data)) return;
@@ -298,6 +308,7 @@ function build(M, scope = null, switches = {}) {
       const projected = value(shape, kind === 'M' && original !== undefined && Object.hasOwn(top, key) ? top[key] : original);
       if (projected !== undefined) out[key] = projected;
     }
+    if (kind === 'S' && out.type === 'c' && withheldGroups.has(id(data))) out.type = 'i';
     return out;
   }
   return { payload: JSON.stringify(project('M', M)), aliasMap, sentText: new Set(), unclassified, overridden };

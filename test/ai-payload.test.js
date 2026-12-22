@@ -42,9 +42,16 @@ test('T-7/7a: unclassified group and one-request override are local metadata', (
   assert.match(first.payload, /conf_id/);
   assert.match(first.payload, /ZZ_X_VIEW/);
   assert.equal(JSON.parse(first.payload).unclassified, undefined);
+  const law = build(M, null, { overrideIds: new Set(['xl']) });
+  assert.deepEqual([...law.overridden], ['xl']);
+  assert.deepEqual(law.unclassified, first.unclassified);
+  assert.match(law.payload, /ZZ_X_LAW/);
+  for (const result of [first, law]) for (const key of ['unclassified', 'overridden']) assert.equal(JSON.parse(result.payload)[key], undefined);
+  assert.ok(build(M, null, { excludeLaw: false }).unclassified.entities.some(e => e.id === 'xl'));
   const second = build(M);
+  assert.deepEqual(second.unclassified, first.unclassified);
   assert.deepEqual([...second.overridden], []);
-  assert.doesNotMatch(second.payload, /ZZ_X_CONFIDENTIAL|conf_id|ZZ_X_VIEW/);
+  assert.doesNotMatch(second.payload, /ZZ_X_CONFIDENTIAL|conf_id|ZZ_X_VIEW|ZZ_X_LAW/);
   assert.equal(JSON.stringify(M), before);
 });
 
@@ -241,4 +248,42 @@ test('T-5 / K-NET-9: the packaged builder is import-free and cannot reach the fa
     assert.doesNotMatch(build(M, null, { freeText, item10 }).payload, /ROW_ZZ_/);
   }
   assert.equal(spy.calls.length, 0);
+});
+
+test('exclusive domains and case-folded entity/view schemas follow closure', () => {
+  const M = { e: [{ id: 'a', n: 'A', sc: 'HIDDEN', sec: { cls: 'restricted' }, a: [{ id: 'x', dom: 'd' }, { id: 'y', dom: 'shared' }] },
+    { id: 'b', n: 'B', sc: 'Shared', a: [{ id: 'z', dom: 'shared' }] }], r: [],
+    views: [{ id: 'v', sc: 'VIEW', tb: [{ id: 't', e: 'a' }] }, { id: 'w', sc: 'SHARED', tb: [{ id: 'u', e: 'a' }] },
+      { id: 'x', sc: 'SHAREDVIEW', tb: [{ id: 't', e: 'a' }] }, { id: 'y', sc: 'SharedView', tb: [{ id: 't', e: 'b' }] }],
+    domains: ['d', 'D', 'shared', 'unused'].map(id => ({ id, n: id, t: 'TEXT', nn: true })),
+    schemas: ['hidden', 'view', 'shared', 'sharedview', 'unused', ' hidden'].map(n => ({ n })) };
+  for (const scope of [null, new Set(['b', 'v', 'w', 'x', 'y'])]) {
+    if (scope) delete M.e[0].sec; // scoping alone also withholds exclusive definitions
+    const wire = JSON.parse(build(M, scope).payload);
+    assert.deepEqual(wire.domains.map(d => d.n), ['D', 'shared', 'unused']);
+    assert.equal(wire.e[0].a[0].dom, wire.domains[1].id);
+    assert.deepEqual(wire.schemas.map(s => s.n), ['shared', 'sharedview', 'unused', ' hidden']);
+  }
+});
+
+test('partial complete subtype preserves safe identifying sibling and inherited PK', () => {
+  const m = require('../model.js'), M = { v: 2, target: 'postgres', e: ['p', 'a', 'b'].map(id => ({ id, n: id, x: 0, y: 0,
+    a: id === 'p' ? [{ id: 'pk', n: 'Id', t: 'INTEGER', pk: true }] : [] })), r: [] };
+  m.addSubtypes(M, 'p', ['a', 'b'], { type: 'c' }); m.syncFks(M);
+  assert.equal(m.validate(M), null);
+  const baseline = JSON.parse(build(M).payload);
+  assert.equal(baseline.r.length, 2);
+  assert.ok(baseline.r.every(r => r.ident));
+  assert.ok(baseline.e.every(e => e.a[0].pk));
+  assert.equal(baseline.sc[0].type, 'c');
+  M.e[1].sec = { cls: 'restricted' };
+  const before = JSON.stringify(M), result = build(M), wire = JSON.parse(result.payload);
+  assert.deepEqual(wire.e.map(e => result.aliasMap.get(e.id)), ['p', 'b']);
+  assert.equal(wire.r.length, 1);
+  assert.deepEqual(wire.sc, [{ id: 'S1', p: 'E1', type: 'i', mem: M.sc[0].mem }]);
+  assert.equal(wire.r[0].sc, 'S1');
+  assert.equal(result.aliasMap.get(wire.r[0].id), M.r[1].id);
+  assert.ok(wire.e[1].a[0].pk);
+  assert.deepEqual(wire.e[1].a[0].fk, { rel: 'R1', ref: 'E1.1' });
+  assert.equal(JSON.stringify(M), before);
 });
