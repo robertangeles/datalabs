@@ -1,6 +1,8 @@
 // Closed logical proposal operations. The caller supplies the full root model and preview aliasMap.
 const { delAttr, delEntity, delRel, identRing } = require('./model');
 
+const maxStringBytes = { n: 1024, d: 16_384, t: 256 };
+const invisible = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
 const nonBlank = v => typeof v === 'string' && v.trim().length > 0;
 const text = v => typeof v === 'string';
 const flag = v => typeof v === 'boolean';
@@ -34,8 +36,14 @@ function readOp(raw, index) {
     if (key === 'op') continue;
     const check = Object.hasOwn(required, key) ? required[key] : Object.hasOwn(optional, key) ? optional[key] : null;
     if (!check) bad('unexpected field');
-    if (!Object.hasOwn(fields[key], 'value') || !check(fields[key].value)) bad(`invalid ${key}`);
-    op[key] = fields[key].value;
+    const { value } = fields[key];
+    if (typeof value === 'string' && Buffer.byteLength(value) > (maxStringBytes[key] ?? 128)) bad(`${key} exceeds size limit`);
+    if (!Object.hasOwn(fields[key], 'value') || !check(value)) bad(`invalid ${key}`);
+    // Keep code units separated so permitted whitespace cannot hide an unpaired surrogate.
+    if (typeof value === 'string' && invisible.test(key === 'd' ? value.replace(/[\t\n\r]/g, ' ') : value)) {
+      bad(`${key} contains an invisible or control character`);
+    }
+    op[key] = value;
   }
   for (const key of Object.keys(required)) if (!Object.hasOwn(op, key)) bad(`missing ${key}`);
   return { op, bad };
@@ -66,9 +74,9 @@ function applyOps({ model, ops, aliases, uid }) {
   if (!Array.isArray(model?.e) || !Array.isArray(model?.r) || !(aliases instanceof Map) || typeof uid !== 'function') {
     throw new Error('Expected a root model, preview alias map and ID allocator');
   }
+  const checked = Array.from(ops, readOp); // Validate every operation's fields before cloning or allocating IDs.
   const after = structuredClone(model), refs = new Map(), ids = modelIds(after);
-  for (const [index, raw] of ops.entries()) {
-    const { op, bad } = readOp(raw, index);
+  for (const { op, bad } of checked) {
     const target = (kind, token) => {
       const ref = refs.get(token);
       const id = ref ? (ref.kind === kind ? ref.id : undefined)

@@ -18,6 +18,34 @@ function fixture() {
 
 const { applyOps } = require('../ai-proposal');
 
+test('proposal string limits count UTF-8 bytes and run before editing', () => {
+  const input = fixture(), before = structuredClone(input.model);
+  for (const [op, field, max] of [
+    [{ op: 'renameAttr', a: 'E1.1' }, 'n', 1024],
+    [{ op: 'setEntityDesc', e: 'E1' }, 'd', 16_384],
+    [{ op: 'setAttrType', a: 'E1.1' }, 't', 256],
+    [{ op: 'addEntity', n: 'Invoice' }, 'ref', 128],
+  ]) {
+    const value = 'é'.repeat(max / 2);
+    assert.doesNotThrow(() => applyOps({ ...fixture(), ops: [{ ...op, [field]: value }] }));
+    const ops = [{ op: 'addEntity', n: 'Invoice', ref: 'invoice' }, { ...op, [field]: `${value}x` }];
+    assert.throws(() => applyOps({ ...input, ops }), /size limit/);
+  }
+  assert.equal(input.calls(), 0);
+  assert.deepEqual(input.model, before);
+});
+
+test('proposals refuse invisible characters but allow international names and multiline descriptions', () => {
+  const input = fixture();
+  const op = { op: 'addEntity', ref: 'invoice', n: 'Facturé', d: 'Ligne 1\r\nLigne 2\t' };
+  assert.doesNotThrow(() => applyOps({ ...input, ops: [op] }));
+  for (const ch of ['\u00ad', '\u200b', '\u202e', '\u2066', '\u2028', '\ud800', '\ud800\t\udc00']) {
+    for (const field of ['n', 'd']) {
+      assert.throws(() => applyOps({ ...input, ops: [{ ...op, [field]: `Plain${ch}text` }] }), /invisible or control character/);
+    }
+  }
+});
+
 test('addEntity assigns an injected ID and edits a deep copy of the full model', () => {
   const input = fixture();
   const ops = [{ op: 'addEntity', ref: 'item', n: 'Item', d: 'New entity' }];
