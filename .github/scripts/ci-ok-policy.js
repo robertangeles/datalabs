@@ -1,7 +1,7 @@
 'use strict';
 const groups = [
   [439136932, 'build', ['lint', 'package (ubuntu-latest)', 'build (ubuntu-latest)', 'build (windows-latest)', ...[1,2,3,4].map(n => `e2e (shard ${n}/4)`)]],
-  [458975155, 'security', ['audit', 'gitleaks', 'semgrep']],
+  [458975155, 'security', ['audit', 'advisories', 'gitleaks', 'semgrep']],
 ];
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const sha = s => typeof s === 'string' && /^[a-f0-9]{40}$/.test(s);
@@ -45,7 +45,7 @@ async function evaluate({ read, pr, trustedSha }) {
           : j.conclusion === 'cancelled' ? 'Job was cancelled'
           : j.conclusion !== 'success' ? 'Job did not succeed'
           : r.status !== 'completed' ? 'Workflow run not completed'
-          : !['success', 'failure'].includes(r.conclusion) ? 'Workflow run cancelled or unsupported conclusion'
+          : r.conclusion !== 'success' ? 'Workflow run did not succeed'
           : 'success';
       }
     } catch { fail('Workflow evidence unavailable'); }

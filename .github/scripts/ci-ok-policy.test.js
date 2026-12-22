@@ -3,11 +3,11 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { evaluate } = require('./ci-ok-policy');
 const H = 'a'.repeat(40), T = 'b'.repeat(40), B = 'c'.repeat(40), W = 'd'.repeat(40);
-const names = ['lint', 'package (ubuntu-latest)', 'build (ubuntu-latest)', 'build (windows-latest)', ...[1,2,3,4].map(n => `e2e (shard ${n}/4)`), 'audit', 'gitleaks', 'semgrep'];
+const names = ['lint', 'package (ubuntu-latest)', 'build (ubuntu-latest)', 'build (windows-latest)', ...[1,2,3,4].map(n => `e2e (shard ${n}/4)`), 'audit', 'advisories', 'gitleaks', 'semgrep'];
 function fixture() {
   const pr = { number: 7, base: { ref: 'main', repo: { id: 1 } }, head: { sha: H, ref: 'topic', repo: { id: 2 } } };
   const runs = [439136932,458975155].map((workflow_id, i) => ({ id: 10+i, workflow_id, run_number: 4, run_attempt: 2, event: 'pull_request', path: `.github/workflows/${i ? 'security' : 'build'}.yml`, repository: { id: 1 }, head_repository: { id: 2 }, head_branch: 'topic', head_sha: H, status: 'completed', conclusion: 'success', pull_requests: [{ number: 7, base: { ref: 'main', sha: B, repo: { id: 1 } }, head: { sha: H, repo: { id: 2 } } }] }));
-  const jobs = runs.map((r,i) => names.slice(i ? 8 : 0, i ? 11 : 8).map(name => ({ name, head_sha: H, run_id: r.id, run_attempt: 2, status: 'completed', conclusion: 'success' })));
+  const jobs = runs.map((r,i) => (i ? names.slice(8) : names.slice(0, 8)).map(name => ({ name, head_sha: H, run_id: r.id, run_attempt: 2, status: 'completed', conclusion: 'success' })));
   const pages = [[{ context: 'qa-pass', state: 'success', creator: { id: 31173202, login: 'robertangeles' } }]];
   const calls = [], f = { pr, trustedSha: T, runs, jobs, pages, calls, hook: () => undefined };
   f.read = async (path, query) => {
@@ -22,7 +22,7 @@ function fixture() {
 }
 const check = f => evaluate(f);
 const blocked = (v) => { assert.equal(typeof v, 'string'); assert.notEqual(v, 'success'); };
-test('all eleven named jobs plus QA, exact REST routes, no advisories', async () => {
+test('all twelve named jobs plus QA, exact REST routes', async () => {
   const f = fixture(), out = await check(f); assert.deepEqual(Object.keys(out).sort(), [...names,'qa-pass'].sort());
   assert.ok(Object.values(out).every(v => v === 'success')); assert.equal(f.calls.filter(([p]) => p.startsWith('/contents/')).length, 6);
 });
@@ -45,10 +45,10 @@ for (const field of ['repository','head_repository','head_branch','head_sha','ev
   else r[field] = 'UNTRUSTED';
   const out = await check(f); blocked(out.lint); assert.equal(out.audit, 'success'); assert.ok(!JSON.stringify(out).includes('UNTRUSTED'));
 });
-for (const state of ['cancelled','in_progress','unknown','failure']) test(`aggregate ${state}, individual failure preserved`, async () => {
-  const f = fixture(); f.runs[0][state === 'in_progress' ? 'status' : 'conclusion'] = state;
-  const out = await check(f); if (state === 'failure') assert.equal(out.lint, 'success'); else blocked(out.lint);
-  f.jobs[0][0].conclusion = 'failure'; assert.match((await check(f)).lint, /job/i);
+for (const [group, workflow] of ['build', 'security'].entries()) for (const state of ['cancelled','in_progress','unknown','failure']) test(`${workflow} run ${state} blocks with green jobs`, async () => {
+  const f = fixture(); f.runs[group][state === 'in_progress' ? 'status' : 'conclusion'] = state;
+  const out = await check(f); for (const { name } of f.jobs[group]) blocked(out[name]);
+  const job = f.jobs[group][0]; job.conclusion = 'failure'; assert.equal((await check(f))[job.name], 'Job failed');
 });
 for (const ref of [H,B,T]) for (const mode of ['changed','missing','directory']) test(`workflow ${ref[0]} ${mode}`, async () => {
   const f = fixture(); f.hook = (p,q) => { if (p.includes('/contents/') && q.ref === ref) { if (mode === 'missing') throw Error('404'); return { type: mode === 'directory' ? 'dir' : 'file', sha: 'e'.repeat(40) }; } };

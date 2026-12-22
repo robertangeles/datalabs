@@ -10,14 +10,14 @@ const pr = {
   head: { sha, ref: 'topic', repo: { id: 1478761325 } },
 };
 
-function fixture(overrides = {}) {
+function fixture(overrides = {}, listed = [pr]) {
   const writes = [];
   const options = {
     eventName: 'status', event: { context: 'qa-pass', sha }, trustedSha: 'c'.repeat(40),
     decide: async () => ({ lint: 'success', 'qa-pass': 'success' }),
     request: async (path, query, body) => {
-      if (path === '/pulls') return [pr];
-      if (path === '/pulls/17') return pr;
+      if (path === '/pulls') return listed;
+      if (path === '/pulls/17') return listed[0];
       if (path === '/check-runs') { writes.push(body); return body; }
       assert.fail('Unexpected API path');
     },
@@ -32,7 +32,7 @@ test('late status event publishes only on its exact current PR head', async () =
   assert.deepEqual(writes.map(x => [x.name, x.head_sha, x.status, x.conclusion]), [['ci-ok', sha, 'completed', 'success']]);
 });
 
-test('synchronize and workflow result both report closed when inputs are not green', async () => {
+test('non-green inputs or a head shared by two PRs report failure', async () => {
   for (const [eventName, event] of [
     ['pull_request_target', { pull_request: { head: { sha } } }],
     ['workflow_run', { workflow_run: { head_sha: sha, event: 'pull_request' } }],
@@ -41,20 +41,28 @@ test('synchronize and workflow result both report closed when inputs are not gre
     await run();
     assert.equal(writes[0].conclusion, 'failure');
   }
+  const shared = fixture({ decide: () => assert.fail('Should not evaluate') }, [pr, { ...pr, number: 18 }]);
+  await shared.run();
+  assert.deepEqual(shared.writes.map(x => x.conclusion), ['failure']);
 });
 
-test('head advancing during evaluation prevents any stale publish', async () => {
-  const { run, writes, options } = fixture();
-  const request = options.request;
-  let reads = 0;
-  options.request = async (...args) => args[0] === '/pulls/17' && ++reads === 2
-    ? { ...pr, head: { ...pr.head, sha: newer } } : request(...args);
-  await run();
-  assert.deepEqual(writes, []);
+test('head SHA or ref changing during evaluation prevents any stale publish', async () => {
+  for (const change of [{ sha: newer }, { ref: 'renamed' }]) {
+    const { run, writes, options } = fixture();
+    const request = options.request;
+    let reads = 0;
+    options.request = async (...args) => args[0] === '/pulls/17' && ++reads === 2
+      ? { ...pr, head: { ...pr.head, ...change } } : request(...args);
+    await run();
+    assert.deepEqual([reads, writes], [2, []]);
+  }
 });
 
-test('irrelevant or malformed events do not read or publish anything', async () => {
+test('irrelevant events and foreign base repositories publish nothing', async () => {
   for (const event of [{ context: 'elsewhere', sha }, { context: 'qa-pass', sha: 'main' }]) {
     await fixture({ event, request: () => assert.fail('Should not call the API') }).run();
   }
+  const foreign = fixture({}, [{ ...pr, base: { ...pr.base, repo: { id: 1 } } }]);
+  await foreign.run();
+  assert.deepEqual(foreign.writes, []);
 });
