@@ -29,7 +29,6 @@ const has = (M, s) => JSON.stringify(M).includes(s), names = M => M.e.map(e => e
   assert.strictEqual(M.e.filter(e => !e.sec).length, 3); assert.strictEqual(sec(by('pb')).cls, 'public');
   const X = new Set(['xc', 'xr', 'xp', 'xl']);
   assert.ok(M.r.some(r => !r.sc && X.has(r.p) !== X.has(r.c)), 'FK between excluded and included');
-  assert.ok(M.sc.some(c => X.has(c.p)) && M.sc.some(c => !X.has(c.p) && M.r.some(r => r.sc === c.id && X.has(r.c))), 'subtypes both ways');
   assert.ok(M.views[0].tb.some(t => X.has(t.e)), 'view over excluded'); assert.ok(M.flows.some(f => X.has(f.from.e) || X.has(f.to.e)), 'flow'); assert.ok(M.dflows[0].cm.some(c => X.has(c.ep.e)), 'dflow');
   assert.ok(M.udm.some(u => X.has(u.a) || X.has(u.b)), 'udm'); assert.ok(M.bdo[0].ents.some(i => X.has(i)), 'bdo');
   const glossaryOwners = term => {
@@ -42,8 +41,23 @@ const has = (M, s) => JSON.stringify(M).includes(s), names = M => M.e.map(e => e
   const xcols = [].concat(...[...X].map(i => cols(by(i)))).filter(c => c.startsWith('ZZ_X_COL_')); assert.deepStrictEqual(xcols.sort(), ['ZZ_X_COL_1', 'ZZ_X_COL_2', 'ZZ_X_COL_3', 'ZZ_X_COL_4', 'ZZ_X_COL_5']);
   assert.ok(M.e.filter(e => X.has(e.id)).every(e => cols(e).includes('id') && cols(e).includes('name')) && M.e.filter(e => !X.has(e.id)).every(e => cols(e).includes('id') && cols(e).includes('name')), 'shared id/name on both sides');
   assert.ok(!M.e.filter(e => !X.has(e.id)).some(e => cols(e).some(c => c.startsWith('ZZ_X_COL_'))), 'ZZ_X_COL_n unique to excluded');
+
+  m.syncFks(M); // app.js load normalizes FKs and prunes invalid subtype members
+  assert.strictEqual(m.validate(M), null, 'normalized classified model must validate');
+  for (const [id, cluster, p, c, ref] of [
+    ['rc', 'sc1', 'u3', 'xp', 'u3_pk'], // included supertype, excluded subtype
+    ['rd', 'sc2', 'xl', 'pb', 'xl_pk'] // excluded supertype, included subtype
+  ]) {
+    assert.strictEqual(M.sc?.find(s => s.id === cluster)?.p, p, `${cluster} must survive model load`);
+    const r = M.r.find(r => r.id === id);
+    assert.ok(r && r.p === p && r.c === c && r.sc === cluster && r.ident === true && r.card === '1:1' && r.opt === false,
+      `${id} must stay an identifying 1:1 subtype link`);
+    const pk = by(c).a.filter(a => a.pk);
+    assert.ok(pk.length === 1 && pk[0].fk?.rel === id && pk[0].fk.ref === ref && !pk[0].fk.nat,
+      `${c} must use only the inherited FK as its primary key`);
+  }
 }
-(async () => { // rowdata: fake driver spy returns ROW_ZZ_n, counts every call, and the model it yields validates
+(async () => { // rowdata: the spy returns ROW_ZZ_n; the separate structure-only fixture validates
   const spy = rd.createRowDataDriver(), c = await spy.connect({ host: 'x.invalid' });
   assert.strictEqual(spy.calls.length, 1); const r = await c.query('SELECT * FROM zz_t');
   assert.deepStrictEqual(r.rows.map(x => x.val), ['ROW_ZZ_1', 'ROW_ZZ_2', 'ROW_ZZ_3']); assert.ok(spy.calls.length >= 2 && spy.calls[1].sql.includes('zz_t'));
