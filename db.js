@@ -111,7 +111,7 @@ const pgNoTls = e => /does not support SSL/i.test(String(e && e.message)), myNoT
 const myKeyError = e => {
   const plugin = (/\b(caching_sha2_password|sha256_password)\b/.exec(String(e.message)) || [])[1] || 'caching_sha2_password';
   return Object.assign(new Error(`This MySQL account uses ${plugin}, which needs TLS for a password login: without TLS the server's key cannot be trusted, so the login was stopped and the password was NOT sent in clear text. `
-    + 'Tick "Use TLS" (and "Skip certificate verification" for a self-signed server), or use an account with mysql_native_password.'), { code: e.code });
+    + 'Select "Use TLS" with certificate verification enabled and a certificate this machine trusts.'), { code: e.code });
 };
 const myOpen = open => async ssl => { try { return await open(ssl); } catch (e) { throw e && e.code === 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED' ? myKeyError(e) : e; } };
 const pgClient = cfg => openWithTls(cfg, async ssl => { const { Client } = require('pg'); const c = new Client({ host: cfg.host, port: cfg.port, user: cfg.user, password: cfg.password, database: cfg.database, ssl,
