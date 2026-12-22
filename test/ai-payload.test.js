@@ -72,12 +72,13 @@ test('missing model structure or an unrecognised scope fails closed', () => {
   assert.deepEqual(JSON.parse(build({ e: [], r: [] }).payload), { e: [], r: [] });
 });
 
-function unregistered(data, kind, at = 'M') {
+function unregistered(data, kind, at = 'M', requiredClass) {
   if (kind === '*' || !data || typeof data !== 'object') return [];
-  if (Array.isArray(data)) return data.flatMap(v => unregistered(v, kind.replace(/\[\]$/, ''), at + '[]'));
+  if (Array.isArray(data)) return data.flatMap(v => unregistered(v, kind.replace(/\[\]$/, ''), at + '[]', requiredClass));
   return Object.entries(data).flatMap(([key, v]) => {
     const loc = `${at}.${key}`, field = REGISTER[kind]?.[key];
-    return field && /^[STICPGX]$/.test(field.cls) ? unregistered(v, field.shape, loc) : [loc];
+    const valid = field && (requiredClass ? field.cls === requiredClass && field.shape !== '*' : /^[STICPGX]$/.test(field.cls));
+    return valid ? unregistered(v, field.shape, loc, requiredClass) : [loc];
   });
 }
 
@@ -99,14 +100,19 @@ test('T-3: model files and shared model factories have no unregistered fields', 
 });
 
 test('T-3: populated dictionary declarations and bindings are registered but do not change the payload', () => {
-  const M = full(), original = build(M).payload;
+  const M = full(), original = build(M);
   const id = key => `ZZ_dict_${key}_ZZ`;
   const binding = key => [{ id: id(key), v: id(`${key}_value`) }];
+  const comments = key => [{ t: id(`${key}_comment`), u: id(`${key}_author`), d: '2042-01-02' }, id(`${key}_legacy`)];
   const defaults = { id: id('default'), n: id('default_name'), x: "'ZZ_default_expr_ZZ'", d: id('description'),
-    ab: binding('property'), cmt: [{ t: id('comment'), u: id('author'), d: '2042-01-02' }, id('legacy')] };
+    ab: binding('property'), cmt: comments('default') };
   Object.assign(M, {
     defaults: [defaults], rules: [{ id: id('rule'), n: id('rule_name'), x: "@var <> 'ZZ_rule_expr_ZZ'" }],
-    refvals: [{ id: id('values'), n: id('values_name'), k: 'list' }],
+    refvals: [
+      { id: id('values'), n: id('values_name'), k: 'list', not: true, items: [{ v: id('allowed'), d: id('item_description') }],
+        d: id('list_description'), ab: binding('property'), cmt: comments('list') },
+      { id: id('range'), n: id('range_name'), k: 'range', min: '10', max: '20' },
+    ],
     udts: [{ id: id('type'), n: id('type_name'), t: 'INTEGER', df: defaults.id, ru: id('rule') }],
     nsts: [{ id: id('naming'), n: id('naming_name') }],
     atypes: [{ id: id('property_type'), n: id('property_type_name'), use: ['attribute'] }],
@@ -119,12 +125,14 @@ test('T-3: populated dictionary declarations and bindings are registered but do 
     frz: true, nt: id('naming'), ab: binding('property'), sv: binding('security'),
   });
   assert.equal(validate(M), null);
+  assert.deepEqual(unregistered({ refvals: M.refvals }, 'M', 'M', 'X'), []);
   const unknown = ['M.zz_new', 'M.e[].zz_new', 'M.e[].a[].zz_new', 'M.r[].zz_new'];
   assert.deepEqual([...new Set(unregistered(M, 'M'))].sort(), unknown.sort());
   for (const freeText of [false, true]) for (const item10 of [false, true]) {
-    const { payload, sentText } = build(M, null, { freeText, item10 });
-    assert.equal(payload, original);
+    const { payload, sentText, aliasMap } = build(M, null, { freeText, item10 });
+    assert.equal(payload, original.payload);
     assert.deepEqual(sentText, new Set());
+    assert.deepEqual(aliasMap, original.aliasMap);
   }
 });
 
