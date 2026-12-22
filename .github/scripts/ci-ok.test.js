@@ -1,0 +1,60 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { reconcile } = require('./ci-ok.js');
+
+const sha = 'a'.repeat(40);
+const newer = 'b'.repeat(40);
+const pr = {
+  number: 17, state: 'open', base: { ref: 'main', repo: { id: 1478761325 } },
+  head: { sha, ref: 'topic', repo: { id: 1478761325 } },
+};
+
+function fixture(overrides = {}) {
+  const writes = [];
+  const options = {
+    eventName: 'status', event: { context: 'qa-pass', sha }, trustedSha: 'c'.repeat(40),
+    decide: async () => ({ lint: 'success', 'qa-pass': 'success' }),
+    request: async (path, query, body) => {
+      if (path === '/pulls') return [pr];
+      if (path === '/pulls/17') return pr;
+      if (path === '/check-runs') { writes.push(body); return body; }
+      assert.fail('Unexpected API path');
+    },
+    ...overrides,
+  };
+  return { run: () => reconcile(options), writes, options };
+}
+
+test('late status event publishes only on its exact current PR head', async () => {
+  const { run, writes } = fixture();
+  await run();
+  assert.deepEqual(writes.map(x => [x.name, x.head_sha, x.status, x.conclusion]), [['ci-ok', sha, 'completed', 'success']]);
+});
+
+test('synchronize and workflow result both report closed when inputs are not green', async () => {
+  for (const [eventName, event] of [
+    ['pull_request_target', { pull_request: { head: { sha } } }],
+    ['workflow_run', { workflow_run: { head_sha: sha, event: 'pull_request' } }],
+  ]) {
+    const { run, writes } = fixture({ eventName, event, decide: async () => ({ audit: 'failure' }) });
+    await run();
+    assert.equal(writes[0].conclusion, 'failure');
+  }
+});
+
+test('head advancing during evaluation prevents any stale publish', async () => {
+  const { run, writes, options } = fixture();
+  const request = options.request;
+  let reads = 0;
+  options.request = async (...args) => args[0] === '/pulls/17' && ++reads === 2
+    ? { ...pr, head: { ...pr.head, sha: newer } } : request(...args);
+  await run();
+  assert.deepEqual(writes, []);
+});
+
+test('irrelevant or malformed events do not read or publish anything', async () => {
+  for (const event of [{ context: 'elsewhere', sha }, { context: 'qa-pass', sha: 'main' }]) {
+    await fixture({ event, request: () => assert.fail('Should not call the API') }).run();
+  }
+});
