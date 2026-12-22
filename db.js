@@ -65,10 +65,27 @@ const connKey = c => (c.kind === 'sqlserver' ? `db:sqlserver:${JSON.stringify([c
 // The file of saved passwords (main.js keeps one): put(key, produce) updates run one after another (a read-modify-write, so two saves at once lose no update, and a failed one does not stop the next), and the file is written
 // with mode 0600 through a temporary file (owner only, never a moment of wider access). get(key) -> the stored value or undefined. `produce` returns the value to store (main.js encrypts there).
 function createSecretFile(file) {
-  const read = () => { try { const o = JSON.parse(fs.readFileSync(file, 'utf8')); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; } };
+  const read = strict => {
+    try {
+      const o = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (o && typeof o === 'object' && !Array.isArray(o)) return o;
+      throw new Error('Invalid secret file.');
+    } catch (e) { if (strict && e.code !== 'ENOENT') throw e; return {}; }
+  };
   let chain = Promise.resolve();
-  const put = (key, produce) => { const job = chain.then(async () => { const all = read(); all[key] = await produce(); const t = file + '.tmp'; fs.writeFileSync(t, JSON.stringify(all), { mode: 0o600 }); fs.chmodSync(t, 0o600); fs.renameSync(t, file); }); chain = job.catch(() => {}); return job; };
-  return { get: key => read()[key], put };
+  const enqueue = mutate => { const job = chain.then(mutate); chain = job.catch(() => {}); return job; };
+  const write = all => {
+    const t = file + '.tmp';
+    try { fs.writeFileSync(t, JSON.stringify(all), { mode: 0o600 }); fs.chmodSync(t, 0o600); fs.renameSync(t, file); }
+    finally { fs.rmSync(t, { force: true }); }
+  };
+  const put = (key, produce) => enqueue(async () => { const all = read(); all[key] = await produce(); write(all); });
+  const remove = key => enqueue(() => {
+    const all = read(true); // An unreadable file is not proof the key is absent.
+    if (!Object.hasOwn(all, key)) return;
+    const previous = all[key]; delete all[key]; write(all); return previous;
+  });
+  return { file, get: key => read()[key], put, remove };
 }
 // Resource caps of the live readers (one place; the unit tests lower them): what one catalog query may return and how many tables one run reads. A bigger database is read in parts: select fewer schemas.
 const LIMITS = { rows: 1000000, tables: 200000 };
