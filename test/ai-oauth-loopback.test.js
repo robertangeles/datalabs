@@ -84,6 +84,7 @@ for (const [name, params] of [
   ['wrong state', { state: 'X'.repeat(22) }],
   ['short state', { state: 'wrong' }],
   ['provider denial', { code: '', error: 'synthetic denial' }],
+  ['provider error with a non-empty code', { code: 'fake-code', error: 'synthetic denial' }],
 ]) {
   test(`${name} closes the listener without handing off a code`, async () => {
     const { opened, grant } = start();
@@ -149,7 +150,9 @@ test('wrong path or method is refused without consuming the callback', async () 
   assert.equal((await grant).code, 'fake-code');
 });
 
-test('a non-loopback peer cannot submit a valid callback', async t => {
+test('a non-loopback peer cannot submit a valid callback', {
+  skip: process.platform === 'win32' && 'Windows CI returns EADDRNOTAVAIL when connecting to loopback from a non-loopback address.',
+}, async t => {
   const source = Object.values(networkInterfaces()).flat().find(ip => ip.family === 'IPv4' && !ip.address.startsWith('127.'));
   if (!source) return t.skip('No non-loopback IPv4 address available for binding.');
   const { opened, grant } = start();
