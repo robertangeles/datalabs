@@ -123,5 +123,9 @@ const create = M => ddl.sql(M, 'mysql', { banner: { project: 'P', when: 'D' } })
   assert.strictEqual(emit(expr), `at DATETIME(6) DEFAULT ${expr}`);
   assert.strictEqual(emit("'ON UPDATE NOW(0)'"), "at DATETIME(6) DEFAULT 'ON UPDATE NOW(0)'");
   assert.strictEqual(emit('CURRENT_TIMESTAMP(03)', 'TIMESTAMP(3)'), 'at TIMESTAMP(3) DEFAULT CURRENT_TIMESTAMP(03)', 'matching padded precision stays as written');
+  assert.strictEqual(emit('LOCALTIME', 'TIMESTAMP(3)'), 'at TIMESTAMP(3) DEFAULT LOCALTIME(3)', 'bare LOCALTIME matches the emitted precision');
+  assert.strictEqual(emit('(custom.CURRENT_TIMESTAMP())'), 'at DATETIME(6) DEFAULT (custom.CURRENT_TIMESTAMP())', 'a qualified call is not a top-level current-time default');
+  const hidden = { name: 'at', type: 'TIMESTAMP(3)', nullable: true, def: 'CURRENT_TIMESTAMP ON UPDATE NOW()' };
+  assert.strictEqual(ddl.colDef(hidden, 'mysql', { colDefault: false }), 'at TIMESTAMP(3)', 'disabling column defaults omits both DEFAULT and ON UPDATE');
 }
 console.log('mysql-tz: OK');
