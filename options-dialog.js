@@ -211,7 +211,11 @@ function optEnsure() {
     } else if (t.dataset.live) { const k = t.dataset.live; optD.live[k] = t.type === 'checkbox' ? t.checked : t.value; }
   });
   $('opt-cancel').addEventListener('click', () => d.close());
-  $('opt-help').addEventListener('click', () => openHelp('options'));
+  const help = () => openDialogHelp('options');
+  $('opt-help').addEventListener('click', help);
+  d.addEventListener('keydown', ev => {
+    if (ev.key === 'F1' && !ev.ctrlKey && !ev.altKey && !ev.shiftKey && !ev.metaKey) { ev.preventDefault(); ev.stopPropagation(); help(); }
+  });
   $('opt-ok').addEventListener('click', optOk);
 }
 // A typed value (number, folder, prefix) is checked when the box is left. A bad value goes back to the last good one.
