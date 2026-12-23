@@ -2,6 +2,7 @@
 // Compare (script and merge), referential actions and the connection path. Called from test/engines.js with its helpers; run it once per server version.
 // The script ends every table ENGINE=INNODB (deliberately not MYISAM); the same script with ENGINE=MYISAM (MYI) accepts FOREIGN KEY clauses and drops them.
 const assert = require('assert');
+const { randomBytes } = require('node:crypto');
 const MY_NO_TYPE = require('../platforms.js').resolve('mysql', 'mysql', 'MySQL 8.x').rejects; // the one list, in platforms/mysql.js (the app's lint warns on exactly these): MySQL 8.x cells that are null in the grid: written as typed, which no MySQL knows
 const MYI = s => s.replace(/ENGINE=INNODB/g, 'ENGINE=MYISAM'); // the app writes InnoDB; MyISAM is what a hand-edited script has
 // Everything the importer reads or must report, in one database: odd names, every column kind, keys of every action, what it cannot represent, a second database for a cross-database key.
@@ -491,20 +492,35 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
     note(`${tag}: referential actions — the server accepts all five (SET DEFAULT is stored but acts as NO ACTION); the app writes RESTRICT, CASCADE, SET NULL and no clause for SET DEFAULT, and reads each back`, 'VERIFIED');
   }
 
-  // Ordinary loopback reads: passwordless plain TCP, a password login over TLS, and certificate/error handling.
+  function refusedPlainPassword(e) {
+    return e.code === 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED'
+      && e.message.startsWith('This MySQL account uses caching_sha2_password, which needs TLS for a password login: ')
+      && e.message.includes('the password was NOT sent in clear text. Tick "Use TLS"')
+      && !/allowPublicKeyRetrieval|serverPublicKey/.test(e.message);
+  }
+
+  // Ordinary loopback reads: passwordless plain TCP, password refusals over plain TCP, and certificate/error handling.
   async function connection() {
-    await fresh(); await q("CREATE USER 'reader'@'127.0.0.1'; CREATE USER 'tlsuser'@'127.0.0.1' IDENTIFIED BY 'secret2' REQUIRE SSL; GRANT SELECT ON t.* TO 'reader'@'127.0.0.1'; GRANT SELECT ON t.* TO 'tlsuser'@'127.0.0.1'", '');
+    const plainPassword = randomBytes(16).toString('hex'), tlsPassword = randomBytes(16).toString('hex');
+    await fresh();
+    await q(`CREATE USER 'reader'@'127.0.0.1';
+      CREATE USER 'pwuser'@'127.0.0.1' IDENTIFIED WITH caching_sha2_password BY '${plainPassword}';
+      CREATE USER 'tlsuser'@'127.0.0.1' IDENTIFIED WITH caching_sha2_password BY '${tlsPassword}' REQUIRE SSL;
+      GRANT SELECT ON t.* TO 'reader'@'127.0.0.1', 'tlsuser'@'127.0.0.1'`, '');
     await q('CREATE TABLE x (id INT PRIMARY KEY)');
+    // Use freshly created accounts before any successful password login. REQUIRE SSL also stops at the client-side refusal here.
+    await assert.rejects(read({ user: 'pwuser', password: plainPassword }), refusedPlainPassword, 'refuses plain loopback login for a password account');
+    await assert.rejects(read({ user: 'tlsuser', password: tlsPassword }), refusedPlainPassword, 'refuses plain loopback login for a REQUIRE SSL account');
     const ok = await read({ user: 'reader' }); assert.deepStrictEqual([ok.warnings, ok.schema.tables.length], [[], 1], 'passwordless plain local TCP: no warning on this computer');
     const wrong = await read({ user: 'tlsuser', password: 'tlsuser', ssl: true, sslInsecure: true }).then(() => null, e => e); // the local fixture's self-signed certificate and a deliberately incorrect password
     assert.ok(wrong && wrong.code === 'ER_ACCESS_DENIED_ERROR' && /tlsuser/.test(wrong.message), wrong && wrong.message);
     assert.ok(!/tlsuser/.test(db.scrub(wrong, 'tlsuser')) && /\*\*\*/.test(db.scrub(wrong, 'tlsuser')), db.scrub(wrong, 'tlsuser'));
-    await assert.rejects(read({ host: 'localhost.', user: 'tlsuser', password: 'secret2', ssl: true }), e => /self.signed|CERT|UNABLE_TO/i.test(`${e.code} ${e.message}`), 'TLS verifies the certificate: the auto-generated one is refused');
-    assert.strictEqual((await read({ user: 'tlsuser', password: 'secret2', ssl: true, sslInsecure: true })).schema.tables.length, 1, 'TLS with verification skipped (self-signed dev server)');
-    // a host that is not this computer: TLS first, verified; a certificate problem is an error with the way out, never a reason to go plain
+    await assert.rejects(read({ host: 'localhost.', user: 'tlsuser', password: tlsPassword, ssl: true }), e => /self.signed|CERT|UNABLE_TO/i.test(`${e.code} ${e.message}`), 'TLS verifies the certificate: the auto-generated one is refused');
+    assert.strictEqual((await read({ user: 'tlsuser', password: tlsPassword, ssl: true, sslInsecure: true })).schema.tables.length, 1, 'TLS with verification skipped (self-signed dev server)');
+    // Non-loopback policy branch (using a loopback fixture): verify TLS without falling back to plain.
     const named = await read({ host: 'localhost.', user: 'reader' }).then(() => null, e => e);
     assert.ok(named && /DNS name.*certificate chain and trust/.test(named.message), named && named.message);
-    note(`${tag}: connection — plain local TCP, TLS required/verified/skipped, certificate error with its hint, wrong password scrubbed from the message`, 'VERIFIED');
+    note(`${tag}: connection — plain password refused for both accounts; passwordless plain TCP and TLS controls pass; certificate hint and password scrubbing verified`, 'VERIFIED');
   }
 
   // A server that has no TLS at all: a host that is not this computer is refused unless No encryption is ticked, and then the import says so, in db.js words.
@@ -517,8 +533,9 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
       const r = await db.introspectMysql(cfg({ plain: true }));
       assert.deepStrictEqual(r.warnings, [db.plainWarning({ host: 'localhost.' })]);
       assert.strictEqual(r.warnings[0], 'The connection to localhost. was not encrypted (No encryption is ticked): the password and the schema crossed the network in plain text.');
+      await assert.rejects(db.introspectMysql(cfg({ plain: true, password: 'wrong' })), e => refusedPlainPassword(e) && !e.message.includes(db.plainWarning({ host: 'localhost.' })), 'refuses a wrong password before authentication, without the plain-connection notice');
       await assert.rejects(db.introspectMysql(cfg({ plain: true, database: 'missing_schema' })), e => e.code === 'ER_BAD_DB_ERROR' && e.message.endsWith(`(${db.plainWarning({ host: 'localhost.' })})`), 'an ordinary database error over a plain connection carries the notice');
-      note(`${tag}: connection — a server without TLS: the connection stops with the refusal; with No encryption ticked, plain with the notice, exactly (also on an error)`, 'VERIFIED');
+      note(`${tag}: connection — TLS unavailable: refusal by default, plaintext notice on explicit plain reads and ordinary errors, no notice on refused password`, 'VERIFIED');
     } finally { s.stop(); }
   }
 };
