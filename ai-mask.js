@@ -133,7 +133,10 @@ function requireValues(tokens, sqlite) {
         if (tokens[body] === '(') throw unsafe();
       }
       if (frames.length > 1) frames.pop();
-    } else if (CLAUSES.has(token)) frame.clause = token;
+    } else if (CLAUSES.has(token)) {
+      // SQLite ON can belong to a table constraint, not a join predicate.
+      if (!sqlite || token !== 'on' || ['from', 'join'].includes(frame.clause)) frame.clause = token;
+    }
     if (token !== "'") return;
     if (frame.call) frame.quotedCall = true;
     const listed = frame.values && !frame.clause && (prev === '(' || prev === ',') && [',', ')'].includes(next);

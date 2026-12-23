@@ -8,6 +8,10 @@ function masked(text, dialect, expected, hidden) {
   for (const marker of hidden) assert.ok(!result.includes(marker));
 }
 
+function refuses(dialect, samples) {
+  for (const sql of samples) assert.throws(() => maskCode(sql, dialect), { message: 'Cannot safely mask SQL text' }, `${dialect}: ${sql}`);
+}
+
 test('masks CHECK and DEFAULT even for short enum literals', () => {
   masked("CHECK (status IN ('A','B') /*check-marker*/ AND id >= -1.25e+3) DEFAULT /*default-marker*/ 'A'",
     'postgres', "CHECK (status IN ('<lit1>','<lit2>') /*<cmt1>*/ AND id >= -1.25e+3) DEFAULT /*<cmt2>*/ '<lit3>'",
@@ -26,12 +30,8 @@ test('copies quoted identifiers and handles doubled single quotes', () => {
 });
 
 test('refuses unfinished tokens with a generic error', () => {
-  const message = { message: 'Cannot safely mask SQL text' };
-  for (const text of ["SELECT 'private-marker", 'SELECT "private-marker', 'SELECT 1 /*private-marker']) {
-    assert.throws(() => maskCode(text, 'postgres'), message);
-  }
-  assert.throws(() => maskCode('SELECT 1', 'not-sql'), message);
-  assert.throws(() => maskCode(null, 'postgres'), message);
+  refuses('postgres', ["SELECT 'private-marker", 'SELECT "private-marker', 'SELECT 1 /*private-marker', null]);
+  refuses('not-sql', ['SELECT 1']);
 });
 
 const dialectCases = [
@@ -83,9 +83,7 @@ test('requires an unambiguous SQL token boundary', () => {
     ['postgres', String.raw`SELECT 'mode\'dependent'`], ['mysql', String.raw`SELECT 'mode\'dependent'`],
     ['postgres', 'SELECT 1\0marker'], ['db2', 'SELECT 1 */'], ['oracle', 'SELECT $$unsupported-marker$$'],
   ];
-  for (const [dialect, text] of samples) {
-    assert.throws(() => maskCode(text, dialect), { message: 'Cannot safely mask SQL text' }, `${dialect}: ${text}`);
-  }
+  for (const [dialect, text] of samples) refuses(dialect, [text]);
 });
 
 test('Databricks masks every line of a continued comment', () => {
@@ -95,17 +93,13 @@ test('Databricks masks every line of a continued comment', () => {
 
 test('Databricks optimizer hints do not bypass masking', () => {
   masked("SELECT /*+ HINT('hint-marker') */ 1", 'databricks', 'SELECT /*<cmt1>*/ 1', ['hint-marker']);
-  assert.throws(() => maskCode("SELECT /*+ HINT('first */ hint-marker", 'databricks'),
-    { message: 'Cannot safely mask SQL text' });
+  refuses('databricks', ["SELECT /*+ HINT('first */ hint-marker"]);
 });
 
 test('MySQL masks executable comments without guessing at their closing boundary', () => {
   masked("/*!50100 SET @v = 'directive-marker' */ SELECT `name`", 'mysql',
     '/*<cmt1>*/ SELECT `name`', ['directive-marker']);
-  assert.throws(() => maskCode("/*!50100 SET @v = 'first */ middle-marker", 'mysql'),
-    { message: 'Cannot safely mask SQL text' });
-  assert.throws(() => maskCode('/*!50100 SELECT 1 # first */ middle-marker\n', 'mysql'),
-    { message: 'Cannot safely mask SQL text' });
+  refuses('mysql', ["/*!50100 SET @v = 'first */ middle-marker", '/*!50100 SELECT 1 # first */ middle-marker\n']);
 });
 
 test('resets counters on every call and leaves non-quoted values byte-for-byte', () => {
@@ -115,12 +109,6 @@ test('resets counters on every call and leaves non-quoted values byte-for-byte',
   assert.equal(maskCode("/*marker*/'marker'", 'postgres'), "/*<cmt1>*/'<lit1>'");
   assert.equal(maskCode("'other-marker'/*other-marker*/", 'postgres'), "'<lit1>'/*<cmt1>*/");
 });
-
-
-const refusal = { message: 'Cannot safely mask SQL text' };
-const refuses = (dialect, samples) => {
-  for (const sql of samples) assert.throws(() => maskCode(sql, dialect), refusal, `${dialect}: ${sql}`);
-};
 
 test('never renames a single-quoted identifier', () => {
   refuses('sqlite', ["CREATE TABLE 'widget' (id INTEGER)", "CREATE TABLE t ('col' TEXT)", "SELECT * FROM 'widget'",
@@ -156,8 +144,16 @@ test('MySQL treats only known charset introducers as literal prefixes', () => {
   assert.equal(maskCode("SELECT _latin1'marker'", 'mysql'), "SELECT '<lit1>'");
 });
 
-test('SQLite LIKE in a declared type does not prove a literal', () => {
-  refuses('sqlite', ["CREATE TABLE sample (v LIKE 'demo_type')"]);
+for (const constraint of ['', 'id INTEGER PRIMARY KEY ON CONFLICT ROLLBACK, ',
+  'p REFERENCES q ON DELETE CASCADE, ', 'a UNIQUE ON CONFLICT IGNORE, ']) {
+  test(`refuses SQLite quoted type after ${constraint || 'no constraint'}`, () => {
+    refuses('sqlite', [`CREATE TABLE t (${constraint}v LIKE 'demo_type')`]);
+  });
+}
+
+test('masks SQLite JOIN ON predicates in the same statement as WHERE', () => {
+  const sql = "SELECT * FROM t JOIN u ON s LIKE 'A' WHERE v LIKE 'B'";
+  assert.equal(maskCode(sql, 'sqlite'), sql.replace("'A'", "'<lit1>'").replace("'B'", "'<lit2>'"));
 });
 
 test('masks CHECK, DEFAULT and predicate literals in all eight dialects', () => {
