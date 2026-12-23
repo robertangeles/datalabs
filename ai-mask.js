@@ -11,7 +11,7 @@ const DIALECTS = new Map([
   ['db2', { nested: true, prefixes: /^(?:g|gx|n|nx|ux|x)$/i }],
   ['sqlite', { backtick: true, bracket: true, ambiguousDouble: true, prefixes: /^x$/i }],
   ['databricks', { nested: true, backtick: true, ambiguousDouble: true, dollar: 'bare', escapes: true, prefixes: /^(?:r|x)$/i }],
-  ['snowflake', { dollar: 'bare', escapes: true, prefixes: /^x$/i }],
+  ['snowflake', { slashComment: true, dollar: 'bare', escapes: true, prefixes: /^x$/i }],
 ]);
 const ORACLE_CLOSE = new Map([['[', ']'], ['{', '}'], ['(', ')'], ['<', '>']]);
 
@@ -108,6 +108,7 @@ const VALUE_WORDS = new Set(['default', 'like', 'between', 'and', 'or', 'not', '
 const VALUE_CALLS = new Set(['coalesce', 'concat', 'ifnull', 'isnull', 'nullif', 'replace', 'strftime', 'datetime']);
 const CLAUSES = new Set(['select', 'from', 'where', 'group', 'order', 'having', 'into', 'set', 'values', 'table', 'update', 'on', 'join']);
 const NAME_SLOTS = new Set(['table', 'into', 'references', 'join', 'from', 'on', 'exists', '.']);
+const PREDICATE_CLAUSES = new Set(['select', 'where', 'having', 'on']);
 
 function requireValues(tokens, sqlite) {
   const frames = [{}];
@@ -120,7 +121,8 @@ function requireValues(tokens, sqlite) {
     if (token === '(') {
       const call = VALUE_CALLS.has(prev) && !NAME_SLOTS.has(before) && !(sqlite && before === 'view');
       frames.push({ call, values: call || prev === 'in' || prev === 'default' ||
-        frame.clause === 'values' && (prev === 'values' || prev === ',') });
+        frame.clause === 'values' && (prev === 'values' || prev === ','),
+        predicate: prev === 'check' || prev === 'default' || frame.predicate || PREDICATE_CLAUSES.has(frame.clause) });
     } else if (token === ')') {
       // SQLite CTE column lists end in AS [NOT] MATERIALIZED (...), or AS (...).
       // An ordinary call can have an AS alias but not this suffix.
@@ -138,7 +140,8 @@ function requireValues(tokens, sqlite) {
     const selected = (prev === 'select' || prev === 'distinct' || prev === ',' && frame.clause === 'select') &&
       [undefined, ';', ',', ')', 'from', 'as', '|', '+', '?'].includes(next);
     const compared = /^[=<>+\-*/%|&]$/.test(prev ?? '') ||
-      VALUE_WORDS.has(prev) && ![undefined, 'select', ',', '.'].includes(before) ||
+      VALUE_WORDS.has(prev) && ![undefined, 'select', ',', '.'].includes(before) &&
+        (!sqlite || prev !== 'like' || frame.predicate || PREDICATE_CLAUSES.has(frame.clause)) ||
       prev === 'comment' && (statement === 'create' || statement === 'alter') && ![',', '.'].includes(before);
     if (next === '.' || next === '(' || !(listed || selected || compared)) throw unsafe();
   });
@@ -149,6 +152,7 @@ function maskCode(text, dialect) {
   const rules = DIALECTS.get(dialect);
   if (typeof text !== 'string' || !rules || text.includes('\0')) throw unsafe();
   const mysql = dialect === 'mysql', pg = dialect === 'postgres', spark = dialect === 'databricks';
+  const nonAsciiSpace = /[^\S\t\n\v\f\r ]|\u0085/;
   const dollarTag = /\$(?:[a-z_\u0080-\uffff][a-z0-9_\u0080-\uffff]*)?\$/iy;
   const word = spark ? /[a-z_\u0080-\uffff][a-z0-9_\u0080-\uffff]*/iy
     : /[a-z_\u0080-\uffff][a-z0-9_$\u0080-\uffff]*/iy;
@@ -163,8 +167,9 @@ function maskCode(text, dialect) {
   while (i < text.length) {
     const c = text[i], next = text[i + 1];
     const at = i, literals = literal, comments = comment;
-    if (dashComment(text, i, mysql) || (mysql && c === '#')) replace(lineEnd(text, i + 1, dialect), `/*<cmt${++comment}>*/`);
-    else if (c === '/' && next === '*') replace(commentEnd(text, i, rules.nested, dialect), `/*<cmt${++comment}>*/`);
+    if (dashComment(text, i, mysql) || (mysql && c === '#') || (rules.slashComment && c === '/' && next === '/')) {
+      replace(lineEnd(text, i + 1, dialect), `/*<cmt${++comment}>*/`);
+    } else if (c === '/' && next === '*') replace(commentEnd(text, i, rules.nested, dialect), `/*<cmt${++comment}>*/`);
     else if (c === '*' && next === '/') throw unsafe();
     else if (c === "'") redact(stringEnd(text, i, rules.escapes));
     else if (c === '"') {
@@ -180,7 +185,7 @@ function maskCode(text, dialect) {
       const tag = dollarTag.exec(text)?.[0];
       if (!tag) i++;
       else {
-        if (rules.dollar !== 'tagged' && !(rules.dollar === 'bare' && tag === '$$')) throw unsafe();
+        if (nonAsciiSpace.test(tag) || rules.dollar !== 'tagged' && !(rules.dollar === 'bare' && tag === '$$')) throw unsafe();
         redact(delimitedEnd(text, i + tag.length, tag));
       }
     } else if ((pg || dialect === 'db2') && (c === 'U' || c === 'u') && next === '&' && text[i + 2] === "'") {
@@ -190,6 +195,7 @@ function maskCode(text, dialect) {
       const name = word.exec(text)?.[0];
       if (!name) i++;
       else {
+        if (nonAsciiSpace.test(name)) throw unsafe();
         const quote = i + name.length;
         if (text[quote] !== "'") i = quote;
         else if (dialect === 'oracle' && /^n?q$/i.test(name)) redact(oracleEnd(text, quote + 1));

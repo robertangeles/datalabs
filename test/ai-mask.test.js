@@ -63,10 +63,18 @@ for (const [dialect, text, expected, hidden] of dialectCases) {
   test(`${dialect} masks dialect-specific tokens and preserves SQL structure`, () => masked(text, dialect, expected, hidden));
 }
 
+test('Snowflake masks slash comments before interpreting their quotes', () => {
+  masked('SELECT 1 // note-marker\n', 'snowflake', 'SELECT 1 /*<cmt1>*/\n', ['note-marker']);
+  masked("SELECT 1 // it's\n, 'secret-marker', x // y's\n", 'snowflake',
+    "SELECT 1 /*<cmt1>*/\n, '<lit1>', x /*<cmt2>*/\n", ["it's", 'secret-marker', "y's"]);
+  masked("// '\nSELECT 'secret-marker' // '", 'snowflake', "/*<cmt1>*/\nSELECT '<lit1>' /*<cmt2>*/", ['secret-marker']);
+});
+
 test('requires an unambiguous SQL token boundary', () => {
   const samples = [
     ['postgres', "SELECT $tag$missing-end"], ['postgres', "SELECT E'bad\\'end"],
     ['oracle', "SELECT q'[wrong-delimiter)' FROM dual"], ['mysql', 'SELECT `missing-end'],
+    ...['\u00a0', '\u3000'].map(space => ['oracle', `SELECT${space}q'[a' secret-marker 'b]' FROM dual`]),
     ['sqlserver', 'SELECT [missing-end'], ['snowflake', 'SELECT $$missing-end'],
     ['mysql', 'SELECT /* outer /* inner */ unfinished'], ['sqlserver', 'SELECT /* outer /* inner */ unfinished'],
     ['sqlite', 'SELECT /* outer /* ambiguous nesting */'], ['mysql', 'SELECT #comment\rnext-line-marker'],
@@ -148,11 +156,15 @@ test('MySQL treats only known charset introducers as literal prefixes', () => {
   assert.equal(maskCode("SELECT _latin1'marker'", 'mysql'), "SELECT '<lit1>'");
 });
 
+test('SQLite LIKE in a declared type does not prove a literal', () => {
+  refuses('sqlite', ["CREATE TABLE sample (v LIKE 'demo_type')"]);
+});
+
 test('masks CHECK, DEFAULT and predicate literals in all eight dialects', () => {
-  const sql = "CREATE TABLE w (id INT DEFAULT 7, s TEXT DEFAULT 'm1' CHECK (s IN ('m2','m3') AND s <> 'm4'));" +
-    " INSERT INTO w VALUES (1,'m5'),(2,'m6'); SELECT coalesce(s,'m7'), 'm8' FROM w WHERE s LIKE 'm9'";
+  const sql = "CREATE TABLE w (id INT DEFAULT 7, s TEXT DEFAULT 'm1' CHECK (s IN ('m2','m3') AND s <> 'm4' AND s LIKE 'm0'));" +
+    " INSERT INTO w VALUES (1,'m5'),(2,'m6'); SELECT coalesce(s,'m7'), 'm8' FROM w WHERE s LIKE 'A'";
   let n = 0;
-  const expected = sql.replace(/'m\d'/g, () => `'<lit${++n}>'`);
+  const expected = sql.replace(/'m\d'|'A'/g, () => `'<lit${++n}>'`);
   for (const dialect of ['postgres', 'mysql', 'sqlserver', 'oracle', 'db2', 'sqlite', 'databricks', 'snowflake']) {
     assert.equal(maskCode(sql, dialect), expected, dialect);
   }
