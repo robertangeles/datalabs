@@ -1,6 +1,6 @@
-// run: node test/dev-deps.test.js — the build toolchain must not pull in a version of cross-spawn or tar with a known critical/high advisory.
+// run: node test/dev-deps.test.js — the build toolchain must not pull in a version of cross-spawn, tar or plist with a known critical/high advisory.
 // Reads package-lock.json, so it checks every copy npm would install, nested ones included. The accepted moderates are listed in
-// docs/SECURITY-EXCEPTIONS.md; this test also checks the overrides that fix the two above stay in package.json.
+// docs/SECURITY-EXCEPTIONS.md; this test also checks the overrides that fix the three above stay in package.json.
 const assert = require('assert'), fs = require('fs'), path = require('path');
 const root = path.join(__dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -11,8 +11,8 @@ const atLeast = (v, min) => { const a = parse(v), b = parse(min); for (let i = 0
 const copies = name => Object.entries(lock.packages).filter(([p]) => p === 'node_modules/' + name || p.endsWith('/node_modules/' + name)).map(([p, e]) => [p, e.version]);
 
 // The first version clear of every advisory npm audit reported against the range we had (cross-spawn GHSA-ghv9-86vm-4v8m and others, fixed in 7.1.1;
-// tar: the last advisory is fixed in 8.0.2).
-const floor = { 'cross-spawn': '7.1.1', tar: '8.0.2' };
+// tar: the last advisory is fixed in 8.0.2; plist: GHSA-rwwr-mcmf-whxp, fixed in 5.0.1).
+const floor = { 'cross-spawn': '7.1.1', tar: '8.0.2', plist: '5.0.1' };
 for (const [name, min] of Object.entries(floor)) {
   const found = copies(name);
   assert.ok(found.length > 0, `${name} is no longer in the lockfile: drop its override and this check`);
@@ -24,6 +24,10 @@ for (const [name, min] of Object.entries(floor)) {
 assert.ok(atLeast(lock.packages['node_modules/electron-builder'].version, '26.18.1'), 'electron-builder went below 26.18.1');
 
 assert.strictEqual(pkg.engines && pkg.engines.node, '>=24 <25', 'package.json engines.node is Node 24');
+
+// plist 5 breaks two macOS-only paths in the packaging tools (see docs/SECURITY-EXCEPTIONS.md). This app has no macOS build: fail here the day
+// one is configured, so the override is looked at again before a mac packaging run reaches that code.
+assert.ok(!pkg.build.mac && !pkg.build.dmg && !pkg.build.mas, 'a macOS build needs plist code that the plist 5 override breaks');
 
 // tar 8 is a new API past the ^7 that app-builder-lib and node-gyp ask for. app-builder-lib's two calls still work: `await create({ file, cwd,
 // portable, prefix }, files)` (archive.js) and `await extract({ file, cwd, strip: 1 })` (electronGet.js); checked below. node-gyp's download
