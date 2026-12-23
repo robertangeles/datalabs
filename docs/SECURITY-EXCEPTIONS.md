@@ -8,12 +8,18 @@ Known advisories we accept for now, with the reason and the condition for lookin
 |---|---|---|---|
 | cross-spawn (via eslint, builder-util, @malept/cross-spawn-promise) | 7.0.6 | 7.1.2 | critical GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f |
 | tar (via app-builder-lib, node-gyp) | 7.5.23 | 8.1.9 | high: the symlink/PAX escape and DoS family, all fixed only in 8.x (the last in 8.0.2) |
+| plist (via app-builder-lib, @electron/osx-sign, @electron/universal) | 3.1.0 | 5.2.2 | high GHSA-rwwr-mcmf-whxp (uncontrolled recursion in the binary parser), fixed in 5.0.1 |
 
 tar 8 has a new API. It is a major version past the `^7` that app-builder-lib and node-gyp ask for.
 - **app-builder-lib still works.** Its two calls are `await create({ file, ... })` and `await extract({ file, cwd, strip })`. `test/dev-deps.test.js` runs both, and `npm run dist:linux` builds the AppImage and the deb.
 - **node-gyp's download path doesn't work with tar 8.** It pipes into `extract()` as a stream. node-gyp only runs to rebuild a native module, and this app has none. `test/dev-deps.test.js` fails as soon as a module with a `binding.gyp` is added.
 
-**Remove the overrides** when electron-builder (app-builder-lib) and node-gyp depend on a fixed tar themselves, and eslint and builder-util depend on cross-spawn 7.1.1 or later. `test/dev-deps.test.js` checks every copy in `package-lock.json` either way.
+plist 5 is past the `^3` that the packaging tools ask for, and it breaks two macOS-only paths in them.
+- **What breaks:** compiling a macOS `.icon` file when `actool` prints a warning before its XML, and signing with an entitlements file that starts with a BOM.
+- **Why that is acceptable:** there is no macOS build. The Linux and Windows builds use neither path. `test/dev-deps.test.js` fails as soon as a `mac`, `dmg` or `mas` build is configured.
+- **Before adding a macOS build:** drop this override or move to an electron-builder that supports plist 5 (electron-userland/electron-builder#10804).
+
+**Remove the overrides** when electron-builder (app-builder-lib) and node-gyp depend on a fixed tar themselves, app-builder-lib, @electron/osx-sign and @electron/universal depend on plist 5.0.1 or later, and eslint and builder-util depend on cross-spawn 7.1.1 or later. `test/dev-deps.test.js` checks every copy in `package-lock.json` either way.
 
 ## Accepted: 12 moderate, all in the electron-builder chain
 
