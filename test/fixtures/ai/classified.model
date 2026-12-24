@@ -3,7 +3,7 @@
   "target": "postgres",
   "name": "Classified",
   "e": [
-    {"id": "xc", "n": "ZZ_X_CONFIDENTIAL", "x": 0, "y": 0, "a": [{"id": "xc_pk", "n": "id", "t": "INTEGER", "pk": true, "nn": true}, {"id": "xc_name", "n": "name", "t": "TEXT", "gi": "gx", "gt": "ZZ_X_TERM"}, {"id": "xc_ZZ_X_COL_1", "n": "ZZ_X_COL_1", "t": "TEXT"}, {"id": "xc_ZZ_X_COL_2", "n": "ZZ_X_COL_2", "t": "TEXT"}], "sec": {"cls": "confidential"}},
+    {"id": "xc", "n": "ZZ_X_CONFIDENTIAL", "x": 0, "y": 0, "a": [{"id": "xc_pk", "n": "id", "t": "INTEGER", "pk": true, "nn": true}, {"id": "xc_name", "n": "name", "t": "TEXT"}, {"id": "xc_ZZ_X_COL_1", "n": "ZZ_X_COL_1", "t": "TEXT", "gi": "gx"}, {"id": "xc_ZZ_X_COL_2", "n": "ZZ_X_COL_2", "t": "TEXT"}], "sec": {"cls": "confidential"}},
     {"id": "xr", "n": "ZZ_X_RESTRICTED", "x": 200, "y": 0, "a": [{"id": "xr_pk", "n": "id", "t": "INTEGER", "pk": true, "nn": true}, {"id": "xr_name", "n": "name", "t": "TEXT"}, {"id": "xr_ZZ_X_COL_3", "n": "ZZ_X_COL_3", "t": "TEXT"}, {"id": "xr_u2_id", "n": "u2_id", "t": "INTEGER", "fk": {"rel": "rb", "ref": "u2_pk"}}], "sec": {"cls": "restricted"}},
     {"id": "xp", "n": "ZZ_X_PII", "x": 400, "y": 0, "a": [{"id": "xp_pk", "n": "id", "t": "INTEGER", "pk": true, "nn": true, "fk": {"rel": "rc", "ref": "u3_pk"}}, {"id": "xp_name", "n": "name", "t": "TEXT"}, {"id": "xp_ZZ_X_COL_4", "n": "ZZ_X_COL_4", "t": "TEXT"}], "sec": {"pii": true}},
     {"id": "xl", "n": "ZZ_X_LAW", "x": 600, "y": 0, "a": [{"id": "xl_pk", "n": "id", "t": "INTEGER", "pk": true, "nn": true}, {"id": "xl_name", "n": "name", "t": "TEXT"}, {"id": "xl_ZZ_X_COL_5", "n": "ZZ_X_COL_5", "t": "TEXT"}], "sec": {"law": ["ZZ_LAW_ZZ"]}},
