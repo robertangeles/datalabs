@@ -1,6 +1,5 @@
 // @ts-check
 const { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, screen, shell } = require('electron');
-const { Worker } = require('worker_threads');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -12,6 +11,7 @@ const gitm = require('./git.js');
 const REPO = require('./repo.js');
 const CMP = require('./compare.js');
 const OPTS = require('./options-store.js');
+const { offThread } = require('./offthread.js');
 
 // Tests point userData at a temp dir (they run under xvfb; a never-shown window crashes Chromium on datalist popups).
 if (process.env.ER_USER_DATA) app.setPath('userData', process.env.ER_USER_DATA);
@@ -569,26 +569,23 @@ const handlers = {
     try {
       const f = r.filePaths[0];
       if (fs.statSync(f).size > 50 * 1024 * 1024) return { error: 'SQL file is larger than 50 MB.' };
-      return await readSqlOffThread(f, dialect);
-    } catch (e) { return { error: e.message }; }
+      const job = { file: f, dialect, budgetMs: DDL_BUDGET_MS, coRe: options()['co.re'] };
+      // Give the parser's own deadline a head start; this watchdog also covers unresponsive workers.
+      return await offThread('ddlworker.js', job, { ms: DDL_BUDGET_MS + 5000, mb: 3072 });
+    } catch (e) {
+      switch (e.code) {
+        case 'ERR_OFFTHREAD_TIMEOUT': return { error: `The SQL file is too large or too complex to read within ${Math.round(DDL_BUDGET_MS / 1000)} seconds.` };
+        case 'ERR_WORKER_OUT_OF_MEMORY': return { error: 'The SQL file is too large to read: the importer ran out of memory.' };
+        case 'ERR_OFFTHREAD_EXIT': return { error: 'The SQL importer stopped before it finished.' };
+        case 'ERR_OFFTHREAD_REPLY': return { error: 'The SQL file could not be read.' };
+        default: return { error: e.message };
+      }
+    }
   },
 };
 
-// A SQL file is read in a worker thread (ddlworker.js: the file is read there too) with a time budget: the main process keeps answering, and a file that cannot be read in time fails with a clear message.
-// ER_DDL_BUDGET_MS is for tests. Resolves with the finished answer (what the other imports return).
+// ER_DDL_BUDGET_MS is for tests.
 const DDL_BUDGET_MS = Number(process.env.ER_DDL_BUDGET_MS) || 60000;
-function readSqlOffThread(file, dialect) {
-  const job = { file, dialect, budgetMs: DDL_BUDGET_MS, coRe: options()['co.re'] };
-  return new Promise((resolve, reject) => {
-    let w, done = false;
-    const end = (fn, v) => { if (done) return; done = true; clearTimeout(timer); if (w) w.terminate(); fn(v); };
-    const timer = setTimeout(() => end(reject, new Error(`The SQL file is too large or too complex to read within ${Math.round(DDL_BUDGET_MS / 1000)} seconds.`)), DDL_BUDGET_MS + 5000); // (the parser stops itself first; this is for a worker that stopped answering)
-    try { w = new Worker(path.join(__dirname, 'ddlworker.js'), { workerData: job, resourceLimits: { maxOldGenerationSizeMb: 3072 } }); } catch (e) { return end(reject, e); }
-    w.once('message', m => (m && m.ok ? end(resolve, m.reply) : end(reject, new Error((m && m.error) || 'The SQL file could not be read.'))));
-    w.once('error', e => end(reject, new Error(e && e.code === 'ERR_WORKER_OUT_OF_MEMORY' ? 'The SQL file is too large to read: the importer ran out of memory.' : String((e && e.message) || e))));
-    w.once('exit', () => end(reject, new Error('The SQL importer stopped before it finished.')));
-  });
-}
 
 async function htmlToPdf(html) {
   const tmp = path.join(app.getPath('userData'), `report-${process.pid}-${Date.now()}.html`);
