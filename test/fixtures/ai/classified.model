@@ -1,0 +1,48 @@
+{
+  "v": 2,
+  "target": "postgres",
+  "name": "Classified",
+  "e": [
+    {"id": "xc", "n": "ZZ_X_CONFIDENTIAL", "x": 0, "y": 0, "a": [{"id": "xc_pk", "n": "id", "t": "INTEGER", "pk": true, "nn": true}, {"id": "xc_name", "n": "name", "t": "TEXT", "gi": "gx", "gt": "ZZ_X_TERM"}, {"id": "xc_ZZ_X_COL_1", "n": "ZZ_X_COL_1", "t": "TEXT"}, {"id": "xc_ZZ_X_COL_2", "n": "ZZ_X_COL_2", "t": "TEXT"}], "sec": {"cls": "confidential"}},
+    {"id": "xr", "n": "ZZ_X_RESTRICTED", "x": 200, "y": 0, "a": [{"id": "xr_pk", "n": "id", "t": "INTEGER", "pk": true, "nn": true}, {"id": "xr_name", "n": "name", "t": "TEXT"}, {"id": "xr_ZZ_X_COL_3", "n": "ZZ_X_COL_3", "t": "TEXT"}, {"id": "xr_u2_id", "n": "u2_id", "t": "INTEGER", "fk": {"rel": "rb", "ref": "u2_pk"}}], "sec": {"cls": "restricted"}},
+    {"id": "xp", "n": "ZZ_X_PII", "x": 400, "y": 0, "a": [{"id": "xp_pk", "n": "id", "t": "INTEGER", "pk": true, "nn": true, "fk": {"rel": "rc", "ref": "u3_pk"}}, {"id": "xp_name", "n": "name", "t": "TEXT"}, {"id": "xp_ZZ_X_COL_4", "n": "ZZ_X_COL_4", "t": "TEXT"}], "sec": {"pii": true}},
+    {"id": "xl", "n": "ZZ_X_LAW", "x": 600, "y": 0, "a": [{"id": "xl_pk", "n": "id", "t": "INTEGER", "pk": true, "nn": true}, {"id": "xl_name", "n": "name", "t": "TEXT"}, {"id": "xl_ZZ_X_COL_5", "n": "ZZ_X_COL_5", "t": "TEXT"}], "sec": {"law": ["ZZ_LAW_ZZ"]}},
+    {"id": "u1", "n": "ZZ_I_UNCLASSIFIED_1", "x": 0, "y": 200, "a": [{"id": "u1_pk", "n": "id", "t": "INTEGER", "pk": true, "nn": true}, {"id": "u1_name", "n": "name", "t": "TEXT", "gi": "gi", "gt": "ZZ_I_TERM"}, {"id": "u1_ZZ_I_COL_1", "n": "ZZ_I_COL_1", "t": "TEXT"}, {"id": "u1_conf_id", "n": "conf_id", "t": "INTEGER", "fk": {"rel": "ra", "ref": "xc_pk"}}]},
+    {"id": "u2", "n": "ZZ_I_UNCLASSIFIED_2", "x": 200, "y": 200, "a": [{"id": "u2_pk", "n": "id", "t": "INTEGER", "pk": true, "nn": true}, {"id": "u2_name", "n": "name", "t": "TEXT"}, {"id": "u2_ZZ_I_COL_2", "n": "ZZ_I_COL_2", "t": "TEXT"}]},
+    {"id": "u3", "n": "ZZ_I_UNCLASSIFIED_3", "x": 400, "y": 200, "a": [{"id": "u3_pk", "n": "id", "t": "INTEGER", "pk": true, "nn": true}, {"id": "u3_name", "n": "name", "t": "TEXT"}, {"id": "u3_ZZ_I_COL_3", "n": "ZZ_I_COL_3", "t": "TEXT"}]},
+    {"id": "pb", "n": "ZZ_I_PUBLIC", "x": 600, "y": 200, "a": [{"id": "pb_pk", "n": "id", "t": "INTEGER", "pk": true, "nn": true, "fk": {"rel": "rd", "ref": "xl_pk"}}, {"id": "pb_name", "n": "name", "t": "TEXT"}, {"id": "pb_ZZ_I_COL_4", "n": "ZZ_I_COL_4", "t": "TEXT"}], "sec": {"cls": "public"}}
+  ],
+  "r": [
+    {"id": "ra", "p": "xc", "c": "u1", "ident": false, "card": "1:N", "opt": false},
+    {"id": "rb", "p": "u2", "c": "xr", "ident": false, "card": "1:N", "opt": false},
+    {"id": "rc", "p": "u3", "c": "xp", "ident": true, "card": "1:1", "opt": false, "sc": "sc1"},
+    {"id": "rd", "p": "xl", "c": "pb", "ident": true, "card": "1:1", "opt": false, "sc": "sc2"}
+  ],
+  "sc": [
+    {"id": "sc1", "p": "u3", "type": "c", "mem": "x"},
+    {"id": "sc2", "p": "xl", "type": "c", "mem": "x"}
+  ],
+  "views": [
+    {"id": "xv", "n": "ZZ_X_VIEW", "sql": "SELECT 1", "x": 0, "y": 400, "tb": [{"id": "xvt1", "e": "xc", "al": "c"}, {"id": "xvt2", "e": "u1", "al": "u"}], "vc": [{"id": "xvc1", "t": "xvt1", "a": "xc_ZZ_X_COL_1"}, {"id": "xvc2", "t": "xvt2", "a": "u1_ZZ_I_COL_1"}]}
+  ],
+  "udm": [
+    {"a": "xr", "b": "u3", "d": "ZZ_UDM_X_ZZ"}
+  ],
+  "bdo": [
+    {"id": "bdo1", "n": "ZZ_X_BDO", "root": "u2", "ents": ["u2", "xr", "u3"]}
+  ],
+  "glossary": [
+    {"id": "gx", "term": "ZZ_X_TERM", "def": "term used only by an excluded column"},
+    {"id": "gi", "term": "ZZ_I_TERM"}
+  ],
+  "systems": [
+    {"id": "sysA", "n": "ZZ_SRC", "kind": "database"}
+  ],
+  "flows": [
+    {"id": "f1", "from": {"e": "xc", "a": "xc_ZZ_X_COL_1"}, "to": {"e": "u1", "a": "u1_ZZ_I_COL_1"}, "rule": "ZZ_X_FLOW_RULE"},
+    {"id": "f2", "from": {"s": "sysA", "t": "src_tbl", "c": "c"}, "to": {"e": "xp", "a": "xp_ZZ_X_COL_4"}}
+  ],
+  "dflows": [
+    {"id": "df1", "n": "ZZ_X_DFLOW", "cm": [{"id": "cm1", "ep": {"e": "xl"}, "x": 0, "y": 0}, {"id": "cm2", "ep": {"e": "u2"}, "x": 50, "y": 0}], "tr": [{"id": "tr1", "n": "ZZ_X_TR", "in": [{"e": "xl", "a": "xl_ZZ_X_COL_5"}], "out": [{"e": "u2", "a": "u2_ZZ_I_COL_2"}], "x": 25, "y": 25}], "st": [{"id": "s1", "a": "cm1", "b": "tr1"}, {"id": "s2", "a": "tr1", "b": "cm2"}]}
+  ]
+}
