@@ -22,7 +22,7 @@ const ODD_X = 'CREATE TABLE xdb (id INT PRIMARY KEY, oid INT, CONSTRAINT f_x FOR
 
 module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => {
   if (!myc.available) return note('mysql', 'UNVERIFIED (set MYSQL_HOME to an extracted MySQL Community Server tarball to run the generated DDL, the live import and Compare against a real server; the unit tests only check the text)');
-  const { norm, clone, mutations } = fx, labels = res => res.items.map(i => i.label), my = await myc.start();
+  const { norm, clone, mutations } = fx, labels = res => res.items.map(i => i.label), my = await myc.start([], true);
   const q = (sql, d = 't') => myc.query(my, sql, d), fresh = () => q('DROP DATABASE IF EXISTS t; CREATE DATABASE t', '');
   const conn = extra => db.parseConn({ kind: 'mysql', host: '127.0.0.1', port: my.port, user: 'root', database: 't', ...extra }), read = extra => db.introspectMysql(conn(extra));
   const target = (grid = true) => { const M = sample(); M.target = 'mysql'; if (grid) Object.assign(M, { platform: 'mysql', version: 'MySQL 8.x' }); return M; };
@@ -450,21 +450,24 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
     note(`${tag}: referential actions — the server accepts all five (SET DEFAULT is stored but acts as NO ACTION); the app writes RESTRICT, CASCADE, SET NULL and no clause for SET DEFAULT, and reads each back`, 'VERIFIED');
   }
 
-  // The connection path: loopback is not encrypted by choice; a login that requires TLS refuses it and works with "Use TLS"; the password never reaches an error message.
+  // Cold password logins must not fetch an unsigned key, even on loopback.
   async function connection() {
-    await fresh(); await q("CREATE USER 'pwuser'@'%' IDENTIFIED BY 'secret1'; CREATE USER 'tlsuser'@'%' IDENTIFIED BY 'secret2' REQUIRE SSL; GRANT SELECT ON t.* TO 'pwuser'@'%'; GRANT SELECT ON t.* TO 'tlsuser'@'%'", '');
+    await fresh(); await q("CREATE USER 'pwuser'@'%' IDENTIFIED BY 'secret1' REQUIRE SSL; GRANT SELECT ON t.* TO 'pwuser'@'%'", '');
     await q('CREATE TABLE x (id INT PRIMARY KEY)');
-    const ok = await read({ user: 'pwuser', password: 'secret1' }); assert.deepStrictEqual([ok.warnings, ok.schema.tables.length], [[], 1], 'plain local TCP: no warning on this computer (an explicit choice)');
-    const wrong = await read({ user: 'pwuser', password: 'pwuser' }).then(() => null, e => e); // the password equals the user name, which the server's message repeats
-    assert.ok(wrong && wrong.code === 'ER_ACCESS_DENIED_ERROR' && /pwuser/.test(wrong.message), wrong && wrong.message);
-    assert.ok(!/pwuser/.test(db.scrub(wrong, 'pwuser')) && /\*\*\*/.test(db.scrub(wrong, 'pwuser')), db.scrub(wrong, 'pwuser'));
-    await assert.rejects(read({ user: 'tlsuser', password: 'secret2' }), e => e.code === 'ER_ACCESS_DENIED_ERROR', 'the login that requires TLS refuses the unencrypted connection');
-    await assert.rejects(read({ user: 'tlsuser', password: 'secret2', ssl: true }), e => /self.signed|CERT|UNABLE_TO/i.test(`${e.code} ${e.message}`), 'TLS verifies the certificate: the auto-generated one is refused');
-    assert.strictEqual((await read({ user: 'tlsuser', password: 'secret2', ssl: true, sslInsecure: true })).schema.tables.length, 1, 'TLS with verification skipped (self-signed dev server)');
-    // a host that is not this computer: TLS first, verified; a certificate problem is an error with the way out, never a reason to go plain
-    const named = await read({ host: 'localhost.', user: 'pwuser', password: 'secret1' }).then(() => null, e => e);
-    assert.ok(named && /Tick "Use TLS" and "Skip certificate verification"/.test(named.message), named && named.message);
-    note(`${tag}: connection — plain local TCP, TLS required/verified/skipped, certificate error with its hint, wrong password scrubbed from the message`, 'VERIFIED');
+    const login = { user: 'pwuser', password: 'secret1' }, secure = { ...login, host: 'localhost', ssl: true };
+    await assert.rejects(read(login), { code: 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED', message: /Use TLS.*certificate verification enabled/ });
+    await assert.rejects(read(secure), { code: 'HANDSHAKE_SSL_ERROR', message: /self.signed.*certificate chain/i });
+    await assert.rejects(read({ ...secure, host: 'localhost.', ssl: false }), { code: 'HANDSHAKE_SSL_ERROR', message: /certificate chain/ });
+    const tls = require('node:tls'), roots = tls.getCACertificates();
+    tls.setDefaultCACertificates([...roots, require('node:fs').readFileSync(my.cert, 'utf8')]);
+    try {
+      const ok = await read(secure);
+      assert.deepStrictEqual([ok.warnings, ok.schema.tables.map(t => t.name)], [[], ['x']], 'first password login imports over verified TLS');
+      const wrong = await read({ ...secure, password: 'pwuser' }).then(() => null, e => e);
+      assert.ok(wrong && wrong.code === 'ER_ACCESS_DENIED_ERROR' && /pwuser/.test(wrong.message), wrong && wrong.message);
+      assert.ok(!/pwuser/.test(db.scrub(wrong, 'pwuser')) && /\*\*\*/.test(db.scrub(wrong, 'pwuser')), db.scrub(wrong, 'pwuser'));
+    } finally { tls.setDefaultCACertificates(roots); }
+    note(`${tag}: connection — cold plaintext and untrusted TLS refused; verified TLS imported; wrong password scrubbed`, 'VERIFIED');
   }
 
   // A server that has no TLS at all: a host that is not this computer is refused unless No encryption is ticked, and then the import says so, in db.js words.
@@ -477,8 +480,10 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
       const r = await db.introspectMysql(cfg({ plain: true }));
       assert.deepStrictEqual(r.warnings, [db.plainWarning({ host: 'localhost.' })]);
       assert.strictEqual(r.warnings[0], 'The connection to localhost. was not encrypted (No encryption is ticked): the password and the schema crossed the network in plain text.');
-      await assert.rejects(db.introspectMysql(cfg({ plain: true, password: 'wrong' })), e => e.code === 'ER_ACCESS_DENIED_ERROR' && e.message.endsWith(`(${db.plainWarning({ host: 'localhost.' })})`), 'a wrong password over a plain connection carries the notice');
-      note(`${tag}: connection — a server without TLS: the connection stops with the refusal; with No encryption ticked, plain with the notice, exactly (also on an error)`, 'VERIFIED');
+      const notice = `(${db.plainWarning({ host: 'localhost.' })})`;
+      await assert.rejects(db.introspectMysql(cfg({ plain: true, database: 'missing_db' })), e => e.code === 'ER_BAD_DB_ERROR' && e.message.endsWith(notice), 'an ordinary plaintext connection error carries the notice');
+      await assert.rejects(db.introspectMysql(cfg({ plain: true, password: 'wrong' })), e => e.code === 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED' && /Use TLS/.test(e.message) && !e.message.includes(notice), 'refused key retrieval does not claim the password was sent');
+      note(`${tag}: connection — a server without TLS: refusal by default, explicit plaintext carries a notice, cold password login still refused without TLS`, 'VERIFIED');
     } finally { s.stop(); }
   }
 };
