@@ -279,10 +279,80 @@ function excludedRefs(M, scope = null, switches = {}) {
     withheldGroups, overridden, unclassified: { count: unclassified.length, entities: unclassified } };
 }
 
+const OPEN = '<untrusted_data>\n', CLOSE = '\n</untrusted_data>';
+const DEFAULT_MAX_BYTES = 600_000;
+const unsafeNameChar = /[\p{Cc}\p{Cs}\u061c\u200b-\u200f\u2028-\u202e\u2060\u2066-\u2069\ufeff]/gu;
+const escapedName = name => name.replace(unsafeNameChar, ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
+const nameFields = {
+  M: ['name', 'catalog'], E: ['n', 'pn', 'sc'], A: ['n', 'pn'], FK: ['role'], FKLink: ['role'], Key: ['n', 'pn'],
+  R: ['vp', 'vc'], D: ['n'], Glossary: ['term', 'abbr'], Diagram: ['n'], Schema: ['n'],
+  V: ['n', 'pn', 'sc'], ViewColumn: ['al'],
+};
+
+function nameMatcher(names) {
+  const word = '[\\p{L}\\p{M}\\p{N}_]', patterns = [], literals = [...names].map(n => RegExp.escape(n));
+  for (let i = 0; i < literals.length; i += 64) {
+    patterns.push(new RegExp(`(?<!${word})(?:${literals.slice(i, i + 64).join('|')})(?!${word})`, 'iu'));
+  }
+  return text => patterns.some(re => re.test(text));
+}
+
+// A provider JSON string may itself contain the serialized catalog block.
+function jsonHit(data, matches, embedded = false) {
+  const pending = [data];
+  while (pending.length) {
+    const next = pending.pop();
+    if (typeof next === 'string') {
+      if (matches(next)) return true;
+      if (embedded) for (const [, json] of next.matchAll(/<untrusted_data>\n([^<]*)\n<\/untrusted_data>/gu)) {
+        let catalog;
+        try { catalog = JSON.parse(json); } catch { continue; }
+        if (jsonHit(catalog, matches)) return true;
+      }
+    } else if (Array.isArray(next)) {
+      for (const value of next) pending.push(value);
+    } else if (object(next)) {
+      for (const [key, value] of Object.entries(next)) {
+        if (matches(key)) return true;
+        pending.push(value);
+      }
+    }
+  }
+  return false;
+}
+
+function sized(payload, maxBytes = DEFAULT_MAX_BYTES) {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new TypeError('Expected a positive request byte limit');
+  const bytes = new TextEncoder().encode(payload).byteLength, estimatedTokens = Math.ceil(bytes / 3.5);
+  if (bytes > maxBytes) throw Object.assign(new Error(`Request is ${bytes} bytes, about ${estimatedTokens} tokens [estimated]; limit ${maxBytes} bytes. Narrow the scope.`),
+    { code: 'PAYLOAD_TOO_LARGE', bytes, estimatedTokens, maxBytes });
+  return { payload, preview: payload, bytes, estimatedTokens };
+}
+
+function refuseExcluded() {
+  throw Object.assign(new Error('Request mentions an excluded object. Change the input or scope.'), { code: 'EXCLUDED_NAME' });
+}
+
+// Pass the exact serialized provider body, including history and question.
+// Callers must use the returned string unchanged for preview and transport.
+function checkRequestBody(body, deniedNames, maxBytes) {
+  if (typeof body !== 'string' || !(deniedNames instanceof Set)) throw new TypeError('Expected a serialized body and excluded-name Set');
+  const ready = sized(body, maxBytes);
+  let data;
+  try { data = JSON.parse(body); } catch { throw new TypeError('Expected a JSON request body'); }
+  if (!object(data)) throw new TypeError('Expected a JSON request object');
+  if (deniedNames.size) {
+    const matches = nameMatcher(deniedNames);
+    if (matches(body) || jsonHit(data, matches, true)) refuseExcluded();
+  }
+  return ready;
+}
+
 // This slice is structure-only even when asked for text. Enabling any text
 // awaits the data rules decisions and the pre-egress controls (DR-8–13).
 function build(M, scope = null, switches = {}) {
-  const { withheld, withheldGroups, unclassified, overridden } = excludedRefs(M, scope, switches);
+  const { withheld, withheldGroups, unclassified, overridden, names: deniedNames } = excludedRefs(M, scope, switches);
+  const withheldNames = [];
   const kept = (o, key) => rows(o, key).filter(row => !withheld.has(row));
   const e = kept(M, 'e'), r = kept(M, 'r'), sc = kept(M, 'sc'), domains = kept(M, 'domains'), views = kept(M, 'views');
   const E = numbered(e, 'E'), A = new Map(e.flatMap(o => [...numbered(kept(o, 'a'), `${E.get(own(o, 'id'))}.`)]));
@@ -295,18 +365,17 @@ function build(M, scope = null, switches = {}) {
     origins.set(id, new Map(tb.map(t => [own(t, 'id'), own(t, 'e')])));
   }
   const aliasMap = new Map([E, A, maps.R].flatMap(m => [...m].map(([id, alias]) => [alias, id])));
-  const top = { e, r, sc, domains, views, schemas: kept(M, 'schemas') };
-
-  function project(kind, data, view) {
+  // Walk original positions so excluded rows do not shift local field paths.
+  function project(kind, data, path, view) {
     if (!object(data) || withheld.has(data)) return;
     if (kind === 'V') view = own(data, 'id');
     if ((kind === 'FK' || kind === 'FKLink') && (!A.has(own(data, 'ref')) || !maps.R.has(own(data, 'rel')))) return;
-    function value(shape, input) {
+    function value(shape, input, path) {
       if (input === undefined || shape === '-') return;
       if (shape.endsWith('[]')) return Array.isArray(input)
-        ? input.map(item => value(shape.slice(0, -2), item)).filter(item => item !== undefined) : undefined;
+        ? input.map((item, i) => value(shape.slice(0, -2), item, `${path}[${i}]`)).filter(item => item !== undefined) : undefined;
       if (!shape) return scalar(input) ? input : undefined;
-      if (!shape.startsWith('@')) return project(shape, input, view);
+      if (!shape.startsWith('@')) return project(shape, input, path, view);
       if (typeof input !== 'string') return;
       const ref = shape.slice(1);
       if (ref === 'source') return sources.get(view)?.get(input);
@@ -318,14 +387,30 @@ function build(M, scope = null, switches = {}) {
     const out = {};
     for (const [key, { cls, shape }] of Object.entries(REGISTER[kind])) {
       if (cls !== 'S') continue;
-      const original = own(data, key);
-      const projected = value(shape, kind === 'M' && original !== undefined && Object.hasOwn(top, key) ? top[key] : original);
+      const loc = `${path}.${key}`, projected = value(shape, own(data, key), loc);
+      if (typeof projected === 'string' && own(nameFields, kind)?.includes(key)) {
+        const display = escapedName(projected);
+        if (display !== projected || (projected.length > 256 && [...projected].length > 256) || /^⟨name-withheld #\d+⟩$/u.test(projected)) {
+          const placeholder = `⟨name-withheld #${withheldNames.length + 1}⟩`;
+          withheldNames.push({ path: loc, display, placeholder });
+          out[key] = placeholder;
+          continue;
+        }
+      }
       if (projected !== undefined) out[key] = projected;
     }
     if (kind === 'S' && out.type === 'c' && withheldGroups.has(id(data))) out.type = 'i';
     return out;
   }
-  return { payload: JSON.stringify(project('M', M)), aliasMap, sentText: new Set(), unclassified, overridden };
+  const data = project('M', M, 'M');
+  const json = JSON.stringify(data).replace(/[<>]/gu, ch => ch === '<' ? '\\u003c' : '\\u003e');
+  const ready = sized(OPEN + json + CLOSE, own(switches, 'maxBytes'));
+  if (deniedNames.size) {
+    const matches = nameMatcher(deniedNames);
+    if (matches(ready.payload) || jsonHit(data, matches)) refuseExcluded();
+  }
+  for (const entry of unclassified.entities) if (typeof entry.name === 'string') entry.name = escapedName(entry.name);
+  return { ...ready, aliasMap, sentText: new Set(), unclassified, overridden, withheldNames, deniedNames };
 }
 
-module.exports = { build, excludedRefs, REGISTER };
+module.exports = { build, checkRequestBody, excludedRefs, REGISTER };
