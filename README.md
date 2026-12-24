@@ -162,6 +162,7 @@ On Ubuntu 24.04 the AppImage needs unprivileged user namespaces, which AppArmor 
 
 - Reverse engineering is read-only. Every Db2 statement ends `FOR READ ONLY WITH UR`.
 - A database on another computer is connected with TLS and its certificate verified. If it offers none, the connection stops and tells you; plain text only happens if you tick "No encryption", and the import then says the connection was not encrypted.
+- For verified MySQL and MariaDB TLS, connect using a DNS name listed in the server certificate. Ask your DBA to correct the certificate chain if it is not trusted. Verified TLS by IP address is refused before login because the driver cannot reliably verify the requested IP.
 - Passwords are not written into models, logs or error messages. A remembered password is stored through the operating system's key store.
 - Automation scripts run in a hidden window with no network, no files and no Node, and stop after 10 seconds. They can still rewrite your model (undoable).
 - Opening a git repository that someone else made is refused if its configuration can run programs.
@@ -250,7 +251,7 @@ Archos DataLabs is not made by, affiliated with or endorsed by the maker of any 
 
 Archos DataLabs has been a one-person project so far, and there is plenty left to build. If you design databases, write code, test on platforms not covered yet, or just have opinions on what a modeling tool should do, come and help shape it on [Discord](https://discord.gg/ThT5ErBBW).
 
-Issues and pull requests are welcome. Run `npm test`, `npm run lint` and `npm run typecheck` before sending one. If you can test on a platform or database listed under "Not tested", a report of what happened, good or bad, is the most useful contribution.
+Issues and pull requests are welcome. Run `npm test`, `npm run lint` and `npm run typecheck` before sending one. New standalone suites named `test/<name>.pretest.js` run automatically before the existing `npm test` suites; no `package.json` edit is needed. If you can test on a platform or database listed under "Not tested", a report of what happened, good or bad, is the most useful contribution.
 
 ## License
 
