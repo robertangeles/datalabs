@@ -123,7 +123,11 @@ async function openWithTls(cfg, open, noTls) {
   try { return { conn: await open({ rejectUnauthorized: true }) }; } catch (e) {
     if (noTls(e)) throw new Error(cfg.kind === 'db2' ? `The server ${cfg.host} did not complete a TLS handshake: it probably does not offer TLS on this port (a stalled network looks the same). Tick "No encryption" to connect without it on a network you trust. (The password and the schema would cross the network in plain text.)`
       : `The server ${cfg.host} does not offer TLS: tick "No encryption" to connect without it. (The password and the schema would cross the network in plain text.)`);
-    if (/CERT|SELF.SIGNED|UNABLE_TO_(VERIFY|GET)|HOSTNAME/i.test(`${e && e.code} ${e && e.message}`)) e.message += cfg.kind === 'oracle' || cfg.kind === 'db2' ? ` (${cfg.kind === 'db2' ? 'Db2' : 'Oracle'} always verifies the server certificate and cannot skip the check: tick "No encryption" on a network you trust.)` : ' (Tick "Use TLS" and "Skip certificate verification" for a self-signed server, or "No encryption" on a network you trust.)';
+    if (e && e.code === 'MYSQL_TLS_IP_IDENTITY_UNAVAILABLE') throw e;
+    if (/CERT|SELF.SIGNED|UNABLE_TO_(VERIFY|GET)|HOSTNAME/i.test(`${e && e.code} ${e && e.message}`)) {
+      if (cfg.kind === 'mysql') e.message += ' (Use a DNS name listed in the server certificate and ask your DBA to check the certificate chain and trust.)';
+      else e.message += cfg.kind === 'oracle' || cfg.kind === 'db2' ? ` (${cfg.kind === 'db2' ? 'Db2' : 'Oracle'} always verifies the server certificate and cannot skip the check: tick "No encryption" on a network you trust.)` : ' (Tick "Use TLS" and "Skip certificate verification" for a self-signed server, or "No encryption" on a network you trust.)';
+    }
     throw e;
   }
 }
@@ -134,7 +138,7 @@ const pgNoTls = e => /does not support SSL/i.test(String(e && e.message)), myNoT
 const myKeyError = e => {
   const plugin = (/\b(caching_sha2_password|sha256_password)\b/.exec(String(e.message)) || [])[1] || 'caching_sha2_password';
   return Object.assign(new Error(`This MySQL account uses ${plugin}, which needs TLS for a password login: without TLS the server's key cannot be trusted, so the login was stopped and the password was NOT sent in clear text. `
-    + 'Tick "Use TLS" (and "Skip certificate verification" for a self-signed server), or use an account with mysql_native_password.'), { code: e.code });
+    + 'Select "Use TLS" and keep certificate verification enabled. The MySQL server must present a certificate that DataLabs can verify.'), { code: e.code });
 };
 const myOpen = open => async ssl => { try { return await open(ssl); } catch (e) { throw e && e.code === 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED' ? myKeyError(e) : e; } };
 const pgClient = cfg => openWithTls(cfg, async ssl => { const { Client } = require('pg'); const c = new Client({ host: cfg.host, port: cfg.port, user: cfg.user, password: cfg.password, database: cfg.database, ssl,
@@ -400,8 +404,15 @@ async function listSchemasPostgres(cfg) {
 // ---------- MySQL / MariaDB ----------
 async function introspectMysql(cfg) {
   const mysql = require('mysql2/promise');
-  const { conn: c, plain } = await openWithTls(cfg, myOpen(ssl => mysql.createConnection({ host: cfg.host, port: cfg.port, user: cfg.user, password: cfg.password, database: cfg.database,
-    ssl: ssl || undefined, connectTimeout: 10000, multipleStatements: false })), myNoTls);
+  const { conn: c, plain } = await openWithTls(cfg, myOpen(ssl => {
+    const verified = ssl && ssl.rejectUnauthorized === true;
+    // mysql2 supplies neither a TLS host nor a servername for IP literals. On Node 24 the identity can then fall back to localhost, not the requested IP.
+    if (verified && require('net').isIP(cfg.host.replace(/^\[(.*)\]$/, '$1'))) {
+      throw Object.assign(new Error('MySQL/MariaDB cannot verify a TLS certificate by IP address. Use a DNS name listed in the server certificate.'), { code: 'MYSQL_TLS_IP_IDENTITY_UNAVAILABLE' });
+    }
+    return mysql.createConnection({ host: cfg.host, port: cfg.port, user: cfg.user, password: cfg.password, database: cfg.database,
+      ssl: verified ? { ...ssl, verifyIdentity: true } : ssl || undefined, connectTimeout: 10000, multipleStatements: false });
+  }), myNoTls);
   try {
     await c.query('SET SESSION TRANSACTION READ ONLY');
     const Q = async (sql) => { const rows = (await c.query({ sql, timeout: 30000 }, [cfg.database]))[0]; if (rows.length > LIMITS.rows) throw rowsCapError(); return rows; }; // (checked when the driver has the rows)

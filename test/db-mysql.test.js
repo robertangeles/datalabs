@@ -108,7 +108,7 @@ const read = async (rows, fail) => { install(rows, fail); try { return await db.
   const noSsl = Object.assign(new Error('Server does not support secure connection'), { code: 'HANDSHAKE_NO_SSL_SUPPORT' });
   try {
     opened.length = 0; wrapped(base(), noSsl);
-    await assert.rejects(db.introspectMysql(remote({})), e => e.message === 'The server db.example.com does not offer TLS: tick "No encryption" to connect without it. (The password and the schema would cross the network in plain text.)'); assert.deepStrictEqual(opened, [{ rejectUnauthorized: true }], 'no plain connection after the refusal');
+    await assert.rejects(db.introspectMysql(remote({})), e => e.message === 'The server db.example.com does not offer TLS: tick "No encryption" to connect without it. (The password and the schema would cross the network in plain text.)'); assert.deepStrictEqual(opened, [{ rejectUnauthorized: true, verifyIdentity: true }], 'no plain connection after the refusal');
     opened.length = 0; const p = await db.introspectMysql(remote({ plain: true })); assert.deepStrictEqual(opened, [undefined], 'No encryption: one plain connection'); assert.strictEqual(p.warnings[0], db.plainWarning(remote({ plain: true })), 'the notice leads');
     // S2: an error after a plain connection carries the notice
     install(base(), [[/information_schema\.COLUMNS/, new Error('Query inactivity timeout')]]);
@@ -120,15 +120,23 @@ const read = async (rows, fail) => { install(rows, fail); try { return await db.
     // The message says what works, never the driver's advice to switch key retrieval on; one connection, nothing retried or changed; no plain-text notice (the login stopped before the password was sent).
     const driverText = plugin => `Server requested authentication using ${plugin}, which needs the server's RSA public key. Retrieving that key over a connection without TLS lets anyone on the network path substitute their own key and recover the password, so it is disabled by default. Connect over TLS (\`ssl\` option), provide the trusted key with the \`serverPublicKey\` option, or set \`allowPublicKeyRetrieval\` to \`true\` to accept this risk.`;
     const keyRefused = (plugin = 'caching_sha2_password') => Object.assign(new Error(driverText(plugin)), { code: 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED', fatal: true });
-    const keyMsg = plugin => `This MySQL account uses ${plugin}, which needs TLS for a password login: without TLS the server's key cannot be trusted, so the login was stopped and the password was NOT sent in clear text. Tick "Use TLS" (and "Skip certificate verification" for a self-signed server), or use an account with mysql_native_password.`;
+    const keyMsg = plugin => `This MySQL account uses ${plugin}, which needs TLS for a password login: without TLS the server's key cannot be trusted, so the login was stopped and the password was NOT sent in clear text. Select "Use TLS" and keep certificate verification enabled. The MySQL server must present a certificate that DataLabs can verify.`;
     const local = o => db.parseConn({ kind: 'mysql', host: '127.0.0.1', port: 3306, user: 'u', password: 'pw-secret-9', database: 'd', ...o });
     const seen = [], refuse = err => { install(base()); fake.createConnection = async o => { seen.push(o); throw err; }; };
+    for (const [host, opts] of [['192.0.2.1', {}], ['2001:db8::1', {}], ['127.0.0.1', { ssl: true }], ['[::1]', { ssl: true }]]) {
+      refuse(new Error('must not dial an IP when verified TLS is required'));
+      await assert.rejects(db.introspectMysql(remote({ host, ...opts })), { code: 'MYSQL_TLS_IP_IDENTITY_UNAVAILABLE' });
+      assert.deepStrictEqual(seen, [], 'IP identity unavailable: must not connect or retry');
+    }
     for (const [what, cfg, plugin] of [['this computer', local({}), 'caching_sha2_password'], ['localhost', local({ host: 'localhost' }), 'caching_sha2_password'], ['a remote host, No encryption', remote({ plain: true }), 'caching_sha2_password'],
       ['sha256_password, No encryption', remote({ plain: true }), 'sha256_password']]) {
       seen.length = 0; refuse(keyRefused(plugin));
       await assert.rejects(db.introspectMysql(cfg), e => {
-        assert.strictEqual(e.message, keyMsg(plugin), what); assert.strictEqual(e.code, 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED', what + ': the code is kept');
+        assert.strictEqual(e.code, 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED', what + ': the code is kept');
         assert.ok(!/allowPublicKeyRetrieval|serverPublicKey|accept this risk/.test(e.message), what + ': not the driver advice'); assert.ok(!/crossed the network|pw-secret-9/.test(e.message), what + ': no plain-text notice, no password');
+        assert.doesNotMatch(e.message, /skip certificate verification|mysql_native_password/i, what + ': no advice to weaken authentication');
+        assert.match(e.message, /Use TLS.*certificate verification enabled.*certificate that DataLabs can verify/i, what + ': recommend verified TLS without promising OS trust-store support');
+        assert.strictEqual(e.message, keyMsg(plugin), what);
         return true;
       }, what);
       assert.strictEqual(seen.length, 1, what + ': exactly one connection, no retry'); assert.strictEqual(seen[0].ssl, undefined, what + ': the connection the user chose (no TLS), nothing changed');
@@ -140,12 +148,13 @@ const read = async (rows, fail) => { install(rows, fail); try { return await db.
     seen.length = 0; refuse(Object.assign(new Error("Access denied for user 'u'"), { code: 'ER_ACCESS_DENIED_ERROR' }));
     await assert.rejects(db.introspectMysql(remote({ plain: true })), e => e.message === `Access denied for user 'u' (${db.plainWarning(remote({ plain: true }))})`); assert.strictEqual(seen.length, 1);
     seen.length = 0; refuse(Object.assign(new Error('self-signed certificate'), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' }));
-    await assert.rejects(db.introspectMysql(remote({})), e => e.code === 'DEPTH_ZERO_SELF_SIGNED_CERT' && /Tick "Use TLS" and "Skip certificate verification"/.test(e.message)); assert.deepStrictEqual(seen.map(o => o.ssl), [{ rejectUnauthorized: true }], 'no plain retry after a TLS failure');
-    seen.length = 0; await assert.rejects(db.introspectMysql(remote({ ssl: true })), e => e.code === 'DEPTH_ZERO_SELF_SIGNED_CERT'); assert.deepStrictEqual(seen.map(o => o.ssl), [{ rejectUnauthorized: true }], 'Use TLS: verified, one connection');
+    await assert.rejects(db.introspectMysql(remote({})), e => e.code === 'DEPTH_ZERO_SELF_SIGNED_CERT' && /DNS name.*certificate chain and trust/.test(e.message) && !/Skip certificate verification|No encryption/.test(e.message)); assert.deepStrictEqual(seen.map(o => o.ssl), [{ rejectUnauthorized: true, verifyIdentity: true }], 'no plain retry after a TLS failure');
+    seen.length = 0; await assert.rejects(db.introspectMysql(remote({ ssl: true })), e => e.code === 'DEPTH_ZERO_SELF_SIGNED_CERT'); assert.deepStrictEqual(seen.map(o => o.ssl), [{ rejectUnauthorized: true, verifyIdentity: true }], 'Use TLS: verified, one connection');
 
     // ---- review t_8627bf15 A4: no connection ever asks for the server's key, whatever is ticked; the TLS options are the policy's (verified unless "Skip certificate verification" is ticked)
-    for (const [what, cfg, ssl] of [['remote, nothing ticked', remote({}), { rejectUnauthorized: true }], ['Use TLS', remote({ ssl: true }), { rejectUnauthorized: true }],
-      ['Use TLS, skip verification', remote({ ssl: true, sslInsecure: true }), { rejectUnauthorized: false }], ['No encryption', remote({ plain: true }), undefined], ['this computer', local({}), undefined], ['this computer, Use TLS', local({ ssl: true }), { rejectUnauthorized: true }]]) {
+    for (const [what, cfg, ssl] of [['remote, nothing ticked', remote({}), { rejectUnauthorized: true, verifyIdentity: true }], ['Use TLS', remote({ ssl: true }), { rejectUnauthorized: true, verifyIdentity: true }],
+      ['Use TLS, skip verification', remote({ ssl: true, sslInsecure: true }), { rejectUnauthorized: false }], ['No encryption', remote({ plain: true }), undefined], ['this computer', local({}), undefined],
+      ['localhost, Use TLS', local({ host: 'localhost', ssl: true }), { rejectUnauthorized: true, verifyIdentity: true }], ['loopback IP, explicit skip', local({ ssl: true, sslInsecure: true }), { rejectUnauthorized: false }]]) {
       seen.length = 0; install(base()); const inner = fake.createConnection; fake.createConnection = async o => { seen.push(o); return inner(o); };
       await db.introspectMysql(cfg);
       assert.strictEqual(seen.length, 1, what + ': one connection'); assert.deepStrictEqual(seen[0].ssl, ssl, what + ': ssl');
@@ -160,5 +169,6 @@ const read = async (rows, fail) => { install(rows, fail); try { return await db.
     assert.ok(calls2.some(s => /FROM information_schema\.TABLES[^]*LIMIT 2$/.test(s)), 'the table query asks for one row more than the cap');
     db.LIMITS.tables = 2; assert.strictEqual((await read(base())).schema.tables.length, 2, 'exactly the cap is read');
   } finally { Object.assign(db.LIMITS, keep); }
+  await require('./mysql-tls-handshake.js')();
   console.log('db mysql importer tests passed');
 })().catch(e => { console.error(e); process.exit(1); });
