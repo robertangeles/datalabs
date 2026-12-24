@@ -99,8 +99,47 @@ const ok = { host: 'h.example.com', user: 'u', database: 'd' }, pc = o => db.par
     if (process.platform !== 'win32') assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600, 'owner-only, also over a file that was 0644'); // (Windows has no POSIX mode bits: it reports 0666 and relies on the profile folder's ACL; found by the real-Windows CI run) assert.ok(!fs.existsSync(file + '.tmp'), 'no temporary file left');
     await assert.rejects(sf.put('db:x', async () => { throw new Error('keyring locked'); }), /keyring locked/); await sf.put('db:d', async () => 'D');
     assert.deepStrictEqual([sf.get('db:d'), sf.get('db:x'), sf.get('db:a')], ['D', undefined, 'A'], 'a failed save is skipped and the queue goes on');
-    fs.writeFileSync(file, '[1]'); assert.deepStrictEqual([db.createSecretFile(file).get('db:a')], [undefined], 'a file that is not an object reads as empty'); await db.createSecretFile(file).put('db:e', async () => 'E'); assert.deepStrictEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { 'db:e': 'E' });
-    assert.strictEqual(db.createSecretFile(path.join(dir, 'none.json')).get('k'), undefined, 'no file yet');
+    const neighbours = { 'db:a': 'A', 'db:b': 'B' }, before = Buffer.from('{ "db:a": "A", "db:b": "B" }\n');
+    fs.writeFileSync(file, before);
+    const { readFileSync, writeFileSync } = fs;
+    let inject = true, writes = 0, produced = false;
+    try {
+      fs.readFileSync = (name, options) => {
+        if (name === file && inject) { inject = false; throw Object.assign(new Error('synthetic read detail'), { code: 'EIO' }); }
+        return readFileSync(name, options);
+      };
+      fs.writeFileSync = (name, data, options) => {
+        if (name === file || name === file + '.tmp') writes++;
+        return writeFileSync(name, data, options);
+      };
+      const failed = sf.put('db:x', async () => { produced = true; return 'X'; });
+      const queued = sf.put('db:e', async () => {
+        assert.strictEqual(writes, 0, 'a read failure must not attempt a rewrite');
+        assert.deepStrictEqual(readFileSync(file), before, 'a read failure must preserve the exact original bytes');
+        return 'E';
+      });
+      const results = await Promise.allSettled([assert.rejects(failed, { message: 'Cannot read the saved secret store.' }), queued]);
+      for (const result of results) if (result.status === 'rejected') throw result.reason;
+      assert.strictEqual(inject, false, 'the injected read fault fired');
+      assert.strictEqual(produced, false, 'a failed read must not produce a new value');
+      assert.strictEqual(writes, 1, 'only the queued save writes');
+      assert.deepStrictEqual(JSON.parse(readFileSync(file, 'utf8')), { ...neighbours, 'db:e': 'E' });
+    } finally { fs.readFileSync = readFileSync; fs.writeFileSync = writeFileSync; }
+    for (const invalid of ['synthetic malformed content', '[1]', 'null'].map(s => Buffer.from(s))) {
+      fs.writeFileSync(file, invalid);
+      assert.strictEqual(sf.get('db:a'), undefined, 'an invalid file reads as empty');
+      await assert.rejects(sf.put('db:e', async () => 'E'), { message: 'Cannot read the saved secret store.' });
+      assert.deepStrictEqual(fs.readFileSync(file), invalid, 'an invalid file is not replaced');
+    }
+    const invalidUtf8 = Buffer.concat([Buffer.from('{"db:a":"'), Buffer.from([0xff]), Buffer.from('"}')]);
+    fs.writeFileSync(file, invalidUtf8);
+    assert.strictEqual(sf.get('db:a'), '\ufffd', 'lookups keep their existing decoding');
+    await assert.rejects(sf.put('db:e', async () => 'E'), { message: 'Cannot read the saved secret store.' });
+    assert.deepStrictEqual(fs.readFileSync(file), invalidUtf8, 'a save must not silently replace invalid UTF-8 bytes');
+    const firstFile = path.join(dir, 'none.json'), first = db.createSecretFile(firstFile);
+    assert.strictEqual(first.get('k'), undefined, 'no file yet');
+    await first.put('k', async () => 'v');
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(firstFile, 'utf8')), { k: 'v' });
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   console.log('db conn tests passed');
 })().catch(e => { console.error(e); process.exit(1); });
