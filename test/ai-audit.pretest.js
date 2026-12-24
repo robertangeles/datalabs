@@ -90,10 +90,22 @@ test('logs sparse lifecycle metadata; missing metadata or bad factory inputs fai
   assert.deepEqual(lines(jsonl(file)), [enabled]);
 });
 
-test('read-only and permissive logs signal only failure and leave bytes and mode unchanged', posix, t => {
+test('unsupported storage reports failure and creates nothing', t => {
+  t.mock.property(process, 'platform', 'win32');
+  const { userData, audit } = setup(t);
+  for (const op of ['append', 'prune', 'clear']) assert.deepEqual(audit[op](record()), refused);
+  assert.deepEqual(fs.readdirSync(userData), []);
+});
+
+test('failed, short, read-only and permissive writes signal only failure and leave bytes and mode unchanged', posix, t => {
   const { audit, file } = setup(t);
   assert.deepEqual(audit.append(record()), ok);
-  const before = jsonl(file);
+  const before = jsonl(file), write = fs.writeSync;
+  for (const fail of [() => { throw new Error('ENOSPC'); }, (fd, bytes) => write(fd, bytes, 0, 5)]) {
+    t.mock.method(fs, 'writeSync', fail, { times: 1 });
+    assert.deepEqual(audit.append(record()), refused);
+    assert.equal(jsonl(file), before);
+  }
   for (const mode of [0o400, 0o644]) {
     fs.chmodSync(file, mode);
     assert.deepEqual(audit.append(record()), refused);
