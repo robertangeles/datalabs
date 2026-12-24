@@ -1,0 +1,91 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { WIRES } = require('../ai-providers');
+const { redact } = require('../ai-redact');
+
+// Synthetic only. Quote, backslash and URL-reserved bytes make each encoding distinct.
+const fixture = 'synthetic/"\\+=value';
+const forms = [fixture, JSON.stringify(fixture).slice(1, -1), encodeURIComponent(fixture), Buffer.from(fixture).toString('base64')];
+const prefix = fixture.split('/')[0];
+
+for (const [wire, { parse }] of Object.entries(WIRES)) {
+  test(`${wire} only returns status, class and redacted error detail`, () => {
+    for (const form of forms) {
+      const detail = `Try ${prefix} later: ${form}`;
+      const hidden = { _header: form, rawHeaders: ['Authorization', form], error: { message: detail, trace: form } };
+      const result = parse(429, JSON.stringify(hidden), fixture);
+      assert.deepEqual(result, { error: { class: 'rate', msg: `HTTP 429: Try ${prefix} later: [redacted]` } });
+    }
+  });
+}
+
+test('recognized auth fields mask values without the active key', () => {
+  const text = 'Authorization: Basic opaque\nX-API-KEY: opaque\nx-goog-api-key=opaque\n'
+    + '{"api-key":"opaque, more","label":"unrelated"}\nGot bEaReR opaque; retry.';
+  assert.equal(redact(text), 'Authorization: [redacted]\nX-API-KEY: [redacted]\nx-goog-api-key=[redacted]\n'
+    + '{"api-key":"[redacted]","label":"unrelated"}\nGot bEaReR [redacted]; retry.');
+  assert.equal(redact(new Error('do not stringify'), fixture), '');
+});
+
+test('plain and malformed auth fields do not leave comma or semicolon suffixes', () => {
+  const text = 'X-API-Key: opaque,more;still-secret\nx-goog-api-key: "unterminated, more\n'
+    + '{"api-key":"unterminated, more\nkeep this next line';
+  assert.equal(redact(text), 'X-API-Key: [redacted]\nx-goog-api-key: [redacted]\n'
+    + '{"api-key":[redacted]\nkeep this next line');
+  assert.equal(redact('x-api-key: opaque,more', 'x-api-key'), '[redacted]: [redacted]');
+});
+
+test('malformed early closing quotes and overlapping matches mask the whole credential', () => {
+  const value = 'fixture"suffix';
+  const malformed = `{"api-key":"${value}"}`;
+  assert.equal(redact(malformed, value), '{"api-key":[redacted]');
+  assert.equal(redact(malformed), '{"api-key":[redacted]');
+  const overlapping = 'fixture/x-api-key:suffix';
+  assert.equal(redact(`Try ${overlapping}`, overlapping), 'Try [redacted]');
+});
+
+test('full key matches are not fragmented by header token punctuation', () => {
+  assert.equal(redact(`Got Bearer ${fixture}; retry.`, fixture), 'Got Bearer [redacted]; retry.');
+  assert.equal(redact('redacted', 'redacted'), '[hidden]');
+});
+
+test('percent escape case and base64 alphabet and padding are interchangeable', () => {
+  const { redact } = require('../ai-redact');
+  const value = 'fixture/ab>x';
+  const bytes = Buffer.from(value + 'y');
+  const forms = [encodeURIComponent(value).replace(/%[0-9A-F]{2}/g, pair => pair.toLowerCase()),
+    bytes.toString('base64url'), bytes.toString('base64').replace(/=+$/, '')];
+  assert.equal(redact(forms[0], value), '[redacted]');
+  for (const form of forms.slice(1)) assert.equal(redact(form, value + 'y'), '[redacted]');
+});
+
+test('a successful answer redacts full credentials, not names matching the prefix', () => {
+  const text = `Table ${prefix}; ${forms.join(' ')}; next table ${prefix}_inventory`;
+  const body = JSON.stringify({ choices: [{ message: { content: text } }] });
+  assert.deepEqual(WIRES.chat.parse(200, body, fixture), { text: `Table ${prefix}; ${forms.map(() => '[redacted]').join(' ')}; next table ${prefix}_inventory` });
+});
+
+test('error truncation never exposes the start of a credential crossing the cap', () => {
+  for (const form of forms) {
+    const padding = '.'.repeat(287);
+    const body = JSON.stringify({ error: { message: `${padding}${form}` } });
+    assert.equal(WIRES.chat.parse(429, body, fixture).error.msg, `HTTP 429: ${padding}[re`);
+  }
+});
+
+test('oversized errors, non-JSON errors and object messages expose status only', () => {
+  for (const body of [JSON.stringify({ error: { message: 'hidden' }, padding: 'é'.repeat(1024) }),
+    `not JSON: ${fixture}`, JSON.stringify({ error: { message: { _header: fixture } } })]) {
+    assert.deepEqual(WIRES.chat.parse(500, body, fixture), { error: { class: 'server', msg: 'HTTP 500' } });
+  }
+});
+
+test('a redaction error withholds the whole reply', t => {
+  const key = 'synthetic-fail-closed-key';
+  const { WIRES } = require('../ai-providers');
+  t.mock.method(RegExp, 'escape', () => { throw new Error(key); });
+  for (const [status, body] of [[200, { content: [{ type: 'text', text: key }] }], [401, { error: { message: key } }]]) {
+    assert.deepEqual(WIRES.anthropic.parse(status, JSON.stringify(body), key),
+      { error: { class: 'server', msg: 'Provider reply withheld' } });
+  }
+});

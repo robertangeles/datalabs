@@ -1,4 +1,5 @@
-// Wire format only. The caller assembles the current user turn and owns transport.
+// The caller assembles the current user turn and owns transport and the active credential.
+const { redact } = require('./ai-redact');
 function checkedText(value) {
   if (typeof value !== 'string') throw new TypeError('Expected text in the user turn or history');
   return value;
@@ -30,21 +31,30 @@ const reply = text => hasText(text) ? { text } : failure('empty', 'Provider retu
 const GEMINI_BLOCKED = new Set(['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII', 'IMAGE_SAFETY']);
 
 function parser(read) {
-  return (status, bodyText) => {
+  const parse = (status, bodyText, key) => {
+    const ok = status >= 200 && status < 300;
     let data;
-    if (hasText(bodyText)) {
+    // Drop oversized error detail instead of parsing a truncated JSON body.
+    if (hasText(bodyText) && (ok || Buffer.byteLength(bodyText) <= 2048)) {
       try { data = JSON.parse(bodyText); }
       catch {
-        if (status >= 200 && status < 300) return failure('server', 'Provider returned malformed JSON');
+        if (ok) return failure('server', 'Provider returned malformed JSON');
       }
     }
-    if (status >= 200 && status < 300) return read(data);
+    if (ok) {
+      const result = read(data);
+      return typeof result.text === 'string' ? { text: redact(result.text, key) } : result;
+    }
     const kind = status >= 300 && status < 400 ? 'redirect'
       : status === 401 || status === 403 ? 'auth'
       : status === 413 ? 'toolarge' : status === 429 ? 'rate' : 'server';
-    // Untrusted until the caller redacts it. Never include the raw response body.
+    // Redact the complete field before truncating, never the raw response body.
     const message = data?.error?.message;
-    return failure(kind, (`HTTP ${status}` + (hasText(message) ? `: ${message}` : '')).slice(0, 300));
+    return failure(kind, (`HTTP ${status}` + (hasText(message) ? `: ${redact(message, key)}` : '')).slice(0, 300));
+  };
+  // Fail closed: a thrown error can quote the key, so nothing from it or the reply gets out.
+  return (status, bodyText, key) => {
+    try { return parse(status, bodyText, key); } catch { return failure('server', 'Provider reply withheld'); }
   };
 }
 

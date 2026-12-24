@@ -196,8 +196,13 @@ test('native TLS/HTTPS against loopback fakes only', { timeout: 20000 }, async t
   });
   tls.setDefaultCACertificates([good]);
   const seen = new Set();
+  let echo;
   const server = track(https.createServer({ key: pem, cert: good }, (req, res) => {
     res.on('error', () => {}); requests++; seen.add(req.socket); req.resume();
+    if (echo) {
+      res.writeHead(429, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify(echo(req.headers.authorization)));
+    }
     if (mode === 'hold') return;
     if (mode === 'type') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end('secret'); }
     if (mode === 'large') {
@@ -230,6 +235,39 @@ test('native TLS/HTTPS against loopback fakes only', { timeout: 20000 }, async t
   // Positive control: the environment-configured global HTTPS agent reaches the fake proxy.
   await new Promise(resolve => { const r = https.get(`https://${key.host}/`, res => { res.resume(); resolve(); }); r.on('error', resolve); });
   assert.equal(proxyConnections, 1); assert.ok(proxyBytes > 0);
+
+  await t.test('K-ERR-1: fake hosted echoes do not reach any output sink', async t => {
+    const { format } = require('node:util');
+    const binding = { ...key, value: 'synthetic/"\\+=echo' };
+    const prefix = binding.value.split('/')[0];
+    const variants = [value => value, value => JSON.stringify(value).slice(1, -1), encodeURIComponent,
+      value => Buffer.from(value).toString('base64')];
+    const forms = variants.map(encode => encode(binding.value));
+    const audit = [], logs = [], stdout = [], stderr = [];
+    for (const level of ['debug', 'info', 'log', 'warn', 'error']) t.mock.method(console, level, (...args) => logs.push(format(...args)));
+    t.mock.method(process.stdout, 'write', value => { stdout.push(String(value)); return true; });
+    t.mock.method(process.stderr, 'write', value => { stderr.push(String(value)); return true; });
+    const cases = [...variants.map(encode => [encode, '[redacted]']),
+      [value => `Authorization: Bearer ${value}`, 'Authorization: [redacted]'],
+      [value => '.'.repeat(287) + value, '.'.repeat(287) + '[re']];
+    for (const [encode, expected] of cases) {
+      echo = header => ({ _header: header, rawHeaders: ['Authorization', header],
+        error: { message: encode(header.slice('Bearer '.length)), trace: header } });
+      const { status, bodyText } = await send('openai', request, binding);
+      assert.equal(status, 429);
+      assert.equal(JSON.parse(bodyText).error.message, encode(binding.value), 'fake received and echoed the sent credential');
+      const result = WIRES.chat.parse(status, bodyText, binding.value);
+      assert.deepEqual(result, { error: { class: 'rate', msg: `HTTP 429: ${expected}` } });
+      audit.push({ status, class: result.error.class, model: prefix }); // Metadata-only sink stub.
+      console.warn(result.error.msg);
+      process.stdout.write(result.error.msg);
+      process.stderr.write(result.error.msg);
+      for (const sink of [logs, stdout, stderr]) assert.equal(sink.at(-1), result.error.msg);
+      const visible = [JSON.stringify(result), JSON.stringify(audit), ...logs, stdout.join(''), stderr.join('')];
+      for (const form of forms) assert.ok(visible.every(value => !value.includes(form) && !value.includes(JSON.stringify(form).slice(1, -1))));
+    }
+    assert.equal(audit.length, 6);
+  });
 });
 
 test('validated path is snapshotted across asynchronous DNS', async t => {
