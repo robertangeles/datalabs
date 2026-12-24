@@ -495,7 +495,7 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
   function refusedPlainPassword(e) {
     return e.code === 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED'
       && e.message.startsWith('This MySQL account uses caching_sha2_password, which needs TLS for a password login: ')
-      && e.message.includes('the password was NOT sent in clear text. Tick "Use TLS"')
+      && e.message.includes('the password was NOT sent in clear text. Select "Use TLS"')
       && !/allowPublicKeyRetrieval|serverPublicKey/.test(e.message);
   }
 
