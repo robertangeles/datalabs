@@ -108,7 +108,24 @@ const read = async (rows, fail) => { install(rows, fail); try { return await db.
   const noSsl = Object.assign(new Error('Server does not support secure connection'), { code: 'HANDSHAKE_NO_SSL_SUPPORT' });
   try {
     opened.length = 0; wrapped(base(), noSsl);
-    await assert.rejects(db.introspectMysql(remote({})), e => e.message === 'The server db.example.com does not offer TLS: tick "No encryption" to connect without it. (The password and the schema would cross the network in plain text.)'); assert.deepStrictEqual(opened, [{ rejectUnauthorized: true }], 'no plain connection after the refusal');
+    await assert.rejects(db.introspectMysql(remote({})), e => e.message === 'The server db.example.com does not offer TLS: tick "No encryption" to connect without it. (The password and the schema would cross the network in plain text.)');
+    assert.strictEqual(opened.length, 1, 'no plain connection after the refusal');
+    assert.strictEqual(opened[0].rejectUnauthorized, true);
+    assert.strictEqual(opened[0].verifyIdentity, true);
+    assert.deepStrictEqual(opened[0].ca, ['default', 'system'].flatMap(type => require('node:tls').getCACertificates(type)));
+    opened.length = 0; wrapped(base(), null, Object.assign(new Error('caching_sha2_password refused key retrieval'), { code: 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED' }));
+    await assert.rejects(db.introspectMysql(conn), { code: 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED', message: /Use TLS.*certificate verification enabled.*DNS name/ });
+    assert.deepStrictEqual(opened, [undefined], 'one plaintext attempt, no retry');
+    opened.length = 0;
+    await assert.rejects(db.introspectMysql(remote({ plain: true })), e => e.code === 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED' && !e.message.includes('crossed the network'));
+    assert.deepStrictEqual(opened, [undefined], 'no false plaintext warning for refused key retrieval');
+    opened.length = 0;
+    await assert.rejects(db.introspectMysql({ ...conn, ssl: true }), { code: 'MYSQL_TLS_IP_IDENTITY_UNAVAILABLE' });
+    assert.deepStrictEqual(opened, [], 'a verified IP connection never reaches the driver');
+    for (const ssl of [false, true]) {
+      wrapped(base(), Object.assign(new Error('self-signed certificate'), { code: 'HANDSHAKE_SSL_ERROR' }));
+      await assert.rejects(db.introspectMysql(remote({ ssl })), { code: 'HANDSHAKE_SSL_ERROR', message: /DNS name.*certificate chain/ });
+    }
     opened.length = 0; const p = await db.introspectMysql(remote({ plain: true })); assert.deepStrictEqual(opened, [undefined], 'No encryption: one plain connection'); assert.strictEqual(p.warnings[0], db.plainWarning(remote({ plain: true })), 'the notice leads');
     // S2: an error after a plain connection carries the notice
     install(base(), [[/information_schema\.COLUMNS/, new Error('Query inactivity timeout')]]);

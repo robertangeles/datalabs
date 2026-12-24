@@ -42,7 +42,8 @@ async function plainNotices(page, kind, s, { refusal } = {}) {
   const hasList = await page.isVisible('#imp-schemas-load'); let first;
   if (hasList) { await page.click('#imp-schemas-load'); await until(page, () => document.getElementById('imp-schemas').options.length > 0, undefined, 30000); assert.strictEqual(await page.textContent('#imp-schemas-note'), PN, 'the list of schemas carries the notice'); first = await page.locator('#imp-schemas option').first().getAttribute('value'); }
   await page.fill('#imp-password', WRONG); await page.click('#imp-go'); await until(page, () => document.getElementById('imp-err').textContent.length > 0, undefined, 30000);
-  const bad = await errText(); assert.ok(bad.endsWith(` (${PN})`) && !bad.includes(WRONG) && !(s.pw && bad.includes(s.pw)), 'a wrong password over a plain connection: the error carries the notice: ' + bad);
+  const bad = await errText(), stopped = kind === 'mysql' && /server key could not be trusted without TLS/.test(bad);
+  assert.ok((stopped ? !bad.includes(PN) : bad.endsWith(` (${PN})`)) && !bad.includes(WRONG) && !(s.pw && bad.includes(s.pw)), 'a wrong password only carries the plaintext notice if login was not stopped first: ' + bad);
   await page.fill('#imp-password', s.pw); await page.click('#imp-go'); await until(page, () => document.getElementById('imp').open === false, undefined, 30000);
   assert.ok((await notesText(page)).split('\n').includes(PN), 'the notes of the import hold the notice');
   await page.selectOption('#viewmode', 'physical'); await compareTo(page, kind, P, hasList ? [first] : undefined); // (with a list: the Compare wizard's own schema list shows the notice too)
@@ -249,7 +250,31 @@ module.exports = test => {
     } finally { o.stop(); }
   }, 1500000);
 
-  // ---- a real MySQL (an isolated mysqld from an extracted Community tarball; the odd database of test/mysql.engine.js)
+  // ---- a real MySQL (an isolated mysqld from an extracted Community tarball)
+  test('live-mysql: a cold password login shows verified TLS guidance and imports after enabling TLS', async () => {
+    const myc = require('../mysqlcluster');
+    if (!myc.available) throw new Skip('MYSQL_HOME is not set (MySQL TLS import was not run)');
+    const my = await myc.start([], true);
+    let app;
+    try {
+      const login = { host: 'localhost', port: my.port, database: 'tls_test', user: 'schema_reader', pw: 'fixture-password' };
+      await myc.query(my, "CREATE DATABASE tls_test; CREATE TABLE tls_test.tls_table (id INT PRIMARY KEY); CREATE USER 'schema_reader'@'%' IDENTIFIED BY 'fixture-password' REQUIRE SSL; GRANT SELECT ON tls_test.* TO 'schema_reader'@'%'");
+      const launched = await launch(tmp(), { panel: false, env: { SSL_CERT_FILE: my.cert } });
+      app = launched.app; const { page } = launched;
+      await stub(app, 'showMessageBox', { response: 0 });
+      await cmd(page, 'import'); await fill(page, 'mysql', login); await page.click('#imp-go');
+      await until(page, () => document.getElementById('imp-err').textContent.length > 0, undefined, 30000);
+      const refusal = await page.textContent('#imp-err');
+      assert.match(refusal, /Use TLS.*certificate verification enabled.*DNS name/);
+      assert.ok(!refusal.includes(login.pw));
+      assert.strictEqual(await page.evaluate(() => M.e.length), 0, 'the refused login cannot import anything');
+      await page.check('#imp-ssl'); assert.strictEqual(await page.evaluate(() => impConn().sslInsecure), false);
+      await page.fill('#imp-password', login.pw);
+      await page.click('#imp-go'); await until(page, () => M.e.length > 0 || document.getElementById('imp-err').textContent.length > 0, undefined, 30000);
+      assert.strictEqual(await page.textContent('#imp-err'), '');
+      assert.deepStrictEqual(await page.evaluate(() => M.e.map(e => e.n)), ['tls_table']);
+    } finally { try { if (app) await close(app); } finally { my.stop(); } }
+  }, 120000);
   test('live-mysql: the Reverse Engineer and Compare wizards on a real MySQL (Import of the odd database, notes, no version note, the unchanged model against its own database converges)', async () => {
     const myc = require('../mysqlcluster');
     if (!myc.available) throw new Skip('MYSQL_HOME is not set (the wizards were not run against a real MySQL)');

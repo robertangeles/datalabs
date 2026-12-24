@@ -1,6 +1,6 @@
 'use strict';
 // Renderer. Every model mutation ends in commit(key): history snapshot, dirty flag, recovery file, redraw.
-const APP_VERSION = '1.3.4'; // the About box and the SQL banner; test/page.test.js fails when it differs from package.json
+const APP_VERSION = '1.3.5'; // the About box and the SQL banner; test/page.test.js fails when it differs from package.json
 let VIEW = 'logical'; // UI state, not part of the model
 let M = blank(), cur = null, sel = null, mode = null, pend = null, pendSc = null, drag = null, pan = null, recTimer = 0;
 let repo = null; // {dir, branch, head, changes} while the model lives in a git repository

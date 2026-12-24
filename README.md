@@ -126,6 +126,7 @@ npm run test:engines      # runs generated SQL in real engines
 
 - Reverse engineering is read-only. Every Db2 statement ends `FOR READ ONLY WITH UR`.
 - A database on another computer is connected with TLS and its certificate verified. If it offers none, the connection stops and tells you; plain text only happens if you tick "No encryption", and the import then says the connection was not encrypted.
+- Some MySQL password logins that worked without TLS in v1.3.4 now stop, even on localhost. Select **Use TLS** and leave certificate verification on. Enter a DNS name listed in the server certificate. If the certificate is not trusted, ask your DBA to check the chain and configure the trusted CA in your system's certificate store.
 - Passwords are not written into models, logs or error messages. A remembered password is stored through the operating system's key store.
 - Automation scripts run in a hidden window with no network, no files and no Node, and stop after 10 seconds. They can still rewrite your model (undoable).
 - Opening a git repository that someone else made is refused if its configuration can run programs.
