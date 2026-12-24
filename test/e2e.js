@@ -2044,10 +2044,10 @@ test('round34: foreign keys — the parent key\'s own name, unify a duplicate, a
   if (shard !== undefined) {
     const eligible = selected.length;
     // Compare names by code unit, not by the machine's locale. Unsharded runs keep registration order.
-    // shortcut: pin the ~32s golden-thread round to the fastest Linux shard; revisit if the critical path shifts.
+    // shortcut: pin the ~32s golden-thread round to the lightest Linux shard (2); revisit if the critical path shifts.
     const goldenThread = 'round20: import a model file, walk the golden thread, and export Databricks and Snowflake';
     selected = selected.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
-      .filter(([name], i) => ((!only && shardTotal === 4 && name === goldenThread) ? 2 : i % shardTotal) === shardIndex - 1);
+      .filter(([name], i) => ((!only && shardTotal === 4 && name === goldenThread) ? 1 : i % shardTotal) === shardIndex - 1);
     const total = only ? ` (${rounds.length} total before filtering)` : '';
     console.log(`E2E shard ${shard}: selected ${selected.length} of ${eligible} rounds${total}`);
     for (const [name] of selected) console.log(`  SELECTED ${name}`);
