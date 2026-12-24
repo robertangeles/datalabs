@@ -515,12 +515,12 @@ module.exports = async ({ note, m, ddl, db, rv, CMP, fx, myc, sample, CMT }) => 
     const wrong = await read({ user: 'tlsuser', password: 'tlsuser', ssl: true, sslInsecure: true }).then(() => null, e => e); // the local fixture's self-signed certificate and a deliberately incorrect password
     assert.ok(wrong && wrong.code === 'ER_ACCESS_DENIED_ERROR' && /tlsuser/.test(wrong.message), wrong && wrong.message);
     assert.ok(!/tlsuser/.test(db.scrub(wrong, 'tlsuser')) && /\*\*\*/.test(db.scrub(wrong, 'tlsuser')), db.scrub(wrong, 'tlsuser'));
-    await assert.rejects(read({ user: 'tlsuser', password: tlsPassword, ssl: true }), e => /self.signed|CERT|UNABLE_TO/i.test(`${e.code} ${e.message}`), 'TLS verifies the certificate: the auto-generated one is refused');
+    await assert.rejects(read({ host: 'localhost.', user: 'tlsuser', password: tlsPassword, ssl: true }), e => /self.signed|CERT|UNABLE_TO/i.test(`${e.code} ${e.message}`), 'TLS verifies the certificate: the auto-generated one is refused');
     assert.strictEqual((await read({ user: 'tlsuser', password: tlsPassword, ssl: true, sslInsecure: true })).schema.tables.length, 1, 'TLS with verification skipped (self-signed dev server)');
-    // a host that is not this computer: TLS first, verified; a certificate problem is an error with the way out, never a reason to go plain
+    // Non-loopback policy branch (using a loopback fixture): verify TLS without falling back to plain.
     const named = await read({ host: 'localhost.', user: 'reader' }).then(() => null, e => e);
-    assert.ok(named && /Tick "Use TLS" and "Skip certificate verification"/.test(named.message), named && named.message);
-    note(`${tag}: connection — plain password refused for both accounts; passwordless plain TCP and TLS controls pass`, 'VERIFIED');
+    assert.ok(named && /DNS name.*certificate chain and trust/.test(named.message), named && named.message);
+    note(`${tag}: connection — plain password refused for both accounts; passwordless plain TCP and TLS controls pass; certificate hint and password scrubbing verified`, 'VERIFIED');
   }
 
   // A server that has no TLS at all: a host that is not this computer is refused unless No encryption is ticked, and then the import says so, in db.js words.
