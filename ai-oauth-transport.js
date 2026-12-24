@@ -1,3 +1,4 @@
+// eslint-disable-next-line no-restricted-syntax -- fixed-destination OAuth token transport
 const https = require('node:https');
 
 // No DNS, proxy, or provider wiring: this scaffold can only reach a local
