@@ -1,0 +1,331 @@
+// DR-1/2: the register is closed by object kind. Shapes after ':' describe
+// children; '@' denotes an ID lookup, '-' a local-only ID, '[]' a list,
+// and '*' an opaque, never-projected dictionary with user-defined keys.
+const row = groups => Object.freeze(Object.fromEntries(Object.entries(groups).flatMap(([cls, fields]) =>
+  fields.split(' ').map(field => { const [key, shape = ''] = field.split(':'); return [key, Object.freeze({ cls, shape })]; }))));
+const dictionaryBindings = 'df ru rv udt rt';
+const governanceBindings = 'frz nt ab:GovernanceBinding[] sv:GovernanceBinding[]';
+const REGISTER = Object.freeze({
+  M: row({ S: 'name target catalog e:E[] r:R[] sc:S[] domains:D[] glossary:Glossary[] diagrams:Diagram[] schemas:Schema[] views:V[]',
+    I: 'desc dflows:DataFlow[] dmrules:Rule[] flows:Flow[] udm:Usage[] bdo:Business[] systems:System[]', P: 'au co cr', G: 'naming:Naming attach:Attachment[]',
+    X: 'v ve cy platform version mapping lines notation subinh seq:Seq opt:Options props:* concepts:Concept[] crels:ConceptRel[] vr:ViewRel[] procs:Proc[] metrics:Metric[] dmp:Movement[] dn:Denorm[] physical:Physical[] pm sfx typemap:* gen:Gen fkv draw:Draw[] fonts:* colors:* cinh ql:* ab:* lp:Bindings pp:Bindings '
+      + 'defaults:DictionaryExpression[] rules:DictionaryExpression[] refvals:ReferenceValues[] udts:UserType[] nsts:DictionaryName[] atypes:PropertyType[] atts:DictionaryProperty[] sectypes:DictionaryName[] secprops:DictionaryProperty[]' }),
+  E: row({ S: 'id:@E n pn sc lo po a:A[] ak:Key[] idx:Key[]', I: 'bn note d tags:* cmt:Comment[] lin:Lineage', C: 'pre post ck:Check[]', P: 'steward gr:Grant[]', G: `sub cls ns sec:Security att:* ref ${governanceBindings}`,
+    X: `x y sz:Size bg ol fc:* ff:* rs:* col no pkn kind st:Storage cap:Capacity cx:* dng ${dictionaryBindings}` }),
+  A: row({ S: 'id:@A n pn t pt:Types pk nn uq ai gbd fk:FK dom:@D', I: 'd note tags:* lin:Lineage', C: 'def rx', P: 'steward', G: `gt gi ref ${governanceBindings}`, X: `dsave rn cap:Capacity seed inc cx:* ${dictionaryBindings}` }),
+  Types: row({ S: 'postgres mysql sqlite oracle sqlserver db2 databricks snowflake' }),
+  FK: row({ S: 'rel:@R ref:@A role also:FKLink[]', X: 'crole col nat ov nul ns:FKNotes' }),
+  FKLink: row({ S: 'rel:@R ref:@A role', X: 'crole col nat ov nul ns:FKNotes' }),
+  FKNotes: row({ I: 'd note' }),
+  Key: row({ S: 'id:- n pn cols:@A[] uq', X: 'st:Storage' }),
+  R: row({ S: 'id:@R p:@E c:@E ident card opt copt cd cn sk:@A[] vp vc sc:@S', I: 'd bn note dh noteh', G: 'att:*',
+    X: 'sub no lo po dng nck nfr dis dfr idf nvl inh cinh cfz cname cx:* bd:* ls col trg:* pkey cnt:* hid vpos:* dk:*' }),
+  S: row({ S: 'id:@S p:@E type mem disc:@A', I: 'd note cmt:Comment[]', G: 'att:*', X: 'col' }),
+  D: row({ S: 'id:@D n t nn', I: 'd', C: 'def', G: governanceBindings, X: `an cn pt:Types ${dictionaryBindings}` }),
+  Glossary: row({ S: 'id:- term abbr', I: 'def syn cat', P: 'steward', G: 'status' }),
+  Diagram: row({ S: 'id:- n', I: 'd', X: 'par inh objs:DiagramObject[] ha:* disp:*' }),
+  DiagramObject: row({ S: 'id:-', X: 'x y' }),
+  Schema: row({ S: 'n', I: 'd tags:*' }),
+  V: row({ S: 'id:@V n pn sc tb:Source[] vc:ViewColumn[]', I: 'note d', C: 'sql w g h', P: 'gr:Grant[]', X: 'x y dist cl alpha chk lo po col' }),
+  Source: row({ S: 'id:@source e:@object', X: 'al' }),
+  ViewColumn: row({ S: 'id:@column al t:@source a:@A c:@origin', C: 'x', I: 'd' }),
+  ViewRel: row({ S: 'id:- p c', X: 'bd:* ls col' }),
+  Check: row({ S: 'id:-', C: 'x', X: 'n' }),
+  Comment: row({ I: 't', P: 'u d' }),
+  Grant: row({ S: 'id:-', P: 'to k priv rv' }),
+  Security: row({ G: 'cls pii law' }),
+  Naming: row({ G: 'style requireTerms' }),
+  Attachment: row({ S: 'id:-', G: 'n t d opts' }),
+  Storage: row({ X: 'ts part clu ora:OracleStorage pt:Partition' }),
+  OracleStorage: row({ X: 'org onCommit buf cache temp compress rowMove nolog par ext pctFree pctUsed iniTrans maxTrans parDeg parInst initExt nextExt pctInc minExt maxExt freeLists freeGroups' }),
+  Partition: row({ X: 'ty cols rows:PartitionRow[]' }),
+  PartitionRow: row({ X: 'n v ts nl buf pctFree pctUsed iniTrans maxTrans initExt nextExt pctInc minExt maxExt freeLists freeGroups' }),
+  Size: row({ X: 'w h' }),
+  Capacity: row({ X: 'rows grow per aw pn max unit dyn' }),
+  Bindings: row({ X: 'ab:* sv:* off nh:NameHandling', C: 'pre post' }),
+  // Dictionary declarations and their IDs stay local; binding leaves inherit their path's class.
+  DictionaryExpression: row({ X: 'id n x d ab:DictionaryBinding[] cmt:DictionaryComment[]' }),
+  DictionaryBinding: row({ X: 'id v' }),
+  DictionaryComment: row({ X: 't u d' }),
+  GovernanceBinding: row({ G: 'id v' }),
+  ReferenceValues: row({ X: 'id n k not min max items:ReferenceValueItem[] d ab:DictionaryBinding[] cmt:DictionaryComment[]' }),
+  ReferenceValueItem: row({ X: 'v d' }),
+  UserType: row({ X: 'id n t nn df ru d ab:DictionaryBinding[] cmt:DictionaryComment[]' }),
+  DictionaryName: row({ X: 'id n' }),
+  PropertyType: row({ X: 'id n use' }),
+  DictionaryProperty: row({ X: 'id ty n vt' }),
+  NameHandling: row({ X: 'sp cs iv' }),
+  Seq: row({ X: 'e r' }),
+  Options: row({ X: 'entNameLen rolePrefix fkSync attrOrder caseShift dtype dwidth dscale dnull pkSeq noContain' }),
+  Concept: row({ S: 'id:- n e', I: 'd', X: 'x y col' }),
+  ConceptRel: row({ S: 'id:- a b card r sub v1 v2', X: 'bd:* ls col' }),
+  Proc: row({ S: 'id:-', X: 'n kind e sc pn', I: 'd', C: 'sql' }),
+  Metric: row({ S: 'id:-', X: 'n sc', I: 'd', C: 'yaml' }),
+  System: row({ S: 'id:-', I: 'd', X: 'n kind type conn:Conn tables:SystemTable[]' }),
+  Conn: row({ X: 'host svc port dbms ver path ftype enc' }),
+  SystemTable: row({ S: 'id:-', X: 'n en o d lin:Lineage cols:SystemColumn[]' }),
+  SystemColumn: row({ X: 'n t nn pk d' }),
+  Flow: row({ S: 'id:-', I: 'd', C: 'rule', X: 'from:Endpoint to:Endpoint lv' }),
+  Endpoint: row({ X: 'e a s t c' }),
+  DataFlow: row({ S: 'id:-', I: 'd tr:Transform[]', X: 'n cm:FlowNode[] st:FlowEdge[]' }),
+  FlowNode: row({ S: 'id:-', X: 'ep:Endpoint x y' }),
+  FlowEdge: row({ S: 'id:-', X: 'a b' }),
+  Transform: row({ S: 'id:-', I: 'biz', C: 'code', X: 'n type in:Endpoint[] out:Endpoint[] rules:RuleValue[] ab x y' }),
+  Lineage: row({ I: 'rules:RuleValue[]', X: 'freq last' }),
+  Rule: row({ S: 'id:-', I: 'x v items di', X: 'n type' }),
+  RuleValue: row({ X: 'r', I: 'v' }),
+  Movement: row({ S: 'id:-', X: 'm sl tl sync src:* tgt:*' }),
+  Usage: row({ I: 'd nt', X: 'a b' }),
+  Business: row({ S: 'id:-', I: 'd note', X: 'n pn x y root ents' }),
+  Denorm: row({ S: 'id:-', X: 'n kind base col cols en kids parent parts:DenormPart[] rep t tabs tn to' }),
+  DenormPart: row({ X: 'en own sub tn' }),
+  Physical: row({ S: 'id:-', I: 'd cmt:Comment[]', X: 'n catalog sfx target platform version mapping dn:Denorm[] e:E[] r:R[] sc:S[] views:V[] vr:ViewRel[] diagrams:Diagram[] draw:Draw[] bdo:Business[] gen:Gen pp:Bindings subinh typemap:*' }),
+  Gen: row({ X: 'comments colComments' }),
+  Draw: row({ S: 'id:-', X: 'x y sz bg ol fc ff rs col n t w h' }),
+});
+
+const own = (o, key) => o && Object.hasOwn(o, key) ? o[key] : undefined;
+const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const list = v => Array.isArray(v) ? v : [];
+const rows = (o, key) => list(own(o, key)).filter(object);
+const scalar = v => typeof v === 'string' || typeof v === 'boolean' || Number.isFinite(v);
+const numbered = (items, prefix) => new Map(items.map((o, i) => [own(o, 'id'), `${prefix}${i + 1}`]));
+const id = o => own(o, 'id');
+function byId(items) {
+  const index = new Map();
+  for (const o of items) {
+    const key = id(o);
+    if (typeof key !== 'string' || !key || index.has(key)) throw new TypeError('Missing or duplicate model ID');
+    index.set(key, o);
+  }
+  return index;
+}
+
+const nameSlots = o => [own(o, 'n'), own(o, 'pn')].filter(v => typeof v === 'string' && v.length);
+function deniedNames(entities, attributes, withheld) {
+  const names = new Set(entities.filter(e => withheld.has(e)).flatMap(nameSlots));
+  const included = new Set(attributes.filter(a => !withheld.has(a)).flatMap(nameSlots));
+  const byLength = new Map();
+  for (const name of included) {
+    if (!byLength.has(name.length)) byLength.set(name.length, []);
+    byLength.get(name.length).push(name);
+  }
+  for (const name of new Set(attributes.filter(a => withheld.has(a)).flatMap(nameSlots))) {
+    // Match exactly, using JS Unicode simple case folding, not lowercasing.
+    if (included.has(name)) continue;
+    const exact = new RegExp(`^${RegExp.escape(name)}(?![\\s\\S])`, 'iu');
+    if (!byLength.get(name.length)?.some(n => exact.test(n))) names.add(name);
+  }
+  return names;
+}
+
+// R15: metadata stays local. Scope is null or a Set of selected entity/view IDs.
+// Override IDs are for this request only and never widen scope. excludeLaw is
+// an internal policy parameter (DR-6 defaults it on), not a free-text switch.
+function excludedRefs(M, scope = null, switches = {}) {
+  if (!object(M) || !Array.isArray(own(M, 'e')) || !Array.isArray(own(M, 'r'))) throw new TypeError('Expected a model with e and r lists');
+  const excludedIds = own(switches, 'excludedIds'), overrideIds = own(switches, 'overrideIds');
+  if ([scope ?? undefined, excludedIds, overrideIds].some(s => s !== undefined && !(s instanceof Set))) throw new TypeError('Expected Sets of object IDs');
+  const e = rows(M, 'e'), a = e.flatMap(o => rows(o, 'a')), r = rows(M, 'r'), sc = rows(M, 'sc');
+  const v = rows(M, 'views'), diagrams = rows(M, 'diagrams'), concepts = rows(M, 'concepts');
+  const E = byId(e), A = byId(a), R = byId(r), S = byId(sc), objects = byId([...e, ...v, ...concepts]);
+  const attrs = new Map(e.map(o => [id(o), new Set(rows(o, 'a').map(id))]));
+  const viewCols = new Map(v.map(o => [id(o), byId(rows(o, 'vc'))]));
+  const diagramsById = byId(diagrams);
+  const domains = rows(M, 'domains'), domainsById = byId(domains);
+
+  // A reverse dependency queue visits each affected artifact once. Missing
+  // required targets are unsafe too. Nodes are objects, not untyped raw IDs.
+  const withheld = new Set(), queue = [], dependents = new Map(), overridden = new Set();
+  function omit(o) {
+    if (o && !withheld.has(o)) { withheld.add(o); queue.push(o); }
+  }
+  function needs(o, dependency) {
+    if (!o) return;
+    if (!dependency) { omit(o); return; }
+    if (!dependents.has(dependency)) dependents.set(dependency, []);
+    dependents.get(dependency).push(o);
+  }
+  function component(parent, child) { needs(parent, child); needs(child, parent); }
+  const optional = (o, key, index) => { const val = own(o, key); if (val !== undefined) needs(o, index.get(val)); };
+  const outside = o => scope != null && !scope.has(id(o));
+  for (const o of e) {
+    const sec = own(o, 'sec'), marked = ['confidential', 'restricted'].includes(own(sec, 'cls')) || own(sec, 'pii') === true
+      || (own(switches, 'excludeLaw') !== false && list(own(sec, 'law')).length > 0) || excludedIds?.has(id(o));
+    if (outside(o)) omit(o);
+    else if (marked && overrideIds?.has(id(o))) overridden.add(id(o));
+    else if (marked) omit(o);
+    for (const col of rows(o, 'a')) {
+      needs(col, o);
+      const fk = own(col, 'fk');
+      if (fk !== undefined) for (const link of [fk, ...list(own(fk, 'also'))]) {
+        needs(col, R.get(own(link, 'rel')));
+        needs(col, A.get(own(link, 'ref')));
+      }
+    }
+    for (const key of [...rows(o, 'ak'), ...rows(o, 'idx')]) {
+      needs(key, o);
+      for (const ref of list(own(key, 'cols'))) needs(key, attrs.get(id(o)).has(ref) && A.get(ref));
+    }
+  }
+  const scoped = withheld.size > 0 || scope != null || v.some(o => excludedIds?.has(id(o)));
+  for (const rel of r) {
+    const parent = E.get(own(rel, 'p'));
+    needs(rel, parent);
+    needs(rel, E.get(own(rel, 'c')));
+    for (const ref of list(own(rel, 'sk'))) needs(rel, A.get(ref));
+    const keyId = own(rel, 'pkey');
+    if (keyId !== undefined) needs(rel, rows(parent, 'ak').find(k => id(k) === keyId));
+    else for (const col of rows(parent, 'a')) if (own(col, 'pk') === true) needs(rel, col);
+    const cluster = own(rel, 'sc');
+    if (cluster !== undefined) needs(rel, S.get(cluster));
+  }
+  for (const cluster of sc) {
+    needs(cluster, E.get(own(cluster, 'p')));
+    optional(cluster, 'disc', A);
+  }
+  for (const o of v) {
+    if (outside(o) || excludedIds?.has(id(o))) omit(o);
+    // Opaque SQL can reference a hidden object without a model ID.
+    if (scoped && (!Array.isArray(own(o, 'tb')) || ['w', 'g', 'h'].some(k => own(o, k)))) omit(o);
+    const sources = byId(rows(o, 'tb'));
+    for (const t of sources.values()) { component(o, t); needs(t, objects.get(own(t, 'e'))); }
+    for (const col of viewCols.get(id(o)).values()) {
+      component(o, col);
+      const t = sources.get(own(col, 't')), source = own(t, 'e'), attr = own(col, 'a'), origin = own(col, 'c');
+      needs(col, t);
+      if (attr !== undefined) needs(col, attrs.get(source)?.has(attr) && A.get(attr));
+      if (origin !== undefined) needs(col, viewCols.get(source)?.get(origin));
+      if (scoped && own(col, 'x') !== undefined) omit(col);
+    }
+  }
+  for (const o of concepts) { if (outside(o)) omit(o); optional(o, 'e', E); }
+  for (const rel of rows(M, 'vr')) {
+    needs(rel, objects.get(own(rel, 'p')));
+    needs(rel, objects.get(own(rel, 'c')));
+  }
+  for (const rel of rows(M, 'crels')) {
+    needs(rel, objects.get(own(rel, 'a')));
+    needs(rel, objects.get(own(rel, 'b')));
+    optional(rel, 'r', R);
+  }
+  for (const d of diagrams) {
+    optional(d, 'par', diagramsById);
+    for (const o of rows(d, 'objs')) { component(d, o); needs(o, objects.get(id(o))); }
+    const hidden = own(d, 'ha');
+    if (object(hidden)) for (const [owner, columns] of Object.entries(hidden)) {
+      needs(d, E.get(owner));
+      for (const ref of list(columns)) needs(d, A.get(ref));
+    }
+  }
+  for (const o of rows(M, 'udm')) for (const key of ['a', 'b']) needs(o, E.get(own(o, key)));
+  for (const o of rows(M, 'bdo')) {
+    optional(o, 'root', E);
+    for (const ref of list(own(o, 'ents'))) needs(o, E.get(ref));
+  }
+  for (const proc of rows(M, 'procs')) optional(proc, 'e', E);
+
+  const ruleBindings = [];
+  function bind(owner) {
+    for (const rule of rows(owner, 'rules')) { needs(rule, owner); ruleBindings.push(rule); }
+  }
+  for (const o of [...e, ...a, ...rows(M, 'systems').flatMap(s => rows(s, 'tables'))]) {
+    const lin = own(o, 'lin');
+    if (object(lin)) { needs(lin, o); bind(lin); }
+  }
+  function endpoint(owner, ep) {
+    const entity = own(ep, 'e'), col = own(ep, 'a');
+    if (entity !== undefined) needs(owner, E.get(entity));
+    if (col !== undefined) needs(owner, attrs.get(entity)?.has(col) && A.get(col));
+  }
+  for (const f of rows(M, 'flows')) for (const key of ['from', 'to']) endpoint(f, own(f, key));
+  for (const f of rows(M, 'dflows')) {
+    for (const n of rows(f, 'cm')) { component(f, n); endpoint(n, own(n, 'ep')); }
+    for (const t of rows(f, 'tr')) {
+      component(f, t);
+      for (const ep of [...rows(t, 'in'), ...rows(t, 'out')]) endpoint(t, ep);
+      bind(t);
+    }
+    for (const edge of rows(f, 'st')) needs(edge, f);
+  }
+  for (let i = 0; i < queue.length; i++) for (const dependent of dependents.get(queue[i]) ?? []) omit(dependent);
+
+  // A group's surviving links are independent; only a group with no surviving members is withheld.
+  const keptGroups = new Set(), withheldGroups = new Set();
+  for (const rel of r) if (own(rel, 'sc') !== undefined) (withheld.has(rel) ? withheldGroups : keptGroups).add(own(rel, 'sc'));
+  for (const cluster of sc) if (withheldGroups.has(id(cluster)) && !keptGroups.has(id(cluster))) omit(cluster);
+
+  // A shared definition is not itself a reference to an excluded owner.
+  function omitExclusive(definitions, owners, target) {
+    const used = new Set(), hidden = new Set();
+    for (const owner of owners) (withheld.has(owner) ? hidden : used).add(target(owner));
+    for (const def of definitions) if (hidden.has(def) && !used.has(def)) omit(def);
+  }
+  const schemas = rows(M, 'schemas');
+  const schemaKey = s => typeof s === 'string' ? s.toLowerCase() : undefined;
+  const schemaNames = new Map(schemas.map(s => [schemaKey(own(s, 'n')), s]));
+  omitExclusive(domains, a, o => domainsById.get(own(o, 'dom')));
+  omitExclusive(schemas, [...e, ...v], o => schemaNames.get(schemaKey(own(o, 'sc'))));
+  const glossary = rows(M, 'glossary'), rules = rows(M, 'dmrules');
+  const terms = byId(glossary), termKey = s => typeof s === 'string' ? s.trim().toLowerCase() : undefined;
+  const byTerm = new Map(glossary.map(g => [termKey(own(g, 'term')), g])), rulesById = byId(rules);
+  omitExclusive(glossary, a, o => terms.get(own(o, 'gi')) ?? byTerm.get(termKey(own(o, 'gt'))));
+  omitExclusive(rules, ruleBindings, rule => rulesById.get(own(rule, 'r')));
+
+  const unclassified = e.filter(o => !withheld.has(o) && !overridden.has(id(o)) && !own(own(o, 'sec'), 'cls') && own(own(o, 'sec'), 'pii') !== true)
+    .map(o => ({ id: id(o), name: own(o, 'n') }));
+  const ids = objects => new Set(objects.filter(o => withheld.has(o)).map(id));
+  return { withheld, entities: ids(e), attributes: ids(a), relationships: ids(r), names: deniedNames(e, a, withheld),
+    withheldGroups, overridden, unclassified: { count: unclassified.length, entities: unclassified } };
+}
+
+// This slice is structure-only even when asked for text. Enabling any text
+// awaits the data rules decisions and the pre-egress controls (DR-8–13).
+function build(M, scope = null, switches = {}) {
+  const { withheld, withheldGroups, unclassified, overridden } = excludedRefs(M, scope, switches);
+  const kept = (o, key) => rows(o, key).filter(row => !withheld.has(row));
+  const e = kept(M, 'e'), r = kept(M, 'r'), sc = kept(M, 'sc'), domains = kept(M, 'domains'), views = kept(M, 'views');
+  const E = numbered(e, 'E'), A = new Map(e.flatMap(o => [...numbered(kept(o, 'a'), `${E.get(own(o, 'id'))}.`)]));
+  const maps = { E, A, R: numbered(r, 'R'), S: numbered(sc, 'S'), D: numbered(domains, 'D'), V: numbered(views, 'V') };
+  const sources = new Map(), columns = new Map(), origins = new Map();
+  for (const v of views) {
+    const id = own(v, 'id'), alias = maps.V.get(id), tb = rows(v, 'tb');
+    sources.set(id, numbered(tb, `${alias}.T`));
+    columns.set(id, numbered(rows(v, 'vc'), `${alias}.`));
+    origins.set(id, new Map(tb.map(t => [own(t, 'id'), own(t, 'e')])));
+  }
+  const aliasMap = new Map([E, A, maps.R].flatMap(m => [...m].map(([id, alias]) => [alias, id])));
+  const top = { e, r, sc, domains, views, schemas: kept(M, 'schemas') };
+
+  function project(kind, data, view) {
+    if (!object(data) || withheld.has(data)) return;
+    if (kind === 'V') view = own(data, 'id');
+    if ((kind === 'FK' || kind === 'FKLink') && (!A.has(own(data, 'ref')) || !maps.R.has(own(data, 'rel')))) return;
+    function value(shape, input) {
+      if (input === undefined || shape === '-') return;
+      if (shape.endsWith('[]')) return Array.isArray(input)
+        ? input.map(item => value(shape.slice(0, -2), item)).filter(item => item !== undefined) : undefined;
+      if (!shape) return scalar(input) ? input : undefined;
+      if (!shape.startsWith('@')) return project(shape, input, view);
+      if (typeof input !== 'string') return;
+      const ref = shape.slice(1);
+      if (ref === 'source') return sources.get(view)?.get(input);
+      if (ref === 'column') return columns.get(view)?.get(input);
+      if (ref === 'origin') return columns.get(origins.get(view)?.get(own(data, 't')))?.get(input);
+      if (ref === 'object') return E.get(input) ?? maps.V.get(input);
+      return maps[ref].get(input);
+    }
+    const out = {};
+    for (const [key, { cls, shape }] of Object.entries(REGISTER[kind])) {
+      if (cls !== 'S') continue;
+      const original = own(data, key);
+      const projected = value(shape, kind === 'M' && original !== undefined && Object.hasOwn(top, key) ? top[key] : original);
+      if (projected !== undefined) out[key] = projected;
+    }
+    if (kind === 'S' && out.type === 'c' && withheldGroups.has(id(data))) out.type = 'i';
+    return out;
+  }
+  return { payload: JSON.stringify(project('M', M)), aliasMap, sentText: new Set(), unclassified, overridden };
+}
+
+module.exports = { build, excludedRefs, REGISTER };
