@@ -207,6 +207,8 @@ test('confirmed Clear: cancel keeps rows; Clear leaves none, even after late wri
   assert.equal(jsonl(file), before);
   assert.deepEqual(await audit.confirmClear(answer(1)), ok);
   assert.equal(jsonl(file), '');
+  assert.deepEqual(audit.append(sent), refused); // Unrecorded send: the caller must not send.
+  assert.equal(jsonl(file), '');
   assert.deepEqual(audit.append({ ...sent, event: 'answer' }), ok); // Late write: dropped, no warning.
   assert.equal(jsonl(file), '');
   assert.deepEqual(audit.append({ ...sent, req: '11111111-2222-3333-4444-555555555555' }), ok);

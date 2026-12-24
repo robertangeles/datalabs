@@ -194,8 +194,9 @@ function createAudit(options) {
   return {
     append: event => run(() => {
       const bytes = Buffer.from(line(event, input));
-      const { req } = JSON.parse(bytes);
-      if (cleared.has(req)) return;
+      const { req, event: kind } = JSON.parse(bytes);
+      // A dropped 'send' must not report ok: the caller would send unaudited (DR-29).
+      if (cleared.has(req)) { if (kind === 'send') refuse(); return; }
       inDirectory(userData, file => {
         const fd = openLog(file, O_APPEND, true);
         try {
