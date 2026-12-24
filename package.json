@@ -59,6 +59,7 @@
       "index.html",
       "app.js",
       "docstate.js",
+      "ai-providers.js",
       "ai-payload.js",
       "entityeditor.js",
       "dictionary.js",
