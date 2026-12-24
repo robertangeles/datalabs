@@ -137,6 +137,43 @@ module.exports = test => {
     await page.click('#gd-close'); await app.close();
   });
 
+  test('generate-database: MySQL DATETIMEOFFSET overrides show a note only for emitted temporal columns', async () => {
+    const out = path.join(tmp(), 'my-override.sql');
+    const note = /^Customer\.Placed At \(DATETIMEOFFSET\): DATETIME\(6\) does not keep the writer's UTC offset .*time_zone '\+00:00' \(UTC\)\.$/;
+    const { app, page } = await launch(tmp()); page.setDefaultTimeout(8000);
+    const M = { ...model('mysql'), platform: 'mysql', version: 'MySQL 8.x' };
+    M.e[0].a.push(
+      { id: 'cu_ts', n: 'Placed At', t: 'DATETIMEOFFSET', pt: { mysql: 'DATETIME(6)' } },
+      { id: 'cu_text', n: 'Offset Text', t: 'DATETIMEOFFSET', pt: { mysql: 'VARCHAR(40)' } },
+      { id: 'cu_wall', n: 'Wall Time', t: 'DATETIME', pt: { mysql: 'DATETIME(6)' } },
+    );
+    M.e.push({ id: 'concept', n: 'Logical Event', lo: true, x: 0, y: 0, a: [{ id: 'concept_ts', n: 'Logical Offset', t: 'DATETIMEOFFSET', pt: { mysql: 'DATETIME(6)' } }] });
+    try {
+      await page.evaluate(x => { load(x, null); }, M);
+      await until(page, () => /Model checks/.test(document.getElementById('pn').textContent));
+      const notes = await page.locator('#pn li.chk-info').allTextContents();
+      assert.strictEqual(notes.length, 1, 'text storage, zone-less DATETIME and logical-only entities get no offset note');
+      assert.match(notes[0], note);
+      assert.doesNotMatch(await page.textContent('#pn'), /refuses/);
+      await cmd(page, 'genDb'); await until(page, () => document.getElementById('gd').open && !!document.getElementById('gd-path').value);
+      await stub(app, 'showSaveDialog', { canceled: false, filePath: out }); await page.click('#gd-pick'); await until(page, o => document.getElementById('gd-path').value === o, out);
+      await page.click('#gd-next'); await page.click('#gd-next');
+      await page.click('#gd-finish'); await until(page, () => !!document.getElementById('gd-log'));
+      const log = await page.textContent('#gd-log');
+      const diagnostic = log.split('\n').filter(line => /^(?:Note|Warning|Error):/.test(line));
+      assert.strictEqual(diagnostic.length, 1, log);
+      assert.ok(diagnostic[0].startsWith('Note: '), log);
+      assert.match(diagnostic[0].slice('Note: '.length), note);
+      assert.match(await toast(page), /Generated for mysql with 0 error\(s\), 0 warning\(s\), 1 note\(s\)\. First: Customer\.Placed At/);
+      const sql = fs.readFileSync(out, 'utf8');
+      assert.match(sql, /^    `?Placed At`? +DATETIME\(6\)/m);
+      assert.match(sql, /^    `?Offset Text`? +VARCHAR\(40\)/m);
+      assert.match(sql, /^    `?Wall Time`? +DATETIME\(6\)/m);
+      assert.doesNotMatch(sql, /Logical Event|Logical Offset|UTC offset|time_zone/);
+      await page.click('#gd-close');
+    } finally { await app.close(); }
+  });
+
   test('generate-database: the Entity Editor DDL tab shows the table with its foreign keys inside; identity is limited to integer and decimal columns', async () => {
     const { app, page } = await launch(tmp()); page.setDefaultTimeout(8000);
     await page.evaluate(x => { load(x, null); }, model('sqlserver'));

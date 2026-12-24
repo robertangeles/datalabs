@@ -162,6 +162,7 @@ On Ubuntu 24.04 the AppImage needs unprivileged user namespaces, which AppArmor 
 
 - Reverse engineering is read-only. Every Db2 statement ends `FOR READ ONLY WITH UR`.
 - A database on another computer is connected with TLS and its certificate verified. If it offers none, the connection stops and tells you; plain text only happens if you tick "No encryption", and the import then says the connection was not encrypted.
+- For verified MySQL and MariaDB TLS, connect using a DNS name listed in the server certificate. Ask your DBA to correct the certificate chain if it is not trusted. Verified TLS by IP address is refused before login because the driver cannot reliably verify the requested IP.
 - Passwords are not written into models, logs or error messages. A remembered password is stored through the operating system's key store.
 - Automation scripts run in a hidden window with no network, no files and no Node, and stop after 10 seconds. They can still rewrite your model (undoable).
 - Opening a git repository that someone else made is refused if its configuration can run programs.
