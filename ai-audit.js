@@ -162,6 +162,8 @@ function createAudit(options) {
     userData = dir;
     key = createSecretKey(salt);
   } catch { /* No diagnostics containing inputs escape this boundary. */ }
+  // Requests with rows on disk. After Clear, their late rows are dropped so nothing about them returns.
+  const live = new Set(), cleared = new Set();
   const run = operation => {
     try {
       if (!key) refuse();
@@ -184,15 +186,23 @@ function createAudit(options) {
       if (fd !== undefined) action(file, fd);
     } finally { if (fd !== undefined) fs.closeSync(fd); }
   }));
+  const clear = () => {
+    const result = maintain((file, fd) => fs.ftruncateSync(fd, 0));
+    if (result.ok) { for (const req of live) cleared.add(req); live.clear(); }
+    return result;
+  };
   return {
     append: event => run(() => {
       const bytes = Buffer.from(line(event, input));
+      const { req } = JSON.parse(bytes);
+      if (cleared.has(req)) return;
       inDirectory(userData, file => {
         const fd = openLog(file, O_APPEND, true);
         try {
           const size = fs.fstatSync(fd).size, last = Buffer.alloc(1);
           if (size && (fs.readSync(fd, last, 0, 1, size - 1) !== 1 || last[0] !== 10)) refuse();
           if (fs.writeSync(fd, bytes) !== bytes.length) { fs.ftruncateSync(fd, size); refuse(); }
+          if (req) live.add(req);
         } finally { fs.closeSync(fd); }
       });
     }),
@@ -200,7 +210,17 @@ function createAudit(options) {
       const before = fs.fstatSync(fd, { bigint: true });
       if (before.size) replaceLog(file, before, retainedLines(fd, Number(before.size)));
     }),
-    clear: () => maintain((file, fd) => fs.ftruncateSync(fd, 0))
+    clear,
+    // Native, main-owned confirmation. Deliberately independent of the assistant's on/off switch.
+    confirmClear: async (dialog, parent) => {
+      try {
+        const { response } = await dialog.showMessageBox(parent, {
+          type: 'warning', buttons: ['Cancel', 'Clear log'], defaultId: 0, cancelId: 0, noLink: true,
+          message: 'Clear the AI log?', detail: 'This permanently removes every entry.'
+        });
+        return response === 1 ? clear() : { ok: true, cancelled: true };
+      } catch { return { ok: false }; }
+    }
   };
 }
 
