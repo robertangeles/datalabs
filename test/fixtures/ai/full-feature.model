@@ -1,0 +1,78 @@
+{
+  "v": 2,
+  "target": "postgres",
+  "name": "ZZ_M.name_ZZ",
+  "desc": "ZZ_M.desc_ZZ",
+  "au": "ZZ_M.au_ZZ",
+  "co": "ZZ_M.co_ZZ",
+  "cr": "ZZ_M.cr_ZZ",
+  "ve": "1",
+  "cy": 2026,
+  "catalog": "zzcat",
+  "naming": {
+    "style": "snake"
+  },
+  "zz_new": "ZZ_M.zz_new_ZZ",
+  "seq": {
+    "e": 5
+  },
+  "opt": {},
+  "props": {
+    "ZZ_M.props.k_ZZ": "ZZ_M.props.v_ZZ"
+  },
+  "e": [
+    {"id": "e_par", "n": "ZZ_e.n_ZZ", "x": 0, "y": 0, "a": [{"id": "e_par_pk", "n": "id", "t": "INTEGER", "pk": true, "nn": true}, {"id": "e_par_nm", "n": "ZZ_a.n_ZZ", "pn": "ZZ_a.pn_ZZ", "t": "VARCHAR(20)", "pt": {"postgres": "varchar(20)"}, "nn": true, "uq": true, "gbd": false, "dom": "dom1", "d": "ZZ_a.d_ZZ", "note": "ZZ_a.note_ZZ", "def": "'x'", "rx": "ZZ_a.rx_ZZ", "gt": "ZZ_a.gt_ZZ", "gi": "g1", "ref": "ZZ_a.ref_ZZ", "steward": "ZZ_a.steward_ZZ", "tags": {"ZZ_a.tags.k_ZZ": "ZZ_a.tags.v_ZZ"}, "zz_new": "ZZ_a.zz_new_ZZ", "lin": {}}, {"id": "e_par_ai", "n": "seqcol", "t": "INTEGER", "ai": true}], "pn": "ZZ_e.pn_ZZ", "bn": "ZZ_e.bn_ZZ", "sc": "main", "d": "ZZ_e.d_ZZ", "note": "ZZ_e.note_ZZ", "kind": "dim", "sub": "ZZ_e.sub_ZZ", "cls": "ZZ_e.cls_ZZ", "ref": "ZZ_e.ref_ZZ", "steward": "ZZ_e.steward_ZZ", "ns": "snake", "tags": {"ZZ_e.tags.k_ZZ": "ZZ_e.tags.v_ZZ"}, "cmt": [{"t": "ZZ_e.cmt.t_ZZ", "u": "ZZ_e.cmt.u_ZZ", "d": "2026-01-02"}], "gr": [{"id": "gr1", "to": "ZZ_e.gr.to_ZZ", "priv": ["SELECT"]}], "sec": {"cls": "internal", "pii": false, "law": ["ZZ_e.sec.law_ZZ"]}, "ak": [{"id": "ak1", "n": "ZZ_e.ak.n_ZZ", "cols": ["e_par_nm"]}], "ck": [{"id": "ck1", "n": "ZZ_e.ck.n_ZZ", "x": "len(nm) > 0"}], "idx": [{"id": "ix1", "n": "ZZ_e.idx.n_ZZ", "cols": ["e_par_nm"], "uq": false}], "pre": "-- ZZ_e.pre_ZZ", "post": "-- ZZ_e.post_ZZ", "cap": {"rows": 10, "grow": 1, "per": "month"}, "cx": {"all": true}, "st": {"ts": "zzts"}, "att": {"att1": "ZZ_e.att_ZZ"}, "no": 1, "zz_new": "ZZ_e.zz_new_ZZ"},
+    {"id": "e_chi", "n": "Child", "x": 300, "y": 0, "a": [{"id": "e_chi_pk", "n": "id", "t": "INTEGER", "pk": true, "nn": true}, {"id": "e_chi_par_id", "n": "par_id", "t": "INTEGER", "fk": {"rel": "r1", "ref": "e_par_pk"}}]},
+    {"id": "e_sub", "n": "Sub", "x": 300, "y": 200, "a": [{"id": "e_sub_pk", "n": "id", "t": "INTEGER", "pk": true, "nn": true}, {"id": "e_sub_par_id", "n": "par_id", "t": "INTEGER", "fk": {"rel": "r2", "ref": "e_par_pk"}}]},
+    {"id": "e_two", "n": "Other", "x": 0, "y": 200, "a": [{"id": "e_two_pk", "n": "id", "t": "INTEGER", "pk": true, "nn": true}, {"id": "e_two_nm", "n": "label", "t": "TEXT"}], "d": "ZZ_e2.d_ZZ"}
+  ],
+  "r": [
+    {"id": "r1", "p": "e_par", "c": "e_chi", "ident": false, "card": "1:N", "opt": false, "d": "ZZ_r.d_ZZ", "vp": "ZZ_r.vp_ZZ", "vc": "ZZ_r.vc_ZZ", "zz_new": "ZZ_r.zz_new_ZZ"},
+    {"id": "r2", "p": "e_par", "c": "e_sub", "ident": false, "card": "1:1", "opt": false, "sc": "sc1"}
+  ],
+  "sc": [
+    {"id": "sc1", "p": "e_par", "type": "c", "mem": "x", "d": "ZZ_sc.d_ZZ", "note": "ZZ_sc.note_ZZ", "cmt": [{"t": "ZZ_sc.cmt.t_ZZ"}]}
+  ],
+  "domains": [
+    {"id": "dom1", "n": "ZZ_domain.n_ZZ", "t": "VARCHAR(20)", "d": "ZZ_domain.d_ZZ", "def": "'x'"}
+  ],
+  "glossary": [
+    {"id": "g1", "term": "ZZ_glossary.term_ZZ", "abbr": "ZZ_glossary.abbr_ZZ", "def": "ZZ_glossary.def_ZZ", "cat": "ZZ_glossary.cat_ZZ", "steward": "ZZ_glossary.steward_ZZ", "syn": ["ZZ_glossary.syn_ZZ"], "status": "draft"}
+  ],
+  "attach": [
+    {"id": "att1", "n": "ZZ_attach.n_ZZ", "t": "text"}
+  ],
+  "schemas": [
+    {"n": "main", "d": "ZZ_schema.d_ZZ", "tags": {"ZZ_schema.tags.k_ZZ": "ZZ_schema.tags.v_ZZ"}}
+  ],
+  "diagrams": [
+    {"id": "dg1", "n": "ZZ_diagram.n_ZZ", "d": "ZZ_diagram.d_ZZ", "objs": [{"id": "e_par", "x": 0, "y": 0}, {"id": "e_chi", "x": 5, "y": 5}]}
+  ],
+  "views": [
+    {"id": "v1", "n": "ZZ_v.n_ZZ", "pn": "ZZ_v.pn_ZZ", "sql": "SELECT 1 /* ZZ_v.sql_ZZ */", "x": 10, "y": 10, "d": "ZZ_v.d_ZZ", "note": "ZZ_v.note_ZZ", "gr": [{"id": "vg1", "to": "zzviewer", "priv": ["SELECT"]}]}
+  ],
+  "udm": [
+    {"a": "e_par", "b": "e_two", "d": "ZZ_udm.d_ZZ", "nt": "ZZ_udm.nt_ZZ"}
+  ],
+  "bdo": [
+    {"id": "bdo1", "n": "ZZ_bdo.n_ZZ", "d": "ZZ_bdo.d_ZZ", "note": "ZZ_bdo.note_ZZ", "root": "e_par", "ents": ["e_par", "e_chi"]}
+  ],
+  "procs": [
+    {"id": "p1", "n": "ZZ_procs.n_ZZ", "kind": "function", "e": "e_par", "d": "ZZ_procs.d_ZZ", "sql": "SELECT 1; -- ZZ_procs.sql_ZZ"}
+  ],
+  "metrics": [
+    {"id": "mt1", "n": "ZZ_metrics.n_ZZ", "d": "ZZ_metrics.d_ZZ", "yaml": "name: x # ZZ_metrics.yaml_ZZ"}
+  ],
+  "systems": [
+    {"id": "sys1", "n": "ZZ_systems.n_ZZ", "kind": "database", "d": "ZZ_systems.d_ZZ", "conn": {"host": "ZZ_systems.conn.host_ZZ", "svc": "ZZ_systems.conn.svc_ZZ"}, "tables": [{"id": "st1", "n": "ZZ_systems.tables.n_ZZ", "cols": ["ZZ_systems.tables.col_ZZ"]}]}
+  ],
+  "flows": [
+    {"id": "fl1", "from": {"e": "e_par", "a": "e_par_nm"}, "to": {"s": "sys1", "t": "ZZ_systems.tables.n_ZZ", "c": "c"}, "rule": "ZZ_flows.rule_ZZ", "d": "ZZ_flows.d_ZZ"}
+  ],
+  "dmrules": [
+    {"id": "dr1", "n": "ZZ_dmrules.n_ZZ", "type": "text", "x": "ZZ_dmrules.x_ZZ"}
+  ],
+  "dflows": [
+    {"id": "df1", "n": "ZZ_dflows.n_ZZ", "d": "ZZ_dflows.d_ZZ", "cm": [{"id": "cm1", "ep": {"e": "e_par"}, "x": 0, "y": 0}], "tr": [{"id": "tr1", "n": "ZZ_dflows.tr.n_ZZ", "type": "sql", "biz": "ZZ_dflows.tr.biz_ZZ", "code": "SELECT 1 -- ZZ_dflows.tr.code_ZZ", "in": [], "out": [], "x": 5, "y": 5}], "st": [{"id": "st9", "a": "cm1", "b": "tr1"}]}
+  ]
+}
