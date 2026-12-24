@@ -20,8 +20,9 @@ test('K-NET-1: each hosted provider has one immutable host and a fixed wire, pat
     meta: ['api.meta.ai', 'chat', '/v1/chat/completions', 'bearer'],
   });
   assert.ok(Object.isFrozen(local));
-  assert.equal(local.enabled, false);
+  assert.equal(local.enabled, true);
   assert.equal(local.host, undefined);
+  assert.equal(local.port, undefined);
   assert.equal(local.wire, 'chat');
 });
 
@@ -57,10 +58,10 @@ test('T-25: only verified routes bound to an enabled target can be selected', ()
     assert.equal(isProviderSelectable(provider, route), false);
     assert.equal(isProviderSelectable(route), false);
   }
-  for (const provider of ['anthropic', 'openai', 'google', 'xai', 'meta']) assert.equal(isProviderSelectable(provider), true);
+  for (const provider of ['anthropic', 'openai', 'google', 'xai', 'meta', 'local']) assert.equal(isProviderSelectable(provider), true);
   assert.equal(isProviderSelectable('meta', 'meta-standard'), true);
   assert.equal(isProviderSelectable('google', 'google-paid'), true);
-  for (const [provider, route] of [['local'], ['toString'], ['__proto__'], [null], [undefined], [['openai']],
+  for (const [provider, route] of [['local', 'openai'], ['openai', 'local'], ['toString'], ['__proto__'], [null], [undefined], [['openai']],
     ['openai', 'constructor'], ['openai', 'missing'], ['openai', ['openai']], ['openai', 'xai']]) {
     assert.equal(isProviderSelectable(provider, route), false);
   }
