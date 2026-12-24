@@ -1,7 +1,84 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-const wire = name => require('../ai-providers.js').WIRES[name];
+const providers = require('../ai-providers.js');
+const wire = name => providers.WIRES[name];
+
+test('K-NET-1: each hosted provider has one immutable host and a fixed wire, path and auth', () => {
+  const { TARGETS } = providers;
+  assert.ok(TARGETS && Object.isFrozen(TARGETS));
+  const { local, ...hosted } = TARGETS;
+  assert.deepEqual(Object.fromEntries(Object.entries(hosted).map(([id, row]) => {
+    assert.ok(Object.isFrozen(row));
+    assert.equal(row.port, 443);
+    return [id, [row.host, row.wire, row.path, row.auth]];
+  })), {
+    anthropic: ['api.anthropic.com', 'anthropic', '/v1/messages', 'bearer'],
+    openai: ['api.openai.com', 'chat', '/v1/chat/completions', 'bearer'],
+    google: ['generativelanguage.googleapis.com', 'gemini', '/v1beta/models/{model}:generateContent', 'x-goog-api-key'],
+    xai: ['api.x.ai', 'chat', '/v1/chat/completions', 'bearer'],
+    meta: ['api.meta.ai', 'chat', '/v1/chat/completions', 'bearer'],
+  });
+  assert.ok(Object.isFrozen(local));
+  assert.equal(local.enabled, false);
+  assert.equal(local.host, undefined);
+  assert.equal(local.wire, 'chat');
+});
+
+test('T-24: Google and Meta card text starts with the training warning regardless of tier', () => {
+  const { PROVIDER_TERMS } = providers;
+  assert.ok(PROVIDER_TERMS);
+  for (const route of ['google', 'google-paid']) {
+    assert.match(PROVIDER_TERMS[route].text.split('\n')[0], /^Warning: Google .*unpaid.*train/i);
+  }
+  for (const route of ['meta', 'meta-standard']) {
+    assert.match(PROVIDER_TERMS[route].text.split('\n')[0], /^Warning: Meta .*train.*Contributor.*Discounted/i);
+  }
+});
+
+test('DR-20/DR-26: card data carries dated sources, and local copy discloses server logging', () => {
+  const { PROVIDER_TERMS } = providers;
+  assert.ok(PROVIDER_TERMS && Object.isFrozen(PROVIDER_TERMS));
+  for (const [route, row] of Object.entries(PROVIDER_TERMS)) {
+    assert.ok(Object.isFrozen(row), route);
+    assert.match(row.checked, /^\d{4}-\d{2}-\d{2}$/);
+    assert.equal(new URL(row.sourceUrl).protocol, 'https:');
+    assert.equal(typeof row.verified, 'boolean');
+    assert.match(row.text, /\n\S/);
+  }
+  assert.match(PROVIDER_TERMS.local.text, /stays on this computer\b.*\n.*server.*logs/i);
+});
+
+test('T-25: only verified routes bound to an enabled target can be selected', () => {
+  const { PROVIDER_TERMS, isProviderSelectable } = providers;
+  assert.equal(typeof isProviderSelectable, 'function');
+  for (const [provider, route] of [['openai', 'openai-siwc'], ['xai', 'xai-oauth'], ['meta', 'meta-muse-code']]) {
+    assert.equal(PROVIDER_TERMS[route].verified, false);
+    assert.equal(isProviderSelectable(provider, route), false);
+    assert.equal(isProviderSelectable(route), false);
+  }
+  for (const provider of ['anthropic', 'openai', 'google', 'xai', 'meta']) assert.equal(isProviderSelectable(provider), true);
+  assert.equal(isProviderSelectable('meta', 'meta-standard'), true);
+  assert.equal(isProviderSelectable('google', 'google-paid'), true);
+  for (const [provider, route] of [['local'], ['toString'], ['__proto__'], [null], [undefined], [['openai']],
+    ['openai', 'constructor'], ['openai', 'missing'], ['openai', ['openai']], ['openai', 'xai']]) {
+    assert.equal(isProviderSelectable(provider, route), false);
+  }
+});
+
+test('T-23: terms expire after 90 UTC calendar days', () => {
+  const { isTermsDateCurrent } = providers;
+  assert.equal(typeof isTermsDateCurrent, 'function');
+  const now = Date.parse('2026-12-21T23:59:59.999Z');
+  assert.equal(isTermsDateCurrent('2026-09-23', now), true); // 89 days
+  assert.equal(isTermsDateCurrent('2026-09-22', now), true); // 90 days
+  assert.equal(isTermsDateCurrent('2026-09-21', now), false); // 91 days
+  for (const checked of ['2026-12-22', '2026-11-31', '2026-9-23', '2026-09-23\n', '', null]) {
+    assert.equal(isTermsDateCurrent(checked, now), false);
+  }
+  assert.equal(isTermsDateCurrent('2026-12-21', NaN), false);
+});
+
 const payload = 'New question\n{"tools":["catalog text"]}';
 const history = [{ question: 'Earlier?', answerText: 'Earlier answer.', tools: { web_search: true } }];
 const headers = { 'content-type': 'application/json' };
