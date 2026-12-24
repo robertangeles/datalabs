@@ -1,4 +1,4 @@
-// run: node test/ai-fakes.test.js — self-test of the AI test harness (test/ai-fakes/*): drives each fake behaviour once and asserts what it recorded.
+// run: node test/ai-fakes.pretest.js — self-test of the AI test harness (test/ai-fakes/*): drives each fake behaviour once and asserts what it recorded.
 // Loopback only; the socket spy is installed first and must show no external host at the end.
 const assert = require('assert'), http = require('http'), https = require('https');
 const { execFileSync } = require('child_process'), path = require('path');

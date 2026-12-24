@@ -251,7 +251,7 @@ Archos DataLabs is not made by, affiliated with or endorsed by the maker of any 
 
 Archos DataLabs has been a one-person project so far, and there is plenty left to build. If you design databases, write code, test on platforms not covered yet, or just have opinions on what a modeling tool should do, come and help shape it on [Discord](https://discord.gg/ThT5ErBBW).
 
-Issues and pull requests are welcome. Run `npm test`, `npm run lint` and `npm run typecheck` before sending one. If you can test on a platform or database listed under "Not tested", a report of what happened, good or bad, is the most useful contribution.
+Issues and pull requests are welcome. Run `npm test`, `npm run lint` and `npm run typecheck` before sending one. New standalone suites named `test/<name>.pretest.js` run automatically before the existing `npm test` suites; no `package.json` edit is needed. If you can test on a platform or database listed under "Not tested", a report of what happened, good or bad, is the most useful contribution.
 
 ## License
 
