@@ -65,9 +65,21 @@ const connKey = c => (c.kind === 'sqlserver' ? `db:sqlserver:${JSON.stringify([c
 // The file of saved passwords (main.js keeps one): put(key, produce) updates run one after another (a read-modify-write, so two saves at once lose no update, and a failed one does not stop the next), and the file is written
 // with mode 0600 through a temporary file (owner only, never a moment of wider access). get(key) -> the stored value or undefined. `produce` returns the value to store (main.js encrypts there).
 function createSecretFile(file) {
-  const read = () => { try { const o = JSON.parse(fs.readFileSync(file, 'utf8')); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; } };
+  const read = (forWrite = false) => {
+    try {
+      // Preserve lookup decoding; refuse to normalize damaged UTF-8 bytes on write.
+      const text = forWrite ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(file)) : fs.readFileSync(file, 'utf8');
+      const o = JSON.parse(text);
+      if (o && typeof o === 'object' && !Array.isArray(o)) return o;
+    } catch (e) {
+      if (e?.code === 'ENOENT') return {};
+    }
+    // A lookup can miss, but a save must not replace an unreadable or invalid store.
+    if (forWrite) throw new Error('Cannot read the saved secret store.');
+    return {};
+  };
   let chain = Promise.resolve();
-  const put = (key, produce) => { const job = chain.then(async () => { const all = read(); all[key] = await produce(); const t = file + '.tmp'; fs.writeFileSync(t, JSON.stringify(all), { mode: 0o600 }); fs.chmodSync(t, 0o600); fs.renameSync(t, file); }); chain = job.catch(() => {}); return job; };
+  const put = (key, produce) => { const job = chain.then(async () => { const all = read(true); all[key] = await produce(); const t = file + '.tmp'; fs.writeFileSync(t, JSON.stringify(all), { mode: 0o600 }); fs.chmodSync(t, 0o600); fs.renameSync(t, file); }); chain = job.catch(() => {}); return job; };
   return { get: key => read()[key], put };
 }
 // Resource caps of the live readers (one place; the unit tests lower them): what one catalog query may return and how many tables one run reads. A bigger database is read in parts: select fewer schemas.
