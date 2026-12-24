@@ -125,6 +125,7 @@
       "capacity.js",
       "ddlparse.js",
       "ddlworker.js",
+      "offthread.js",
       "reverse.js",
       "layout.js",
       "layout-ui.js",
