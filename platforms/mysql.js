@@ -8,7 +8,7 @@
   },
   // Cells a real server refuses (see platforms.js `rejects`): the MySQL 8.x cells that are null in the grid, written as typed, which no MySQL knows (test/mysql.engine.js). The legacy grid (mysql-legacy) was not run: it lists none.
   rejects: {
-    'mysql-8': ['ARRAY', 'JSON_OBJECT', 'OBJECT', 'RANGEDATE', 'RANGEINT4', 'RANGEINT8', 'RANGENUMBER', 'RANGETIMESTAMP', 'RANGETIMESTAMPTZ', 'TIMESTAMPTZ', 'TIMESTAMP LOCAL TZ'],
+    'mysql-8': ['ARRAY', 'JSON_OBJECT', 'OBJECT', 'RANGEDATE', 'RANGEINT4', 'RANGEINT8', 'RANGENUMBER', 'RANGETIMESTAMP', 'RANGETIMESTAMPTZ'],
   },
   versions: [
     {name:'MySQL 8.x',map:'mysql-8',def:true,legacy:'mysql-legacy'},

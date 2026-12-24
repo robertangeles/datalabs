@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 22 }
+        with: { node-version: 24 }
       - run: npm ci
       - run: npm test
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 # Ubuntu 24.04 runners refuse Electron's sandbox otherwise ("Process failed to launch")
