@@ -9,7 +9,9 @@ const CALLBACK_TIMEOUT_MS = 120_000;
 const TIMED_OUT = 'Sign-in callback timed out.';
 const random = bytes => randomBytes(bytes).toString('base64url');
 
-function authorizeOffline({ shell = require('electron').shell, timeoutMs = CALLBACK_TIMEOUT_MS } = {}) {
+function authorizeOffline({ shell = require('electron').shell, timeoutMs = CALLBACK_TIMEOUT_MS, signal } = {}) {
+  const cancelled = 'Sign-in callback cancelled.';
+  if (signal?.aborted) return Promise.reject(new Error(cancelled));
   const verifier = random(32);
   const state = random(16);
   const expected = Buffer.from(state);
@@ -23,12 +25,14 @@ function authorizeOffline({ shell = require('electron').shell, timeoutMs = CALLB
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
       server.close();
       if (response) response.once('close', () => server.closeAllConnections());
       else server.closeAllConnections();
       if (error) reject(new Error(error));
       else resolve({ code, verifier, redirectUri });
     };
+    const abort = () => finish(cancelled);
     const server = createServer((req, res) => {
       const reply = (status, text) => res.writeHead(status, {
         'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store',
@@ -52,6 +56,7 @@ function authorizeOffline({ shell = require('electron').shell, timeoutMs = CALLB
       reply(code ? 200 : 400, code ? 'You can close this tab.' : 'Sign-in callback refused.');
     });
     const timer = setTimeout(() => finish(TIMED_OUT), lifetime);
+    signal?.addEventListener('abort', abort, { once: true });
     server.on('error', () => finish('Could not listen for sign-in callback.'));
     server.listen(0, LOOPBACK, () => {
       if (settled) return;
@@ -62,7 +67,7 @@ function authorizeOffline({ shell = require('electron').shell, timeoutMs = CALLB
         response_type: 'code', client_id: 'offline-public-client', redirect_uri: redirectUri,
         state, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
       });
-      Promise.resolve().then(() => shell.openExternal(url.href)).catch(() => finish('Could not open system browser.'));
+      Promise.resolve().then(() => { if (!settled) return shell.openExternal(url.href); }).catch(() => finish('Could not open system browser.'));
     });
   });
 }

@@ -104,6 +104,16 @@ for (const kind of ['expired refresh', 'invalid provider reply', 'failed replace
   } else assert.equal(createSecretFile(file).get(key), undefined);
 });
 
+for (const method of ['signIn', 'refresh']) test(`failed ${method} blocks restoration even when deletion fails`, async t => {
+  const { file, store, open, read } = await setup(t);
+  assert.deepEqual(await open().signIn(auth), accepted);
+  const before = read();
+  const session = open({ store: { ...store, remove: async () => { throw new Error('unwritable'); } }, post: async () => { throw new Error('refused'); } });
+  assert.deepEqual(await session[method](auth), { ...off, error: 'Could not delete sign-in credentials.' });
+  assert.deepEqual(read(), before);
+  assert.deepEqual(await open({ store: createSecretFile(file) }).status(), off);
+});
+
 for (const method of ['signIn', 'refresh']) test(`late ${method} does not resurrect a signed-out session`, async t => {
   const { file, open } = await setup(t);
   if (method === 'refresh') assert.deepEqual(await open().signIn(auth), accepted);

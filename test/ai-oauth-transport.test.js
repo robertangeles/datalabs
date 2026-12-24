@@ -57,6 +57,22 @@ test('only the allowlisted TLS host receives form bodies; 3xx, untrusted cert an
   assert.equal(f.seen.length, 18);
 });
 
+test('sign-out closes the pending callback before its timeout', { timeout: 5000 }, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oauth-abort-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const opened = Promise.withResolvers();
+  const session = require('../ai-oauth-session').createOfflineSession({
+    store: require('../db').createSecretFile(path.join(dir, 'secrets.json')),
+    safeStorage: { isAsyncEncryptionAvailable: async () => true, getSelectedStorageBackend: () => 'gnome_libsecret' },
+    post: async () => assert.fail('No exchange expected'),
+  });
+  const pending = session.signIn(signal => authorizeOffline({ signal, timeoutMs: 1000, shell: { openExternal: async url => opened.resolve(new URL(url).searchParams.get('redirect_uri')) } }));
+  const callback = await opened.promise;
+  assert.deepEqual(await session.signOut(), { signedIn: false });
+  await assert.rejects(fetch(callback), { name: 'TypeError' });
+  assert.deepEqual(await pending, { signedIn: false });
+});
+
 test('real loopback PKCE exchange is status-only; refusal, absent revoke and timeout still delete locally', async t => {
   const f = await fixture(t);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oauth-cycle-'));
@@ -68,7 +84,7 @@ test('real loopback PKCE exchange is status-only; refusal, absent revoke and tim
     encryptStringAsync: async s => Buffer.concat([Buffer.from('v11'), Buffer.from(s).reverse()]),
     decryptStringAsync: async b => ({ result: b.subarray(3).reverse().toString() }), getSelectedStorageBackend: () => 'gnome_libsecret' };
   let redirect;
-  const authorize = () => authorizeOffline({ shell: { openExternal: async url => {
+  const authorize = signal => authorizeOffline({ signal, shell: { openExternal: async url => {
     const params = new URL(url).searchParams;
     redirect = params.get('redirect_uri');
     const callback = new URL(redirect);

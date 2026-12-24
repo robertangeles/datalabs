@@ -10,6 +10,9 @@ const valid = p => p && token(p.accessToken) && token(p.refreshToken) && Number.
 function createOfflineSession({ store, safeStorage, post, now = Date.now, platform = process.platform }) {
   const marker = `${store.file}.oauth-signed-out`;
   const saved = () => fs.lstatSync(marker, { throwIfNoEntry: false }) ? undefined : store.get(KEY);
+  const markSignedOut = () => {
+    try { fs.writeFileSync(marker, '', { flag: 'a', mode: 0o600 }); } catch { /* Still attempt deletion. */ }
+  };
   let active, signingOut, locked = false, epoch = 0;
   const supported = backend => !!backend && backend !== 'basic_text' && backend !== 'unknown';
   const secure = async () => (await safeStorage.isAsyncEncryptionAvailable()) && (platform !== 'linux' || supported(safeStorage.getSelectedStorageBackend()));
@@ -36,7 +39,7 @@ function createOfflineSession({ store, safeStorage, post, now = Date.now, platfo
     try {
       if (!(await secure())) throw new Error();
       if (active !== operation) return OUT;
-      const form = await fields();
+      const form = await fields(operation.signal);
       if (active !== operation) return OUT;
       const reply = await post('token', { client_id: CLIENT, ...form }, operation.signal);
       if (active !== operation) return OUT;
@@ -54,12 +57,13 @@ function createOfflineSession({ store, safeStorage, post, now = Date.now, platfo
     } catch {
       if (active !== operation) return OUT;
       locked = true;
+      markSignedOut();
       try { await store.remove(KEY); } catch { return DELETE_FAILED; }
       return AGAIN;
     } finally { if (active === operation) active = undefined; }
   }
-  const signIn = authorize => update(async () => {
-    const { code, verifier, redirectUri } = await authorize();
+  const signIn = authorize => update(async signal => {
+    const { code, verifier, redirectUri } = await authorize(signal);
     return { grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: redirectUri };
   }, false);
   const refresh = () => update(async () => {
@@ -73,8 +77,7 @@ function createOfflineSession({ store, safeStorage, post, now = Date.now, platfo
     active?.abort(); active = undefined;
     signingOut = (async () => {
       let previous, result = OUT;
-      // Record sign-out before deletion. Still attempt deletion if the marker fails.
-      try { fs.writeFileSync(marker, '', { flag: 'a', mode: 0o600 }); } catch {}
+      markSignedOut();
       try { previous = await store.remove(KEY); }
       catch { result = DELETE_FAILED; try { previous = store.get(KEY); } catch {} }
       try {
