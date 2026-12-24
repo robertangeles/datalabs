@@ -1,0 +1,127 @@
+// Closed logical proposal operations. The caller supplies the full root model and preview aliasMap.
+const { delAttr, delEntity, delRel, identRing } = require('./model');
+
+const maxStringBytes = { n: 1024, d: 16_384, t: 256 };
+const invisible = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
+const nonBlank = v => typeof v === 'string' && v.trim().length > 0;
+const text = v => typeof v === 'string';
+const flag = v => typeof v === 'boolean';
+const cardinality = v => ['1:N', '1:1', 'N:M'].includes(v);
+const schemas = {
+  addEntity: [{ ref: nonBlank, n: nonBlank }, { d: text }],
+  renameEntity: [{ e: nonBlank, n: nonBlank }],
+  setEntityDesc: [{ e: nonBlank, d: text }],
+  delEntity: [{ e: nonBlank }],
+  addAttr: [{ e: nonBlank, ref: nonBlank, n: nonBlank, t: nonBlank }, { pk: flag, nn: flag, d: text }],
+  renameAttr: [{ a: nonBlank, n: nonBlank }],
+  setAttrType: [{ a: nonBlank, t: nonBlank }],
+  setAttrNull: [{ a: nonBlank, nn: flag }],
+  setAttrDesc: [{ a: nonBlank, d: text }],
+  delAttr: [{ a: nonBlank }],
+  addRel: [{ p: nonBlank, c: nonBlank }, { ident: flag, card: cardinality, opt: flag }],
+  delRel: [{ r: nonBlank }],
+};
+// ai-payload's numbered aliases also distinguish kinds, even if real IDs overlap across kinds.
+const aliasKind = { e: /^E[1-9]\d*$/, a: /^E[1-9]\d*\.[1-9]\d*$/, r: /^R[1-9]\d*$/ };
+
+function readOp(raw, index) {
+  const bad = message => { throw new Error(`Invalid proposal op ${index + 1}: ${message}`); };
+  if (!raw || typeof raw !== 'object' || ![Object.prototype, null].includes(Object.getPrototypeOf(raw))) bad('expected a plain object');
+  const fields = Object.getOwnPropertyDescriptors(raw);
+  const name = fields.op?.value;
+  if (typeof name !== 'string' || !Object.hasOwn(schemas, name)) bad('unknown operation');
+  const [required, optional = {}] = schemas[name];
+  const op = { __proto__: null, op: name };
+  for (const key of Reflect.ownKeys(fields)) {
+    if (key === 'op') continue;
+    const check = Object.hasOwn(required, key) ? required[key] : Object.hasOwn(optional, key) ? optional[key] : null;
+    if (!check) bad('unexpected field');
+    const { value } = fields[key];
+    if (typeof value === 'string' && Buffer.byteLength(value) > (maxStringBytes[key] ?? 128)) bad(`${key} exceeds size limit`);
+    if (!Object.hasOwn(fields[key], 'value') || !check(value)) bad(`invalid ${key}`);
+    // Keep code units separated so permitted whitespace cannot hide an unpaired surrogate.
+    if (typeof value === 'string' && invisible.test(key === 'd' ? value.replace(/[\t\n\r]/g, ' ') : value)) {
+      bad(`${key} contains an invisible or control character`);
+    }
+    op[key] = value;
+  }
+  for (const key of Object.keys(required)) if (!Object.hasOwn(op, key)) bad(`missing ${key}`);
+  return { op, bad };
+}
+
+function modelIds(model) {
+  const ids = new Set(), seen = new WeakSet(), todo = [model];
+  while (todo.length) {
+    const o = todo.pop();
+    if (o === null || typeof o !== 'object' || seen.has(o)) continue;
+    seen.add(o);
+    if (Object.hasOwn(o, 'id') && typeof o.id === 'string') ids.add(o.id);
+    for (const child of Object.values(o)) if (child !== null && typeof child === 'object') todo.push(child);
+  }
+  return ids;
+}
+
+function findObject(model, kind, id) {
+  if (kind !== 'a') return model[kind].find(o => o.id === id);
+  for (const e of model.e) {
+    const a = e.a.find(o => o.id === id);
+    if (a) return a;
+  }
+}
+
+function applyOps({ model, ops, aliases, uid }) {
+  if (!Array.isArray(ops) || ops.length > 500) throw new Error('Expected a list of at most 500 proposal operations');
+  if (!Array.isArray(model?.e) || !Array.isArray(model?.r) || !(aliases instanceof Map) || typeof uid !== 'function') {
+    throw new Error('Expected a root model, preview alias map and ID allocator');
+  }
+  const checked = Array.from(ops, readOp); // Validate every operation's fields before cloning or allocating IDs.
+  const after = structuredClone(model), refs = new Map(), ids = modelIds(after);
+  for (const { op, bad } of checked) {
+    const target = (kind, token) => {
+      const ref = refs.get(token);
+      const id = ref ? (ref.kind === kind ? ref.id : undefined)
+        : (!ids.has(token) && aliasKind[kind].test(token) ? aliases.get(token) : undefined);
+      const object = typeof id === 'string' && findObject(after, kind, id);
+      if (!object) bad('unknown or invalid reference');
+      return object;
+    };
+    const allocate = (kind, ref) => {
+      if (ref !== undefined && (refs.has(ref) || aliases.has(ref) || ids.has(ref))) bad('ref already in use');
+      const id = uid();
+      if (typeof id !== 'string' || !/^[\w-]{1,64}$/.test(id) || ids.has(id) || aliases.has(id) || refs.has(id) || id === ref) {
+        bad('ID allocator did not return a fresh ID');
+      }
+      ids.add(id);
+      if (ref !== undefined) refs.set(ref, { kind, id });
+      return id;
+    };
+    const { e, a, r, ref, n, t, d, pk = false, nn, ident = false, card = '1:N', opt = false } = op;
+    switch (op.op) {
+      case 'addEntity':
+        after.e.push({ id: allocate('e', ref), n, x: 0, y: 0, a: [], ...(d === undefined ? {} : { d }) });
+        break;
+      case 'renameEntity': target('e', e).n = n; break;
+      case 'setEntityDesc': target('e', e).d = d; break;
+      case 'delEntity': delEntity(after, target('e', e).id); break;
+      case 'addAttr':
+        target('e', e).a.push({ id: allocate('a', ref), n, t, pk, ...(nn === undefined ? {} : { nn }), ...(d === undefined ? {} : { d }) });
+        break;
+      case 'renameAttr': target('a', a).n = n; break;
+      case 'setAttrType': target('a', a).t = t; break;
+      case 'setAttrNull': target('a', a).nn = nn; break;
+      case 'setAttrDesc': target('a', a).d = d; break;
+      case 'delAttr': delAttr(after, target('a', a).id); break;
+      case 'addRel': {
+        const p = target('e', op.p).id, c = target('e', op.c).id;
+        if (ident && card !== 'N:M' && identRing(after, p, c)) bad('identifying relationship cycle');
+        // Stage only the relationship. The worker's normalisation materialises its foreign keys.
+        after.r.push({ id: allocate('r'), p, c, ident, card, opt });
+        break;
+      }
+      case 'delRel': delRel(after, target('r', r).id); break;
+    }
+  }
+  return after;
+}
+
+module.exports = { applyOps };
