@@ -76,7 +76,7 @@ jobs:
             dist/*.AppImage
             dist/*.exe
 
-  # test/e2e.js splits its rounds by sorted name (E2E_SHARD=i/n, test/e2e-shard.test.js). Four legs, every round in exactly one.
+  # test/e2e.js splits its rounds by sorted name (E2E_SHARD=i/n, test/e2e-shard.pretest.js). Four legs, every round in exactly one.
   e2e:
     name: e2e (shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
