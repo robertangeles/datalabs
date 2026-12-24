@@ -60,6 +60,7 @@
       "app.js",
       "docstate.js",
       "ai-providers.js",
+      "ai-redact.js",
       "ai-transport.js",
       "ai-payload.js",
       "entityeditor.js",

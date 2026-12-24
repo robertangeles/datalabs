@@ -45,4 +45,6 @@ function scan(file, from) {
 }
 
 scan(path.join(root, manifest.main), 'package.json main');
+// AI modules are packaged ahead of being wired into main, so scan each one too.
+for (const file of files) if (/^ai-.*\.js$/.test(file)) scan(path.join(root, file), 'build.files');
 console.log(`Main-process build.files coverage passed (${seen.size} scripts)`);

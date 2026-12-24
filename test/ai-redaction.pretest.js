@@ -51,7 +51,7 @@ test('full key matches are not fragmented by header token punctuation', () => {
 
 test('percent escape case and base64 alphabet and padding are interchangeable', () => {
   const { redact } = require('../ai-redact');
-  const value = 'fixture/ab>x';
+  const value = 'synth>>>???key';
   const bytes = Buffer.from(value + 'y');
   const forms = [encodeURIComponent(value).replace(/%[0-9A-F]{2}/g, pair => pair.toLowerCase()),
     bytes.toString('base64url'), bytes.toString('base64').replace(/=+$/, '')];
