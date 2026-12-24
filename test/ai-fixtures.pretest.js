@@ -1,4 +1,4 @@
-// run: node test/ai-fixtures.test.js — opens each AI fixture with validate (model.js validateModel) and asserts the planted markers (harness-fixtures).
+// run: node test/ai-fixtures.pretest.js — opens each AI fixture with validate (model.js validateModel) and asserts the planted markers (harness-fixtures).
 const assert = require('assert'), fs = require('fs'), path = require('path');
 const m = require('../model.js'), rd = require('./fixtures/ai/rowdata.js');
 const open = f => { const M = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/ai', f), 'utf8')); assert.strictEqual(m.validate(M), null, f + ' must validate'); return M; };

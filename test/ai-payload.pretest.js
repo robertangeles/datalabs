@@ -312,7 +312,8 @@ test('T-4: all requested switches still withhold personal, governance and exclud
 
 test('T-5 / K-NET-9: the packaged builder is import-free and cannot reach the fake driver', () => {
   assert.ok(manifest.build.files.includes('ai-payload.js'));
-  assert.ok(` ${manifest.scripts.pretest} ${manifest.scripts.test} `.includes(' node test/ai-payload.test.js '));
+  assert.equal(manifest.scripts.pretest, 'node --test "test/*.pretest.js"');
+  assert.ok(path.matchesGlob(`test/${path.basename(__filename)}`, 'test/*.pretest.js'));
   const ast = parse(fs.readFileSync(require.resolve('../ai-payload.js'), 'utf8'), { ecmaVersion: 'latest', sourceType: 'commonjs' });
   function visit(node) {
     if (!node?.type) return;
