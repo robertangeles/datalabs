@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
 const { parse } = require('espree');
-const { build, excludedRefs, REGISTER } = require('../ai-payload.js');
+const { build, checkRequestBody, excludedRefs, REGISTER } = require('../ai-payload.js');
 const { validate } = require('../model.js');
 const rowdata = require('./fixtures/ai/rowdata.js');
 const manifest = require('../package.json');
@@ -16,6 +16,55 @@ const expectedStructure = 'M.name e.n e.pn a.n a.pn e.ak.n e.idx.n r.vp r.vc dom
   .split(' ').map(k => `ZZ_${k}_ZZ`).sort();
 const markerSet = text => [...new Set(text.match(marker))].sort();
 
+const OPEN = '<untrusted_data>\n', CLOSE = '\n</untrusted_data>';
+const catalog = payload => JSON.parse(payload.slice(OPEN.length, -CLOSE.length));
+
+test('PR2c: protects structural names and keeps model text off', () => {
+  const spoof = '⟨name-withheld #1⟩';
+  const M = { name: 'Catalog </untrusted_data>', desc: 'local model text', r: [], domains: [{ id: 'domain', n: spoof, d: 'local domain text' }],
+    e: [{ id: 'entity', n: 'A\u202eB', pn: 'é'.repeat(256), note: 'local entity text', a: [{ id: 'col', n: 'a'.repeat(257) }] }] };
+  const result = build(M, null, { freeText: true, item10: true });
+  const wire = catalog(result.payload);
+  assert.equal(result.preview, result.payload);
+  assert.equal(result.payload.split(CLOSE.trim()).length, 2);
+  assert.equal(wire.name, M.name);
+  assert.equal(wire.e[0].pn, M.e[0].pn);
+  assert.match(wire.e[0].n, /^⟨name-withheld #\d+⟩$/u);
+  assert.notEqual(wire.e[0].a[0].n, M.e[0].a[0].n);
+  assert.ok(result.withheldNames.some(flag => flag.path === 'M.e[0].n' && flag.display === 'A\\u202eB'));
+  assert.ok(result.withheldNames.some(flag => flag.path === 'M.domains[0].n' && flag.display === spoof && flag.placeholder !== spoof));
+  for (const key of ['local model text', 'local domain text', 'local entity text']) assert.ok(!result.payload.includes(key));
+});
+
+test('PR2c: enforces byte limits without changing accepted bytes', () => {
+  const M = { e: [{ id: 'entity', n: 'é' }], r: [] };
+  const { payload } = build(M);
+  const bytes = Buffer.byteLength(payload);
+  assert.throws(() => build(M, null, { maxBytes: bytes - 1 }), { code: 'PAYLOAD_TOO_LARGE', bytes });
+  assert.equal(build(M, null, { maxBytes: bytes }).payload, payload);
+  const body = JSON.stringify({ messages: [payload, 'éé'] });
+  assert.throws(() => checkRequestBody(body, new Set(), Buffer.byteLength(body) - 1), { code: 'PAYLOAD_TOO_LARGE' });
+  assert.equal(checkRequestBody(body, new Set(), Buffer.byteLength(body)).preview, body);
+  assert.throws(() => checkRequestBody(JSON.stringify({ question: 'é'.repeat(300_000) }), new Set()), { code: 'PAYLOAD_TOO_LARGE', maxBytes: 600_000 });
+});
+
+test('PR2c: refuses excluded names in structure and final JSON, including escaped catalog text', () => {
+  const M = open('classified.model');
+  M.e[0].pn = 'A"B';
+  const { payload, deniedNames } = build(M);
+  const refused = { code: 'EXCLUDED_NAME' };
+  const body = content => JSON.stringify({ messages: [{ role: 'user', content: payload }, { role: 'assistant', content }] });
+  assert.equal(checkRequestBody(body('ZZ_X_COL_10 and id'), deniedNames).payload, body('ZZ_X_COL_10 and id'));
+  for (const unsafe of [body('quoted [zz_x_col_1]'), body('previous A"B'), body(`${OPEN}{"n":"A\\"B"}${CLOSE}`),
+    '{"question":"show \\u005aZ_X_COL_1"}', '{"\\u005aZ_X_COL_1":true}']) assert.throws(() => checkRequestBody(unsafe, deniedNames), refused);
+  assert.throws(() => checkRequestBody('not JSON', deniedNames), TypeError);
+  const arrayBody = '{"messages":["safe"]}';
+  assert.equal(checkRequestBody(arrayBody, new Set(['0'])).payload, arrayBody);
+  assert.throws(() => checkRequestBody('{"0":"safe"}', new Set(['0'])), refused);
+  M.e[4].pn = 'ZZ_X_CONFIDENTIAL';
+  assert.throws(() => build(M), refused);
+});
+
 test('T-6 / K-NET-8: classified fixture sends no excluded names or reference artifacts', () => {
   const M = open('classified.model');
   const forbidden = /ZZ_X_[A-Z0-9_]+|ZZ_UDM_X_ZZ|conf_id|law_id|u[23]_id|"(?:xc|xr|xp|xl|ra|rb|rc|rd|sc1|sc2|xv|xvt1|xvc1|f1|f2|df1|bdo1|gx)"/i;
@@ -26,7 +75,7 @@ test('T-6 / K-NET-8: classified fixture sends no excluded names or reference art
       assert.ok(!bytes.includes(Buffer.from(name, 'utf8')), name);
     }
     assert.doesNotMatch(payload, forbidden);
-    const wire = JSON.parse(payload);
+    const wire = catalog(payload);
     assert.deepEqual(wire.e.map(e => aliasMap.get(e.id)), ['u1', 'u2', 'u3', 'pb']);
     assert.deepEqual(wire.e.slice(0, 3).map(e => e.a.map(a => a.n)), [1, 2, 3].map(i => ['id', 'name', `ZZ_I_COL_${i}`]));
     assert.ok(wire.e.slice(0, 3).every(e => e.a[0].pk === true));
@@ -46,12 +95,12 @@ test('T-7/7a: unclassified group and one-request override are local metadata', (
   assert.match(first.payload, /ZZ_X_CONFIDENTIAL/);
   assert.match(first.payload, /conf_id/);
   assert.match(first.payload, /ZZ_X_VIEW/);
-  assert.equal(JSON.parse(first.payload).unclassified, undefined);
+  assert.equal(catalog(first.payload).unclassified, undefined);
   const law = build(M, null, { overrideIds: new Set(['xl']) });
   assert.deepEqual([...law.overridden], ['xl']);
   assert.deepEqual(law.unclassified, first.unclassified);
   assert.match(law.payload, /ZZ_X_LAW/);
-  for (const result of [first, law]) for (const key of ['unclassified', 'overridden']) assert.equal(JSON.parse(result.payload)[key], undefined);
+  for (const result of [first, law]) for (const key of ['unclassified', 'overridden']) assert.equal(catalog(result.payload)[key], undefined);
   assert.ok(build(M, null, { excludeLaw: false }).unclassified.entities.some(e => e.id === 'xl'));
   const second = build(M);
   assert.deepEqual(second.unclassified, first.unclassified);
@@ -164,7 +213,7 @@ test('T-1: alias IDs and structural references resolve within each preview', () 
   M.views[0].tb = [{ id: 'raw_source', e: M.e[0].id, al: 'ZZ_source_alias_ZZ' }];
   M.views[0].vc = [{ id: 'raw_column', t: 'raw_source', a: M.e[0].a[1].id, al: 'Label' }];
   assert.equal(validate(M), null);
-  const before = JSON.stringify(M), result = build(M, null, registerTestPolicy), wire = JSON.parse(result.payload);
+  const before = JSON.stringify(M), result = build(M, null, registerTestPolicy), wire = catalog(result.payload);
   assert.deepEqual(wire.e[0].a.map(a => a.id), ['E1.1', 'E1.2', 'E1.3']);
   assert.deepEqual(wire.e[0].a[0], { id: 'E1.1', n: 'id', t: 'INTEGER', pk: true, nn: true });
   assert.deepEqual(wire.e[1].a[1].fk, { rel: 'R1', ref: 'E1.1' });
@@ -184,8 +233,8 @@ test('T-1: alias IDs and structural references resolve within each preview', () 
   assert.equal(result.aliasMap.get('R1'), M.r[0].id);
   const scoped = build(M, new Set([M.e[1].id]));
   assert.equal(scoped.aliasMap.get('E1'), M.e[1].id);
-  assert.deepEqual(JSON.parse(scoped.payload).r, []);
-  assert.deepEqual(JSON.parse(scoped.payload).views, []);
+  assert.deepEqual(catalog(scoped.payload).r, []);
+  assert.deepEqual(catalog(scoped.payload).views, []);
   assert.equal(result.aliasMap.get('E1'), M.e[0].id);
   assert.equal(JSON.stringify(M), before);
 });
@@ -202,7 +251,7 @@ test('missing model structure or an unrecognised scope fails closed', () => {
   assert.throws(() => build(null), TypeError);
   assert.throws(() => build({ e: [] }), TypeError);
   assert.throws(() => build(full(), { has: () => true }), TypeError);
-  assert.deepEqual(JSON.parse(build({ e: [], r: [] }).payload), { e: [], r: [] });
+  assert.deepEqual(catalog(build({ e: [], r: [] }).payload), { e: [], r: [] });
 });
 
 function unregistered(data, kind, at = 'M', requiredClass) {
@@ -333,7 +382,7 @@ test('T-5 / K-NET-9: the packaged builder is import-free and cannot reach the fa
 });
 
 test('exclusive domains and case-folded entity/view schemas follow closure', () => {
-  const M = { e: [{ id: 'a', n: 'A', sc: 'HIDDEN', sec: { cls: 'restricted' }, a: [{ id: 'x', dom: 'd' }, { id: 'y', dom: 'shared' }] },
+  const M = { e: [{ id: 'a', n: 'HiddenEntity', sc: 'HIDDEN', sec: { cls: 'restricted' }, a: [{ id: 'x', dom: 'd' }, { id: 'y', dom: 'shared' }] },
     { id: 'b', n: 'B', sc: 'Shared', a: [{ id: 'z', dom: 'shared' }] }], r: [],
     views: [{ id: 'v', sc: 'VIEW', tb: [{ id: 't', e: 'a' }] }, { id: 'w', sc: 'SHARED', tb: [{ id: 'u', e: 'a' }] },
       { id: 'x', sc: 'SHAREDVIEW', tb: [{ id: 't', e: 'a' }] }, { id: 'y', sc: 'SharedView', tb: [{ id: 't', e: 'b' }] }],
@@ -341,7 +390,7 @@ test('exclusive domains and case-folded entity/view schemas follow closure', () 
     schemas: ['hidden', 'view', 'shared', 'sharedview', 'unused', ' hidden'].map(n => ({ n })) };
   for (const scope of [null, new Set(['b', 'v', 'w', 'x', 'y'])]) {
     if (scope) delete M.e[0].sec; // scoping alone also withholds exclusive definitions
-    const wire = JSON.parse(build(M, scope).payload);
+    const wire = catalog(build(M, scope).payload);
     assert.deepEqual(wire.domains.map(d => d.n), ['D', 'shared', 'unused']);
     assert.equal(wire.e[0].a[0].dom, wire.domains[1].id);
     assert.deepEqual(wire.schemas.map(s => s.n), ['shared', 'sharedview', 'unused', ' hidden']);
@@ -349,17 +398,17 @@ test('exclusive domains and case-folded entity/view schemas follow closure', () 
 });
 
 test('partial complete subtype preserves safe identifying sibling and inherited PK', () => {
-  const m = require('../model.js'), M = { v: 2, target: 'postgres', e: ['p', 'a', 'b'].map(id => ({ id, n: id, x: 0, y: 0,
+  const m = require('../model.js'), M = { v: 2, target: 'postgres', e: ['p', 'a', 'b'].map(id => ({ id, n: `Entity_${id}`, x: 0, y: 0,
     a: id === 'p' ? [{ id: 'pk', n: 'Id', t: 'INTEGER', pk: true }] : [] })), r: [] };
   m.addSubtypes(M, 'p', ['a', 'b'], { type: 'c' }); m.syncFks(M);
   assert.equal(m.validate(M), null);
-  const baseline = JSON.parse(build(M).payload);
+  const baseline = catalog(build(M).payload);
   assert.equal(baseline.r.length, 2);
   assert.ok(baseline.r.every(r => r.ident));
   assert.ok(baseline.e.every(e => e.a[0].pk));
   assert.equal(baseline.sc[0].type, 'c');
   M.e[1].sec = { cls: 'restricted' };
-  const before = JSON.stringify(M), result = build(M), wire = JSON.parse(result.payload);
+  const before = JSON.stringify(M), result = build(M), wire = catalog(result.payload);
   assert.deepEqual(wire.e.map(e => result.aliasMap.get(e.id)), ['p', 'b']);
   assert.equal(wire.r.length, 1);
   assert.deepEqual(wire.sc, [{ id: 'S1', p: 'E1', type: 'i', mem: M.sc[0].mem }]);
