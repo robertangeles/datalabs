@@ -1,0 +1,71 @@
+// Controllable fake AI provider (QA plan section 2, E10 option A): plain http on 127.0.0.1:0, three wire shapes picked by path
+// (anthropic /v1/messages, OpenAI chat /v1/chat/completions, gemini /v1beta/models/<m>:generateContent). Test code only; the app has no seam for it.
+// Script behaviours per request: p.script(answer('hi'), status(429), ...); p.fallback(b) serves every request after the queue is empty.
+const http = require('http'), https = require('https');
+
+const answer = text => ({ kind: 'answer', text });
+const proposal = ops => ({ kind: 'answer', text: JSON.stringify({ proposal: { ops } }) });   // a proposal is JSON in the answer text
+const status = (code, body) => ({ kind: 'status', code, body });
+const redirect = (code, to) => ({ kind: 'redirect', code, to });
+const echoHeaders = () => ({ kind: 'echoHeaders' });
+const echoKeyInBody = () => ({ kind: 'echoKey', enc: s => s });
+const echoKeyUrlEncoded = () => ({ kind: 'echoKey', enc: encodeURIComponent });
+const huge = bytes => ({ kind: 'huge', bytes });
+const slow = (ms, inner = answer('slow')) => ({ kind: 'slow', ms, inner });
+const hang = () => ({ kind: 'hang' });
+const malformed = () => ({ kind: 'malformed' });
+const badContentType = (type = 'text/html') => ({ kind: 'badType', type });
+const dropMidBody = () => ({ kind: 'drop' });
+
+const wireOf = url => /\/messages\b/.test(url) ? 'anthropic' : /\/chat\/completions\b/.test(url) ? 'openai' : /:(stream)?generateContent\b/.test(url) ? 'gemini' : 'unknown';
+const shape = (wire, text) => wire === 'anthropic' ? { id: 'msg_fake', type: 'message', role: 'assistant', content: [{ type: 'text', text }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } }
+  : wire === 'gemini' ? { candidates: [{ content: { role: 'model', parts: [{ text }] }, finishReason: 'STOP' }] }
+  : { id: 'chatcmpl-fake', object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: text }, finish_reason: 'stop' }] };
+// the key the request carried, wherever the wire puts it
+const keyOf = (h, url) => (h['x-api-key'] || h['x-goog-api-key'] || (h.authorization || '').replace(/^Bearer\s+/i, '') || new URL(url, 'http://x').searchParams.get('key') || '');
+
+async function createProvider({ tls } = {}) {
+  const requests = [], connections = [], sockets = new Set(), timers = new Set(); let queue = [], fb = answer('ok'), paused = null;
+  const later = (ms, run) => {
+    const timer = setTimeout(() => { timers.delete(timer); run(); }, ms);
+    timers.add(timer);
+  };
+  const json = (res, code, obj, type = 'application/json') => { const b = Buffer.from(typeof obj === 'string' ? obj : JSON.stringify(obj)); res.writeHead(code, { 'content-type': type, 'content-length': b.length }); res.end(b); };
+  const serve = (b, req, res, rec) => {
+    rec.behaviour = b.kind;
+    switch (b.kind) {
+      case 'answer': return json(res, 200, shape(rec.wire, b.text));
+      case 'status': return json(res, b.code, b.body || { error: { message: 'fake status ' + b.code } });
+      case 'redirect': res.writeHead(b.code, { location: b.to, 'content-length': 0 }); return res.end();
+      case 'echoHeaders': return json(res, 200, shape(rec.wire, JSON.stringify({ headers: req.headers, url: req.url })));
+      case 'echoKey': return json(res, 200, shape(rec.wire, 'you sent key ' + b.enc(keyOf(req.headers, req.url))));
+      case 'huge': { res.writeHead(200, { 'content-type': 'application/json' }); res.write('{"pad":"'); let left = b.bytes; rec.bytesSent = 0;
+        const pump = () => { while (left > 0 && !res.destroyed) { const n = Math.min(left, 65536); left -= n; rec.bytesSent += n; if (!res.write('x'.repeat(n))) return res.once('drain', pump); } if (!res.destroyed) res.end('"}'); }; return pump(); }
+      case 'slow': return later(b.ms, () => { if (!res.destroyed) serve(b.inner, req, res, rec); });
+      case 'hang': return;                                     // never answer; close() destroys the socket
+      case 'malformed': return json(res, 200, '{"content":[{"type":"text","text":"cut off', 'application/json');
+      case 'badType': return json(res, 200, shape(rec.wire, 'wrong type'), b.type);
+      case 'drop': res.writeHead(200, { 'content-type': 'application/json', 'content-length': 1000 }); res.write('{"id":"par'); return later(20, () => res.socket?.destroy());
+    }
+  };
+  const handler = (req, res) => {
+    const chunks = [], rec = { n: requests.length + 1, method: req.method, url: req.url, wire: wireOf(req.url), headers: req.headers, rawHeaders: req.rawHeaders, remoteAddress: req.socket.remoteAddress, conn: req.socket._fake, at: Date.now(), behaviour: null, body: null };
+    requests.push(rec);
+    req.on('data', c => chunks.push(c));
+    req.on('end', () => { rec.body = Buffer.concat(chunks); const go = () => serve(queue.shift() || fb, req, res, rec); if (paused) paused.push(go); else go(); });
+  };
+  const server = tls ? https.createServer(tls, handler) : http.createServer(handler);
+  server.on('connection', s => { sockets.add(s); s.once('close', () => sockets.delete(s)); });
+  server.on(tls ? 'secureConnection' : 'connection', s => { const c = { remoteAddress: s.remoteAddress, remotePort: s.remotePort, raw: [] }; s._fake = c; connections.push(c); s.on('data', d => c.raw.push(d)); });
+  server.on('tlsClientError', () => {});
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port, base = `${tls ? 'https' : 'http'}://127.0.0.1:${port}`;
+  return {
+    port, url: base, host: '127.0.0.1', requests, connections, get count() { return requests.length; },
+    rawBytes: i => Buffer.concat(requests[i].conn.raw),       // everything the request's connection sent, request line included (keep-alive: earlier requests too)
+    script: (...b) => { queue.push(...b); }, fallback: b => { fb = b; }, reset: () => { queue = []; fb = answer('ok'); requests.length = 0; },
+    pause: () => { paused = paused || []; }, resume: () => { const p = paused || []; paused = null; p.forEach(f => f()); },   // F3: requests arrive and are recorded, answers wait
+    close: () => new Promise(r => { timers.forEach(clearTimeout); timers.clear(); paused = null; sockets.forEach(s => s.destroy()); server.close(() => r()); }),
+  };
+}
+module.exports = { createProvider, answer, proposal, status, redirect, echoHeaders, echoKeyInBody, echoKeyUrlEncoded, huge, slow, hang, malformed, badContentType, dropMidBody, wireOf };
