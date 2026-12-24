@@ -4,7 +4,7 @@
 const dd = $('dd');
 let ddS = null, ddSel = '', ddSelSel = null; // ddSelSel: the diagram selection when the dictionary row was picked (a different one means the row is no longer what the person last picked)
 const ddPick = v => { ddSel = v; ddSelSel = typeof sel === 'undefined' ? null : sel; };
-const ddK = DDO.KIND, ddDict = () => ddS.M, ddO = () => ddS.o;
+const ddK = DDO.KIND, ddO = () => ddS.o;
 const ddOpenKeys = new Set(), ddHit = (q, s) => !q || String(s).toLowerCase().includes(q);
 
 // ---- the tree (explorer > Data Dictionary)
