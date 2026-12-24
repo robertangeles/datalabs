@@ -90,20 +90,202 @@ const list = v => Array.isArray(v) ? v : [];
 const rows = (o, key) => list(own(o, key)).filter(object);
 const scalar = v => typeof v === 'string' || typeof v === 'boolean' || Number.isFinite(v);
 const numbered = (items, prefix) => new Map(items.map((o, i) => [own(o, 'id'), `${prefix}${i + 1}`]));
+const id = o => own(o, 'id');
+function byId(items) {
+  const index = new Map();
+  for (const o of items) {
+    const key = id(o);
+    if (typeof key !== 'string' || !key || index.has(key)) throw new TypeError('Missing or duplicate model ID');
+    index.set(key, o);
+  }
+  return index;
+}
+
+const nameSlots = o => [own(o, 'n'), own(o, 'pn')].filter(v => typeof v === 'string' && v.length);
+function deniedNames(entities, attributes, withheld) {
+  const names = new Set(entities.filter(e => withheld.has(e)).flatMap(nameSlots));
+  const included = new Set(attributes.filter(a => !withheld.has(a)).flatMap(nameSlots));
+  const byLength = new Map();
+  for (const name of included) {
+    if (!byLength.has(name.length)) byLength.set(name.length, []);
+    byLength.get(name.length).push(name);
+  }
+  for (const name of new Set(attributes.filter(a => withheld.has(a)).flatMap(nameSlots))) {
+    // Match exactly, using JS Unicode simple case folding, not lowercasing.
+    if (included.has(name)) continue;
+    const exact = new RegExp(`^${RegExp.escape(name)}(?![\\s\\S])`, 'iu');
+    if (!byLength.get(name.length)?.some(n => exact.test(n))) names.add(name);
+  }
+  return names;
+}
+
+// R15: metadata stays local. Scope is null or a Set of selected entity/view IDs.
+// Override IDs are for this request only and never widen scope. excludeLaw is
+// an internal policy parameter (DR-6 defaults it on), not a free-text switch.
+function excludedRefs(M, scope = null, switches = {}) {
+  if (!object(M) || !Array.isArray(own(M, 'e')) || !Array.isArray(own(M, 'r'))) throw new TypeError('Expected a model with e and r lists');
+  const excludedIds = own(switches, 'excludedIds'), overrideIds = own(switches, 'overrideIds');
+  if ([scope ?? undefined, excludedIds, overrideIds].some(s => s !== undefined && !(s instanceof Set))) throw new TypeError('Expected Sets of object IDs');
+  const e = rows(M, 'e'), a = e.flatMap(o => rows(o, 'a')), r = rows(M, 'r'), sc = rows(M, 'sc');
+  const v = rows(M, 'views'), diagrams = rows(M, 'diagrams'), concepts = rows(M, 'concepts');
+  const E = byId(e), A = byId(a), R = byId(r), S = byId(sc), objects = byId([...e, ...v, ...concepts]);
+  const attrs = new Map(e.map(o => [id(o), new Set(rows(o, 'a').map(id))]));
+  const viewCols = new Map(v.map(o => [id(o), byId(rows(o, 'vc'))]));
+  const diagramsById = byId(diagrams);
+  const domains = rows(M, 'domains'), domainsById = byId(domains);
+
+  // A reverse dependency queue visits each affected artifact once. Missing
+  // required targets are unsafe too. Nodes are objects, not untyped raw IDs.
+  const withheld = new Set(), queue = [], dependents = new Map(), overridden = new Set();
+  function omit(o) {
+    if (o && !withheld.has(o)) { withheld.add(o); queue.push(o); }
+  }
+  function needs(o, dependency) {
+    if (!o) return;
+    if (!dependency) { omit(o); return; }
+    if (!dependents.has(dependency)) dependents.set(dependency, []);
+    dependents.get(dependency).push(o);
+  }
+  function component(parent, child) { needs(parent, child); needs(child, parent); }
+  const optional = (o, key, index) => { const val = own(o, key); if (val !== undefined) needs(o, index.get(val)); };
+  const outside = o => scope != null && !scope.has(id(o));
+  for (const o of e) {
+    const sec = own(o, 'sec'), marked = ['confidential', 'restricted'].includes(own(sec, 'cls')) || own(sec, 'pii') === true
+      || (own(switches, 'excludeLaw') !== false && list(own(sec, 'law')).length > 0) || excludedIds?.has(id(o));
+    if (outside(o)) omit(o);
+    else if (marked && overrideIds?.has(id(o))) overridden.add(id(o));
+    else if (marked) omit(o);
+    for (const col of rows(o, 'a')) {
+      needs(col, o);
+      const fk = own(col, 'fk');
+      if (fk !== undefined) for (const link of [fk, ...list(own(fk, 'also'))]) {
+        needs(col, R.get(own(link, 'rel')));
+        needs(col, A.get(own(link, 'ref')));
+      }
+    }
+    for (const key of [...rows(o, 'ak'), ...rows(o, 'idx')]) {
+      needs(key, o);
+      for (const ref of list(own(key, 'cols'))) needs(key, attrs.get(id(o)).has(ref) && A.get(ref));
+    }
+  }
+  const scoped = withheld.size > 0 || scope != null || v.some(o => excludedIds?.has(id(o)));
+  for (const rel of r) {
+    const parent = E.get(own(rel, 'p'));
+    needs(rel, parent);
+    needs(rel, E.get(own(rel, 'c')));
+    for (const ref of list(own(rel, 'sk'))) needs(rel, A.get(ref));
+    const keyId = own(rel, 'pkey');
+    if (keyId !== undefined) needs(rel, rows(parent, 'ak').find(k => id(k) === keyId));
+    else for (const col of rows(parent, 'a')) if (own(col, 'pk') === true) needs(rel, col);
+    const cluster = own(rel, 'sc');
+    if (cluster !== undefined) needs(rel, S.get(cluster));
+  }
+  for (const cluster of sc) {
+    needs(cluster, E.get(own(cluster, 'p')));
+    optional(cluster, 'disc', A);
+  }
+  for (const o of v) {
+    if (outside(o) || excludedIds?.has(id(o))) omit(o);
+    // Opaque SQL can reference a hidden object without a model ID.
+    if (scoped && (!Array.isArray(own(o, 'tb')) || ['w', 'g', 'h'].some(k => own(o, k)))) omit(o);
+    const sources = byId(rows(o, 'tb'));
+    for (const t of sources.values()) { component(o, t); needs(t, objects.get(own(t, 'e'))); }
+    for (const col of viewCols.get(id(o)).values()) {
+      component(o, col);
+      const t = sources.get(own(col, 't')), source = own(t, 'e'), attr = own(col, 'a'), origin = own(col, 'c');
+      needs(col, t);
+      if (attr !== undefined) needs(col, attrs.get(source)?.has(attr) && A.get(attr));
+      if (origin !== undefined) needs(col, viewCols.get(source)?.get(origin));
+      if (scoped && own(col, 'x') !== undefined) omit(col);
+    }
+  }
+  for (const o of concepts) { if (outside(o)) omit(o); optional(o, 'e', E); }
+  for (const rel of rows(M, 'vr')) {
+    needs(rel, objects.get(own(rel, 'p')));
+    needs(rel, objects.get(own(rel, 'c')));
+  }
+  for (const rel of rows(M, 'crels')) {
+    needs(rel, objects.get(own(rel, 'a')));
+    needs(rel, objects.get(own(rel, 'b')));
+    optional(rel, 'r', R);
+  }
+  for (const d of diagrams) {
+    optional(d, 'par', diagramsById);
+    for (const o of rows(d, 'objs')) { component(d, o); needs(o, objects.get(id(o))); }
+    const hidden = own(d, 'ha');
+    if (object(hidden)) for (const [owner, columns] of Object.entries(hidden)) {
+      needs(d, E.get(owner));
+      for (const ref of list(columns)) needs(d, A.get(ref));
+    }
+  }
+  for (const o of rows(M, 'udm')) for (const key of ['a', 'b']) needs(o, E.get(own(o, key)));
+  for (const o of rows(M, 'bdo')) {
+    optional(o, 'root', E);
+    for (const ref of list(own(o, 'ents'))) needs(o, E.get(ref));
+  }
+  for (const proc of rows(M, 'procs')) optional(proc, 'e', E);
+
+  const ruleBindings = [];
+  function bind(owner) {
+    for (const rule of rows(owner, 'rules')) { needs(rule, owner); ruleBindings.push(rule); }
+  }
+  for (const o of [...e, ...a, ...rows(M, 'systems').flatMap(s => rows(s, 'tables'))]) {
+    const lin = own(o, 'lin');
+    if (object(lin)) { needs(lin, o); bind(lin); }
+  }
+  function endpoint(owner, ep) {
+    const entity = own(ep, 'e'), col = own(ep, 'a');
+    if (entity !== undefined) needs(owner, E.get(entity));
+    if (col !== undefined) needs(owner, attrs.get(entity)?.has(col) && A.get(col));
+  }
+  for (const f of rows(M, 'flows')) for (const key of ['from', 'to']) endpoint(f, own(f, key));
+  for (const f of rows(M, 'dflows')) {
+    for (const n of rows(f, 'cm')) { component(f, n); endpoint(n, own(n, 'ep')); }
+    for (const t of rows(f, 'tr')) {
+      component(f, t);
+      for (const ep of [...rows(t, 'in'), ...rows(t, 'out')]) endpoint(t, ep);
+      bind(t);
+    }
+    for (const edge of rows(f, 'st')) needs(edge, f);
+  }
+  for (let i = 0; i < queue.length; i++) for (const dependent of dependents.get(queue[i]) ?? []) omit(dependent);
+
+  // A group's surviving links are independent; only a group with no surviving members is withheld.
+  const keptGroups = new Set(), withheldGroups = new Set();
+  for (const rel of r) if (own(rel, 'sc') !== undefined) (withheld.has(rel) ? withheldGroups : keptGroups).add(own(rel, 'sc'));
+  for (const cluster of sc) if (withheldGroups.has(id(cluster)) && !keptGroups.has(id(cluster))) omit(cluster);
+
+  // A shared definition is not itself a reference to an excluded owner.
+  function omitExclusive(definitions, owners, target) {
+    const used = new Set(), hidden = new Set();
+    for (const owner of owners) (withheld.has(owner) ? hidden : used).add(target(owner));
+    for (const def of definitions) if (hidden.has(def) && !used.has(def)) omit(def);
+  }
+  const schemas = rows(M, 'schemas');
+  const schemaKey = s => typeof s === 'string' ? s.toLowerCase() : undefined;
+  const schemaNames = new Map(schemas.map(s => [schemaKey(own(s, 'n')), s]));
+  omitExclusive(domains, a, o => domainsById.get(own(o, 'dom')));
+  omitExclusive(schemas, [...e, ...v], o => schemaNames.get(schemaKey(own(o, 'sc'))));
+  const glossary = rows(M, 'glossary'), rules = rows(M, 'dmrules');
+  const terms = byId(glossary), termKey = s => typeof s === 'string' ? s.trim().toLowerCase() : undefined;
+  const byTerm = new Map(glossary.map(g => [termKey(own(g, 'term')), g])), rulesById = byId(rules);
+  omitExclusive(glossary, a, o => terms.get(own(o, 'gi')) ?? byTerm.get(termKey(own(o, 'gt'))));
+  omitExclusive(rules, ruleBindings, rule => rulesById.get(own(rule, 'r')));
+
+  const unclassified = e.filter(o => !withheld.has(o) && !overridden.has(id(o)) && !own(own(o, 'sec'), 'cls') && own(own(o, 'sec'), 'pii') !== true)
+    .map(o => ({ id: id(o), name: own(o, 'n') }));
+  const ids = objects => new Set(objects.filter(o => withheld.has(o)).map(id));
+  return { withheld, entities: ids(e), attributes: ids(a), relationships: ids(r), names: deniedNames(e, a, withheld),
+    withheldGroups, overridden, unclassified: { count: unclassified.length, entities: unclassified } };
+}
 
 // This slice is structure-only even when asked for text. Enabling any text
 // awaits the data rules decisions and the pre-egress controls (DR-8–13).
-// scope: null (whole model) or a Set of entity IDs; full closure is PR2b.
 function build(M, scope = null, switches = {}) {
-  void switches; // No switch may enable text in this slice.
-  if (!object(M) || !Array.isArray(own(M, 'e')) || !Array.isArray(own(M, 'r'))) throw new TypeError('Expected a model with e and r lists');
-  if (scope !== null && !(scope instanceof Set)) throw new TypeError('Expected a Set of entity IDs or null');
-  const e = rows(M, 'e').filter(o => scope === null || scope.has(own(o, 'id')));
-  const E = numbered(e, 'E'), A = new Map(e.flatMap(o => [...numbered(rows(o, 'a'), `${E.get(own(o, 'id'))}.`)]));
-  const r = rows(M, 'r').filter(o => E.has(own(o, 'p')) && E.has(own(o, 'c')));
-  const sc = rows(M, 'sc').filter(o => E.has(own(o, 'p'))), domains = rows(M, 'domains');
-  // Do not project views in scoped previews until their dependency closure is available.
-  const views = scope === null ? rows(M, 'views') : [];
+  const { withheld, withheldGroups, unclassified, overridden } = excludedRefs(M, scope, switches);
+  const kept = (o, key) => rows(o, key).filter(row => !withheld.has(row));
+  const e = kept(M, 'e'), r = kept(M, 'r'), sc = kept(M, 'sc'), domains = kept(M, 'domains'), views = kept(M, 'views');
+  const E = numbered(e, 'E'), A = new Map(e.flatMap(o => [...numbered(kept(o, 'a'), `${E.get(own(o, 'id'))}.`)]));
   const maps = { E, A, R: numbered(r, 'R'), S: numbered(sc, 'S'), D: numbered(domains, 'D'), V: numbered(views, 'V') };
   const sources = new Map(), columns = new Map(), origins = new Map();
   for (const v of views) {
@@ -113,10 +295,10 @@ function build(M, scope = null, switches = {}) {
     origins.set(id, new Map(tb.map(t => [own(t, 'id'), own(t, 'e')])));
   }
   const aliasMap = new Map([E, A, maps.R].flatMap(m => [...m].map(([id, alias]) => [alias, id])));
-  const top = { e, r, sc, domains, views };
+  const top = { e, r, sc, domains, views, schemas: kept(M, 'schemas') };
 
   function project(kind, data, view) {
-    if (!object(data)) return;
+    if (!object(data) || withheld.has(data)) return;
     if (kind === 'V') view = own(data, 'id');
     if ((kind === 'FK' || kind === 'FKLink') && (!A.has(own(data, 'ref')) || !maps.R.has(own(data, 'rel')))) return;
     function value(shape, input) {
@@ -140,9 +322,10 @@ function build(M, scope = null, switches = {}) {
       const projected = value(shape, kind === 'M' && original !== undefined && Object.hasOwn(top, key) ? top[key] : original);
       if (projected !== undefined) out[key] = projected;
     }
+    if (kind === 'S' && out.type === 'c' && withheldGroups.has(id(data))) out.type = 'i';
     return out;
   }
-  return { payload: JSON.stringify(project('M', M)), aliasMap, sentText: new Set() };
+  return { payload: JSON.stringify(project('M', M)), aliasMap, sentText: new Set(), unclassified, overridden };
 }
 
-module.exports = { build, REGISTER };
+module.exports = { build, excludedRefs, REGISTER };
