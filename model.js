@@ -1155,6 +1155,7 @@ function copyEntities(M, ids) {
   for (const e of es) {
     const c = JSON.parse(JSON.stringify(e)), v = seen.get(e.id), hidden = new Set(v.a.filter(a => a.aiHide).map(a => a.id)); delete c.lock;
     if (aiMarked(v.sec)) c.sec = JSON.parse(JSON.stringify(v.sec));
+    if (v.aiUnknown) c.aiUnknown = true;
     for (const a of c.a) {
       if (a.fk && !fkLinks(a).every(l => keepRel.has(l.rel))) { const src = cols.get(a.id), k = aiKeysOf(cols, a); if (k.length) a.aiKey = k; a.t = type(M, src); const pt = typeSrc(M, src).pt; if (pt) a.pt = { ...pt }; delete a.fk; }
       if (hidden.has(a.id) || (!a.fk && (a.aiKey || []).some(x => secret.has(x)))) a.aiHeld = true;

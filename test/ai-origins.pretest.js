@@ -125,3 +125,29 @@ test('what is held back stays held back when pasted into another project', async
     }
   }
 });
+
+test('a table of unknown origin stays held back when pasted into an unmarked project', async () => {
+  for (const legacy of [true, false]) {
+    const a = { name: 'Clinic', target: 'postgres', seq: { e: 0, r: 0 }, r: [], e: [table('h', 'HealthRecord', { id: 'hd', n: 'DiagnosisCode', t: 'INT' }), table('o', 'Room')] };
+    materialize(a);
+    const X = mountOwned(a);
+    let name = 'Room';
+    if (legacy) { // made independent before origins were recorded, with a column that names no source
+      delete a.physical[0].aiOrigins;
+      X.e.find(e => e.n === 'Room').a.push({ id: 'c1', n: 'DiagnosisCode', t: 'INT', sourceId: null });
+      a.e[0].sec = { cls: 'restricted' };
+    } else { // copied from the logical model, classified afterwards
+      pasteEntities(X, copyEntities(a, ['h']));
+      a.e[0].sec = { cls: 'restricted' };
+      name = 'HealthRecord_1';
+    }
+    const b = { name: 'Other', target: 'postgres', seq: { e: 0, r: 0 }, r: [], e: [table('w', 'Ward')] };
+    materialize(b);
+    const Y = mountOwned(b);
+    pasteEntities(Y, copyEntities(X, [X.e.find(e => e.n === name).id]));
+    assert.equal(validate(rootOf(Y)), null);
+    const text = await sent(Y);
+    assert.doesNotMatch(text, /DiagnosisCode|Room|HealthRecord/, `legacy ${legacy}`);
+    assert.match(text, /Ward/);
+  }
+});
