@@ -62,3 +62,13 @@ test('the guides state the rules the senior modeller exam found missing', () => 
     ['hello', 'db2', /NOT NULL if it has pk, nn or ai \(identity\) true, if its domain has nn true, or if it has fk to a relationship with opt false; otherwise it is nullable\. A user-defined type/],
   ]) assert.match(instructionFor('ask', question, [], target), rule, question);
 });
+
+test('the guides close the wording gaps from exam run 2', () => {
+  for (const [guide, rule] of [
+    ['databricks', /No runtime or compute ever enforces them/],
+    ['sqlite', /only the connection that runs it.*every application, script and tool must set it/],
+    ['governance', /Religion.*special-category data.*who may see it, how long it is kept, its classification \(restrict access.*privacy owner/],
+    ['keys', /check the existing rows for duplicate values/],
+    ['sqlserver', /bloats only the nonclustered indexes of its own table.*never say it is copied into every index of a referencing table/],
+  ]) assert.match(GUIDES[guide], rule, guide);
+});
