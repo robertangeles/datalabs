@@ -72,7 +72,7 @@ const SH = (() => {
     },
     redraw: () => draw(), // F5
     focusExplorer: () => { // F2 (drawn now: setShow draws on the next frame, and until then a new explorer has nothing to focus)
-      setShow('explorer', true); exRender(); const x = $('explorer'); (x.querySelector('.ex-row.on[tabindex]') || x.querySelector('.ex-row[tabindex],.ex-h') || x.querySelector('[data-extab]')).focus();
+      setShow('explorer', true); exRender(); const x = $('explorer'); (x.querySelector('.ex-row.on[tabindex]') || x.querySelector('.ex-row[tabindex],.ex-h[tabindex]') || x.querySelector('[data-extab]')).focus();
     },
     toggleShadow: () => { // F7: the Shadow option of the display settings, where this diagram keeps it (its own, or the shared one); Display Options asks before clearing the undo history, this does not
       const d = dgObj(), on = !dispOf().shadow;
@@ -712,7 +712,7 @@ const SH = (() => {
   function exRender() {
     const ex = $('explorer'); if (ex.hidden) return;
     const keepScroll = ex.querySelector('.ex-body') ? ex.querySelector('.ex-body').scrollTop : 0, hadFocus = document.activeElement && document.activeElement.id === 'ex-filter';
-    const was = document.activeElement, spot = was && was.tabIndex >= 0 && ex.contains(was) ? ['data-sel', 'data-col', 'data-sec', 'data-dgsel', 'data-extab'].filter(a => was.hasAttribute(a)).map(a => `[${a}="${CSS.escape(was.getAttribute(a))}"]`).join('') : ''; // a re-render must not drop the keyboard focus (F2, arrow keys)
+    const was = document.activeElement, spot = was && was.tabIndex >= 0 && ex.contains(was) ? [...was.attributes].filter(a => a.name.startsWith('data-')).map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join('') : ''; // a re-render must not drop the keyboard focus (F2, arrow keys); every tab names its rows with its own data- attributes
     ex.innerHTML = `<div class="ex-tabs" role="tablist">${[['model', 'Model'], ['dict', 'Dictionary'], ['lineage', 'Lineage'], ['macros', 'Scripts']].map(([k, t]) => `<button type="button" role="tab" class="${X.tab === k ? 'on' : ''}" aria-selected="${X.tab === k}" data-extab="${k}">${t}</button>`).join('')}</div>`
       + (X.tab === 'model' || X.tab === 'dict' ? `<input id="ex-filter" type="search" placeholder="Filter (Ctrl+F)" value="${esc(X.filter)}" aria-label="Filter the explorer" autocomplete="off">` : '')
       + `<div class="ex-body" role="tree">${X.tab === 'model' ? treeHtml() : X.tab === 'dict' ? dictHtml() : X.tab === 'lineage' ? lineageHtml() : macrosHtml()}</div>`;

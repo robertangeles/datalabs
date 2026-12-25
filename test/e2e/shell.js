@@ -51,6 +51,20 @@ module.exports = test => {
     await quit(app);
   });
 
+  test('shell2c: F2 focuses a row on every explorer tab and a redraw keeps it there', async () => {
+    const { app, page } = await fresh(MODEL(), { panel: false });
+    const focused = () => page.evaluate(() => { const a = document.activeElement; return document.getElementById('explorer').contains(a) && a.matches('.ex-row,.ex-h') ? a.textContent : `not a row: ${a.tagName}#${a.id}`; });
+    for (const tab of ['model', 'dict', 'lineage', 'macros']) for (const hidden of [false, true]) {
+      await page.click(`[data-extab=${tab}]`); await page.evaluate(h => { document.activeElement.blur(); if (h) CMDS.toggleExplorer(); }, hidden);
+      assert.strictEqual(await page.evaluate(() => document.getElementById('explorer').hidden), hidden);
+      await page.keyboard.press('F2'); const row = await focused(), at = `${tab} tab, explorer ${hidden ? 'hidden' : 'shown'}`;
+      assert.ok(!row.startsWith('not a row'), `${at}: F2 focuses a row, got ${row}`);
+      await page.evaluate(() => { document.activeElement.__old = 1; SH.update(); }); await until(page, () => !document.activeElement.__old);
+      assert.strictEqual(await focused(), row, `${at}: the redraw keeps the focus`);
+    }
+    await quit(app);
+  });
+
   test('shell3: Alt+C opens the Comments of the selected object', async () => {
     const { app, page } = await fresh(MODEL(), { panel: false });
     await page.evaluate(() => { sel = 'p'; panel(); draw(); }); await page.keyboard.press('Alt+C');
