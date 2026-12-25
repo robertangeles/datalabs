@@ -1,10 +1,11 @@
 // AI Assistant chat: ask, read the exact request, then Send or Cancel. Like ai-ui.js, injected in an unpackaged preview launch only.
 /* global openAiReviewDialog -- ai-review-dialog.js, injected just before this file */
+let openAiChat; // set below, used by model-review.js
 (() => {
   const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
   const button = (textContent, onclick) => el('button', { type: 'button', textContent, onclick });
   const chats = new WeakMap(); // document -> its answered turns, for this run only
-  let doc, base = null, previewId = '', step = 0; // step: a reply from an earlier step (closed, cancelled) is ignored
+  let doc, base = null, previewId = '', step = 0, answered = null; // answered: who else gets the next answer. step: a reply from an earlier step (closed, cancelled) is ignored
 
   const notice = el('p', { role: 'status' }), said = el('p', { role: 'status' }), turns = el('div', {});
   const provider = el('select', { ariaLabel: 'Provider' }), model = el('input', { ariaLabel: 'Model name', placeholder: 'Model name' });
@@ -69,13 +70,14 @@
     chats.get(doc).append(el('p', {}, el('b', { textContent: 'You: ' }), asked), el('p', {}, el('b', { textContent: 'Assistant: ' }), r.answer), el('p', {}, el('small', { textContent: source })));
     question.value = '';
     show('idle', r.warning);
+    if (answered) { const to = answered; answered = null; dlg.close(); return to(r.answer, source); }
     turns.scrollTop = turns.scrollHeight; question.focus();
   }
 
   // The review is the only way in: Accept claims main's copy once, and installs it only over the unchanged model.
   function propose({ proposalId, groups, warning }) {
     show('idle', warning);
-    if (!groups.some(g => g.rows.length)) return show('idle', 'The assistant proposed no changes.');
+    if (!groups.some(g => g.rows.length)) return show('idle', 'The assistant proposed no changes. Treat that fix as advice only.');
     const before = base;
     openReview({ target: doc, before, model: () => JSON.parse(before), proposalId, groups, provider: provider.selectedOptions[0].textContent },
       (text, ok) => { if (ok) question.value = ''; show('idle', text); });
@@ -117,11 +119,14 @@
     question.focus();
   }
 
-  const dlg = el('dialog', { id: 'ai-chat', className: 'wide', ariaLabel: 'AI Assistant', onclose: () => { if (!stop.hidden) cancel(); } },
+  const dlg = el('dialog', { id: 'ai-chat', className: 'wide', ariaLabel: 'AI Assistant', onclose: () => { if (!stop.hidden) cancel(); answered = null; } },
     el('h3', { textContent: 'AI Assistant' }), notice, turns, provider, model, mode, question, shareRow, review, said,
     el('menu', {}, button('Help', () => openDialogHelp('ai-chat')), ask, sendIt, stop, button('Close', () => dlg.close())));
   document.body.append(dlg);
   document.head.append(el('link', { rel: 'stylesheet', href: 'ai-review-dialog.css' }));
+
+  // Other panels fill in the question; the user still previews and sends it here.
+  openAiChat = async (text, how, to) => { await open(); if (stop.hidden) { question.value = text; mode.value = how; answered = to; } };
 
   async function open() {
     const saved = await api.optionsGet(), terms = saved['ai.on'] ? saved['ai.terms'] || {} : {}, was = provider.value;
