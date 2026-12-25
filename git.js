@@ -111,7 +111,7 @@ function cleanEnv() {
 }
 const baseArgs = pin => [...(pin ? [`--git-dir=${path.join(pin, '.git')}`, `--work-tree=${pin}`] : []), '--no-pager', '-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${emptyHooks()}`, '-c', 'core.pager=cat', '-c', 'core.autocrlf=false',
   '-c', 'core.quotePath=false', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', '-c', 'protocol.ext.allow=never', '-c', 'advice.detachedHead=false', '-c', 'submodule.recurse=false', '-c', 'status.submoduleSummary=false'];
-const scrub = s => String(s || '').replace(/(:\/\/)[^/@\s]*@/g, '$1***@'); // never echo credentials that appear in an address
+const scrub = s => String(s || '').replace(/(:\/\/)[^/\s]*@/g, '$1***@'); // never echo credentials that appear in an address (up to the LAST @: a password may hold one)
 
 // git's absolute path, found once. A bare name is looked up in the working folder first on Windows, and the working folder of these commands is somebody's project folder: it may hold its own git.exe.
 let gitExe = null, gitPath = null; // (looked up again only if PATH itself changed)
@@ -130,7 +130,9 @@ function resolveGit() {
 const shq = x => `'${x.replace(/'/g, "'\\''")}'`, shPath = x => (process.platform === 'win32' ? x.replace(/\\/g, '/') : x);
 const localProgram = program => `${shq(shPath(resolveGit()))} -c core.hooksPath=${shq(shPath(emptyHooks()))} -c ${shq('core.alternateRefsCommand=exit 0 #')} -c core.fsmonitor=false -c receive.denyCurrentBranch=refuse ${program}`;
 async function localTransport(dir, remote, flag) { // [] unless `remote` is a folder; flag: --receive-pack (push) or --upload-pack (fetch, clone)
-  const push = flag === '--receive-pack', u = (await run(dir, ['remote', 'get-url', ...(push ? ['--push'] : []), remote], { allowFail: true })).stdout.trim();
+  const push = flag === '--receive-pack', u = (await run(dir, ['remote', 'get-url', ...(push ? ['--push', '--all'] : []), remote], { allowFail: true })).stdout.replace(/\n$/, ''); // no trim: an address made of blanks is a real folder
+  // git pushes to EVERY address of a remote, but only the first is shown and approved: a hidden second one could be a folder whose hooks would run
+  if (u.includes('\n')) throw new Error(`The remote "${remote}" has more than one address, so a push would also go to ones you cannot see. Remove the extra "url =" lines from .git/config first.`);
   return u && isLocalRemote(u) ? [`${flag}=${localProgram(push ? 'receive-pack' : 'upload-pack')}`] : [];
 }
 
@@ -308,7 +310,7 @@ async function remotes(dir) {
   dir = checkDir(dir);
   const names = (await run(dir, ['remote'])).stdout.split('\n').filter(Boolean);
   const out = [];
-  for (const n of names) { const u = await run(dir, ['remote', 'get-url', n], { allowFail: true }); out.push({ name: n, url: scrub(u.stdout.trim()) }); }
+  for (const n of names) { const u = await run(dir, ['remote', 'get-url', n], { allowFail: true }); out.push({ name: n, url: scrub(u.stdout.replace(/\n$/, '')) }); }
   return out;
 }
 async function addRemote(dir, name, url) {
