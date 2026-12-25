@@ -641,6 +641,17 @@ test('columns a mapping copied or a paste duplicated keep the marking of their s
   const RY = mountOwned(R);
   assert.match(JSON.stringify(RY.e), /CanaryRole/);
   assert.doesNotMatch(build(aiView(RY), null, {}).payload, /CanaryRole/);
+  // Rolled up, then rolled down: the re-created column keeps the origin of the column it replaces, not of the parent's first column.
+  const U = model([{ id: 'm4', kind: 'rollup', parent: 'o', kids: ['h'] }, { id: 'm5', kind: 'rolldown', parent: 'o', kids: ['v'] }]);
+  U.e[0].a.pop();
+  U.e.push(table('d', 'Doctor', col('d_k', 'DoctorId', true)));
+  U.e[0].a.push({ id: 'h_d', n: 'CanaryRole', t: 'INT', fk: { rel: 'r2', ref: 'd_k', role: 'CanaryRole' } });
+  U.r = [{ id: 'r1', p: 'o', c: 'h', card: '1:N' }, { id: 'r2', p: 'd', c: 'h', card: '1:N' }, { id: 'r3', p: 'o', c: 'v', card: '1:N' }];
+  materialize(U);
+  U.e[0].sec = { cls: 'restricted' };
+  const UY = mountOwned(U);
+  assert.match(JSON.stringify(UY.e), /CanaryRole/);
+  assert.doesNotMatch(build(aiView(UY), null, {}).payload, /CanaryRole/);
   // Pasted table, and a column copied into another table: both made before the marking.
   const M = model([colmap]);
   materialize(M);
