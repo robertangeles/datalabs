@@ -107,6 +107,6 @@ for (const t of LK) {
 // ---- lint
 {
   const M = shopM(); att(M, 'cust', 'Email').uq = true; find(M, 'cust').idx = [{ id: 'i1', n: 'ix', cols: [att(M, 'cust', 'Email').id] }]; delete find(M, 'prod').sc;
-  const L = d.lint(M, 'databricks').map(x => x.msg); assert.ok(L.some(x => /no UNIQUE constraint/.test(x)) && L.some(x => /writes only non-unique indexes/.test(x)) && L.some(x => /no schema/.test(x)), L.join('|')); assert.ok(!d.lint(M, 'snowflake').some(x => /UNIQUE/.test(x.msg)));
+  const L = d.lint(M, 'databricks').map(x => x.msg); assert.ok(L.some(x => /does not export UNIQUE constraints for Databricks/.test(x)) && L.some(x => /writes only non-unique indexes/.test(x)) && L.some(x => /no schema/.test(x)), L.join('|')); assert.ok(!d.lint(M, 'snowflake').some(x => /UNIQUE/.test(x.msg)));
 }
 console.log('cloud-dialects ok');
