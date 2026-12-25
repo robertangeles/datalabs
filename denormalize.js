@@ -9,7 +9,7 @@
 //   colmap   {col, to}                                  the column is copied to another table (undoes with the model like any edit)
 // A table made by a mapping has a derived id (<table id>-s<k>), so the same mappings always give the same tables.
 const DN = (() => {
-  const MD = typeof require === 'function' ? require('./model.js') : { CONTROL, ent, typeSrc, fkLinks, setLinks, syncFks, delEntity, detachRel, delRel, numberObjects };
+  const MD = typeof require === 'function' ? require('./model.js') : { CONTROL, ent, typeSrc, fkLinks, fkKeys, setLinks, syncFks, delEntity, detachRel, delRel, numberObjects };
   const KINDS = ['rollup', 'rolldown', 'hsplit', 'vsplit', 'merge', 'colmap'];
   const TITLE = { rollup: 'Roll Up Denormalization', rolldown: 'Roll Down Denormalization', hsplit: 'Split by Rows', vsplit: 'Split by Columns', merge: 'Combine Tables', colmap: 'Column Remap' };
   const WORD = { rollup: 'Rollup', rolldown: 'Rolldown', hsplit: 'Split_by_Rows', vsplit: 'Split_by_Columns', merge: 'Combine_Tables', colmap: 'Column_Remap' };
@@ -19,6 +19,13 @@ const DN = (() => {
   const MAX_COLS_TABLE = 1000, MAX_COLS_MODEL = 50000, MAX_TABLES = 5000, MAX_FACTOR = 1000, MAX_NEW_TABLES = 500, MAX_NEW_COLS = 20000; // (the last two: what all the mappings together may ADD to the model they start from)
   const start = new WeakMap(); // the size a model had when its mappings began
   const from = new WeakMap(); // a table a split made -> the id of the table it was split from; Make Independent records it as the part's source (kept apart from the table: the derived model is unchanged)
+  const orig = new WeakMap(); // a column a mapping copied -> the id of the column it was copied from; Make Independent records it (aiFrom) so AI Assistant keeps the source's marking
+  const keys = new WeakMap(); // a column that is or was a foreign key -> the ids of the key columns it copied; kept when a mapping makes it a plain column (aiKey)
+  const copied = (c, a) => { orig.set(c, orig.get(a) || a.id); if (keys.has(a)) keys.set(c, keys.get(a)); return c; };
+  function noteKeys(X) {
+    const cols = new Map(X.e.flatMap(e => e.a.map(a => [a.id, a])));
+    for (const a of cols.values()) if (a.fk) keys.set(a, [...MD.fkKeys(cols, a, k => [orig.get(k) || k.id, ...(keys.get(k) || [])], new Set(keys.get(a)))]);
+  }
   const sizeErr = () => Object.assign(new Error('size'), { size: true });
   const clone = o => JSON.parse(JSON.stringify(o));
   const tn = e => String(e.pn || e.n || '').trim(), cn = a => String(a.pn || a.n || '').trim();
@@ -84,7 +91,7 @@ const DN = (() => {
       const gone = new Set([...moved, ...group]); C.a = C.a.filter(a => !gone.has(a));
       for (const a of moved) { const free = fresh(cn(a)); if (free !== cn(a)) { a.fk = { ...a.fk, role: free }; a.n = free; delete a.pn; } P.a.push(a); }
       for (let i = 0; i < rep; i++) for (const a of group) { // the repeating group: c, c_1, c_2
-        const c = i ? { ...clone(a), id: freshId(used, gid(a.id, 'r' + i)), n: fresh(`${a.n}_${i}`) } : { ...a, n: fresh(a.n) };
+        const c = copied(i ? { ...clone(a), id: freshId(used, gid(a.id, 'r' + i)), n: fresh(`${a.n}_${i}`) } : { ...a, n: fresh(a.n) }, a);
         if (i) delete c.pn; P.a.push(c);
       }
       MD.delEntity(X, C.id);
@@ -103,7 +110,7 @@ const DN = (() => {
     for (const C of kids) {
       const rids = new Set(relsBetween(X, P.id, C.id).map(r => r.id)), arrived = C.a.filter(a => MD.fkLinks(a).some(l => rids.has(l.rel))), arrivedSet = new Set(arrived), fresh = namer(C), used = idsOf(X);
       rids.forEach(id => MD.detachRel(X, id)); // the parent's key arrives as ordinary columns (still key columns when the relationship identified)
-      const own = C.a.filter(a => !arrivedSet.has(a)), added = P.a.filter(a => !a.pk && !linked(a)).map(a => ({ ...clone(a), id: freshId(used, gid(a.id, 'd' + C.id)), n: fresh(a.n) }));
+      const own = C.a.filter(a => !arrivedSet.has(a)), added = P.a.filter(a => !a.pk && !linked(a)).map(a => copied({ ...clone(a), id: freshId(used, gid(a.id, 'd' + C.id)), n: fresh(a.n) }, a));
       C.a = [...own.filter(a => a.pk), ...arrived.filter(a => a.pk), ...arrived.filter(a => !a.pk), ...added, ...own.filter(a => !a.pk)]; // order: C11 Id (PK), P11 Id, c11_val
       for (const q of up) {
         const rid = gid(q.id, 'd' + C.id), roles = P.a.flatMap(a => MD.fkLinks(a).filter(l => l.rel === q.id && l.role).map(l => [l.ref, l.role]));
@@ -112,7 +119,12 @@ const DN = (() => {
         for (const [ref, role] of roles) res[rid + ':' + ref] = { action: 'role', name: role };
       }
     }
-    MD.delEntity(X, P.id); MD.syncFks(X, res); return true;
+    const was = new Map(P.a.flatMap(p => MD.fkLinks(p).map(l => [l.rel + ':' + l.ref, p]))); // the parent's foreign key column each link came from
+    MD.delEntity(X, P.id); MD.syncFks(X, res);
+    // the parent's own foreign key columns are re-created by syncFks under each child: they come from the parent too
+    const made = new Map(kids.flatMap(C => up.map(q => [gid(q.id, 'd' + C.id), q.id])));
+    for (const C of kids) for (const a of C.a) { const l = MD.fkLinks(a).find(l => made.has(l.rel)); if (l) copied(a, was.get(made.get(l.rel) + ':' + l.ref) || P.a[0]); }
+    return true;
   }
   function merge(X, rec) {
     const tabs = (rec.tabs || []).map(id => MD.ent(X, id)), base = MD.ent(X, rec.base) || tabs[0];
@@ -147,7 +159,7 @@ const DN = (() => {
       for (const key of ['ak', 'idx']) if (copy[key]) copy[key] = copy[key].filter(x => x.cols.every(c => amap.has(c))).map(x => ({ ...x, id: gid(x.id, 's' + k), cols: x.cols.map(c => amap.get(c)), n: `${x.n}_${k}`, ...(x.pn ? { pn: `${x.pn}_${k}` } : {}) }));
       if (copy.st) { for (const key of ['part', 'clu']) if (copy.st[key]) copy.st[key] = copy.st[key].filter(c => amap.has(c)).map(c => amap.get(c)); }
       copy.a = cols.map(a => {
-        const c = { ...clone(a), id: amap.get(a.id) };
+        const c = copied({ ...clone(a), id: amap.get(a.id) }, a);
         if (!a.fk) return c;
         const L = MD.fkLinks(a).map(l => { const r = rels.find(x => x.id === l.rel); return r && keep(r, k) ? { ...l, rel: cloneId(r), ref: r.p === T.id ? amap.get(l.ref) || l.ref : l.ref } : null; }).filter(Boolean);
         if (L.length) MD.setLinks(c, L); else { const s = MD.typeSrc(X, a); c.t = s.t; if (s.pt) c.pt = clone(s.pt); c.nn = c.nn || !!a.pk || MD.fkLinks(a).some(l => { const r = rels.find(x => x.id === l.rel); return r && !r.opt; }); delete c.fk; }
@@ -175,12 +187,12 @@ const DN = (() => {
     MD.delEntity(X, T.id); MD.syncFks(X); return true;
   }
   function colmap(X, rec) {
-    const from = X.e.find(e => e.a.some(a => a.id === rec.col)), a = from && from.a.find(x => x.id === rec.col), to = MD.ent(X, rec.to);
-    if (!a || !to || to === from || to.a.some(x => cn(x).toLowerCase() === cn(a).toLowerCase())) return false;
+    const src = X.e.find(e => e.a.some(a => a.id === rec.col)), a = src && src.a.find(x => x.id === rec.col), to = MD.ent(X, rec.to);
+    if (!a || !to || to === src || to.a.some(x => cn(x).toLowerCase() === cn(a).toLowerCase())) return false;
     need(X, 1, 0, to.a.length + 1);
     const s = MD.typeSrc(X, a), c = { id: freshId(idsOf(X), gid(a.id, 'c' + rec.id)), n: a.n, pk: false, t: s.t };
     if (a.pn) c.pn = a.pn; if (s.pt) c.pt = clone(s.pt); if (a.d) c.d = a.d;
-    to.a.push(c); return true;
+    to.a.push(copied(c, a)); return true;
   }
   const DO = { rollup, rolldown, merge, hsplit: (X, r) => split(X, r, false), vsplit: (X, r) => split(X, r, true), colmap };
 
@@ -191,7 +203,7 @@ const DN = (() => {
     const out = []; if (!Array.isArray(X.dn) || !X.dn.length) return out;
     if (totals(X).cols > MAX_COLS_MODEL || X.e.length > MAX_TABLES) return X.dn.map(m => ({ id: m.id, reason: 'size' })); // too big to map at all: refused before any work
     MD.numberObjects(X); start.set(X, totals(X));
-    for (const rec of X.dn.slice(0, MAX_RECORDS)) { const why = step(X, rec); if (why) out.push({ id: rec.id, reason: why }); }
+    for (const rec of X.dn.slice(0, MAX_RECORDS)) { noteKeys(X); const why = step(X, rec); if (why) out.push({ id: rec.id, reason: why }); }
     for (const rec of X.dn.slice(MAX_RECORDS)) out.push({ id: rec.id, reason: 'size' });
     return out;
   }
@@ -238,6 +250,6 @@ const DN = (() => {
     }
     return out;
   }
-  return { KINDS, TITLE, WORD, MAX_PARTS, MAX_REP, MAX_ID, available, parentOf, defaultRep, defaultName, splitParts, applyTo, applyReport, apply, problem, limit, MAX_COLS_TABLE, MAX_COLS_MODEL, MAX_TABLES, MAX_FACTOR, describe, tn, sourceOf: e => from.get(e) };
+  return { KINDS, TITLE, WORD, MAX_PARTS, MAX_REP, MAX_ID, available, parentOf, defaultRep, defaultName, splitParts, applyTo, applyReport, apply, problem, limit, MAX_COLS_TABLE, MAX_COLS_MODEL, MAX_TABLES, MAX_FACTOR, describe, tn, sourceOf: e => from.get(e), originOf: a => orig.get(a), noteKeys, keysOf: a => keys.get(a) || [] };
 })();
 if (typeof module !== 'undefined') module.exports = DN;

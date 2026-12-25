@@ -4,7 +4,7 @@ const fs = require('node:fs'), os = require('node:os'), path = require('node:pat
 const { createAiAdmission } = require('../ai-admission.js'), { createAiSessions } = require('../ai-sessions.js');
 const transport = require('../ai-transport.js'), { createTlsProvider } = require('./ai-fakes/tls-provider');
 const { createProvider } = require('./ai-fakes/provider'), { createAiCredentials } = require('../ai-credentials.js');
-const { PROVIDER_TERMS } = require('../ai-providers.js'), OPTS = require('../options-store.js');
+const { PROVIDER_TERMS } = require('../ai-providers.js'), OPTS = require('../options-store.js'), { descMark } = require('../model.js');
 
 const KEY = 'synthetic"key-fixture', HOST = 'api.openai.com';
 const answer = text => JSON.stringify({ choices: [{ message: { content: text } }] });
@@ -31,6 +31,18 @@ test('the preview is the sent body, and the send row carries the counts', async 
   const { doc, n_sent, n_excluded, n_unclassified, n_overridden, turns, sw } = r.rows[0];
   assert.deepEqual({ doc, n_sent, n_excluded, n_unclassified, n_overridden, turns, sw }, { doc: '/tmp/shop.dl', n_sent: 2, n_excluded: 1,
     n_unclassified: 2, n_overridden: 0, turns: 0, sw: { text: false, imported_text: false, literals_masked: true } });
+});
+
+test('the send row and the confirm dialog count the descriptions that leave', async () => {
+  let asked;
+  const r = rig({ confirmSend: async request => { asked = request; return true; } }), d = 'Sales orders';
+  const model = { name: 'Shop', r: [], e: [table('t1', { d, dtyp: descMark(d) })] };
+  await r.turn({ model, descriptions: true });
+  assert.equal(r.rows[0].sw.text, true);
+  assert.equal(asked.descriptions, 1);
+  await r.turn({ model, question: 'Second question' });
+  assert.equal(r.rows.filter(x => x.event === 'send')[1].sw.text, false);
+  assert.equal(asked.descriptions, 0);
 });
 
 test('DR-7: the preview names the unclassified tables, never an excluded one', async () => {

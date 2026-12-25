@@ -548,3 +548,116 @@ test('descriptions: off sends none; on sends only ones typed in DataLabs and all
   assert.deepEqual(on.descriptions, { sent: 2, notTyped: 2, omitted: ['Customer.leaky', 'Customer.ref'] });
   assert.doesNotMatch(build(M, null, { descriptions: true }).payload, /A buyer/);
 });
+
+test('a classified logical table keeps its independent physical copy out of the send', () => {
+  const { materialize } = require('../ddl.js'), { mountOwned, aiView } = require('../model.js');
+  const table = (id, n) => ({ id, n, x: 0, y: 0, a: [{ id: `${id}_k`, n: `${n}Id`, t: 'INT', pk: true }, { id: `${id}_v`, n: `${n}Note`, t: 'INT' }] });
+  const sent = M => build(aiView(M), null, {}).payload;
+  for (const sec of [{ cls: 'restricted' }, { cls: 'confidential' }, { pii: true }, { law: ['Privacy Act'] }]) {
+    const M = { name: 'Clinic', target: 'postgres', r: [], e: [table('h', 'HealthRecord'), table('o', 'Room')] };
+    materialize(M);
+    M.e[0].sec = sec; // marked after the physical model was made independent
+    const Y = mountOwned(M), payload = sent(Y);
+    assert.doesNotMatch(payload, /HealthRecord/, JSON.stringify(sec));
+    assert.match(payload, /Room/);
+    assert.equal(validate(structuredClone(aiView(Y))), null, 'MCP can read what the page hands over');
+    assert.equal(Y.e[0].sec, undefined, 'the working model is not changed');
+  }
+  // A mapping moved the columns of a marked table into another one: that table is marked too.
+  const M = { name: 'Clinic', target: 'postgres', r: [], e: [table('o', 'Room'), table('h', 'HealthRecord')],
+    dn: [{ id: 'm1', kind: 'merge', tabs: ['o', 'h'], base: 'o' }] };
+  materialize(M);
+  M.e[1].sec = { pii: true };
+  assert.doesNotMatch(sent(mountOwned(M)), /HealthRecord|Room/);
+  const plain = { r: [], e: [] };
+  assert.equal(aiView(plain), plain);
+});
+
+test('a marked table\'s key name is not sent once its foreign key column is a plain column', () => {
+  const { materialize } = require('../ddl.js'), { mountOwned, aiView, addRel, syncFks, numberObjects } = require('../model.js'), { drop } = require('../attrmove.js');
+  const table = (id, n, ...extra) => ({ id, n, x: 0, y: 0, a: [{ id: `${id}k`, n: `${n}Id`, t: 'INT', pk: true }, ...extra] });
+  const fk = M => M.e[1].a.find(a => a.fk).id, part = n => ({ tn: n, en: n });
+  const down = { id: 'm1', n: 'x', kind: 'rolldown', parent: 'h', kids: ['v'] };
+  const cases = {
+    remap: { dn: M => [{ id: 'm2', n: 'x', kind: 'colmap', col: fk(M), to: 'o' }] },
+    'rolldown then split by columns': { data: true, dn: M => [down, { id: 'm3', n: 'y', kind: 'vsplit', t: 'v', parts: [part('PartOne'), part('PartTwo')], cols: [['dx-dv'], [fk(M)]] }] },
+    'key-only rolldown': { dn: () => [down] },
+    'copy in the independent model': { after: Y => {
+      const named = n => Y.e.find(e => e.n === n);
+      assert.ok(drop(Y, named('Visit').a.find(a => a.fk).id, named('Room').id, { copy: true, area: 'nonkey', after: null }).id);
+    } },
+  };
+  for (const [name, c] of Object.entries(cases)) for (const before of [true, false]) {
+    const why = `${name}, marked ${before ? 'before' : 'after'}`;
+    const M = { name: 'Clinic', target: 'postgres', seq: { e: 0, r: 0 }, r: [], e: [table('h', 'HealthRecord', ...(c.data ? [{ id: 'dx', n: 'DiagnosisCode', t: 'INT' }] : [])), table('v', 'Visit', { id: 'vd', n: 'VisitDate', t: 'DATE' }), table('o', 'Room')] };
+    assert.ok(addRel(M, 'h', 'v')); syncFks(M); numberObjects(M);
+    if (c.dn) M.dn = c.dn(M);
+    if (before) M.e[0].sec = { cls: 'restricted' };
+    materialize(M);
+    const Y = mountOwned(M); if (c.after) c.after(Y);
+    M.e[0].sec = { cls: 'restricted' };
+    assert.match(JSON.stringify(Y.e), /"HealthRecordId"/, why);
+    const view = aiView(Y), payload = build(view, null, {}).payload;
+    assert.doesNotMatch(payload, /HealthRecordId/, why);
+    assert.match(payload, /Room/, why);
+    if (!c.data) assert.match(payload, /VisitDate/, why);
+    assert.equal(validate(structuredClone(view)), null, why);
+    assert.doesNotMatch(build(aiView(mountOwned(JSON.parse(JSON.stringify(Y)))), null, {}).payload, /HealthRecordId/, `${why}: after save and reopen`);
+    M.e[0].sec = undefined;
+    assert.match(build(aiView(Y), null, {}).payload, /HealthRecordId/, `${why}: unmarked columns are sent`);
+  }
+});
+
+test('columns a mapping copied or a paste duplicated keep the marking of their source', () => {
+  const { materialize } = require('../ddl.js'), { mountOwned, aiView, copyEntities, pasteEntities } = require('../model.js'), { drop } = require('../attrmove.js'), { descMark } = require('../model.js');
+  const col = (id, n, pk) => ({ id, n, t: 'INT', ...(pk ? { pk: true } : {}) });
+  const table = (id, n, ...a) => ({ id, n, x: 0, y: 0, a });
+  const model = dn => ({ name: 'Clinic', target: 'postgres', e: [
+    table('h', 'HealthRecord', col('h_k', 'HealthId', true), { ...col('h_v', 'Diagnosis'), d: 'Secret clinical note', dtyp: descMark('Secret clinical note') }), table('v', 'Visit', col('v_k', 'VisitId', true)), table('o', 'Room', col('o_k', 'RoomId', true)),
+  ], r: [{ id: 'r1', p: 'h', c: 'v', card: '1:N' }], dn });
+  const rolldown = { id: 'm1', kind: 'rolldown', parent: 'h', kids: ['v'] }, colmap = { id: 'm2', kind: 'colmap', col: 'h_v', to: 'o' };
+  const split = { id: 'm3', kind: 'vsplit', t: 'v', parts: [{ tn: 'VisitA', en: 'VisitA' }, { tn: 'VisitB', en: 'VisitB' }], cols: [['h_v-dv'], []] };
+  for (const dn of [[rolldown], [colmap], [rolldown, split], [colmap, { ...split, t: 'o', cols: [['h_v-cm2'], []] }]]) {
+    for (const before of [true, false]) {
+      const M = model(dn), why = `${dn.map(m => m.kind)} marked ${before ? 'before' : 'after'}`;
+      if (before) M.e[0].sec = { cls: 'restricted' };
+      materialize(M);
+      M.e[0].sec = { cls: 'restricted' };
+      const Y = mountOwned(M), view = aiView(Y);
+      assert.match(JSON.stringify(Y.e), /Diagnosis/, why);
+      let p; try { p = build(view, null, { descriptions: true }).payload; } catch (e) { e.message = why + ' ' + e.message; throw e; }
+      assert.doesNotMatch(p, /Diagnosis|Secret clinical/, why);
+      assert.equal(validate(structuredClone(view)), null, why);
+    }
+  }
+  // A role-named foreign key of the rolled-down table is re-created under the child, so it is withheld too.
+  const R = model([rolldown]);
+  R.e[0].a.pop(); // key and foreign key only: no other copied column marks the child
+  R.e.push(table('d', 'Doctor', col('d_k', 'DoctorId', true)));
+  R.e[0].a.push({ id: 'h_d', n: 'CanaryRole', t: 'INT', fk: { rel: 'r2', ref: 'd_k', role: 'CanaryRole' } });
+  R.r.push({ id: 'r2', p: 'd', c: 'h', card: '1:N' });
+  materialize(R);
+  R.e[0].sec = { cls: 'restricted' };
+  const RY = mountOwned(R);
+  assert.match(JSON.stringify(RY.e), /CanaryRole/);
+  assert.doesNotMatch(build(aiView(RY), null, {}).payload, /CanaryRole/);
+  // Rolled up, then rolled down: the re-created column keeps the origin of the column it replaces, not of the parent's first column.
+  const U = model([{ id: 'm4', kind: 'rollup', parent: 'o', kids: ['h'] }, { id: 'm5', kind: 'rolldown', parent: 'o', kids: ['v'] }]);
+  U.e[0].a.pop();
+  U.e.push(table('d', 'Doctor', col('d_k', 'DoctorId', true)));
+  U.e[0].a.push({ id: 'h_d', n: 'CanaryRole', t: 'INT', fk: { rel: 'r2', ref: 'd_k', role: 'CanaryRole' } });
+  U.r = [{ id: 'r1', p: 'o', c: 'h', card: '1:N' }, { id: 'r2', p: 'd', c: 'h', card: '1:N' }, { id: 'r3', p: 'o', c: 'v', card: '1:N' }];
+  materialize(U);
+  U.e[0].sec = { cls: 'restricted' };
+  const UY = mountOwned(U);
+  assert.match(JSON.stringify(UY.e), /CanaryRole/);
+  assert.doesNotMatch(build(aiView(UY), null, {}).payload, /CanaryRole/);
+  // Pasted table, and a column copied into another table: both made before the marking.
+  const M = model([colmap]);
+  materialize(M);
+  const Y = mountOwned(M), named = n => Y.e.find(e => e.n === n);
+  pasteEntities(Y, copyEntities(Y, [named('HealthRecord').id]));
+  assert.ok(drop(Y, named('HealthRecord').a[1].id, named('Visit').id, { copy: true, area: 'nonkey', after: null }).id);
+  M.e[0].sec = { pii: true };
+  assert.doesNotMatch(build(aiView(Y), null, { descriptions: true }).payload, /Diagnosis|HealthRecord|Secret clinical/);
+});

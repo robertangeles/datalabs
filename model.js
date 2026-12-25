@@ -48,6 +48,14 @@ const fkNul = a => (a.fk && !a.pk && typeof a.fk.nul === 'boolean' ? a.fk.nul : 
 const fkLinks = a => (a.fk ? [{ rel: a.fk.rel, ref: a.fk.ref, ...(a.fk.role ? { role: a.fk.role } : {}) }, ...(a.fk.also || [])] : []);
 const linkOf = (a, rel) => fkLinks(a).find(l => l.rel === rel);
 const fkCols = (e, rel) => e.a.filter(a => linkOf(a, rel));
+// The ids of the key columns a foreign key column copies (fk.ref and also, to the root), added to `out`. cols: id -> column; ids: what identifies a key column.
+function fkKeys(cols, a, ids, out = new Set()) {
+  for (const l of fkLinks(a)) {
+    const k = cols.get(l.ref), more = k ? ids(k).filter(x => x && !out.has(x)) : [];
+    if (more.length) { more.forEach(x => out.add(x)); fkKeys(cols, k, ids, out); }
+  }
+  return out;
+}
 function setLinks(a, L) { // L[0] becomes the primary link; the rest go to a.fk.also
   const old = a.fk || {}; if (!L.length) { delete a.fk; return; }
   const [h, ...rest] = L; a.fk = { rel: h.rel, ref: h.ref }; if (h.role) a.fk.role = h.role; if (rest.length) a.fk.also = rest;
@@ -1006,6 +1014,18 @@ function mountOwned(root) { // null when the active physical model is not indepe
   Object.defineProperty(Y, 'toJSON', { value: () => rootOf(Y), enumerable: false });
   return Y;
 }
+// What AI Assistant reads. An independent table has no marking of its own to edit: it takes the marking of the logical table it, or one of its columns, was made from.
+const aiMarked = s => !!s && (['confidential', 'restricted'].includes(s.cls) || s.pii === true || (s.law || []).length > 0);
+function aiView(M) {
+  const m = MOUNTS.get(M); if (!m) return M;
+  const sec = new Map(m.root.e.filter(e => aiMarked(e.sec)).flatMap(e => [e, ...e.a].map(o => [o.id, e.sec])));
+  // A plain column that was a foreign key to a marked key (aiKey) is held back by itself, as the foreign key was.
+  const hide = a => (!a.fk && [].concat(a.aiKey || []).some(x => sec.has(x)) ? { ...a, aiHide: true } : a);
+  const Y = { ...M, e: M.e.map(e => { const id = [e, ...e.a].flatMap(o => [o.sourceId, o.aiFrom]).find(x => sec.has(x)); return { ...e, a: e.a.map(hide), ...(id ? { sec: sec.get(id) } : {}) }; }),
+    physical: M.physical.map(({ owned, ...q }) => q) }; // a plain copy that still holds the owned lists does not validate, so MCP would refuse it
+  delete Y.udm;
+  return Y;
+}
 const isMounted = M => MOUNTS.has(M);
 const mountedId = M => (MOUNTS.get(M) || {}).id; // the physical model a working model holds
 function rootOf(M) { // the file's model: M itself unless it is a working model, whose replaced parts are written back first (idempotent)
@@ -1142,7 +1162,7 @@ function pasteEntities(M, clip, dx = 40, dy = 40) {
     if (sfx && e.a.some(a => a.pk)) e.pkn = (e.pkn || 'PK' + e.no) + sfx;
     if (sfx) for (const k2 of ['idx', 'ak']) for (const x of e[k2] || []) { x.n += sfx; delete x.pn; }
     delete e.no; // a pasted entity gets its own constraint number
-    delete e.sourceId; for (const a of e.a) { delete a.sourceId; delete a.dsave; delete a.rnm; } for (const k2 of ['idx', 'ak']) for (const x of e[k2] || []) delete x.sourceId; // (a copy made in an independent physical model exists only there: it is not made from the logical table its original was)
+    delete e.sourceId; for (const a of e.a) { if (a.sourceId) a.aiFrom = a.aiFrom || a.sourceId; delete a.sourceId; delete a.dsave; delete a.rnm; } for (const k2 of ['idx', 'ak']) for (const x of e[k2] || []) delete x.sourceId; // (a copy made in an independent physical model exists only there: it is not made from the logical table its original was)
     e.n = n; e.id = emap.get(e.id); e.x = Math.round(e.x + dx); e.y = Math.round(e.y + dy);
     for (const a of e.a) {
       a.id = amap.get(a.id); if (a.fk) { const mp = l => ({ ...l, rel: rmap.get(l.rel), ref: amap.get(l.ref) }); setLinks(a, fkLinks(a).map(mp)); } if (a.dom) { if (dmap.has(a.dom)) a.dom = dmap.get(a.dom); else delete a.dom; }
@@ -1792,4 +1812,4 @@ function cleanMacroView(v) {
   return o;
 }
 
-if (typeof module !== 'undefined') module.exports = { descMark, markTyped, submodelScope, identRing, ORA_STORE_NUMS, ORA_STORE_FLAGS, ORA_PART_TYPES, armDup, armRel, dupAsks, keepCounters, burnRelNo, colNameFor, setFkCol, tableNameFor, tableNameProblem, placeFk, attrOrder, keysFirst, setAttrOrder, cleanMacroView, propSets, propsProblem, copyYear, PP_NH, setPlatform, platProblem, migratePlatforms, DRAW_ARROWS, DRAW_LINES, DRAW_SHAPES, drawProblem, dropDraw, pruneDraw, CX_ENT_LIST, CX_ATTR_LIST, COLOR_ROLES, COLOR_INHERIT, ENT_CATS, colorsProblem, FONT_ROLES, fontsProblem, fkNul, parentKey, newEntNo, entNameProblem, entNameMax, ENT_NAME_LEN, fkLinks, linkOf, fkCols, setLinks, syncFks, numberObjects, fkPlan, termText, copyEntities, pasteEntities, PROC_KINDS, PRIVS, SEC_CLASSES, ATT_TYPES, entityExtraProblem, syncPhysical, activatePhysical, ensurePhysical, addPhysical, delPhysical, physicalView, withOwned, activeView, isOwned, ownedProblem, mountOwned, rootOf, isMounted, mountedId, ownedSources, OWN_PARTS, OWN_LOGICAL, relatedOf, createSubmodel, setSubmodelMembers, submodelKids, submodelTree, delSubmodel, conOf, crelOf, syncConcepts, addConcept, addCrel, delCrel, delConcept, genConcepts, realize, realizeConcept, realizeRel, pruneFlows, pruneLineage, migrateLineage, ruleValueProblem, SRC_TYPES, RULE_TYPES, RULE_TEXT_TYPES, CONN_KEYS, LINEAGE_LIMITS, delSystem, separatorLine, CLIENTWORD, joinClientLines, TARGETS, CONTROL, fragmentProblem, viewProblem, balanced, rawProblems, uid, ent, attr, root, domainOf, udtOf, typeSrc, type, ATT_VT, addRel, setRelType, setRole, deleteRel, relType, relOpt, relChildOpt, relCard, relCardN, relIsOneToOne, relCardText, relFkPairs, setRelCard, migrateRels, REL_NAME, resolveNM, delAttr, delRel, detachRel, delEntity, delView, delDomain, delDomainFolder, setIdent, setSub, CAP_PER, PRINCIPAL, validate, SUB_DEFAULT_MEM, SUB_TYPE_TEXT, SUB_MEM_TEXT, SUB_OWN_KEY_WARNING, clusterOf, clusterRels, subtypeLink, clusterText, subtypeProblem, addSubtypes, addToCluster, removeFromCluster, delCluster, setCluster, dissolveSubtype, pruneClusters, migrateSubtypes, demoteOwnKeys, viewById, viewCycle, isStructured, viewAlias, newViewName, addViewTable, addView, addViewRel, delViewRel, dropViewSource, syncViewRels, viewReads, udmProblem, pruneUdm, udmIds, UDM_MAX };
+if (typeof module !== 'undefined') module.exports = { descMark, markTyped, submodelScope, identRing, ORA_STORE_NUMS, ORA_STORE_FLAGS, ORA_PART_TYPES, armDup, armRel, dupAsks, keepCounters, burnRelNo, colNameFor, setFkCol, tableNameFor, tableNameProblem, placeFk, attrOrder, keysFirst, setAttrOrder, cleanMacroView, propSets, propsProblem, copyYear, PP_NH, setPlatform, platProblem, migratePlatforms, DRAW_ARROWS, DRAW_LINES, DRAW_SHAPES, drawProblem, dropDraw, pruneDraw, CX_ENT_LIST, CX_ATTR_LIST, COLOR_ROLES, COLOR_INHERIT, ENT_CATS, colorsProblem, FONT_ROLES, fontsProblem, fkNul, parentKey, newEntNo, entNameProblem, entNameMax, ENT_NAME_LEN, fkLinks, fkKeys, linkOf, fkCols, setLinks, syncFks, numberObjects, fkPlan, termText, copyEntities, pasteEntities, PROC_KINDS, PRIVS, SEC_CLASSES, ATT_TYPES, entityExtraProblem, syncPhysical, activatePhysical, ensurePhysical, addPhysical, delPhysical, physicalView, withOwned, activeView, isOwned, ownedProblem, mountOwned, aiView, rootOf, isMounted, mountedId, ownedSources, OWN_PARTS, OWN_LOGICAL, relatedOf, createSubmodel, setSubmodelMembers, submodelKids, submodelTree, delSubmodel, conOf, crelOf, syncConcepts, addConcept, addCrel, delCrel, delConcept, genConcepts, realize, realizeConcept, realizeRel, pruneFlows, pruneLineage, migrateLineage, ruleValueProblem, SRC_TYPES, RULE_TYPES, RULE_TEXT_TYPES, CONN_KEYS, LINEAGE_LIMITS, delSystem, separatorLine, CLIENTWORD, joinClientLines, TARGETS, CONTROL, fragmentProblem, viewProblem, balanced, rawProblems, uid, ent, attr, root, domainOf, udtOf, typeSrc, type, ATT_VT, addRel, setRelType, setRole, deleteRel, relType, relOpt, relChildOpt, relCard, relCardN, relIsOneToOne, relCardText, relFkPairs, setRelCard, migrateRels, REL_NAME, resolveNM, delAttr, delRel, detachRel, delEntity, delView, delDomain, delDomainFolder, setIdent, setSub, CAP_PER, PRINCIPAL, validate, SUB_DEFAULT_MEM, SUB_TYPE_TEXT, SUB_MEM_TEXT, SUB_OWN_KEY_WARNING, clusterOf, clusterRels, subtypeLink, clusterText, subtypeProblem, addSubtypes, addToCluster, removeFromCluster, delCluster, setCluster, dissolveSubtype, pruneClusters, migrateSubtypes, demoteOwnKeys, viewById, viewCycle, isStructured, viewAlias, newViewName, addViewTable, addView, addViewRel, delViewRel, dropViewSource, syncViewRels, viewReads, udmProblem, pruneUdm, udmIds, UDM_MAX };

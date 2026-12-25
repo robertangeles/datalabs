@@ -11,6 +11,25 @@ module.exports = test => {
     await app.close();
   });
 
+  test('ai chat: an independent physical model takes the logical classification', async () => {
+    const { app, page } = await launch(tmp(), { env: { ARCHOS_AI_PREVIEW: '1' } });
+    try {
+      await stub(app, 'showMessageBox', { response: 1 });
+      await until(page, () => !!document.getElementById('ai-ask'));
+      await page.evaluate(async () => { await api.ai.enable(); await api.ai.acceptTerms('local'); });
+      await page.evaluate(() => applyModel({ ...M, e: ['HealthRecord', 'Room'].map((n, i) => ({ id: 'h' + i, n, x: 0, y: 0, a: [{ id: 'hk' + i, n: n + 'Code', t: 'INT', pk: true }] })), r: [] }));
+      await page.evaluate(() => { const v = document.getElementById('viewmode'); v.value = 'physical'; v.dispatchEvent(new Event('change')); }); await until(page, () => VIEW === 'physical');
+      await stub(app, 'showMessageBox', { response: 0 }); await page.evaluate(() => CMDS.makeIndependent()); await until(page, () => isOwned(M)); await stub(app, 'showMessageBox', { response: 1 });
+      await page.evaluate(() => { rootOf(M).e[0].sec = { pii: true }; });
+      const dlg = page.locator('#ai-chat');
+      await page.keyboard.press('F1'); await page.click('#ai-ask');
+      await dlg.getByLabel('Model name').fill('synthetic-model'); await dlg.getByLabel('Question').fill('Describe the model');
+      await dlg.getByRole('button', { name: 'Preview', exact: true }).click(); await dlg.getByRole('button', { name: 'Send', exact: true }).waitFor();
+      const sent = await dlg.getByLabel('Exact request').textContent();
+      assert.match(sent, /Room/); assert.doesNotMatch(sent, /HealthRecord/);
+    } finally { await app.close(); }
+  });
+
   for (const [width, height] of [[1280, 800], [800, 600]]) test(`ai chat: preview, send, cancel, refusal and restart at ${width}x${height}`, async () => {
     const fake = await createProvider(), ud = tmp();
     fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));

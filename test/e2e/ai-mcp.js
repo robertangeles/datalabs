@@ -85,6 +85,14 @@ module.exports = test => {
     allowed.shim.stdin.end(); await allowed.exit; await view.getByText('Waiting for a client.').waitFor(); await shows([]);
     await view.getByRole('button', { name: 'Close' }).click();
     const last = await connect(); assert.ok(last.reply.result);
+    // An independent physical model still takes its logical table's classification.
+    await page.evaluate(() => applyModel({ ...M, e: ['HealthRecord', 'Room'].map((n, i) => ({ id: 'h' + i, n, x: 0, y: 0, a: [{ id: 'hk' + i, n: n + 'Code', t: 'INT', pk: true }] })), r: [] }));
+    await page.evaluate(() => { const v = document.getElementById('viewmode'); v.value = 'physical'; v.dispatchEvent(new Event('change')); }); await until(page, () => VIEW === 'physical');
+      await stub(app, 'showMessageBox', { response: 0 }); await page.evaluate(() => CMDS.makeIndependent()); await until(page, () => isOwned(M)); await stub(app, 'showMessageBox', { response: 1 });
+    await page.evaluate(() => { rootOf(M).e[0].sec = { cls: 'restricted' }; });
+    last.shim.stdin.write([{ method: 'notifications/initialized' }, { id: 9, method: 'tools/call', params: { name: 'list_entities' } }].map(m => JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n').join(''));
+    const tables = await last.next();
+    assert.match(tables, /Room/); assert.doesNotMatch(tables, /HealthRecord/);
     await setup('Turn off'); await last.exit; await listening(false);
     await page.click('#ai-dlg menu button:last-child'); assert.deepStrictEqual(await listed(), [0, 0]);
     await page.evaluate(() => api.ai.enable()); await page.evaluate(() => api.ai.mcp()); await listening(true);

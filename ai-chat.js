@@ -37,7 +37,7 @@ let openAiChat; // set below, used by model-review.js
     if (change && !OPTS.cur['undo.max']) return show('idle', 'Turn Undo on in Options first.');
     show('busy', 'Preparing the preview…');
     base = change ? snap() : null; // the model the proposal is made against
-    const r = await call(() => api.ai.preview({ docId: doc.id, model: change ? JSON.parse(base) : M, provider: provider.value, modelName, mode: mode.value,
+    const r = await call(() => api.ai.preview({ docId: doc.id, model: change ? JSON.parse(base) : aiView(M), provider: provider.value, modelName, mode: mode.value,
       ...(change && { namespace: VIEW }), question: question.value, descriptions: share.checked }));
     if (mine !== step) return;
     if (!r.previewId) return show('idle', r.error);

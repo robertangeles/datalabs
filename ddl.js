@@ -651,7 +651,9 @@ function materialize(M, p) {
   // every object gets its own id; sourceId says which logical object it was made from (null: it exists only here: a junction table, a table a mapping made)
   const lg = new Set([...M.e.flatMap(e => [e.id, ...e.a.map(a => a.id), ...(e.idx || []).map(i => i.id), ...(e.ak || []).map(k => k.id)]), ...M.r.map(r => r.id), ...(M.views || []).map(v => v.id), ...(M.sc || []).map(c => c.id), ...(M.vr || []).map(v => v.id)]);
   const own = o => { const old = o.id; o.id = uid(); ids.set(old, o.id); o.sourceId = lg.has(old) ? old : lg.has(DNZ.sourceOf(o)) ? DNZ.sourceOf(o) : null; return o; } /* (a table a mapping split off names the table it came from) */, m = x => ids.get(x) || x, ms = l => l && l.map(m);
-  for (const e of D.e) { own(e); e.a.forEach(own); [...(e.idx || []), ...(e.ak || [])].forEach(own); }
+  DNZ.noteKeys(D); // before own() changes the ids
+  for (const e of D.e) for (const a of e.a) { const k = DNZ.keysOf(a).filter(x => lg.has(x)); if (k.length) a.aiKey = k; }
+  for (const e of D.e) { own(e); for (const a of e.a) { const f = DNZ.originOf(a); if (f !== a.id && lg.has(f)) a.aiFrom = f; own(a); } [...(e.idx || []), ...(e.ak || [])].forEach(own); }
   for (const x of [...D.r, ...(D.sc || []), ...(D.views || []), ...(D.vr || [])]) own(x);
   for (const e of D.e) {
     for (const a of e.a) if (a.fk) { a.fk.ref = m(a.fk.ref); a.fk.rel = m(a.fk.rel); if (a.fk.also) a.fk.also = a.fk.also.map(l => ({ ...l, ref: m(l.ref), rel: m(l.rel) })); }

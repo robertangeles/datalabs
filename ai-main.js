@@ -44,8 +44,8 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     type: 'question', buttons: ['Cancel', button], defaultId: 0, cancelId: 0, noLink: true, message, detail, signal,
   })).response === 1;
   // Every word comes from main: its own host table and counts, never a string from the page.
-  const confirmSend = ({ provider, bytes, objects, turns }) => confirm({ message: `Send this request to ${TARGETS[provider].host}?`,
-    detail: `${bytes} bytes leave this computer: your question, names and structure of ${objects} model objects, and ${turns} earlier turns.`, button: 'Send' });
+  const confirmSend = ({ provider, bytes, objects, descriptions, turns }) => confirm({ message: `Send this request to ${TARGETS[provider].host}?`,
+    detail: `${bytes} bytes leave this computer: your question, names and structure of ${objects} model objects, ${descriptions ? `${descriptions} ${descriptions === 1 ? 'description' : 'descriptions'}, ` : ''}and ${turns} earlier turns.`, button: 'Send' });
   const sessions = createAiSessions({ confirmSend, noKey: credentials.noKey, admission: createAiAdmission({ binding: credentials.binding, audit, send, app: version }), audit, app: version,
     docPath: id => openDocs.get(id)?.path ?? openDocs.get(id)?.dir ?? undefined });
   const mcp = createAiMcp({ on: () => current()['ai.on'], confirm, window, openDocs, propose: sessions.offer,
