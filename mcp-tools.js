@@ -48,7 +48,7 @@ function createMcpTools({ readModel, audit }) {
     if (!plain(params) || Object.keys(params).some(k => k !== 'name' && k !== 'arguments' && k !== '_meta') || tool === 'unknown' || !plain(args) ||
       (tool === 'get_entity_structure' ? Object.keys(args).length !== 1 || typeof args.entity !== 'string' || !entity.test(args.entity)
         : Object.keys(args).length !== 0)) return refuse(-32602, 'Invalid tool or arguments');
-    if (pending) return refuse();
+    if (pending) return refuse(-32001, 'Busy: send one tool call at a time, then retry');
     pending = true;
     try {
       const model = await readModel(signal);
@@ -63,8 +63,8 @@ function createMcpTools({ readModel, audit }) {
       // No log, no data.
       if (!await record('success', Buffer.byteLength(JSON.stringify(result)))) return { error: { code: -32001, message: 'MCP read unavailable' } };
       return { result };
-    } catch {
-      return await refuse();
+    } catch (err) {
+      return await (err?.code === 'PAYLOAD_TOO_LARGE' ? refuse(-32001, 'The model is too large to share') : refuse());
     } finally { pending = false; }
   }
   return { tools, call };

@@ -29,6 +29,15 @@ test('no model, a failed log, unknown tools and extra arguments return no data',
   model = load();
   assert.equal(await code({ name: 'apply' }), -32602);
   assert.equal(await code({ name: 'list_entities', arguments: { freeText: true } }), -32602);
+  let release;
+  const slow = createMcpTools({ readModel: () => new Promise(r => { release = r; }), audit: () => true });
+  const first = slow.call({ name: 'list_entities' }, signal);
+  assert.match((await slow.call({ name: 'list_entities' }, signal)).error.message, /^Busy/); // pipelined calls learn to retry
+  release(load()); assert.ok((await first).result);
+  const huge = { v: model.v, r: [], e: Array.from({ length: 12000 }, (_, i) => ({ id: `h${i}`, n: `Entity number ${i} with a long name to pass the limit`, x: 0, y: 0, a: [] })) };
+  model = huge;
+  assert.equal((await t.call({ name: 'get_model_summary' }, signal)).error.message, 'The model is too large to share');
+  model = load();
   logged = false;
   assert.equal(await code({ name: 'list_entities' }), -32001);
 });
