@@ -9,10 +9,27 @@ function createAiFirstRun(root, { ai, cards, previous = '', done = () => {} }) {
   for (const el of [status, notice]) el.setAttribute('role', 'status');
   const button = (text, onclick) => node('button', text, { type: 'button', onclick });
 
+  let on = false; // main said yes to enable(), so there is something to turn off
+
   function start(message = '') {
     status.textContent = message;
     body.replaceChildren(node('p', 'Choose where the assistant runs. Nothing changes until you confirm.'),
       button('Local', () => review('local')), button('Hosted', () => review('anthropic')));
+    if (on) body.append(button('Turn off', turnOff));
+  }
+
+  async function turnOff() {
+    const controls = [...body.children];
+    for (const c of controls) c.disabled = true;
+    let reply;
+    try { reply = await ai.turnOff(); } catch {}
+    if (reply?.ok !== true) {
+      for (const c of controls) c.disabled = false;
+      status.textContent = 'AI Assistant could not be turned off. Try again.';
+      return;
+    }
+    on = false;
+    start(['AI Assistant is off.', reply.warning].filter(Boolean).join(' '));
   }
 
   function review(first) {
@@ -39,6 +56,7 @@ function createAiFirstRun(root, { ai, cards, previous = '', done = () => {} }) {
     for (const c of controls) c.disabled = true;
     notice.textContent = '';
     if (!await ask(() => ai.enable())) return start('AI Assistant was not turned on.');
+    on = true;
     // Main accepts terms only once the assistant is on, so say plainly what state a refusal here leaves.
     if (!await ask(() => ai.acceptTerms(id))) return start(`AI Assistant is on, but the data terms for ${name} were not accepted.`);
     body.replaceChildren();

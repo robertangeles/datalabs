@@ -89,7 +89,7 @@ test('generic options:set keeps the stored ai subtree', async () => {
 test('preload forwards no attestation, and main registers no ai route', () => {
   let api; const sent = [];
   vm.runInNewContext(src('preload.js'), { require: () => ({ contextBridge: { exposeInMainWorld: (_, a) => { api = a; } }, ipcRenderer: { invoke: (...a) => sent.push(a), on() {} } }) });
-  api.ai.enable({ version: 1 }); api.ai.acceptTerms('openai', { version: 1 });
-  assert.deepEqual(sent, [['ai:enable'], ['ai:acceptTerms', 'openai']]);
+  api.ai.enable({ version: 1 }); api.ai.acceptTerms('openai', { version: 1 }); api.ai.turnOff({ version: 1 });
+  assert.deepEqual(sent, [['ai:enable'], ['ai:acceptTerms', 'openai'], ['ai:turnOff']]);
   assert.doesNotMatch(src('main.js'), /['"]ai:|ai-setup/);
 });
