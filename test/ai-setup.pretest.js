@@ -61,7 +61,7 @@ test('terms: off, stale, disabled or unknown routes are refused without a dialog
   const stale = rig({ now: () => Date.parse('2027-06-01') }), r = rig();
   stale.disk = r.disk = enabled;
   assert.ok((await stale.api.acceptTerms('openai')).error);
-  for (const p of ['openai-siwc', 'xai-oauth', 'meta-muse-code', 'google-paid', '__proto__', undefined]) assert.ok((await r.api.acceptTerms(p)).error, String(p));
+  for (const p of ['openai-siwc', 'xai-oauth', 'meta', 'meta-muse-code', 'google-paid', '__proto__', undefined]) assert.ok((await r.api.acceptTerms(p)).error, String(p));
   assert.equal(off.asked.length + stale.asked.length + r.asked.length, 0);
 });
 
