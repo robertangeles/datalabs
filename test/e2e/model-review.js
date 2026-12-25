@@ -62,12 +62,18 @@ module.exports = test => {
       await press(chat, 'Preview');
       await chat.getByRole('button', { name: 'Send', exact: true }).waitFor();
       assert.strictEqual(fake.requests.length, 0); // shown before anything is sent
-      fake.script(answer('Stuff is a vague name. Why: nobody knows what it holds. Fix: rename it to Note.'));
+      // One opinion per problem, also when the AI puts Why and Fix on lines of their own
+      fake.script(answer('Stuff is a vague name.\nWhy: nobody knows what it holds.\nFix: rename it to Note.\n\n2. **Orders has no date**\n\n   - **Why:** nobody can sort them.\n   - **Fix**:\n     add a date.\nOrders has no customer. Why: nobody knows who paid. Fix: add one.'));
       await press(chat, 'Send');
       await review.getByText('AI opinion: Stuff is a vague name').waitFor();
       const text = await review.textContent();
       assert.ok(text.indexOf('Checked fact') < text.indexOf('AI opinion'), text);
-      await press(review, 'Fix this one');
+      if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/review-opinions.png` });
+      assert.deepStrictEqual(await review.locator('li', { hasText: 'AI opinion: ' }).locator('p').allTextContents(), ['Stuff is a vague name. Why: nobody knows what it holds. Fix: rename it to Note.',
+        '2. **Orders has no date** **Why:** nobody can sort them. **Fix**: add a date.', 'Orders has no customer. Why: nobody knows who paid. Fix: add one.'].map(x => `AI opinion: ${x}`));
+      assert.strictEqual(await review.getByRole('button', { name: 'Fix this one' }).count(), 3);
+      await review.getByRole('button', { name: 'Fix this one' }).first().click();
+      assert.match(await chat.getByLabel('Question').inputValue(), /: Stuff is a vague name\. Why: nobody knows what it holds\. Fix: rename it to Note\.$/);
       fake.script(answer(JSON.stringify([{ op: 'renameEntity', e: 'E2', n: 'Note' }])));
       await press(chat, 'Preview'); await press(chat, 'Send');
       await page.locator('#ai-review').getByRole('button', { name: 'Accept all (one undo step)' }).click();
