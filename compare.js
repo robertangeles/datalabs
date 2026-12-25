@@ -9,7 +9,7 @@ const CMP = (() => {
   const PL = node ? require('./platforms.js') : PLAT; // the platform version's flags (a script written for Db2 z/OS has its own layout: modLayout)
   const R = node ? require('./reverse.js') : { tableToEntity, linkForeignKey, columnToAttr, toLogical, setPn, setPhys };
   const LABEL = { mysql: 'MySQL', oracle: 'Oracle', db2: 'Db2' };
-  const MD = node ? require('./model.js') : { linkOf, fkNul, termText, uid, delEntity, delAttr, delRel, detachRel, CONTROL, fragmentProblem, viewProblem, balanced, addRel, setRelType, syncFks, relType, relCardText, typeSrc, tableNameFor };
+  const MD = node ? require('./model.js') : { linkOf, fkNul, termText, uid, delEntity, delAttr, delRel, detachRel, CONTROL, fragmentProblem, viewProblem, balanced, addRel, setRelType, syncFks, relType, relCardText, typeSrc, tableNameFor, aiUntrace };
   const DICT = node ? require('./dictionary.js') : DDO;
   const lc = s => String(s).toLowerCase();
   const CG = { comments: true, colComments: true, inlineComment: true, tableCheck: true, owner: true }; // a comparison script carries everything it compared: comments and checks too
@@ -751,9 +751,9 @@ const CMP = (() => {
         case 'renameColumn': { const a = A(e, o.from) || A(e, o.to); a ? R.setPhys(a, o.to, d) : need('column'); break; }
         case 'createTable': {
           const r = R.tableToEntity({ ...o.table, indexes: [] }, d); // indexes arrive as their own items
-          Object.assign(r.e, free()); M.e.push(r.e); warnings.push(...r.warnings); break;
+          Object.assign(r.e, free()); M.e.push(r.e); MD.aiUntrace(M); warnings.push(...r.warnings); break;
         }
-        case 'addColumn': if (e) { const a = R.columnToAttr(o.col, d), c = carry.get(o); if (c && !a.gt) { a.gt = c.gt; if (c.gi) a.gi = c.gi; } e.a.push(a); } else need('table'); break;
+        case 'addColumn': if (e) { const a = R.columnToAttr(o.col, d), c = carry.get(o); if (c && !a.gt) { a.gt = c.gt; if (c.gi) a.gi = c.gi; } e.a.push(a); MD.aiUntrace(M); } else need('table'); break;
         case 'alterColumn': {
           const a = A(e, o.to.name); if (!a) { need('column'); break; }
           const c = o.to, ch = o.changes;
