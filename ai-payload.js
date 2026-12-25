@@ -102,13 +102,14 @@ function byId(items) {
 }
 
 const namesOf = (items, ...keys) => items.flatMap(o => keys.map(key => own(o, key))).filter(v => typeof v === 'string' && v.length);
-// Entity and view names are always denied. Column, domain and schema names stay
-// usable when a kept object already sends the same name.
+// Entity and view names are always denied. Column names, view column aliases,
+// domain and schema names stay usable when a kept object already sends the same name.
 function deniedNames(withheld, { e, a, v, domains, schemas }) {
   const hidden = items => items.filter(o => withheld.has(o)), kept = items => items.filter(o => !withheld.has(o));
-  const names = new Set(namesOf(hidden([...e, ...v]), 'n', 'pn')), columns = namesOf(kept(a), 'n', 'pn');
+  const names = new Set(namesOf(hidden([...e, ...v]), 'n', 'pn')), vc = v.flatMap(o => rows(o, 'vc'));
+  const columns = [...namesOf(kept(a), 'n', 'pn'), ...namesOf(kept(vc), 'al')];
   for (const [secret, sent] of [
-    [namesOf(hidden(a), 'n', 'pn'), columns],
+    [[...namesOf(hidden(a), 'n', 'pn'), ...namesOf(hidden(vc), 'al')], columns],
     [namesOf(hidden(domains), 'n'), [...columns, ...namesOf(kept(domains), 'n')]],
     [[...namesOf(hidden(schemas), 'n'), ...namesOf(hidden([...e, ...v]), 'sc')], [...namesOf(kept(schemas), 'n'), ...namesOf(kept([...e, ...v]), 'sc')]],
   ]) {
@@ -297,7 +298,14 @@ const nameFields = {
 };
 
 // Compare one spelling: no invisible characters, composed and compatibility forms merged.
-const folded = text => text.replace(/\p{Default_Ignorable_Code_Point}/gu, '').normalize('NFKC');
+// NFKC is quadratic on long combining-mark runs, so refuse them first. Unicode's Stream-Safe
+// limit is 30. The two halfwidth kana marks are not \p{M} but normalize to marks.
+const longMarkRun = /[\p{M}\uff9e\uff9f]{31}/u;
+function folded(text) {
+  const visible = text.replace(/\p{Default_Ignorable_Code_Point}/gu, '');
+  if (longMarkRun.test(visible)) throw Object.assign(new Error('Request has too many combining marks in a row. Change the input.'), { code: 'COMBINING_MARKS' });
+  return visible.normalize('NFKC');
+}
 function nameMatcher(names) {
   const word = '[\\p{L}\\p{M}\\p{N}_]', patterns = [];
   const literals = [...new Set([...names].flatMap(n => [n, folded(n)]))].filter(Boolean).map(n => RegExp.escape(n));
