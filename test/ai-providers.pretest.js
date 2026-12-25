@@ -38,14 +38,13 @@ test('T-24: Google and Meta card text starts with the training warning regardles
   }
 });
 
-test('F10: Google cards say when a billed project still trains and still keeps logs, with the source', () => {
+test('F10: Google cards name every use that still trains, and the project-log opt-out, with the source', () => {
   for (const route of ['google', 'google-paid']) {
     const row = providers.PROVIDER_TERMS[route];
-    assert.match(row.text.split('\n')[0], /Contributor Tier/);
-    assert.match(row.text, /Contributor Tier, Unpaid terms apply/);
-    assert.match(row.text, /Logging is on by default for projects created on or after 26 October 2026/);
+    assert.match(row.text.split('\n')[0], /Contributor Tier.*datasets you share.*train/);
+    assert.match(row.text, /asks Google to keep no project log of its requests/);
     assert.equal(row.logsSourceUrl, 'https://ai.google.dev/gemini-api/docs/logs-policy');
-    assert.ok(row.version >= 3, 'users who accepted version 2 must accept the new wording');
+    assert.ok(row.version >= 4, 'users who accepted version 3 must accept the new wording');
   }
 });
 
@@ -100,7 +99,7 @@ const headers = { 'content-type': 'application/json' };
 const golden = {
   anthropic: ['/v1/messages', { ...headers, 'anthropic-version': '2026-10-21' }, String.raw`{"model":"model:1.0-test_v2","max_tokens":4096,"stream":false,"system":"${BRIEF}","messages":[{"role":"user","content":"Earlier?"},{"role":"assistant","content":"Earlier answer."},{"role":"user","content":"New question\n{\"tools\":[\"catalog text\"]}"}]}`],
   chat: ['/v1/chat/completions', headers, String.raw`{"model":"model:1.0-test_v2","stream":false,"messages":[{"role":"system","content":"${BRIEF}"},{"role":"user","content":"Earlier?"},{"role":"assistant","content":"Earlier answer."},{"role":"user","content":"New question\n{\"tools\":[\"catalog text\"]}"}]}`],
-  gemini: ['/v1beta/models/model%3A1.0-test_v2:generateContent', headers, String.raw`{"systemInstruction":{"parts":[{"text":"${BRIEF}"}]},"contents":[{"role":"user","parts":[{"text":"Earlier?"}]},{"role":"model","parts":[{"text":"Earlier answer."}]},{"role":"user","parts":[{"text":"New question\n{\"tools\":[\"catalog text\"]}"}]}]}`],
+  gemini: ['/v1beta/models/model%3A1.0-test_v2:generateContent', headers, String.raw`{"systemInstruction":{"parts":[{"text":"${BRIEF}"}]},"contents":[{"role":"user","parts":[{"text":"Earlier?"}]},{"role":"model","parts":[{"text":"Earlier answer."}]},{"role":"user","parts":[{"text":"New question\n{\"tools\":[\"catalog text\"]}"}]}],"store":false}`],
 };
 
 function assertNoToolKeys(value) {
