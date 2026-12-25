@@ -1,6 +1,6 @@
 // Internal only: success returns a validated candidate and its exact review diff.
 const { isMainThread, parentPort, workerData } = require('worker_threads');
-const { isMounted, uid, syncFks, syncConcepts, syncPhysical } = require('./model');
+const { isMounted, uid, syncFks, syncConcepts, syncPhysical, typeSrc } = require('./model');
 const { offThread } = require('./offthread');
 
 const OPS_MAX = 2 * 1024 * 1024;
@@ -15,6 +15,7 @@ const KEPT = 'Proposal deletes a column the fix offered to keep';
 const FK_RENAME = 'Proposal renames a foreign key column';
 const NO_KEY = 'Proposal links from a table with no primary key';
 const NO_COLUMNS = 'Proposal adds a table with no columns';
+const REVERSED = 'Proposal moves a column into a new child table, so existing rows lose their link to it';
 
 // A foreign key column is the same column however often it is generated.
 const sig = a => (a.fk ? `fk:${a.fk.ref}` : a.id);
@@ -37,6 +38,15 @@ function refuseDamage(before, after, { ops, aliasMap, question = '' }) {
   const old = new Set(before.r.map(r => r.id)), had = new Set(before.e.map(e => e.id));
   for (const r of after.r) if (!old.has(r.id) && !(keyed(r.p) && (r.card !== 'N:M' || keyed(r.c)))) throw new Error(NO_KEY);
   if (after.e.some(e => !had.has(e.id) && !e.a.length)) throw new Error(NO_COLUMNS);
+  // Columns may move to a child only when its key is all links (subtype, junction) or it has its own date or time (history,
+  // satellite). Otherwise it is a lookup such as agency, and the link belongs the other way round.
+  for (const r of after.r) {
+    if (old.has(r.id) || had.has(r.c) || !had.has(r.p)) continue;
+    const gone = before.e.find(e => e.id === r.p).a.filter(a => !a.pk && !a.fk && !now.has(a.id));
+    const child = after.e.find(e => e.id === r.c), moved = new Set(gone.map(a => a.n.toLowerCase()));
+    const dated = child.a.some(a => !moved.has(a.n.toLowerCase()) && /date|time/i.test(typeSrc(after, a).t || ''));
+    if (gone.length && !dated && !child.a.filter(a => a.pk).every(a => a.fk)) throw new Error(REVERSED);
+  }
   // "drop it, or make it optional" and "make it optional, or drop it" both offer to keep the column.
   if (/\bor\b[^.]*\b(?:nullable|optional)\b|\b(?:nullable|optional)\b[^.]*\bor\b[^.]*\b(?:drop|delete|remove)/i.test(question)) for (const a of columns(before).values()) {
     if (!now.has(a.id) && !a.fk && new RegExp(`(?<![\\p{L}\\p{N}_])${RegExp.escape(a.n)}(?![\\p{L}\\p{N}_])`, 'iu').test(question)) throw new Error(KEPT);
@@ -75,7 +85,7 @@ async function propose(job, signal) {
   return offThread('ai-worker.js', job, { ms: 10_000, mb: 512, signal });
 }
 
-if (isMainThread) module.exports = { propose, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS };
+if (isMainThread) module.exports = { propose, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED };
 else {
   try {
     requireLogical(workerData);

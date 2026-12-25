@@ -4,7 +4,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const { build, checkRequestBody } = require('./ai-payload.js');
 const { TARGETS, WIRES } = require('./ai-providers.js');
 const { redactQuestion } = require('./ai-redact.js');
-const { propose, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS } = require('./ai-worker.js');
+const { propose, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED } = require('./ai-worker.js');
 const { HAS_DESCRIPTION } = require('./ai-invariant.js');
 
 const AUDIT_WARNING = 'The AI log could not be updated.';
@@ -15,6 +15,7 @@ const WHY = {
   [KEPT]: 'The change was refused: it deletes a column, but the fix also offered to keep it and make it optional. Your model has not changed. Ask for that, or delete the column yourself.',
   [NO_KEY]: 'The change was refused: it links from a table that has no primary key, so no link column would be made. Your model has not changed. Ask again and say the new table needs a key.',
   [NO_COLUMNS]: 'The change was refused: it adds a table with no columns. Your model has not changed. Ask again and name the columns.',
+  [REVERSED]: 'The change was refused: it moves a column into a new child table, so existing rows would lose their link to it. Your model has not changed. Ask again and say the new table is the parent, or has a date column if it keeps history.',
   [FK_RENAME]: 'The change was refused: it renames a foreign key column, which the assistant cannot do. Your model has not changed. Rename it yourself.',
   [HAS_DESCRIPTION]: 'The assistant cannot delete something that has a description. Your model has not changed. Delete it yourself.',
   [NOT_JSON]: 'The reply was not usable as a change. Your model has not changed. Ask again.',
