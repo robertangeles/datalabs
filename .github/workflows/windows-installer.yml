@@ -64,40 +64,32 @@ jobs:
             $lnk = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Filter 'Archos DataLabs*.lnk' -Recurse
             if (-not $lnk) { throw 'no shortcut' }; $lnk[0].FullName
           }
-          Step "first launch shows Version $version" {
+          Step "first launch shows Version $version and no AI Assistant" {
+            $env:ARCHOS_AI_PREVIEW = '1' # a packaged app must ignore it
             $app = Start-Process "$dir\Archos DataLabs.exe" -ArgumentList '--remote-debugging-port=9333', '--disable-gpu' -PassThru
             try {
               $ver = $null
               for ($i = 0; $i -lt 40 -and -not $ver; $i++) { Start-Sleep 1; try { $ver = Invoke-RestMethod http://127.0.0.1:9333/json/version } catch {} }
               if (-not $ver) { throw 'no debugging port' }
-              @'
-          const { chromium } = require('playwright-core');
-          (async () => {
-            const b = await chromium.connectOverCDP('http://127.0.0.1:9333');
-            const page = b.contexts()[0].pages()[0];
-            await page.waitForSelector('#about-v', { state: 'attached' });
-            console.log(await page.title() + ' | ' + await page.locator('#about-v').textContent());
-            process.exit(0);
-          })().catch(e => { console.error(e.message); process.exit(1); });
-          '@ | Set-Content probe.js
-              $out = node probe.js
+              $out = node test/win/launch-probe.js
               if ($LASTEXITCODE -ne 0) { throw "probe failed: $out" }
               if ($out -notmatch "Version $([regex]::Escape($version))") { throw "unexpected: $out" }
               "$($ver.Browser); $out"
-            } finally { Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue; Get-Process 'Archos DataLabs' -ErrorAction SilentlyContinue | Stop-Process -Force }
+            } finally { Remove-Item Env:ARCHOS_AI_PREVIEW; Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue; Get-Process 'Archos DataLabs' -ErrorAction SilentlyContinue | Stop-Process -Force }
           }
-          Step "portable exe runs without installing and shows Version $version" {
+          Step "portable exe runs without installing and shows Version $version and no AI Assistant" {
             $portable = (Get-Item 'dist/Archos-DataLabs-*_windows-portable.exe' | Select-Object -First 1).FullName
+            $env:ARCHOS_AI_PREVIEW = '1' # a packaged app must ignore it
             $app = Start-Process $portable -ArgumentList '--remote-debugging-port=9333', '--disable-gpu' -PassThru
             try {
               $ver = $null
               for ($i = 0; $i -lt 90 -and -not $ver; $i++) { Start-Sleep 1; try { $ver = Invoke-RestMethod http://127.0.0.1:9333/json/version } catch {} }
               if (-not $ver) { throw 'no debugging port' }
-              $out = node probe.js
+              $out = node test/win/launch-probe.js
               if ($LASTEXITCODE -ne 0) { throw "probe failed: $out" }
               if ($out -notmatch "Version $([regex]::Escape($version))") { throw "unexpected: $out" }
               "$((Get-Item $portable).Length) bytes; $out"
-            } finally { Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue; Get-Process 'Archos DataLabs' -ErrorAction SilentlyContinue | Stop-Process -Force }
+            } finally { Remove-Item Env:ARCHOS_AI_PREVIEW; Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue; Get-Process 'Archos DataLabs' -ErrorAction SilentlyContinue | Stop-Process -Force }
           }
           Step 'double-clicking a .adlproj file opens that project' {
             $proj = node test/win/make-project.js "$env:RUNNER_TEMP\DoubleClickShop"

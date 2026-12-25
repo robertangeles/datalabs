@@ -145,14 +145,14 @@ The other nine (Amazon Redshift, Google BigQuery, Greenplum, Hive, Firebird, Ter
 
 ## Download
 
-Version 1.3.4:
+Version 1.3.5:
 
 | System | File |
 |---|---|
-| Windows, installer | [Archos-DataLabs-1.3.4_windows-client.exe](https://github.com/robertangeles/datalabs/releases/download/v1.3.4/Archos-DataLabs-1.3.4_windows-client.exe) |
-| Windows, portable (runs without installing) | [Archos-DataLabs-1.3.4_windows-portable.exe](https://github.com/robertangeles/datalabs/releases/download/v1.3.4/Archos-DataLabs-1.3.4_windows-portable.exe) |
-| Linux, Debian and Ubuntu | [Archos-DataLabs-1.3.4_linux-client.deb](https://github.com/robertangeles/datalabs/releases/download/v1.3.4/Archos-DataLabs-1.3.4_linux-client.deb) |
-| Linux, other distributions | [Archos-DataLabs-1.3.4_linux-client.AppImage](https://github.com/robertangeles/datalabs/releases/download/v1.3.4/Archos-DataLabs-1.3.4_linux-client.AppImage) |
+| Windows, installer | [Archos-DataLabs-1.3.5_windows-client.exe](https://github.com/robertangeles/datalabs/releases/download/v1.3.5/Archos-DataLabs-1.3.5_windows-client.exe) |
+| Windows, portable (runs without installing) | [Archos-DataLabs-1.3.5_windows-portable.exe](https://github.com/robertangeles/datalabs/releases/download/v1.3.5/Archos-DataLabs-1.3.5_windows-portable.exe) |
+| Linux, Debian and Ubuntu | [Archos-DataLabs-1.3.5_linux-client.deb](https://github.com/robertangeles/datalabs/releases/download/v1.3.5/Archos-DataLabs-1.3.5_linux-client.deb) |
+| Linux, other distributions | [Archos-DataLabs-1.3.5_linux-client.AppImage](https://github.com/robertangeles/datalabs/releases/download/v1.3.5/Archos-DataLabs-1.3.5_linux-client.AppImage) |
 
 Older versions are on the [releases page](https://github.com/robertangeles/datalabs/releases). The Windows files are unsigned, so SmartScreen will warn: choose **More info**, then **Run anyway**.
 
@@ -243,7 +243,7 @@ CI uses Node.js 22; Electron 45 is pinned in `package.json`.
 
 ## Local MCP transport preview (Linux, source checkout only)
 
-In a preview launch (`ARCHOS_AI_PREVIEW=1 npm start`) with the AI Assistant on, choose **Help → MCP Server**. It is off until you start it in each run, asks before accepting each client, and exposes no tools yet. Once your AI client has data, DataLabs cannot control where it goes. Turning the assistant off or quitting disconnects the client and removes the socket.
+In a preview launch (`ARCHOS_AI_PREVIEW=1 npm start`) with the AI Assistant on, choose **Help → MCP Server**. It is off until you start it in each run, asks before accepting each client, and gives it five read-only tools for the open model, without excluded objects. **Help → Shared with your AI client** shows the last five results exactly as DataLabs returned them; it is memory-only and clears when the client disconnects. Once your AI client has data, DataLabs cannot control where it goes. Turning the assistant off or quitting disconnects the client and removes the socket.
 
 Point a local stdio client at `node /absolute/path/to/datalabs-mcp.js`. There is no HTTP port. If a crash leaves `~/.datalabs-mcp/rpc.sock` behind, close every DataLabs instance and delete that file.
 

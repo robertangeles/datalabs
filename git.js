@@ -111,7 +111,7 @@ function cleanEnv() {
 }
 const baseArgs = pin => [...(pin ? [`--git-dir=${path.join(pin, '.git')}`, `--work-tree=${pin}`] : []), '--no-pager', '-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${emptyHooks()}`, '-c', 'core.pager=cat', '-c', 'core.autocrlf=false',
   '-c', 'core.quotePath=false', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', '-c', 'protocol.ext.allow=never', '-c', 'advice.detachedHead=false', '-c', 'submodule.recurse=false', '-c', 'status.submoduleSummary=false'];
-const scrub = s => String(s || '').replace(/(:\/\/)[^/@\s]*@/g, '$1***@'); // never echo credentials that appear in an address
+const scrub = s => String(s || '').replace(/(:\/\/)[^/\s]*@/g, '$1***@'); // never echo credentials that appear in an address (up to the LAST @: a password may hold one)
 
 // git's absolute path, found once. A bare name is looked up in the working folder first on Windows, and the working folder of these commands is somebody's project folder: it may hold its own git.exe.
 let gitExe = null, gitPath = null; // (looked up again only if PATH itself changed)
@@ -130,7 +130,9 @@ function resolveGit() {
 const shq = x => `'${x.replace(/'/g, "'\\''")}'`, shPath = x => (process.platform === 'win32' ? x.replace(/\\/g, '/') : x);
 const localProgram = program => `${shq(shPath(resolveGit()))} -c core.hooksPath=${shq(shPath(emptyHooks()))} -c ${shq('core.alternateRefsCommand=exit 0 #')} -c core.fsmonitor=false -c receive.denyCurrentBranch=refuse ${program}`;
 async function localTransport(dir, remote, flag) { // [] unless `remote` is a folder; flag: --receive-pack (push) or --upload-pack (fetch, clone)
-  const push = flag === '--receive-pack', u = (await run(dir, ['remote', 'get-url', ...(push ? ['--push'] : []), remote], { allowFail: true })).stdout.trim();
+  const push = flag === '--receive-pack', u = (await run(dir, ['remote', 'get-url', ...(push ? ['--push', '--all'] : []), remote], { allowFail: true })).stdout.replace(/\n$/, ''); // no trim: an address made of blanks is a real folder
+  // git pushes to EVERY address of a remote, but only the first is shown and approved: a hidden second one could be a folder whose hooks would run
+  if (u.includes('\n')) throw new Error(`The remote "${remote}" has more than one address, so a push would also go to ones you cannot see. Remove the extra "url =" lines from .git/config first.`);
   return u && isLocalRemote(u) ? [`${flag}=${localProgram(push ? 'receive-pack' : 'upload-pack')}`] : [];
 }
 
@@ -155,8 +157,9 @@ async function run(dir, args, { input, timeout = 60000, allowFail = false, buffe
 }
 
 // ---------------- the worktree <-> files ----------------
-function realDirs(dir) { // folders this format owns (and the lock folder) must be real directories, never symlinks (a symlink would let a hostile repo make us write elsewhere)
-  for (const d of [...REPO.DIRS, 'locks']) {
+function realDirs(dir, rels = []) { // folders this format owns (and the lock folder) must be real directories, never symlinks (a symlink would let a hostile repo make us write elsewhere)
+  const parents = rels.flatMap(r => r.split('/').slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join('/'))); // every folder above a file about to be written (owned/<id>/...)
+  for (const d of new Set([...REPO.DIRS, 'locks', 'owned', ...parents])) {
     const p = path.join(dir, d);
     let st; try { st = fs.lstatSync(p); } catch { continue; }
     if (!st.isDirectory()) throw new Error(`"${d}" in this repository is a link or a file, not a folder; refusing to touch it.`);
@@ -164,7 +167,7 @@ function realDirs(dir) { // folders this format owns (and the lock folder) must 
 }
 // Make the worktree's managed files exactly `files` (Map path -> text). Returns the paths that changed.
 function writeWorktree(dir, files) {
-  realDirs(dir);
+  realDirs(dir, [...files.keys()]); // all checked before the first write
   const changed = [];
   for (const [rel, text] of files) {
     if (!REPO.isManaged(rel)) throw new Error('internal: refusing to write ' + rel);
@@ -220,7 +223,10 @@ async function init(dir) {
     await run(dir, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
   }
   const attrs = path.join(dir, '.gitattributes');
-  if (!fs.existsSync(attrs)) fs.writeFileSync(attrs, '*.json text eol=lf\n'); // identical bytes on every OS => no spurious diffs
+  if (!fs.existsSync(attrs)) { // a link that points at nothing yet would create a file wherever it points ('wx' alone does not stop that on Windows)
+    if (fs.lstatSync(attrs, { throwIfNoEntry: false })) throw new Error('".gitattributes" in this repository is a link that leads nowhere; refusing to write through it.');
+    fs.writeFileSync(attrs, '*.json text eol=lf\n', { flag: 'wx' }); // identical bytes on every OS => no spurious diffs
+  }
   return dir;
 }
 async function branchName(dir) { const r = await run(dir, ['symbolic-ref', '--short', '-q', 'HEAD'], { allowFail: true }); return r.code === 0 ? r.stdout.trim() : null; }
@@ -304,7 +310,7 @@ async function remotes(dir) {
   dir = checkDir(dir);
   const names = (await run(dir, ['remote'])).stdout.split('\n').filter(Boolean);
   const out = [];
-  for (const n of names) { const u = await run(dir, ['remote', 'get-url', n], { allowFail: true }); out.push({ name: n, url: scrub(u.stdout.trim()) }); }
+  for (const n of names) { const u = await run(dir, ['remote', 'get-url', n], { allowFail: true }); out.push({ name: n, url: scrub(u.stdout.replace(/\n$/, '')) }); }
   return out;
 }
 async function addRemote(dir, name, url) {
@@ -540,6 +546,8 @@ async function lock(dir, id, author, release, force) {
   else if (cur && !me) throw new Error(`Already locked by ${cur.owner.name} since ${cur.since}.`);
   realDirs(dir);
   const p = path.join(dir, rel);
+  const st = fs.lstatSync(p, { throwIfNoEntry: false });
+  if (st && !st.isFile()) throw new Error(`"${rel}" in this repository is a link or a folder, not a file; refusing to touch it.`);
   if (release) fs.rmSync(p, { force: true });
   else { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, REPO.stable({ id, owner: author, since: new Date().toISOString() })); }
   await run(dir, ['add', '-A', '--', rel]);

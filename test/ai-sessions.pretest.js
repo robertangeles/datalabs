@@ -33,6 +33,11 @@ test('the preview is the sent body, and the send row carries the counts', async 
     n_unclassified: 2, n_overridden: 0, turns: 0, sw: { text: false, imported_text: false, literals_masked: true } });
 });
 
+test('DR-7: the preview names the unclassified tables, never an excluded one', async () => {
+  const model = { name: 'Shop', r: [], e: [table('t1'), table('t2'), table('t3'), table('c', { sec: { cls: 'public' } }), table('h', { sec: { cls: 'restricted' } })] };
+  assert.deepEqual((await rig().api.preview('doc', ask({ model }))).unclassified, ['Table_t1', 'Table_t2', 'Table_t3']);
+});
+
 test('a key typed into a question is masked in the preview, sent bytes, history and log, with a warning', async () => {
   const secret = `sk-proj-${'Synthetic0'.repeat(4)}`, r = rig();
   const { p, out } = await r.turn({ question: `Why is ${secret} refused?` });
