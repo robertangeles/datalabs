@@ -109,6 +109,10 @@ console.log('report ok');
   const wrapped = RP2.buildSite(S, { ...all, fmt: { def: 'wrap', note: 'wrap' } }).find(f => f.path === 'Content/Tbl_cust.htm').text;
   assert.ok(wrapped.includes('Remember &#60;b&#62;bold&#60;/b&#62;') && wrapped.includes('Buyers &#60;u&#62;here&#60;/u&#62;'), 'wrap text');
   assert.strictEqual(RP2.richHtml('<b>x', 'preserve'), '<b>x</b>', 'an unclosed tag is closed'); assert.strictEqual(RP2.richHtml('<a href="javascript:alert(1)">x</a>', 'preserve'), '<a>x</a>'); assert.strictEqual(RP2.richHtml('<a href="https://e.com/?a=1&b=2">x</a>', 'preserve'), '<a href="https://e.com/?a=1&#38;b=2">x</a>'); assert.strictEqual(RP2.richHtml('<img src=x onerror=alert(1)>', 'preserve'), '&#60;img src=x onerror=alert(1)&#62;');
+  // a link with no scheme never points at another host; browsers read \ as / and ignore tabs, newlines and leading control characters
+  const link = h => RP2.richHtml(`<a href="${h}">x</a>`, 'preserve');
+  for (const h of ['//host', ' //host/p', '\\\\host', '/\\host', '\\/host', '///host', '/\t/host', '/\n/host', '\x01//host', '\x01 //host']) assert.strictEqual(link(h), '<a>x</a>', JSON.stringify(h));
+  for (const h of ['http://e.com/', 'https://e.com//a', 'mailto:a@e.com', 'page.htm', '/page.htm', './a//b', '../a.htm#top', '#top', '?q=1']) assert.strictEqual(link(h), `<a href="${h}">x</a>`, h);
   // selection: only the ticked objects and properties
   const one = RP2.buildSite(S, { ...RP2.reportDefaults(S, ['cust']), props: ['e.entityName', 'a.summary'] }), onePaths = one.map(f => f.path);
   assert.ok(onePaths.includes('Content/Tbl_cust.htm') && !onePaths.some(p => /Tbl_ord/.test(p)) && !onePaths.some(p => /_Attr/.test(p)), 'one entity, no attribute page without attribute detail properties');

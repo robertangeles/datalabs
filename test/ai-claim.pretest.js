@@ -65,6 +65,26 @@ test('cancel while the worker checks the reply leaves nothing to claim', async (
   assert.equal(r.rows.some(x => x.event === 'proposal'), false);
 });
 
+test('an MCP offer changes nothing by itself; one claim of the same snapshot returns it, and stopping proposals voids it', async () => {
+  const base = JSON.stringify(M()), signal = new AbortController().signal;
+  let on = true;
+  const offer = (r, ops, model = base) => r.api.offer('doc', { base: model, opsText: JSON.stringify(ops), live: () => on }, signal);
+  const r = rig(), review = await offer(r, rename);
+  assert.deepEqual(Object.keys(review).sort(), ['counts', 'groups', 'proposalId']);
+  const expected = M(); expected.e[0].n = 'Renamed';
+  assert.deepEqual(await r.api.claim('doc', { proposalId: review.proposalId, model: base }), { model: expected });
+  assert.ok((await r.api.claim('doc', { proposalId: review.proposalId, model: base })).error);
+  assert.equal(r.sends, 0);
+  assert.deepEqual(r.rows.map(({ event, route, provider }) => [event, route, provider]), [['proposal', 'mcp', undefined], ['accepted', 'mcp', undefined]]);
+  const again = await offer(r, rename); on = false;
+  assert.ok((await r.api.claim('doc', { proposalId: again.proposalId, model: base })).error); on = true;
+  // Refused, empty, or an excluded name: nothing to review and no reason given.
+  const hidden = M(); hidden.e[1].sec = { cls: 'restricted' };
+  for (const [ops, model] of [[[]], [[{ op: 'renameEntity', e: 'E9', n: 'X' }]], [[{ op: 'renameEntity', e: 'E1', n: 'Table_t2' }], JSON.stringify(hidden)]]) assert.equal(await offer(r, ops, model), undefined);
+  await r.preview();
+  assert.equal(await offer(r, rename), undefined, 'a chat request waiting for Send is not replaced');
+});
+
 test('hostile replies are refused without a retry, and Object.prototype is untouched', async () => {
   const r = rig(), keys = Reflect.ownKeys(Object.prototype), add = { op: 'addEntity', ref: 'new', n: 'New' };
   const escaped = `[{"op":"renameEntity","e":"E1","n":"${KEY.replace('/', '\\/').replace('s', '\\u0073')}"}]`;
@@ -74,13 +94,27 @@ test('hostile replies are refused without a retry, and Object.prototype is untou
     JSON.stringify([{ ...add, n: KEY }]), escaped];
   for (const [i, text] of bad.entries()) {
     const out = await r.propose(text);
-    assert.match(out.error, /refused/, `${i}: ${text.slice(0, 60)}`);
+    assert.match(out.error, /refused|not usable/, `${i}: ${text.slice(0, 60)}`);
     assert.equal(out.proposalId, undefined);
     assert.ok(!JSON.stringify(out).includes(KEY));
     assert.equal(r.sends, i + 1);
   }
   assert.deepEqual(Reflect.ownKeys(Object.prototype), keys);
   assert.ok((await r.propose(JSON.stringify(rename))).proposalId, 'a good proposal still works');
+});
+
+test('deleting something with a description says why', async () => {
+  const r = rig(), withDesc = pick => { const model = M(); pick(model.e[0]).d = 'Private'; return { model }; };
+  for (const [pick, op] of [[e => e, { op: 'delEntity', e: 'E1' }], [e => e.a[0], { op: 'delAttr', a: 'E1.1' }], [e => e.a[0], { op: 'delEntity', e: 'E1' }]]) {
+    const out = await r.propose(JSON.stringify([op]), withDesc(pick));
+    assert.match(out.error, /has a description.*Delete it yourself/, JSON.stringify(op));
+  }
+});
+
+test('a reply with extra text says to ask again', async () => {
+  const r = rig();
+  for (const text of [`Here you go: ${JSON.stringify(rename)}`, `${JSON.stringify(rename)} Done.`, '```json\n[]\n```'])
+    assert.match((await r.propose(text)).error, /not usable.*has not changed.*Ask again/, text);
 });
 
 test('only the logical model can be changed, and a proposal is not remembered as a turn', async () => {

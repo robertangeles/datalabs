@@ -26,16 +26,18 @@
   // Shared with your AI client: main's own copy of each result this connection received, as text.
   const shared = el('dialog', { id: 'mcp-shared', className: 'wide', ariaLabel: 'Shared with your AI client' });
   const state = el('p', { role: 'status' }), list = el('div'), foot = el('menu', {});
-  foot.append(el('button', { type: 'button', textContent: 'Close', onclick: () => shared.close() }));
+  const allow = el('button', { type: 'button', onclick: async () => { const r = await api.ai.mcpPropose(); if (r.error) state.textContent = r.error; } });
+  foot.append(allow, el('button', { type: 'button', textContent: 'Close', onclick: () => shared.close() }));
   shared.append(el('h3', { textContent: 'Shared with your AI client' }), el('p', { textContent: 'This shows the last five results DataLabs returned on this connection. It does not show what your client sends onward. It clears when the client disconnects.' }), state, list, foot);
   document.body.append(shared);
   let asked = 0;
   const paint = async () => {
     const mine = ++asked;
     if (!shared.open) return;
-    const { running, connected, results } = await api.ai.mcpShared();
+    const { running, connected, results, proposals } = await api.ai.mcpShared();
     if (mine !== asked || !shared.open) return;
     state.textContent = !running ? 'The MCP server is off.' : !connected ? 'Waiting for a client.' : results.length ? `Connected. Results shown: ${results.length}.` : 'Connected. Nothing shared yet.';
+    allow.hidden = !running; allow.textContent = proposals ? 'Stop change proposals' : 'Allow change proposals…';
     // Keep entries already on screen, so focus and scrolling survive a new result.
     const old = new Map([...list.children].map(n => [n.dataset.seq, n]));
     const next = results.map(({ seq, tool, bytes, body }) => {
