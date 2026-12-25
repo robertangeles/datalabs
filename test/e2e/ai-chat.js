@@ -43,7 +43,7 @@ module.exports = test => {
       // Preview shows the request and sends nothing, even on Enter; Cancel and closing drop it
       await question.fill('First question');
       await press('Preview'); await button('Send').waitFor();
-      assert.match(await body.textContent(), /Orders.*First question/);
+      assert.match(await body.textContent(), /Orders.*First question/); assert.match(await body.textContent(), /You are a senior data modeller/);
       assert.ok(await question.isDisabled());
       assert.strictEqual(await dlg.locator('#ai-unclassified').textContent(), '3 tables have no classification and will be sent: Orders, Customers, <i id="bad">Items</i>');
       await page.keyboard.press('Enter'); await shot('preview');
