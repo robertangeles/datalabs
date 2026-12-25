@@ -165,6 +165,13 @@ const rejects = async (p, re, msg) => { try { await p; } catch (e) { assert.ok(r
     assert.ok(!fs.lstatSync(path.join(d, 'entities', 'cust.json')).isSymbolicLink()); }
   { const d = tmp(), victim = path.join(tmp(), 'v.json'); fs.writeFileSync(victim, '{}'); await git.init(d); fs.mkdirSync(path.join(d, 'entities')); fs.symlinkSync(victim, path.join(d, 'entities', 'zzz.json'));
     assert.ok(!git.readWorktree(d).has('entities/zzz.json'), 'symlinked files are never read'); }
+  { const d = tmp(), victim = path.join(tmp(), 'v.json'); fs.writeFileSync(victim, 'precious'); await git.init(d); fs.mkdirSync(path.join(d, 'locks')); fs.symlinkSync(victim, path.join(d, 'locks', 'e1.json'));
+    await rejects(git.lock(d, 'e1', author, false, false), /link or a folder/, 'symlinked lock file'); assert.strictEqual(fs.readFileSync(victim, 'utf8'), 'precious'); }
+  { const d = tmp(), made = path.join(tmp(), 'created'); fs.symlinkSync(made, path.join(d, '.gitattributes'));
+    await rejects(git.init(d), /EEXIST/, 'dangling .gitattributes link'); assert.ok(!fs.existsSync(made), 'nothing was created outside'); }
+  for (const link of ['owned', 'owned/p1', 'owned/p1/entities']) { const d = tmp(), outside = tmp(); await git.init(d); fs.mkdirSync(path.dirname(path.join(d, link)), { recursive: true }); fs.symlinkSync(outside, path.join(d, link));
+    await rejects(git.status(d, new Map([['model.json', '{}\n'], ['owned/p1/model.json', 'MARK\n'], ['owned/p1/entities/e.json', 'MARK\n']])), /link or a file/, link);
+    assert.deepStrictEqual(fs.readdirSync(outside), [], 'nothing was written through ' + link); assert.ok(!fs.existsSync(path.join(d, 'model.json')), 'refused before the first write'); }
   assert.throws(() => git.writeWorktree(tmp(), new Map([['../escape.json', '{}']])), /refusing to write/);
   assert.throws(() => git.writeWorktree(tmp(), new Map([['README.md', 'x']])), /refusing to write/);
   assert.throws(() => git.writeWorktree(tmp(), new Map([['entities/a/../../x.json', 'x']])), /refusing to write/);
