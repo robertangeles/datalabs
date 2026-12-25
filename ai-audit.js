@@ -40,13 +40,14 @@ const shape = rules => value => {
 };
 const rules = {
   v: v => v === 1, ts: utc, app: matches(/^\d{1,10}\.\d{1,10}\.\d{1,10}(?:-[\w.-]{1,32})?(?:\+[\w.-]{1,32})?$/),
-  event: oneOf('enabled disabled consent send answer proposal accepted rejected refused_stale cancelled error history_dropped send_blocked'),
+  event: oneOf('enabled disabled consent send answer proposal accepted rejected refused_stale cancelled error history_dropped send_blocked mcp_call'),
   req: matches(/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i), doc: matches(/^[\da-f]{16}$/),
   route: oneOf('api_key local siwc mcp'), provider: oneOf('anthropic openai google xai meta local'), model: modelId,
   bytes_out: count, bytes_in: count, sha256_out: matches(/^[\da-f]{64}$/i),
   n_sent: count, n_excluded: count, n_unclassified: count, n_overridden: count,
   turns: count, reason: oneOf('provider_changed excluded_changed switch_off selection_narrowed credential_pattern oversize stale'),
   error: oneOf('offline dns tls redirect auth rate server timeout toolarge refused cancelled empty malformed invalid stale'),
+  tool: oneOf('list_entities get_entity_structure get_relationships get_model_summary lint_report unknown'), outcome: oneOf('success refused'),
   http: v => count(v) && v >= 100 && v <= 599, ms: count
 };
 const required = ['v', 'ts', 'app', 'event'];

@@ -122,7 +122,7 @@ module.exports = [
     rules: { 'no-unused-vars': [...rules['no-unused-vars'].slice(0, 1), { ...rules['no-unused-vars'][1], vars: 'local' }] } })),
   { files: ['preload.js'], languageOptions: { globals: { ...globals.browser } } },
   { files: ['ai-*.js'], ignores: ['ai-transport.js'], rules: aiEgressRules },
-  { files: ['mcp-server.js', 'datalabs-mcp.js'], linterOptions: { noInlineConfig: true }, rules: mcpEgressRules },
+  { files: ['mcp-server.js', 'mcp-tools.js', 'datalabs-mcp.js'], linterOptions: { noInlineConfig: true }, rules: mcpEgressRules },
   { files: pageScripts.filter(f => f.startsWith('ai-')), rules: aiTextOnlyRules },
   // page.evaluate callbacks run in the page, so tests may name its globals (and the preload's api).
   { files: ['test/**/*.js'], languageOptions: { globals: { ...globals.browser, ...pageGlobals } } },
