@@ -49,3 +49,16 @@ test('name guard: our exact brief is exempt; any added word, and the same word f
   // Catalog text is in the payload, so it cannot choose a guide.
   assert.ok(!WIRES.chat.request('Data Vault', [], 'm', 'ask', 'hello').body.includes(GUIDES.vault));
 });
+
+test('the guides state the rules the senior modeller exam found missing', () => {
+  for (const [question, target, rule] of [
+    ['Will this work on Db2?', 'db2', /UNIQUE constraint must be declared NOT NULL.*EXCLUDE NULL KEYS/],
+    ['Does our concept hold up?', 'sqlserver', /one business thing, keep one entity and no subtype.*foreign key that points at the dropped entity/],
+    ['Is the fact table sound?', 'snowflake', /unit prices, rates and percentages are non-additive/],
+    ['What about privacy?', 'sqlserver', /who may see it, how long it is kept.*privacy owner/],
+    ['Is this SQL Server key a problem?', 'sqlserver', /narrow ever-increasing column.*NONCLUSTERED/],
+    ['Does SQLite check this?', 'sqlite', /off by default/],
+    ['Is this safe in Snowflake?', 'snowflake', /Hybrid tables do enforce/],
+    ['hello', 'db2', /no nn means nullable/],
+  ]) assert.match(instructionFor('ask', question, [], target), rule, question);
+});
