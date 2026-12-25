@@ -94,7 +94,7 @@ test('a failed save reports an error, still stops sends, and Turn off stays avai
   r.fail = true;
   await r.click('Turn off');
   assert.deepEqual([r.disk['ai.on'], stopped], [true, 1]);
-  assert.match(r.text(), /could not be turned off/);
+  assert.match(r.text(), /could not be saved/);
   assert.doesNotMatch(r.text(), /is off\./);
   assert.ok(!r.find('Turn off').disabled);
   r.click('Hosted'); r.click('Cancel');

@@ -42,6 +42,8 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
 
   return {
     ...credentials.handlers,
+    // The page must see an unsaved Turn off as off, and still offer it so the save can be retried.
+    'options:get': async () => latched ? { ...current(), 'ai.unsaved': true } : current(),
     'ai:enable': () => setup.enable(),
     'ai:acceptTerms': provider => setup.acceptTerms(provider),
     'ai:turnOff': async () => {

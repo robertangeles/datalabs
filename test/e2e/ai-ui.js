@@ -1,5 +1,6 @@
 // AI Assistant in the page: setup, decline then Turn off, and Help over the setup dialog, in a preview launch only.
 const assert = require('assert');
+const fs = require('fs');
 const { launch, stub, tmp, until } = require('../helpers');
 
 module.exports = test => {
@@ -41,8 +42,19 @@ module.exports = test => {
     await says('Data terms accepted for the local model. No connection was made.');
     await dlg.getByRole('button', { name: 'Turn off', exact: true }).waitFor();
     await press('Close'); await page.keyboard.press('F1'); await page.click('#ai-open'); // reopened: from the saved ai.on
+    // a Turn off that cannot be saved: off in this run, said so on reopening, and retryable
+    const dir = await app.evaluate(({ app }) => app.getPath('userData')), get = () => page.evaluate(() => api.optionsGet());
+    fs.chmodSync(dir, 0o500);
+    try {
+      await press('Turn off');
+      await says(/could not be saved/);
+      assert.strictEqual((await get())['ai.on'], false);
+      await press('Close'); await page.keyboard.press('F1'); await page.click('#ai-open');
+      await says(/could not be saved/);
+    } finally { fs.chmodSync(dir, 0o700); }
     await press('Turn off');
     await says('AI Assistant is off.');
+    assert.strictEqual((await get())['ai.unsaved'], undefined);
     await app.close();
   });
 };

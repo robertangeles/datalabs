@@ -1,9 +1,10 @@
 // First-run setup for AI Assistant. Dormant: no page loads it. It only asks main; ai-setup.js owns the consent wording, checks and storage.
 // ai: the preload's api.ai. cards: PROVIDER_TERMS rows, for display only. previous: the provider of the open conversation, if it has turns.
 const AI_HOSTED = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google', xai: 'xAI', meta: 'Meta' };
+const AI_UNSAVED = 'AI Assistant is off until you close DataLabs, but that could not be saved. Choose Turn off to try again.';
 const AI_RESTARTED = 'Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.';
 
-function createAiFirstRun(root, { ai, cards, previous = '', on = false, done = () => {} }) {
+function createAiFirstRun(root, { ai, cards, previous = '', on = false, unsaved = false, done = () => {} }) {
   const node = (tag, text = '', props = {}) => Object.assign(root.ownerDocument.createElement(tag), { textContent: text }, props);
   const status = node('p'), notice = node('p'), body = node('div');
   for (const el of [status, notice]) el.setAttribute('role', 'status');
@@ -15,7 +16,7 @@ function createAiFirstRun(root, { ai, cards, previous = '', on = false, done = (
     status.textContent = message;
     body.replaceChildren(node('p', 'Choose where the assistant runs. Nothing changes until you confirm.'),
       button('Local', () => review('local')), button('Hosted', () => review('anthropic')));
-    if (on) body.append(button('Turn off', turnOff));
+    if (on || unsaved) body.append(button('Turn off', turnOff));
   }
 
   async function turnOff() {
@@ -25,10 +26,10 @@ function createAiFirstRun(root, { ai, cards, previous = '', on = false, done = (
     try { reply = await ai.turnOff(); } catch {}
     if (reply?.ok !== true) {
       for (const c of controls) c.disabled = false;
-      status.textContent = 'AI Assistant could not be turned off. Try again.';
+      status.textContent = reply?.error ? AI_UNSAVED : 'AI Assistant could not be turned off. Try again.';
       return;
     }
-    on = false;
+    on = unsaved = false;
     start(['AI Assistant is off.', reply.warning].filter(Boolean).join(' '));
   }
 
@@ -66,7 +67,7 @@ function createAiFirstRun(root, { ai, cards, previous = '', on = false, done = (
   }
 
   root.replaceChildren(status, notice, body);
-  start();
+  start(unsaved ? AI_UNSAVED : '');
 }
 
 if (typeof module !== 'undefined') module.exports = { createAiFirstRun, AI_RESTARTED };
