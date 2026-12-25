@@ -1,0 +1,54 @@
+// First-run setup for AI Assistant. Dormant: no page loads it. It only asks main; ai-setup.js owns the consent wording, checks and storage.
+// ai: the preload's api.ai. cards: PROVIDER_TERMS rows, for display only. previous: the provider of the open conversation, if it has turns.
+const AI_HOSTED = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google', xai: 'xAI', meta: 'Meta' };
+const AI_RESTARTED = 'Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.';
+
+function createAiFirstRun(root, { ai, cards, previous = '', done = () => {} }) {
+  const node = (tag, text = '', props = {}) => Object.assign(root.ownerDocument.createElement(tag), { textContent: text }, props);
+  const status = node('p'), notice = node('p'), body = node('div');
+  for (const el of [status, notice]) el.setAttribute('role', 'status');
+  const button = (text, onclick) => node('button', text, { type: 'button', onclick });
+
+  function start(message = '') {
+    status.textContent = message;
+    body.replaceChildren(node('p', 'Choose where the assistant runs. Nothing changes until you confirm.'),
+      button('Local', () => review('local')), button('Hosted', () => review('anthropic')));
+  }
+
+  function review(first) {
+    let id = first;
+    const local = first === 'local', card = node('p'), source = node('p');
+    const pick = node('select', '', { ariaLabel: 'Provider' });
+    const next = button('Continue', () => confirm(id, [next, cancel, pick])), cancel = button('Cancel', () => start('Cancelled. Nothing was changed.'));
+    const show = () => {
+      const c = cards[id];
+      card.textContent = c ? c.text : 'The data terms for this provider are not available.';
+      source.textContent = c ? [c.sourceUrl, c.retentionSourceUrl, `Checked ${c.checked}`].filter(Boolean).join('\n') : '';
+      next.disabled = !c; status.textContent = '';
+    };
+    card.style.whiteSpace = source.style.whiteSpace = 'pre-line';
+    pick.append(...Object.entries(AI_HOSTED).map(([value, name]) => node('option', name, { value })));
+    pick.value = id; pick.onchange = () => { id = pick.value; show(); };
+    body.replaceChildren(node('p', local ? 'Use a model server on this computer. No API key is needed.' : 'Use a provider over the internet. You will need an API key; this step does not ask for it.'),
+      ...(local ? [] : [pick]), card, source, next, cancel);
+    show();
+  }
+
+  async function confirm(id, controls) {
+    const name = AI_HOSTED[id] || 'the local model', ask = async call => { try { return (await call())?.ok === true; } catch { return false; } };
+    for (const c of controls) c.disabled = true;
+    notice.textContent = '';
+    if (!await ask(() => ai.enable())) return start('AI Assistant was not turned on.');
+    // Main accepts terms only once the assistant is on, so say plainly what state a refusal here leaves.
+    if (!await ask(() => ai.acceptTerms(id))) return start(`AI Assistant is on, but the data terms for ${name} were not accepted.`);
+    body.replaceChildren();
+    status.textContent = `Data terms accepted for ${name}. No connection was made.`;
+    if (previous && previous !== id) notice.textContent = AI_RESTARTED;
+    done(id);
+  }
+
+  root.replaceChildren(status, notice, body);
+  start();
+}
+
+if (typeof module !== 'undefined') module.exports = { createAiFirstRun, AI_RESTARTED };
