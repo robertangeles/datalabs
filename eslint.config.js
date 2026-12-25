@@ -90,6 +90,16 @@ const aiEgressRules = {
   ],
 };
 
+// K-UI-1: AI page scripts show text only (model replies are untrusted), so nothing there turns a string into HTML.
+// shortcut: lint sees property names only, so setAttribute('srcdoc') or Object.assign(el, { innerHTML }) pass; review catches those.
+const aiTextOnlyRules = {
+  'no-restricted-properties': ['error', ...[
+    ...['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'srcdoc', 'setHTMLUnsafe', 'parseHTMLUnsafe', 'createContextualFragment', 'parseFromString']
+      .map(property => ({ property })),
+    ...['write', 'writeln'].map(property => ({ object: 'document', property })),
+  ].map(r => ({ ...r, message: 'AI screens are text-only: use textContent or createElement.' }))],
+};
+
 module.exports = [
   { ignores: ['node_modules/', 'dist/', 'test/golden/'] },
   { files: ['**/*.js'], languageOptions: { ecmaVersion: ECMA }, rules },
@@ -100,6 +110,7 @@ module.exports = [
     rules: { 'no-unused-vars': [...rules['no-unused-vars'].slice(0, 1), { ...rules['no-unused-vars'][1], vars: 'local' }] } })),
   { files: ['preload.js'], languageOptions: { globals: { ...globals.browser } } },
   { files: ['ai-*.js'], ignores: ['ai-transport.js'], rules: aiEgressRules },
+  { files: pageScripts.filter(f => f.startsWith('ai-')), rules: aiTextOnlyRules },
   // page.evaluate callbacks run in the page, so tests may name its globals (and the preload's api).
   { files: ['test/**/*.js'], languageOptions: { globals: { ...globals.browser, ...pageGlobals } } },
 ];
