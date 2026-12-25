@@ -59,6 +59,7 @@
       "index.html",
       "app.js",
       "docstate.js",
+      "ai-credentials.js",
       "ai-providers.js",
       "ai-setup.js",
       "ai-first-run.js",
