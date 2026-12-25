@@ -62,6 +62,7 @@
       "ai-credentials.js",
       "ai-providers.js",
       "ai-setup.js",
+      "ai-first-run.js",
       "ai-transport.js",
       "ai-payload.js",
       "entityeditor.js",
