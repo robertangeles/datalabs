@@ -33,6 +33,21 @@ test('the preview is the sent body, and the send row carries the counts', async 
     n_unclassified: 2, n_overridden: 0, turns: 0, sw: { text: false, imported_text: false, literals_masked: true } });
 });
 
+test('a key typed into a question is masked in the preview, sent bytes, history and log, with a warning', async () => {
+  const secret = `sk-proj-${'Synthetic0'.repeat(4)}`, r = rig();
+  const { p, out } = await r.turn({ question: `Why is ${secret} refused?` });
+  assert.match(p.body, /Why is \[redacted\] refused\?/);
+  assert.match(p.warning, /looked like a key or password/);
+  assert.equal(out.answer, 'First answer');
+  assert.deepEqual(r.dials, [p.body]);
+  const next = await r.api.preview('doc', ask({ question: 'Which table has the password column?' }));
+  assert.match(next.body, /Why is \[redacted\] refused\?.*Which table has the password column\?/);
+  assert.equal(next.warning, undefined);
+  assert.ok(!JSON.stringify([p, out, next, r.dials, r.rows]).includes(secret));
+  const both = rig({ appendOk: row => row.event !== 'history_dropped' }); await both.turn();
+  assert.match((await both.api.preview('doc', ask({ provider: 'xai', question: secret }))).warning, /masked\. The AI log could not be updated/);
+});
+
 test('overrideIds and policy switches in a request are ignored; excluded names in a question are refused', async () => {
   const r = rig();
   const p = await r.api.preview('doc', ask({ overrideIds: new Set(['h']), excludeLaw: false, switches: { overrideIds: new Set(['h']) } }));

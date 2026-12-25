@@ -80,6 +80,26 @@ test('oversized errors, non-JSON errors and object messages expose status only',
   }
 });
 
+test('a typed question: key shapes and labelled passwords are masked, ordinary modelling questions are not', () => {
+  const { redactQuestion } = require('../ai-redact');
+  const x = 'Synthetic0'.repeat(4), pem = kind => `-----BEGIN ${kind}PRIVATE KEY-----\n${x}`;
+  for (const secret of [`sk-proj-${x}`, `sk-ant-api03-${x}`, `xai-${x}`, `AIza${x}`, `ghp_${x}`, `github_pat_${x}`, `sk_live_${x}`,
+    `AKIA${'SYNTHETIC0SYNTHE'}`, `LLM|123|${x}`, `eyJ${x}.${x}.${x}`, `${pem('')}\n-----END PRIVATE KEY-----`, pem('RSA ')]) {
+    assert.equal(redactQuestion(`Why does (${secret}`), 'Why does ([redacted]', secret.slice(0, 8));
+  }
+  for (const [before, value, after] of [['DB_PASSWORD=', 'pass,word;1', ' fails'], ['password: ', '"two words"', ' fails'],
+    ['my password is ', 'Hunter2!', ' ok'], ['client_secret = ', 'abc', ' now'], ['use postgres://app:', 'p@ss/w', '@db/shop']]) {
+    assert.equal(redactQuestion(before + value + after), `${before}[redacted]${after}`);
+  }
+  for (const text of ['Which table has the password column?', 'Add password: varchar(255) and token = varchar2(64).', 'Password is nullable. Why?',
+    'Is sk_customer_dimension_key the surrogate key?', 'Compare risk-assessment-summary-table with Größe — 表', 'See https://example.com:8080/docs']) {
+    assert.equal(redactQuestion(text), text);
+  }
+  const started = Date.now();
+  for (const part of ['://a:', 'password=\\"', '-eyJaaaaaaaaaa', 'sk-', '-----BEGIN ', 'token ', ' ']) redactQuestion(part.repeat(40_000));
+  assert.ok(Date.now() - started < 5000, 'hostile input stays fast');
+});
+
 test('a redaction error withholds the whole reply', t => {
   const key = 'synthetic-fail-closed-key';
   const { WIRES } = require('../ai-providers');
