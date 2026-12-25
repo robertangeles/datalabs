@@ -163,7 +163,7 @@ const stagingFile = file => `${file}.prune`;
 function removeStaging(file) {
   try { fs.unlinkSync(stagingFile(file)); } catch (e) { if (e.code !== 'ENOENT') throw e; }
 }
-function replaceLog(file, before, lines) {
+function replaceLog(file, before, lines, release) {
   const tmp = stagingFile(file);
   const out = fs.openSync(tmp, O_RDWR | O_EXCL | O_CREAT | O_NOFOLLOW, 0o600);
   try {
@@ -174,6 +174,7 @@ function replaceLog(file, before, lines) {
     } finally { fs.closeSync(out); }
     const now = fs.lstatSync(file, { bigint: true });
     if (now.ino !== before.ino || now.dev !== before.dev || now.ctimeNs !== before.ctimeNs || now.nlink !== 1n) refuse();
+    if (process.platform === 'win32') release(); // Windows cannot rename over an open log.
     fs.renameSync(tmp, file);
   } finally { removeStaging(file); }
 }
@@ -206,11 +207,12 @@ function createAudit(options) {
     model: value => typeof value === 'string' ? (modelId(value) ? value : 'other') : refuse()
   };
   const maintain = action => run(() => inDirectory(userData, file => {
-    const fd = openLog(file, 0, false);
+    let fd = openLog(file, 0, false);
+    const release = () => { if (fd !== undefined) { fs.closeSync(fd); fd = undefined; } };
     try {
       removeStaging(file);
-      if (fd !== undefined) action(file, fd);
-    } finally { if (fd !== undefined) fs.closeSync(fd); }
+      if (fd !== undefined) action(file, fd, release);
+    } finally { release(); }
   }));
   const clear = () => {
     const result = maintain((file, fd) => fs.ftruncateSync(fd, 0));
@@ -235,9 +237,9 @@ function createAudit(options) {
         } finally { fs.closeSync(fd); }
       });
     }),
-    prune: () => maintain((file, fd) => {
+    prune: () => maintain((file, fd, release) => {
       const before = fs.fstatSync(fd, { bigint: true });
-      if (before.size) replaceLog(file, before, retainedLines(fd, Number(before.size)));
+      if (before.size) replaceLog(file, before, retainedLines(fd, Number(before.size)), release);
     }),
     clear,
     // Native, main-owned confirmation. Deliberately independent of the assistant's on/off switch.

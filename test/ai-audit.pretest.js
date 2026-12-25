@@ -233,10 +233,10 @@ const denied = (audit, event = record({ event: 'send', reason: undefined })) => 
   assert.deepEqual(audit.append(event), refused);
 };
 
-test('Windows: a profile folder writes and prunes with the log handle open', stored, t => {
+test('Windows: a profile folder writes and prunes the log', stored, t => {
   const { audit, file } = asWindows(t);
   for (const days of [91, 0]) assert.deepEqual(audit.append(record({ ts: stamp(days) })), ok);
-  assert.deepEqual(audit.prune(), ok); // prune renames over the log while its handle is open.
+  assert.deepEqual(audit.prune(), ok); // Real Windows refuses the rename unless the handle is released first.
   assert.equal(lines(jsonl(file)).length, 1);
 });
 
