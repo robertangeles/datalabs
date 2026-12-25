@@ -8,6 +8,9 @@
     el('button', { type: 'button', textContent: 'Close', onclick: () => dlg.close() }));
   dlg.append(el('h3', { textContent: 'AI Assistant' }), root, menu);
   document.body.append(dlg);
+  // A key typed but not saved must not stay in the page once its window closes.
+  const wipe = box => box.querySelectorAll('input[type=password]').forEach(i => { i.value = ''; });
+  dlg.onclose = () => wipe(root);
   const setup = async host => {
     const saved = await api.optionsGet();
     createAiFirstRun(host, { ai: api.ai, cards: window.AI_CARDS, on: saved['ai.on'], unsaved: saved['ai.unsaved'] });
@@ -29,6 +32,7 @@
     host.style.width = '100%';
     $('opt').querySelector('#opt-page').replaceChildren(host);
     setup(host);
+    $('opt').onclose = () => wipe(host);
   };
   $('help').querySelector('header span').prepend(el('button', { type: 'button', id: 'ai-open', textContent: 'AI Assistant setup', onclick: open }));
 })();

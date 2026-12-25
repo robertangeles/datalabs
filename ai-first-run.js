@@ -17,6 +17,34 @@ function createAiFirstRun(root, { ai, cards, previous = '', on = false, unsaved 
     body.replaceChildren(node('p', 'Choose where the assistant runs. Nothing changes until you confirm.'),
       button('Local', () => review('local')), button('Hosted', () => review('anthropic')));
     if (on || unsaved) body.append(button('Turn off', turnOff));
+    body.append(...setupExtras());
+  }
+
+  // Key, Local port and Clear log. A typed key leaves the field before main is asked, and no reply shows it.
+  function setupExtras(provider) {
+    const said = node('p'), box = node('div'), out = [said, box, button('Clear log', () => run(() => ai.clearLog(), 'Log cleared.', 'The log could not be cleared.'))];
+    said.setAttribute('role', 'status');
+    async function run(call, ok, bad) {
+      said.textContent = '';
+      let reply;
+      try { reply = await call(); } catch {}
+      said.textContent = reply?.ok !== true ? reply?.error || bad : reply.cancelled ? 'The log was not cleared.' : ok;
+    }
+    if (!on) return out;
+    const enter = act => e => { if (e.key === 'Enter') { e.preventDefault(); act(); } };
+    const pick = node('select', '', { ariaLabel: 'Key provider' });
+    pick.append(...Object.entries(AI_HOSTED).map(([value, name]) => node('option', name, { value })));
+    pick.value = AI_HOSTED[provider] ? provider : 'anthropic';
+    const key = node('input', '', { type: 'password', ariaLabel: 'API key', placeholder: 'API key', autocomplete: 'off' });
+    const save = () => { const value = key.value; key.value = ''; return run(() => ai.setKey(pick.value, value), 'Key saved.', 'The key was not saved.'); };
+    const port = node('input', '', { inputMode: 'numeric', ariaLabel: 'Local port', placeholder: 'Local port' });
+    const savePort = () => run(() => ai.port(/^\d{1,5}$/.test(port.value) ? Number(port.value) : -1), 'Local port saved.', 'The port was not saved.');
+    key.onkeydown = enter(save);
+    port.onkeydown = enter(savePort);
+    Promise.resolve(ai.port?.()).then(r => { if (r?.port && !port.value) port.value = String(r.port); }, () => {});
+    box.append(pick, key, button('Save key', save), button('Remove key', () => run(() => ai.revokeKey(pick.value), 'Key removed.', 'The key was not removed.')),
+      node('br'), port, button('Save port', savePort));
+    return out;
   }
 
   async function turnOff() {
@@ -60,7 +88,7 @@ function createAiFirstRun(root, { ai, cards, previous = '', on = false, unsaved 
     on = true;
     // Main accepts terms only once the assistant is on, so say plainly what state a refusal here leaves.
     if (!await ask(() => ai.acceptTerms(id))) return start(`AI Assistant is on, but the data terms for ${name} were not accepted.`);
-    body.replaceChildren(button('Turn off', turnOff));
+    body.replaceChildren(button('Turn off', turnOff), ...setupExtras(id));
     status.textContent = `Data terms accepted for ${name}. No connection was made.`;
     if (previous && previous !== id) notice.textContent = AI_RESTARTED;
     done(id);

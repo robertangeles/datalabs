@@ -141,7 +141,7 @@ test('missing handlers, malformed replies and a missing card fail closed; contro
   assert.ok(r.find('Continue').disabled);
 });
 
-test('dormant: no page or main script loads it, and it has no generic write, key field or storage', () => {
+test('dormant: no page or main script loads it, and it has no generic write or storage', () => {
   for (const f of ['index.html', 'main.js', 'preload.js', 'options-dialog.js', 'shell.js', 'app.js']) assert.doesNotMatch(src(f), /ai-first-run|createAiFirstRun/, f);
-  assert.doesNotMatch(src('ai-first-run.js'), /optionsSet|localStorage|sessionStorage|indexedDB|'input'|password|innerHTML/);
+  assert.doesNotMatch(src('ai-first-run.js'), /optionsSet|localStorage|sessionStorage|indexedDB|innerHTML/);
 });

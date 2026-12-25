@@ -69,6 +69,13 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
       if (reply.error) latched = true;
       return reply;
     },
+    // With no port, reads it. The Local server is always on 127.0.0.1; only its port is chosen here.
+    'ai:port': async ({ port } = {}) => {
+      if (!current()['ai.on']) return { error: 'off' };
+      if (port === undefined) return { ok: true, port: current()['ai.localPort'] };
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return { error: 'Enter a port from 1 to 65535.' };
+      try { save({ ...current(), 'ai.localPort': port }); return { ok: true }; } catch { return { error: 'Cannot save the options.' }; }
+    },
     'ai:clearLog': () => audit.confirmClear(dialog, window()),
   };
   return { handlers, closeDoc: sessions.close };
