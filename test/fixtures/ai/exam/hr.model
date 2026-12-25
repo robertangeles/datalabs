@@ -1,0 +1,9 @@
+{
+  "v": 2, "target": "oracle", "name": "Exam hr",
+  "e": [
+    {"id":"employee","n":"employee","x":0,"y":0,"a":[{"id":"employee_employee_id","n":"employee_id","t":"NUMBER","pk":true,"nn":true},{"id":"employee_full_name","n":"full_name","t":"VARCHAR2(200)","nn":true},{"id":"employee_middle_name","n":"middle_name","t":"VARCHAR2(100)","nn":true},{"id":"employee_employee_type","n":"employee_type","t":"VARCHAR2(10)","nn":true},{"id":"employee_salary","n":"salary","t":"NUMBER(12,2)"},{"id":"employee_super_fund","n":"super_fund","t":"VARCHAR2(100)"},{"id":"employee_leave_days","n":"leave_days","t":"NUMBER"},{"id":"employee_agency_name","n":"agency_name","t":"VARCHAR2(100)"},{"id":"employee_contract_end","n":"contract_end","t":"DATE"},{"id":"employee_hourly_rate","n":"hourly_rate","t":"NUMBER(8,2)"}]}
+  ],
+  "r": [
+
+  ]
+}
