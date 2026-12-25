@@ -70,7 +70,7 @@ function createAiFirstRun(root, { ai, cards, previous = '', using = '', on = fal
     const show = () => {
       const c = cards[id];
       card.textContent = c ? c.text : 'The data terms for this provider are not available.';
-      source.textContent = c ? [c.sourceUrl, c.retentionSourceUrl, `Checked ${c.checked}`].filter(Boolean).join('\n') : '';
+      source.textContent = c ? [c.sourceUrl, c.retentionSourceUrl, c.logsSourceUrl, `Checked ${c.checked}`].filter(Boolean).join('\n') : '';
       next.disabled = !c; status.textContent = '';
     };
     card.style.whiteSpace = source.style.whiteSpace = 'pre-line';

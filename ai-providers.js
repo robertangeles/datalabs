@@ -120,12 +120,14 @@ const TARGETS = Object.freeze({
 
 const googleTerms = 'https://ai.google.dev/gemini-api/terms';
 const googleAbuseTerms = 'https://ai.google.dev/gemini-api/docs/usage-policies';
+const googleLogsTerms = 'https://ai.google.dev/gemini-api/docs/logs-policy';
 const metaTerms = 'https://dev.meta.ai/legal/terms-of-service';
-// F10 wording (t_6a5fa374 #332). Changed cards carry version 2.
-const googleWarning = 'Warning: Google may use prompts and responses from unpaid Gemini API use to improve its products and machine learning technologies.';
-const googlePaidTraining = 'If your Gemini API project has active Cloud Billing, Google applies Paid Services data terms: it does not use prompts or responses to improve its products and processes them under its Data Processing Addendum.';
+// F10 wording (t_6a5fa374 #332). A wording change raises the card's version, so users accept it again.
+const googleWarning = 'Warning: Google may use prompts and responses from unpaid or Contributor Tier Gemini API use to improve its products and machine learning technologies.';
+const googlePaidTraining = 'If your Gemini API project has active Cloud Billing, Google applies Paid Services data terms: it does not use prompts or responses to improve its products and processes them under its Data Processing Addendum. Exception: if your project joined the invite-only Contributor Tier, Unpaid terms apply to the models in that tier.';
 const googlePaidRetention = 'For Paid Services, Google says it logs prompts and responses for a limited time to detect or prevent prohibited use and for any required legal or regulatory disclosures.';
 const googleAbuse = 'Google’s Gemini API abuse-monitoring policy says it retains prompts, contextual information and output for 55 days for prohibited-use monitoring and required legal or regulatory disclosures.';
+const googleLogs = 'If your project has billing, Google can also keep request and response logs in your project. Logging is on by default for projects created on or after 26 October 2026. Logs are kept for up to 55 days, or with no set limit if you save them to a dataset. You can turn logging off in Google AI Studio.';
 const metaWarning = 'Warning: Meta may train on inputs and outputs from Contributor (formerly Discounted) Services.';
 const terms = (provider, training, retention, sourceUrl, details = {}) => Object.freeze({
   provider, version: 1, text: `${training}\n${retention}`, sourceUrl, checked: '2026-12-21', verified: true, ...details,
@@ -137,7 +139,7 @@ const PROVIDER_TERMS = Object.freeze({
   anthropic: terms('anthropic', 'Anthropic does not use commercial API inputs or outputs to train its models by default. Related content may be used if you explicitly opt in or submit feedback or a bug report.',
     'Anthropic normally deletes API inputs and outputs within 30 days. Data flagged for Usage Policy violations may be retained for up to two years, and feedback conversations for up to five years.',
     'https://privacy.claude.com/en/articles/7996868-is-my-data-used-for-model-training', {
-      version: 2, checked: '2026-12-19', // Older of the training and retention checks.
+      version: 2, checked: '2026-12-25',
       retentionSourceUrl: 'https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data',
     }),
   openai: terms('openai', 'OpenAI does not train on API inputs or outputs unless you opt in.',
@@ -147,10 +149,10 @@ const PROVIDER_TERMS = Object.freeze({
   google: terms('google', googleWarning, [
     'Google may have human reviewers read and process this content. Do not submit sensitive, confidential or personal information under Unpaid terms.',
     'The cited Gemini API terms do not state how long Google keeps content used for product improvement or human review.',
-    googlePaidTraining, googlePaidRetention, googleAbuse,
+    googlePaidTraining, googlePaidRetention, googleAbuse, googleLogs,
     'In the EEA, Switzerland and the UK, the Paid data-use terms apply even to unpaid quota, and only Paid Services may be used to make API clients available to users there.',
-  ].join('\n'), googleTerms, { version: 2, retentionSourceUrl: googleAbuseTerms }),
-  'google-paid': terms('google', googleWarning, `${googlePaidTraining}\n${googlePaidRetention}`, googleTerms, { version: 2 }),
+  ].join('\n'), googleTerms, { version: 3, checked: '2026-12-25', retentionSourceUrl: googleAbuseTerms, logsSourceUrl: googleLogsTerms }),
+  'google-paid': terms('google', googleWarning, `${googlePaidTraining}\n${googlePaidRetention}\n${googleLogs}`, googleTerms, { version: 3, checked: '2026-12-25', logsSourceUrl: googleLogsTerms }),
   xai: terms('xai', 'xAI does not train on API inputs or outputs without explicit permission.',
     'API data is retained for 30 days for abuse monitoring; zero data retention is available.', 'https://docs.x.ai/developers/faq/security'),
   'xai-oauth': terms('xai', 'Third-party subscription OAuth permission and training terms are unverified.',
