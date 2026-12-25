@@ -123,11 +123,17 @@ module.exports = test => {
       };
 
       // Reject and a page-made click install nothing
+      const rows = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
       await propose();
+      const logged = rows().length;
       await accept.evaluate(b => b.click());
       assert.ok(await review.isVisible());
       await review.getByRole('button', { name: 'Reject' }).click(); await says('Rejected. Your model has not changed.');
       assert.strictEqual(await page.evaluate(() => snap()), before);
+      for (let i = 0; i < 100 && rows().length === logged; i++) await page.waitForTimeout(50);
+      const added = rows().slice(logged);
+      assert.deepStrictEqual(added.map(r => [r.event, r.provider, r.model]), [['rejected', 'local', 'synthetic-model']]);
+      assert.deepStrictEqual(Object.keys(added[0]).sort(), ['app', 'event', 'model', 'provider', 'req', 'ts', 'v']);
 
       // A model that changed under the review is not overwritten
       await propose();
