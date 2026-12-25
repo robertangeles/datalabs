@@ -93,7 +93,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         const { payload, deniedNames, sentIds, counts, aliasMap, sentText, unclassified } = build(model, scope, { excludedIds });
         const reason = dropReason(s, provider, sentIds, scope);
         const logged = reason ? dropHistory(s, reason) : true;
-        const request = wire.request(`${payload}\n\n${question}`, s.history, modelName, mode);
+        const request = wire.request(`${payload}\n\n${question}`, s.history, modelName, mode, question, model.target);
         const { payload: body, bytes, estimatedTokens } = checkRequestBody(request.body, deniedNames);
         const doc = docPath(docId);
         const { previewId } = admission.preview(docId, { provider, model: modelName, path: request.path, body, parse: (status, bodyText, key) => wire.parse(status, bodyText, key, mode),
