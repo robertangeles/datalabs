@@ -13,6 +13,7 @@ module.exports = test => {
     assert.deepStrictEqual(by.Layout, ['Layout', 'Alignment', 'Resize', 'Straighten Lines', 'Line Style', 'Show Hidden Relationships'], 'Layout: placing objects and lines, no Auto-Arrange button');
     assert.deepStrictEqual(by.Styles, ['Diagram Styles', 'Selection Style'], 'colours and fonts have their own group');
     assert.deepStrictEqual(by.Zoom, ['Zoom', 'Pan', 'Navigate Relationships', 'Refresh'], 'Zoom group');
+    assert.doesNotMatch(require('fs').readFileSync(require.resolve('../../help.js'), 'utf8'), /\(Diagram tab\)/, 'help names the Arrange tab');
     assert.deepStrictEqual(by.Window.slice(0, 5), ['Cascade', 'Tile Horizontal', 'Tile Vertical', 'Window Control', 'Switch Windows']);
     const w = await page.evaluate(() => { const p = document.querySelector('#bar .rp.on'); return [p.scrollWidth, p.clientWidth]; }); assert.ok(w[0] <= w[1], 'the Arrange tab needs no horizontal scroll at 1440 px: ' + w);
     // Refresh: button, tooltip, redraws
