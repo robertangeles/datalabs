@@ -185,8 +185,8 @@ th{background:#eef2f7}tr{break-inside:avoid}code,pre{font:11px ui-monospace,mono
       if (!OK_TAGS.has(t)) { out += esc(m[0]); continue; } // an unknown tag is shown as text, never run
       if (close) { const i = open.lastIndexOf(t); if (i >= 0) { out += open.splice(i).reverse().map(x => `</${x}>`).join(''); } continue; }
       if (t === 'br') { out += '<br>'; continue; }
-      const href = t === 'a' && /\shref\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(m[3]), h = href && (href[1] !== undefined ? href[1] : href[2]);
-      out += t === 'a' ? (h && /^(https?:\/\/|mailto:|[^:]*$)/i.test(h.trim()) ? `<a href="${esc(h.trim())}">` : '<a>') : `<${t}>`; open.push(t);
+      const href = t === 'a' && /\shref\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(m[3]), h = href && (href[1] !== undefined ? href[1] : href[2]).replace(/\p{Cc}/gu, '').trim(); // browsers ignore control characters: /<tab>/host is //host
+      out += t === 'a' ? (h && /^(https?:\/\/|mailto:|(?![\\/]{2})[^:]*$)/i.test(h) ? `<a href="${esc(h)}">` : '<a>') : `<${t}>`; open.push(t);
     }
     return out + esc(s.slice(last)).replace(/\n/g, '<br>') + open.reverse().map(x => `</${x}>`).join('');
   }
