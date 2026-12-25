@@ -95,19 +95,23 @@ test('a typed question: key shapes and labelled passwords are masked, ordinary m
     ['password is: ', 'Synthetic0abc', ' ok'], ['password:\n', 'Synthetic0abc', '\nWhy?'], ['**password:**\r\n', 'Synthetic0abc', ''],
     ['password: ', 'date!Synthetic0', ''], ['users.token = ', 'abc.Synthetic0', ''], ['use postgres://app:', 'p@ss/w', '@db/shop'],
     ["CREATE ROLE app PASSWORD ", "'it''s0'", '; fails'], ['ALTER USER app IDENTIFIED BY ', '"Fake0pw1"', ' fails'],
-    ['identified by password ', "'Fake0pw1'", ' fails']]) {
+    ['identified by password ', "'Fake0pw1'", ' fails'],
+    ["config['password'] = ", "'x'", ' fails'], ["$c['secret'] => ", '"x"', ' ok'], ['process.env["API_KEY"]=', '"x"', ''],
+    ["a[b[ 'token' ]] = ", "'x'", ' ok'], ['WHERE [password] = ', "'x'", ' ok'], ['password=>>', 'x', ' ok'], ['password=>=', 'x', ''],
+    ['password = ', '"a.key"', ' ok'], ['token: ', '`a.key`', ' ok'], ['secret = ', "'a.key'", '']]) {
     assert.equal(redactQuestion(before + value + after), `${before}[redacted]${after}`);
   }
   for (const text of ['Which table has the password column?', 'Add password: varchar(255) and token = varchar2(64).', 'Password is nullable. Why?',
     'Are rows identified by customer_id?', 'What sets npm_package_config_registry_url?',
     'Why is FactSales.account_key = DimAccount.account_key slow?', 'WHERE users.token = sessions.token', 'ON (a.token = "s"."token") JOIN b ON b.account_key == d.id;',
+    'ON [a].[token] = [s].[token]', "row['token'] = s.token;", '[token]: varchar(64)', 'Why is `a.token = s.token` slow?', 'Why is "a.token = s.token" slow?',
     'account_key: smallint', 'token: timestamp', 'token: boolean, x', 'token: jsonb', 'secret_key: decimal(10,2)', 'token => text[]', '**token:** varchar(64)',
     'Set token = NULL when the user logs out?', 'token: NOT NULL', 'Tables with a token:\nsessions', 'Add a token:\nvarchar2(64)',
     'Is sk_customer_dimension_key the surrogate key?', 'Compare risk-assessment-summary-table with Größe — 表', 'See https://example.com:8080/docs']) {
     assert.equal(redactQuestion(text), text);
   }
   const started = Date.now();
-  for (const part of ['://a:', 'password=\\"', '-eyJaaaaaaaaaa', 'sk-', '-----BEGIN ', 'token ', "password '", 'identified by ', ' ', 'password:\n', '1', 'token=a.', 'a.', '*']) for (const lead of ['', 'password:\n', 'token=']) redactQuestion(`${lead}${part.repeat(40_000)} x`);
+  for (const part of ['://a:', 'password=\\"', '-eyJaaaaaaaaaa', 'sk-', '-----BEGIN ', 'token ', "password '", 'identified by ', ' ', 'password:\n', '1', 'token=a.', 'a.', '*', ']', '=>', 'token]', '"a".']) for (const lead of ['', 'password:\n', 'token=', 'token']) redactQuestion(`${lead}${part.repeat(40_000)} x`);
   assert.ok(Date.now() - started < 5000, 'hostile input stays fast');
 });
 

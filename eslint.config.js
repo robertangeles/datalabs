@@ -10,7 +10,7 @@ const ECMA = 2024;
 const PAGES = ['index.html', 'automation-host.html'];
 const scriptsOf = Object.fromEntries(PAGES.map(p => [p, [...fs.readFileSync(path.join(__dirname, p), 'utf8').matchAll(/<script src="([^"]+)"/g)].map(m => m[1])]));
 // ai-main.js injects these three in a preview launch; no <script> tag names them.
-const pageScripts = [...new Set([...Object.values(scriptsOf).flat(), 'ai-first-run.js', 'ai-help.js', 'ai-ui.js'])];
+const pageScripts = [...new Set([...Object.values(scriptsOf).flat(), 'ai-first-run.js', 'ai-help.js', 'ai-ui.js', 'ai-chat.js'])];
 
 // Top-level declarations of a script, plus window.X = ... assignments (read elsewhere as a bare X). A const is read-only to
 // the other scripts; let, var, function and window.X can be assigned from them.
