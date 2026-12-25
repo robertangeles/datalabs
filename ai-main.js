@@ -34,6 +34,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
   const keyring = async () => await safeStorage.isAsyncEncryptionAvailable() && safeStorage.getSelectedStorageBackend?.() !== 'basic_text';
 
   const audit = createAudit({ userData, salt: salt(userData) });
+  audit.prune(); // Retention (90 days, 10 MB). Never throws; an unusable log already refuses every send.
   const credentials = createAiCredentials({ read: current, keyring, getSecret, setSecret, revokeSecret,
     // No AI listener runs in this app yet, so there is no own port to refuse.
     localServer: () => ({ host: '127.0.0.1', port: current()['ai.localPort'], listenerPorts: [] }) });
