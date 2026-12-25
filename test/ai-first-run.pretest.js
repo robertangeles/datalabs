@@ -113,7 +113,7 @@ test('acceptance sends only a provider id and stores only versions and times', a
   r.click('Hosted'); r.pick('google'); await r.click('Continue');
   const ts = new Date(NOW).toISOString();
   assert.deepEqual(r.calls, [['enable'], ['acceptTerms', 'google']]);
-  assert.deepEqual(r.disk, { ...OPTS.defaults(), 'ai.on': true, 'ai.disclosure': { version: 1, ts }, 'ai.terms': { google: { version: PROVIDER_TERMS.google.version, ts } } });
+  assert.deepEqual(r.disk, { ...OPTS.defaults(), 'ai.on': true, 'ai.disclosure': { version: OPTS.disclosureVersion, ts }, 'ai.terms': { google: { version: PROVIDER_TERMS.google.version, ts } } });
   assert.deepEqual(r.done, ['google']);
   assert.ok(!r.text().includes(AI_RESTARTED), 'nothing to restart on a first run');
 });

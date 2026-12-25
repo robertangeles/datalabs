@@ -32,6 +32,8 @@ module.exports = test => {
       await page.evaluate(async () => {
         await api.ai.enable(); await api.ai.acceptTerms('local'); await api.ai.acceptTerms('openai');
         M.e.push({ id: 't1', n: 'Orders', a: [{ id: 'c1', n: 'order_id', pk: true }], x: 0, y: 0 });
+        M.e.push({ id: 't2', n: 'Customers', a: [], x: 0, y: 0 }, { id: 't3', n: '<i id="bad">Items</i>', a: [], x: 0, y: 0 },
+          { id: 't4', n: 'Payroll', a: [], sec: { cls: 'restricted' }, x: 0, y: 0 });
       });
       await open();
       await press('Preview'); await says('Type the model name first.');
@@ -43,6 +45,7 @@ module.exports = test => {
       await press('Preview'); await button('Send').waitFor();
       assert.match(await body.textContent(), /Orders.*First question/);
       assert.ok(await question.isDisabled());
+      assert.strictEqual(await dlg.locator('#ai-unclassified').textContent(), '3 tables have no classification and will be sent: Orders, Customers, <i id="bad">Items</i>');
       await page.keyboard.press('Enter'); await shot('preview');
       await press('Cancel'); await says('Cancelled. Nothing was sent.');
       await press('Preview'); await button('Send').waitFor(); await page.keyboard.press('Escape');
