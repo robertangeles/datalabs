@@ -1,5 +1,6 @@
 // DR-27–29: main-process only. The caller supplies trusted metadata, never a renderer event or a provider response.
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { createHmac, createSecretKey } = require('node:crypto');
 const { types } = require('node:util');
@@ -63,7 +64,23 @@ const line = (value, schema) => {
 
 // Anchor each lookup to the previous directory descriptor. O_NOFOLLOW alone only protects the leaf.
 const at = (fd, name) => `/proc/self/fd/${fd}/${name}`;
+// Windows (DataGov ruling): the inherited per-user profile ACL stands in for 0600, so prove the path stays in the profile.
+// shortcut: components are checked by name, not pinned; only this same user can swap them inside the profile.
+function inProfile(userData, action) {
+  const full = path.resolve(userData), real = fs.realpathSync.native(full);
+  const inside = path.relative(fs.realpathSync.native(os.homedir()), real);
+  if ([userData, full, real].some(p => /^[\\/]{2}/.test(p)) ||
+    !inside || inside.split(path.sep)[0] === '..' || path.isAbsolute(inside)) refuse();
+  let current = path.parse(full).root;
+  for (const name of full.slice(current.length).split(path.sep)) {
+    current = path.join(current, name);
+    if (!fs.lstatSync(current).isDirectory()) refuse(); // lstat reports links and junctions as non-directories.
+  }
+  return action(path.join(full, FILE));
+}
+
 function inDirectory(userData, action) {
+  if (process.platform === 'win32') return inProfile(userData, action);
   const flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW;
   let dir = fs.openSync('/', flags);
   try {
@@ -80,16 +97,25 @@ function inDirectory(userData, action) {
 
 function openLog(file, flags, create) {
   const guarded = O_RDWR | O_NOFOLLOW | O_NONBLOCK | flags;
+  const windows = process.platform === 'win32'; // No O_NOFOLLOW, owner or mode there.
+  const entry = () => fs.lstatSync(file, { bigint: true });
   let fd;
   try {
-    try { fd = fs.openSync(file, guarded); } catch (e) {
+    try {
+      if (windows && !entry().isFile()) refuse(); // Never open a link.
+      fd = fs.openSync(file, guarded);
+    } catch (e) {
       if (e.code !== 'ENOENT') throw e;
       if (!create) return;
       fd = fs.openSync(file, guarded | O_CREAT | O_EXCL, 0o600);
       fs.fchmodSync(fd, 0o600); // A restrictive umask must not leave an unusable file.
     }
-    const info = fs.fstatSync(fd);
-    if (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid() || (info.mode & 0o7777) !== 0o600) refuse();
+    const info = fs.fstatSync(fd, { bigint: true });
+    if (!info.isFile() || info.nlink !== 1n) refuse();
+    if (windows) {
+      const named = entry();
+      if (!named.isFile() || named.dev !== info.dev || named.ino !== info.ino) refuse();
+    } else if (info.uid !== BigInt(process.getuid()) || (info.mode & 0o7777n) !== 0o600n) refuse();
     return fd;
   } catch (e) {
     if (fd !== undefined) fs.closeSync(fd);
@@ -137,7 +163,7 @@ const stagingFile = file => `${file}.prune`;
 function removeStaging(file) {
   try { fs.unlinkSync(stagingFile(file)); } catch (e) { if (e.code !== 'ENOENT') throw e; }
 }
-function replaceLog(file, before, lines) {
+function replaceLog(file, before, lines, release) {
   const tmp = stagingFile(file);
   const out = fs.openSync(tmp, O_RDWR | O_EXCL | O_CREAT | O_NOFOLLOW, 0o600);
   try {
@@ -148,6 +174,7 @@ function replaceLog(file, before, lines) {
     } finally { fs.closeSync(out); }
     const now = fs.lstatSync(file, { bigint: true });
     if (now.ino !== before.ino || now.dev !== before.dev || now.ctimeNs !== before.ctimeNs || now.nlink !== 1n) refuse();
+    if (process.platform === 'win32') release(); // Windows cannot rename over an open log.
     fs.renameSync(tmp, file);
   } finally { removeStaging(file); }
 }
@@ -155,8 +182,8 @@ function replaceLog(file, before, lines) {
 function createAudit(options) {
   let userData, key;
   try {
-    // Fail closed where Node lacks pinned-directory traversal and owner-only file mode.
-    if (process.platform !== 'linux' || (process.type && process.type !== 'browser')) refuse();
+    // Linux pins directories and checks mode; Windows checks the profile path. Others fail closed.
+    if (!['linux', 'win32'].includes(process.platform) || (process.type && process.type !== 'browser')) refuse();
     const { userData: dir, salt } = options;
     if (typeof dir !== 'string' || !path.isAbsolute(dir) || !Buffer.isBuffer(salt) || salt.length !== 32) refuse();
     userData = dir;
@@ -180,11 +207,12 @@ function createAudit(options) {
     model: value => typeof value === 'string' ? (modelId(value) ? value : 'other') : refuse()
   };
   const maintain = action => run(() => inDirectory(userData, file => {
-    const fd = openLog(file, 0, false);
+    let fd = openLog(file, 0, false);
+    const release = () => { if (fd !== undefined) { fs.closeSync(fd); fd = undefined; } };
     try {
       removeStaging(file);
-      if (fd !== undefined) action(file, fd);
-    } finally { if (fd !== undefined) fs.closeSync(fd); }
+      if (fd !== undefined) action(file, fd, release);
+    } finally { release(); }
   }));
   const clear = () => {
     const result = maintain((file, fd) => fs.ftruncateSync(fd, 0));
@@ -198,18 +226,29 @@ function createAudit(options) {
       // A dropped 'send' must not report ok: the caller would send unaudited (DR-29).
       if (cleared.has(req)) { if (kind === 'send') refuse(); return; }
       inDirectory(userData, file => {
-        const fd = openLog(file, O_APPEND, true);
+        // Windows: an append handle cannot shorten a file, so append through a second one and keep fd for short writes.
+        const windows = process.platform === 'win32';
+        const fd = openLog(file, windows ? 0 : O_APPEND, true);
+        let out = fd;
         try {
+          if (windows) {
+            out = openLog(file, O_APPEND, false);
+            const a = fs.fstatSync(fd, { bigint: true }), b = fs.fstatSync(out, { bigint: true });
+            if (a.dev !== b.dev || a.ino !== b.ino) refuse();
+          }
           const size = fs.fstatSync(fd).size, last = Buffer.alloc(1);
           if (size && (fs.readSync(fd, last, 0, 1, size - 1) !== 1 || last[0] !== 10)) refuse();
-          if (fs.writeSync(fd, bytes) !== bytes.length) { fs.ftruncateSync(fd, size); refuse(); }
+          if (fs.writeSync(out, bytes, 0, bytes.length, null) !== bytes.length) { fs.ftruncateSync(fd, size); refuse(); }
           if (req) live.add(req);
-        } finally { fs.closeSync(fd); }
+        } finally {
+          if (out !== fd && out !== undefined) fs.closeSync(out);
+          fs.closeSync(fd);
+        }
       });
     }),
-    prune: () => maintain((file, fd) => {
+    prune: () => maintain((file, fd, release) => {
       const before = fs.fstatSync(fd, { bigint: true });
-      if (before.size) replaceLog(file, before, retainedLines(fd, Number(before.size)));
+      if (before.size) replaceLog(file, before, retainedLines(fd, Number(before.size)), release);
     }),
     clear,
     // Native, main-owned confirmation. Deliberately independent of the assistant's on/off switch.
