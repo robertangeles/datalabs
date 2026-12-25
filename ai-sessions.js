@@ -14,6 +14,13 @@ const WHY = {
   [HAS_DESCRIPTION]: 'The assistant cannot delete something that has a description. Your model has not changed. Delete it yourself.',
   [NOT_JSON]: 'The reply was not usable as a change. Your model has not changed. Ask again.',
 };
+// Only fixed wording reaches the page: never the refusal's internal path or IDs.
+function why(message) {
+  if (WHY[message]) return WHY[message];
+  if (/^Proposal cannot change .*\/d$/.test(message)) return 'The assistant tried to replace a description that was not sent to it. Your model has not changed. Ask again.';
+  if (/^Invalid proposal op \d+: link description not allowed$/.test(message)) return 'The assistant tried to put a description on a link, which is not allowed. Your model has not changed. Ask again.';
+  return REFUSED;
+}
 const STALE = 'This proposal can no longer be used. Ask again.';
 const hash = model => createHash('sha256').update(JSON.stringify(model) ?? '').digest('hex');
 const SHOWN = new Set(['EXCLUDED_NAME', 'PAYLOAD_TOO_LARGE', 'COMBINING_MARKS']); // safe, fixed-format messages
@@ -43,18 +50,18 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
     s.dropped = reason;
     try { return (await audit.append({ v: 1, ts: new Date().toISOString(), app, event: 'history_dropped', reason }))?.ok === true; } catch { return false; }
   }
-  function dropReason(s, provider, sentIds, scope) {
+  function dropReason(s, provider, sentIds, scope, descriptions) {
     if (!s.history.length) return;
     if (s.provider !== provider) return 'provider_changed';
     const gone = [...s.sentIds].filter(id => !sentIds.has(id));
     // A deleted object counts as excluded: its name is still in the old turns.
-    if (gone.length) return gone.some(id => /^[EV]:/.test(id) && scope && !scope.has(id.slice(2))) ? 'selection_narrowed' : 'excluded_changed';
+    if (gone.length) return !descriptions && gone.every(id => id.startsWith('d:')) ? 'switch_off' : gone.some(id => /^[EV]:/.test(id) && scope && !scope.has(id.slice(2))) ? 'selection_narrowed' : 'excluded_changed';
   }
   const log = async row => { try { return (await audit.append({ v: 1, ts: new Date().toISOString(), app, ...row }))?.ok === true; } catch { return false; } };
   // Checks the reply off the main thread and keeps the result until one claim. Never asks the provider again.
   async function review(s, { previewId, provider, modelName, job, modelHash, live, who = { provider, model: modelName } }, text, signal) {
     let result;
-    try { result = await propose({ ...job, text }, signal); } catch (e) { return { error: signal.aborted ? 'Cancelled.' : WHY[e.message] || REFUSED }; }
+    try { result = await propose({ ...job, text }, signal); } catch (e) { return { error: signal.aborted ? 'Cancelled.' : why(e.message) }; }
     if (signal.aborted) return { error: 'Cancelled.' };
     const { model, groups, counts } = result, proposalId = randomUUID();
     s.proposal = { proposalId, previewId, who, modelHash, model, live };
@@ -70,7 +77,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
 
   return {
     // Only these fields are read. In particular overrideIds and excludeLaw are never taken from the request.
-    async preview(docId, { model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed }) {
+    async preview(docId, { model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed, descriptions: share }) {
       const s = session(docId);
       if (s.inflight) return { error: 'busy' };
       s.pending = s.proposal = null;
@@ -83,8 +90,8 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         const proposing = mode === 'propose';
         if (proposing && namespace !== 'logical') return { error: 'Changes can be proposed only for the logical model.' };
         // The selection is applied first; the size limit then measures only what would be sent.
-        const { payload, deniedNames, sentIds, counts, aliasMap, sentText, unclassified } = build(model, scope, { excludedIds });
-        const reason = dropReason(s, provider, sentIds, scope);
+        const { payload, deniedNames, sentIds, counts, aliasMap, sentText, unclassified, descriptions } = build(model, scope, { excludedIds, descriptions: share === true, redact: redactQuestion });
+        const reason = dropReason(s, provider, sentIds, scope, share === true);
         const logged = reason ? dropHistory(s, reason) : true;
         const request = wire.request(`${payload}\n\n${question}`, s.history, modelName, mode, question, model.target);
         const { payload: body, bytes, estimatedTokens } = checkRequestBody(request.body, deniedNames);
@@ -95,7 +102,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
           ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds } } }) };
         const ok = await logged;
         const warning = [question !== typed && MASK_WARNING, !ok && AUDIT_WARNING].filter(Boolean).join(' ');
-        return { previewId, body, bytes, estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
+        return { previewId, body, bytes, estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(share === true && { descriptions }), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
       } catch (e) { return { error: SHOWN.has(e?.code) ? e.message : 'The request could not be prepared.' }; }
     },
     async send(docId, previewId) {

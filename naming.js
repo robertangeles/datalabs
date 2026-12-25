@@ -15,13 +15,13 @@ const NAMING = (() => {
   function lintNaming(M) {
     const style = (M.naming && M.naming.style) || 'any', req = !!(M.naming && M.naming.requireTerms), kn = known(M), out = [];
     if (style === 'any' && !req && !M.e.some(e => e.ns && e.ns !== 'any')) return out;
-    let sty = style; // an entity can bind its own naming style (Entity Editor > Naming Standards)
+    let sty = style, ids; // an entity can bind its own naming style (Entity Editor > Naming Standards)
     const check = (what, name) => {
-      if (sty !== 'any' && !STYLE[sty].test(name)) out.push({ level: 'warn', msg: `${what} "${name}" is not ${LABEL[sty]}.` });
-      if (req) for (const w of words(name)) if (!/^\d+$/.test(w) && !kn.has(lc(w))) out.push({ level: 'warn', msg: `${what} "${name}" uses "${w}", which is not in the glossary.` });
+      if (sty !== 'any' && !STYLE[sty].test(name)) out.push({ level: 'warn', msg: `${what} "${name}" is not ${LABEL[sty]}.`, ids });
+      if (req) for (const w of words(name)) if (!/^\d+$/.test(w) && !kn.has(lc(w))) out.push({ level: 'warn', msg: `${what} "${name}" uses "${w}", which is not in the glossary.`, ids });
     };
     for (const e of M.e) {
-      sty = e.ns || style;
+      sty = e.ns || style; ids = [e.id];
       check('Entity', e.n);
       for (const a of e.a) if (!a.fk) check(`Column ${e.n}.`, a.n); // foreign-key columns are named after their parent
     }

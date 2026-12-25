@@ -50,6 +50,25 @@ module.exports = test => {
       await press('Cancel'); await says('Cancelled. Nothing was sent.');
       await press('Preview'); await button('Send').waitFor(); await page.keyboard.press('Escape');
       await open(); assert.strictEqual(await button('Send').count(), 0);
+
+      // Descriptions: off by default; on sends the one typed in the Dictionary table, not the imported one
+      await press('Close');
+      await page.evaluate(() => {
+        M.e[1].d = 'Imported text';
+        $('doc-table').innerHTML = '<input data-did="e:t1">';
+        const input = $('doc-table').firstChild; input.value = 'Sales orders'; input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await open();
+      const share = dlg.getByLabel('Send table and column descriptions typed in DataLabs');
+      assert.strictEqual(await share.isChecked(), false);
+      await press('Preview'); await button('Send').waitFor();
+      assert.doesNotMatch(await body.textContent(), /Sales orders|Imported text/);
+      await press('Cancel'); await share.check();
+      await press('Preview'); await button('Send').waitFor();
+      assert.match(await body.textContent(), /Sales orders/);
+      assert.doesNotMatch(await body.textContent(), /Imported text/);
+      await says('1 not sent: not typed in DataLabs'); await shot('descriptions');
+      await press('Cancel'); await share.uncheck();
       assert.strictEqual(fake.connections.length, 0);
 
       // Send: the bytes shown are the bytes received; the answer is plain text

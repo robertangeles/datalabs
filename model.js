@@ -704,12 +704,12 @@ const viewProblem = sql => fragmentProblem(sql, { view: true }) || (sql.trim() &
 // Every raw-SQL field in the model: [{where, msg}]
 const isPlain = o => o && typeof o === 'object' && !Array.isArray(o);
 function rawProblems(M) {
-  const out = [], chk = (where, p) => p && out.push({ where, msg: `${where} ${p}` });
+  const out = [], chk = (where, p, id) => p && out.push({ where, msg: `${where} ${p}`, ...(id && { id }) }); // id: the entity, when there is one
   for (const e of M.e) for (const a of e.a) {
     const w = `${e.n}.${a.n}`;
-    if (a.t !== undefined) chk(w + ': data type', fragmentProblem(a.t));
-    for (const [d, t] of Object.entries(a.pt || {})) chk(`${w}: ${d} type`, fragmentProblem(t));
-    if (a.def !== undefined) chk(w + ': default', fragmentProblem(a.def));
+    if (a.t !== undefined) chk(w + ': data type', fragmentProblem(a.t), e.id);
+    for (const [d, t] of Object.entries(a.pt || {})) chk(`${w}: ${d} type`, fragmentProblem(t), e.id);
+    if (a.def !== undefined) chk(w + ': default', fragmentProblem(a.def), e.id);
   }
   for (const dm of M.domains || []) {
     chk(`Domain ${dm.n}: data type`, fragmentProblem(dm.t));
@@ -717,13 +717,13 @@ function rawProblems(M) {
     if (dm.def !== undefined) chk(`Domain ${dm.n}: default`, exprProblem(dm.def));
     if (dm.rt !== undefined) chk(`Domain ${dm.n}: rule`, exprProblem(dm.rt));
   }
-  for (const a of M.e.flatMap(e => e.a)) if (a.rt !== undefined) chk(`${a.n}: check constraint`, exprProblem(a.rt));
+  for (const e of M.e) for (const a of e.a) if (a.rt !== undefined) chk(`${a.n}: check constraint`, exprProblem(a.rt), e.id);
   for (const [k, w] of [['defaults', 'Default Value'], ['rules', 'Validation Rule']]) for (const o of M[k] || []) chk(`${w} ${o.n}`, exprProblem(o.x)); // @var is the column placeholder, not an @file command
   for (const u of M.udts || []) { // every text a user datatype can carry is checked, whether or not the editor writes it
     chk(`User datatype ${u.n}: base type`, fragmentProblem(u.t)); chk(`User datatype ${u.n}: name`, typeof u.n === 'string' && /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(u.n) ? 'has a control character' : null);
     if (u.def !== undefined) chk(`User datatype ${u.n}: default`, exprProblem(u.def)); if (u.rt !== undefined) chk(`User datatype ${u.n}: rule`, exprProblem(u.rt));
   }
-  for (const a of M.e.flatMap(e => e.a)) if (a.rt !== undefined) chk(`${a.n}: check constraint`, fragmentProblem(a.rt.replace(/@var/g, 'col')));
+  for (const e of M.e) for (const a of e.a) if (a.rt !== undefined) chk(`${a.n}: check constraint`, fragmentProblem(a.rt.replace(/@var/g, 'col')), e.id);
   for (const [k, w] of [['defaults', 'Default Value'], ['rules', 'Validation Rule']]) for (const o of M[k] || []) chk(`${w} ${o.n}`, fragmentProblem(String(o.x).replace(/@var/g, 'col'))); // @var is the column placeholder, not an @file command
   for (const u of M.udts || []) chk(`User datatype ${u.n}: base type`, fragmentProblem(u.t));
   for (const v of M.views || []) {
@@ -1667,6 +1667,14 @@ function fkCircle(M) {
 function validate(M) {
   try { return validateModel(M); } catch (e) { return 'not an ER model file (damaged content: ' + String((e && e.message) || e).slice(0, 100) + ')'; }
 }
+// DataGov: only a description typed in DataLabs may go to the AI Assistant. The mark is a hash of the exact
+// text, so any other write (import, reverse, merge, AI) stops matching. Set it from editor input only.
+function descMark(s) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(16);
+}
+const markTyped = o => { if (o.d) o.dtyp = descMark(o.d); else delete o.dtyp; };
 function validateModel(M) {
   const isObj = o => o && typeof o === 'object' && !Array.isArray(o);
   const str = s => typeof s === 'string';
@@ -1784,4 +1792,4 @@ function cleanMacroView(v) {
   return o;
 }
 
-if (typeof module !== 'undefined') module.exports = { submodelScope, identRing, ORA_STORE_NUMS, ORA_STORE_FLAGS, ORA_PART_TYPES, armDup, armRel, dupAsks, keepCounters, burnRelNo, colNameFor, setFkCol, tableNameFor, tableNameProblem, placeFk, attrOrder, keysFirst, setAttrOrder, cleanMacroView, propSets, propsProblem, copyYear, PP_NH, setPlatform, platProblem, migratePlatforms, DRAW_ARROWS, DRAW_LINES, DRAW_SHAPES, drawProblem, dropDraw, pruneDraw, CX_ENT_LIST, CX_ATTR_LIST, COLOR_ROLES, COLOR_INHERIT, ENT_CATS, colorsProblem, FONT_ROLES, fontsProblem, fkNul, parentKey, newEntNo, entNameProblem, entNameMax, ENT_NAME_LEN, fkLinks, linkOf, fkCols, setLinks, syncFks, numberObjects, fkPlan, termText, copyEntities, pasteEntities, PROC_KINDS, PRIVS, SEC_CLASSES, ATT_TYPES, entityExtraProblem, syncPhysical, activatePhysical, ensurePhysical, addPhysical, delPhysical, physicalView, withOwned, activeView, isOwned, ownedProblem, mountOwned, rootOf, isMounted, mountedId, ownedSources, OWN_PARTS, OWN_LOGICAL, relatedOf, createSubmodel, setSubmodelMembers, submodelKids, submodelTree, delSubmodel, conOf, crelOf, syncConcepts, addConcept, addCrel, delCrel, delConcept, genConcepts, realize, realizeConcept, realizeRel, pruneFlows, pruneLineage, migrateLineage, ruleValueProblem, SRC_TYPES, RULE_TYPES, RULE_TEXT_TYPES, CONN_KEYS, LINEAGE_LIMITS, delSystem, separatorLine, CLIENTWORD, joinClientLines, TARGETS, CONTROL, fragmentProblem, viewProblem, balanced, rawProblems, uid, ent, attr, root, domainOf, udtOf, typeSrc, type, ATT_VT, addRel, setRelType, setRole, deleteRel, relType, relOpt, relChildOpt, relCard, relCardN, relIsOneToOne, relCardText, relFkPairs, setRelCard, migrateRels, REL_NAME, resolveNM, delAttr, delRel, detachRel, delEntity, delView, delDomain, delDomainFolder, setIdent, setSub, CAP_PER, PRINCIPAL, validate, SUB_DEFAULT_MEM, SUB_TYPE_TEXT, SUB_MEM_TEXT, SUB_OWN_KEY_WARNING, clusterOf, clusterRels, subtypeLink, clusterText, subtypeProblem, addSubtypes, addToCluster, removeFromCluster, delCluster, setCluster, dissolveSubtype, pruneClusters, migrateSubtypes, demoteOwnKeys, viewById, viewCycle, isStructured, viewAlias, newViewName, addViewTable, addView, addViewRel, delViewRel, dropViewSource, syncViewRels, viewReads, udmProblem, pruneUdm, udmIds, UDM_MAX };
+if (typeof module !== 'undefined') module.exports = { descMark, markTyped, submodelScope, identRing, ORA_STORE_NUMS, ORA_STORE_FLAGS, ORA_PART_TYPES, armDup, armRel, dupAsks, keepCounters, burnRelNo, colNameFor, setFkCol, tableNameFor, tableNameProblem, placeFk, attrOrder, keysFirst, setAttrOrder, cleanMacroView, propSets, propsProblem, copyYear, PP_NH, setPlatform, platProblem, migratePlatforms, DRAW_ARROWS, DRAW_LINES, DRAW_SHAPES, drawProblem, dropDraw, pruneDraw, CX_ENT_LIST, CX_ATTR_LIST, COLOR_ROLES, COLOR_INHERIT, ENT_CATS, colorsProblem, FONT_ROLES, fontsProblem, fkNul, parentKey, newEntNo, entNameProblem, entNameMax, ENT_NAME_LEN, fkLinks, linkOf, fkCols, setLinks, syncFks, numberObjects, fkPlan, termText, copyEntities, pasteEntities, PROC_KINDS, PRIVS, SEC_CLASSES, ATT_TYPES, entityExtraProblem, syncPhysical, activatePhysical, ensurePhysical, addPhysical, delPhysical, physicalView, withOwned, activeView, isOwned, ownedProblem, mountOwned, rootOf, isMounted, mountedId, ownedSources, OWN_PARTS, OWN_LOGICAL, relatedOf, createSubmodel, setSubmodelMembers, submodelKids, submodelTree, delSubmodel, conOf, crelOf, syncConcepts, addConcept, addCrel, delCrel, delConcept, genConcepts, realize, realizeConcept, realizeRel, pruneFlows, pruneLineage, migrateLineage, ruleValueProblem, SRC_TYPES, RULE_TYPES, RULE_TEXT_TYPES, CONN_KEYS, LINEAGE_LIMITS, delSystem, separatorLine, CLIENTWORD, joinClientLines, TARGETS, CONTROL, fragmentProblem, viewProblem, balanced, rawProblems, uid, ent, attr, root, domainOf, udtOf, typeSrc, type, ATT_VT, addRel, setRelType, setRole, deleteRel, relType, relOpt, relChildOpt, relCard, relCardN, relIsOneToOne, relCardText, relFkPairs, setRelCard, migrateRels, REL_NAME, resolveNM, delAttr, delRel, detachRel, delEntity, delView, delDomain, delDomainFolder, setIdent, setSub, CAP_PER, PRINCIPAL, validate, SUB_DEFAULT_MEM, SUB_TYPE_TEXT, SUB_MEM_TEXT, SUB_OWN_KEY_WARNING, clusterOf, clusterRels, subtypeLink, clusterText, subtypeProblem, addSubtypes, addToCluster, removeFromCluster, delCluster, setCluster, dissolveSubtype, pruneClusters, migrateSubtypes, demoteOwnKeys, viewById, viewCycle, isStructured, viewAlias, newViewName, addViewTable, addView, addViewRel, delViewRel, dropViewSource, syncViewRels, viewReads, udmProblem, pruneUdm, udmIds, UDM_MAX };
