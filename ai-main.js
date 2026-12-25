@@ -14,7 +14,7 @@ const { PROVIDER_TERMS } = require('./ai-providers.js');
 // Adds the setup dialog and Help articles to the first window (the app's own).
 const loadPage = app => app.once('browser-window-created', (_event, win) => win.webContents.on('did-finish-load', () => win.webContents.executeJavaScript(`
   window.AI_CARDS = ${JSON.stringify({ ...PROVIDER_TERMS })};
-  for (const src of ['ai-first-run.js', 'ai-help.js', 'ai-ui.js']) document.body.append(Object.assign(document.createElement('script'), { src, async: false }));
+  for (const src of ['ai-first-run.js', 'ai-help.js', 'ai-ui.js', 'ai-chat.js']) document.body.append(Object.assign(document.createElement('script'), { src, async: false }));
 `)));
 
 // The audit's document-path salt: made once per user. A damaged file leaves the audit failing closed.
@@ -68,6 +68,13 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
       const reply = await setup.turnOff();
       if (reply.error) latched = true;
       return reply;
+    },
+    // With no port, reads it. The Local server is always on 127.0.0.1; only its port is chosen here.
+    'ai:port': async ({ port } = {}) => {
+      if (!current()['ai.on']) return { error: 'off' };
+      if (port === undefined) return { ok: true, port: current()['ai.localPort'] };
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return { error: 'Enter a port from 1 to 65535.' };
+      try { save({ ...current(), 'ai.localPort': port }); return { ok: true }; } catch { return { error: 'Cannot save the options.' }; }
     },
     'ai:clearLog': () => audit.confirmClear(dialog, window()),
   };

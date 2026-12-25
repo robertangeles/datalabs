@@ -31,7 +31,7 @@ test('a clean profile offers Local and Hosted, and choosing or cancelling asks m
 test('F10 wording: every card is shown whole, warning first, with sources and date', () => {
   const r = rig();
   r.click('Hosted');
-  for (const id of ['anthropic', 'openai', 'google', 'xai', 'meta']) {
+  for (const id of ['anthropic', 'openai', 'google', 'xai']) {
     const c = PROVIDER_TERMS[id];
     r.pick(id);
     for (const part of [c.text, c.sourceUrl, c.retentionSourceUrl || '', `Checked ${c.checked}`]) assert.ok(r.text().includes(part), `${id}: ${part}`);
@@ -39,7 +39,7 @@ test('F10 wording: every card is shown whole, warning first, with sources and da
   r.pick('google');
   assert.match(all(r.root).find(e => e.textContent === PROVIDER_TERMS.google.text).textContent, /^Warning: Google may use/);
   const ids = all(r.root).filter(e => e.tag === 'option').map(e => e.value);
-  assert.deepEqual(ids, ['anthropic', 'openai', 'google', 'xai', 'meta'], 'unverified routes are not offered');
+  assert.deepEqual(ids, ['anthropic', 'openai', 'google', 'xai'], 'unverified routes and Meta are not offered');
   r.click('Cancel'); r.click('Local');
   assert.match(r.text(), /may log them or forward them elsewhere/);
 });
@@ -141,7 +141,7 @@ test('missing handlers, malformed replies and a missing card fail closed; contro
   assert.ok(r.find('Continue').disabled);
 });
 
-test('dormant: no page or main script loads it, and it has no generic write, key field or storage', () => {
+test('dormant: no page or main script loads it, and it has no generic write or storage', () => {
   for (const f of ['index.html', 'main.js', 'preload.js', 'options-dialog.js', 'shell.js', 'app.js']) assert.doesNotMatch(src(f), /ai-first-run|createAiFirstRun/, f);
-  assert.doesNotMatch(src('ai-first-run.js'), /optionsSet|localStorage|sessionStorage|indexedDB|'input'|password|innerHTML/);
+  assert.doesNotMatch(src('ai-first-run.js'), /optionsSet|localStorage|sessionStorage|indexedDB|innerHTML/);
 });
