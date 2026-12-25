@@ -108,7 +108,8 @@ module.exports = test => {
       // Suggest changes: reviewed, accepted, checked by Next, then undone in one step
       await guide('Suggest changes');
       assert.strictEqual(await dlg.getByLabel('Mode', { exact: true }).inputValue(), 'propose');
-      fake.script(answer(JSON.stringify([{ op: 'addEntity', ref: 'c', n: 'Customer' }, { op: 'addEntity', ref: 'b', n: 'Book' }])));
+      fake.script(answer(JSON.stringify([{ op: 'addEntity', ref: 'c', n: 'Customer' }, { op: 'addAttr', e: 'c', ref: 'c1', n: 'Name', t: 'VARCHAR(80)' },
+        { op: 'addEntity', ref: 'b', n: 'Book' }, { op: 'addAttr', e: 'b', ref: 'b1', n: 'Title', t: 'VARCHAR(200)' }])));
       await press('Preview'); await press('Send');
       const accept = page.locator('#ai-review').getByRole('button', { name: 'Accept all (one undo step)' });
       await accept.waitFor(); await shot('review');

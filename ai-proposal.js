@@ -1,5 +1,5 @@
 // Closed logical proposal operations. The caller supplies the full root model and preview aliasMap.
-const { delAttr, delEntity, delRel, identRing } = require('./model');
+const { delAttr, delEntity, delRel, identRing, parentKey } = require('./model');
 
 const maxStringBytes = { n: 1024, d: 16_384, t: 256 };
 const invisible = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
@@ -34,6 +34,10 @@ function readOp(raw, index) {
   const op = { __proto__: null, op: name };
   for (const key of Reflect.ownKeys(fields)) {
     if (key === 'op') continue;
+    // Models often send a column deletion's alias as "e", and null for a field they leave out.
+    const misnamed = name === 'delAttr' && key === 'e';
+    if (misnamed && Object.hasOwn(fields, 'a') || fields[key].value === null && Object.hasOwn(optional, key)) continue;
+    if (misnamed) { op.a = fields.e.value; if (!schemas.delAttr[0].a(op.a)) bad('invalid a'); continue; }
     const check = Object.hasOwn(required, key) ? required[key] : Object.hasOwn(optional, key) ? optional[key] : null;
     if (!check) bad(name === 'addRel' && key === 'd' ? 'link description not allowed' : 'unexpected field');
     const { value } = fields[key];
@@ -75,7 +79,7 @@ function applyOps({ model, ops, aliases, uid, record = () => {} }) {
     throw new Error('Expected a root model, preview alias map and ID allocator');
   }
   const checked = Array.from(ops, readOp); // Validate every operation's fields before cloning or allocating IDs.
-  const after = structuredClone(model), refs = new Map(), ids = modelIds(after);
+  const after = structuredClone(model), refs = new Map(), ids = modelIds(after), columns = new Set(), links = new Set();
   for (const { op, bad } of checked) {
     const target = (kind, token) => {
       const ref = refs.get(token);
@@ -107,7 +111,9 @@ function applyOps({ model, ops, aliases, uid, record = () => {} }) {
       case 'delEntity': delEntity(after, target('e', e).id); break;
       case 'addAttr': {
         const owner = target('e', e);
-        owner.a.push({ id: allocate('a', ref, owner.id), n, t, pk, ...(nn === undefined ? {} : { nn }), ...(d === undefined ? {} : { d }) });
+        const id = allocate('a', ref, owner.id);
+        columns.add(id);
+        owner.a.push({ id, n, t, pk, ...(nn === undefined ? {} : { nn }), ...(d === undefined ? {} : { d }) });
         break;
       }
       case 'renameAttr': target('a', a).n = n; break;
@@ -119,10 +125,30 @@ function applyOps({ model, ops, aliases, uid, record = () => {} }) {
         const p = target('e', op.p).id, c = target('e', op.c).id;
         if (ident && card !== 'N:M' && identRing(after, p, c)) bad('identifying relationship cycle');
         // Stage only the relationship. The worker's normalisation materialises its foreign keys.
-        after.r.push({ id: allocate('r', undefined, [p, c]), p, c, ident, card, opt });
+        const id = allocate('r', undefined, [p, c]);
+        links.add(id);
+        after.r.push({ id, p, c, ident, card, opt });
         break;
       }
       case 'delRel': delRel(after, target('r', r).id); break;
+    }
+  }
+  // A model often adds the foreign key column as well as the relationship, which would create it twice.
+  // The relationship's own column stays; a key or optional column sets the relationship to match.
+  for (const rel of after.r) {
+    if (!links.has(rel.id) || rel.p === rel.c || rel.card === 'N:M') continue;
+    const child = findObject(after, 'e', rel.c);
+    if (!child) continue;
+    for (const key of parentKey(after, rel)) {
+      const name = String(key.n).toLowerCase();
+      if (name === 'id') continue; // every table may have its own "id"
+      const i = child.a.findIndex(x => columns.has(x.id) && String(x.n).toLowerCase() === name);
+      if (i < 0) continue;
+      const [column] = child.a.splice(i, 1);
+      if (column.pk) {
+        if (identRing(after, rel.p, rel.c, rel.id)) throw new Error('Invalid proposal: identifying relationship cycle');
+        rel.ident = true;
+      } else if (column.nn === false) rel.opt = true;
     }
   }
   return after;
