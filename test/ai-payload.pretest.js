@@ -573,6 +573,41 @@ test('a classified logical table keeps its independent physical copy out of the 
   assert.equal(aiView(plain), plain);
 });
 
+test('a marked table\'s key name is not sent once its foreign key column is a plain column', () => {
+  const { materialize } = require('../ddl.js'), { mountOwned, aiView, addRel, syncFks, numberObjects } = require('../model.js'), { drop } = require('../attrmove.js');
+  const table = (id, n, ...extra) => ({ id, n, x: 0, y: 0, a: [{ id: `${id}k`, n: `${n}Id`, t: 'INT', pk: true }, ...extra] });
+  const fk = M => M.e[1].a.find(a => a.fk).id, part = n => ({ tn: n, en: n });
+  const down = { id: 'm1', n: 'x', kind: 'rolldown', parent: 'h', kids: ['v'] };
+  const cases = {
+    remap: { dn: M => [{ id: 'm2', n: 'x', kind: 'colmap', col: fk(M), to: 'o' }] },
+    'rolldown then split by columns': { data: true, dn: M => [down, { id: 'm3', n: 'y', kind: 'vsplit', t: 'v', parts: [part('PartOne'), part('PartTwo')], cols: [['dx-dv'], [fk(M)]] }] },
+    'key-only rolldown': { dn: () => [down] },
+    'copy in the independent model': { after: Y => {
+      const named = n => Y.e.find(e => e.n === n);
+      assert.ok(drop(Y, named('Visit').a.find(a => a.fk).id, named('Room').id, { copy: true, area: 'nonkey', after: null }).id);
+    } },
+  };
+  for (const [name, c] of Object.entries(cases)) for (const before of [true, false]) {
+    const why = `${name}, marked ${before ? 'before' : 'after'}`;
+    const M = { name: 'Clinic', target: 'postgres', seq: { e: 0, r: 0 }, r: [], e: [table('h', 'HealthRecord', ...(c.data ? [{ id: 'dx', n: 'DiagnosisCode', t: 'INT' }] : [])), table('v', 'Visit', { id: 'vd', n: 'VisitDate', t: 'DATE' }), table('o', 'Room')] };
+    assert.ok(addRel(M, 'h', 'v')); syncFks(M); numberObjects(M);
+    if (c.dn) M.dn = c.dn(M);
+    if (before) M.e[0].sec = { cls: 'restricted' };
+    materialize(M);
+    const Y = mountOwned(M); if (c.after) c.after(Y);
+    M.e[0].sec = { cls: 'restricted' };
+    assert.match(JSON.stringify(Y.e), /"HealthRecordId"/, why);
+    const view = aiView(Y), payload = build(view, null, {}).payload;
+    assert.doesNotMatch(payload, /HealthRecordId/, why);
+    assert.match(payload, /Room/, why);
+    if (!c.data) assert.match(payload, /VisitDate/, why);
+    assert.equal(validate(structuredClone(view)), null, why);
+    assert.doesNotMatch(build(aiView(mountOwned(JSON.parse(JSON.stringify(Y)))), null, {}).payload, /HealthRecordId/, `${why}: after save and reopen`);
+    M.e[0].sec = undefined;
+    assert.match(build(aiView(Y), null, {}).payload, /HealthRecordId/, `${why}: unmarked columns are sent`);
+  }
+});
+
 test('columns a mapping copied or a paste duplicated keep the marking of their source', () => {
   const { materialize } = require('../ddl.js'), { mountOwned, aiView, copyEntities, pasteEntities } = require('../model.js'), { drop } = require('../attrmove.js'), { descMark } = require('../model.js');
   const col = (id, n, pk) => ({ id, n, t: 'INT', ...(pk ? { pk: true } : {}) });

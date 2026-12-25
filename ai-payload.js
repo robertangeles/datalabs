@@ -168,6 +168,7 @@ function excludedRefs(M, scope = null, switches = {}) {
     else if (marked) omit(o);
     for (const col of rows(o, 'a')) {
       needs(col, o);
+      if (own(col, 'aiHide') === true) omit(col); // aiView: a plain copy of a marked table's key
       const fk = own(col, 'fk');
       if (fk !== undefined) for (const link of [fk, ...list(own(fk, 'also'))]) {
         needs(col, R.get(own(link, 'rel')));

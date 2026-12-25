@@ -9,7 +9,7 @@
 //   colmap   {col, to}                                  the column is copied to another table (undoes with the model like any edit)
 // A table made by a mapping has a derived id (<table id>-s<k>), so the same mappings always give the same tables.
 const DN = (() => {
-  const MD = typeof require === 'function' ? require('./model.js') : { CONTROL, ent, typeSrc, fkLinks, setLinks, syncFks, delEntity, detachRel, delRel, numberObjects };
+  const MD = typeof require === 'function' ? require('./model.js') : { CONTROL, ent, typeSrc, fkLinks, fkKeys, setLinks, syncFks, delEntity, detachRel, delRel, numberObjects };
   const KINDS = ['rollup', 'rolldown', 'hsplit', 'vsplit', 'merge', 'colmap'];
   const TITLE = { rollup: 'Roll Up Denormalization', rolldown: 'Roll Down Denormalization', hsplit: 'Split by Rows', vsplit: 'Split by Columns', merge: 'Combine Tables', colmap: 'Column Remap' };
   const WORD = { rollup: 'Rollup', rolldown: 'Rolldown', hsplit: 'Split_by_Rows', vsplit: 'Split_by_Columns', merge: 'Combine_Tables', colmap: 'Column_Remap' };
@@ -20,7 +20,12 @@ const DN = (() => {
   const start = new WeakMap(); // the size a model had when its mappings began
   const from = new WeakMap(); // a table a split made -> the id of the table it was split from; Make Independent records it as the part's source (kept apart from the table: the derived model is unchanged)
   const orig = new WeakMap(); // a column a mapping copied -> the id of the column it was copied from; Make Independent records it (aiFrom) so AI Assistant keeps the source's marking
-  const copied = (c, a) => (orig.set(c, orig.get(a) || a.id), c);
+  const keys = new WeakMap(); // a column that is or was a foreign key -> the ids of the key columns it copied; kept when a mapping makes it a plain column (aiKey)
+  const copied = (c, a) => { orig.set(c, orig.get(a) || a.id); if (keys.has(a)) keys.set(c, keys.get(a)); return c; };
+  function noteKeys(X) {
+    const cols = new Map(X.e.flatMap(e => e.a.map(a => [a.id, a])));
+    for (const a of cols.values()) if (a.fk) keys.set(a, [...MD.fkKeys(cols, a, k => [orig.get(k) || k.id, ...(keys.get(k) || [])], new Set(keys.get(a)))]);
+  }
   const sizeErr = () => Object.assign(new Error('size'), { size: true });
   const clone = o => JSON.parse(JSON.stringify(o));
   const tn = e => String(e.pn || e.n || '').trim(), cn = a => String(a.pn || a.n || '').trim();
@@ -197,7 +202,7 @@ const DN = (() => {
     const out = []; if (!Array.isArray(X.dn) || !X.dn.length) return out;
     if (totals(X).cols > MAX_COLS_MODEL || X.e.length > MAX_TABLES) return X.dn.map(m => ({ id: m.id, reason: 'size' })); // too big to map at all: refused before any work
     MD.numberObjects(X); start.set(X, totals(X));
-    for (const rec of X.dn.slice(0, MAX_RECORDS)) { const why = step(X, rec); if (why) out.push({ id: rec.id, reason: why }); }
+    for (const rec of X.dn.slice(0, MAX_RECORDS)) { noteKeys(X); const why = step(X, rec); if (why) out.push({ id: rec.id, reason: why }); }
     for (const rec of X.dn.slice(MAX_RECORDS)) out.push({ id: rec.id, reason: 'size' });
     return out;
   }
@@ -244,6 +249,6 @@ const DN = (() => {
     }
     return out;
   }
-  return { KINDS, TITLE, WORD, MAX_PARTS, MAX_REP, MAX_ID, available, parentOf, defaultRep, defaultName, splitParts, applyTo, applyReport, apply, problem, limit, MAX_COLS_TABLE, MAX_COLS_MODEL, MAX_TABLES, MAX_FACTOR, describe, tn, sourceOf: e => from.get(e), originOf: a => orig.get(a) };
+  return { KINDS, TITLE, WORD, MAX_PARTS, MAX_REP, MAX_ID, available, parentOf, defaultRep, defaultName, splitParts, applyTo, applyReport, apply, problem, limit, MAX_COLS_TABLE, MAX_COLS_MODEL, MAX_TABLES, MAX_FACTOR, describe, tn, sourceOf: e => from.get(e), originOf: a => orig.get(a), noteKeys, keysOf: a => keys.get(a) || [] };
 })();
 if (typeof module !== 'undefined') module.exports = DN;
