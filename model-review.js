@@ -1,5 +1,6 @@
 // Review My Model (preview only: ai-main.js injects this file). DataLabs' own checks, worst first, each with a reason and a fix.
-// Every finding here is a checked fact from validate, lint and lintNaming; no AI is called and nothing changes the model.
+// Every finding in the first list is a checked fact from validate, lint and lintNaming. The AI opinion below it goes through
+// the AI Assistant: the user previews and sends each request, and each fix gets its own review, accept and undo.
 (() => {
   const RANK = { error: 0, warn: 1, info: 2 }, WORD = { error: 'Error', warn: 'Warning', info: 'Note' };
   const RULES = [ // [message pattern, why it matters, how to fix it]
@@ -24,9 +25,19 @@
   }
 
   const el = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
-  const head = el('p', { role: 'status' }), body = el('ol');
-  const dlg = el('dialog', { id: 'review-dlg', className: 'wide', ariaLabel: 'Review My Model' }, el('h3', { textContent: 'Review My Model' }), head, body,
-    el('menu', {}, el('button', { type: 'button', textContent: 'Close', onclick: () => dlg.close() })));
+  const head = el('p', { role: 'status' }), body = el('ol'), opinion = el('div', {});
+  const opinions = new WeakMap(); // document -> the last AI answer, for this run only
+  const ASK = 'Review this model as a senior data modeller. Give your own judgement on design problems, worst first, in plain words. Do not repeat basic checks such as missing keys, types or naming style. One problem per line, at most 8 lines, no other text, each as: problem. Why: reason. Fix: change.';
+  const ai = (text, how, to) => { dlg.close(); openAiChat(text, how, to); };
+  const heard = doc => (answer, source) => { opinions.set(doc, { lines: answer.split('\n').map(s => s.trim()).filter(Boolean), source }); if (curDoc === doc) CMDS.reviewModel(); };
+  function showOpinion() {
+    const said = opinions.get(curDoc);
+    opinion.replaceChildren(...(said ? [el('h4', { textContent: 'AI opinion, not checked' }), el('p', {}, el('small', { textContent: said.source })),
+      el('ol', {}, ...said.lines.map(line => el('li', {}, el('p', {}, el('b', { textContent: 'AI opinion: ' }), line),
+        el('button', { type: 'button', textContent: 'Fix this one', onclick: () => ai(`Make only the change that fixes this one problem, and nothing else: ${line}`, 'propose') }))))] : []));
+  }
+  const dlg = el('dialog', { id: 'review-dlg', className: 'wide', ariaLabel: 'Review My Model' }, el('h3', { textContent: 'Review My Model' }), head, body, opinion,
+    el('menu', {}, el('button', { type: 'button', textContent: 'Ask the AI', onclick: () => ai(ASK, 'ask', heard(curDoc)) }), el('button', { type: 'button', textContent: 'Close', onclick: () => dlg.close() })));
   document.body.append(dlg);
 
   CMDS.reviewModel = () => {
@@ -37,6 +48,7 @@
       return el('li', {}, el('p', { className: `chk-${f.level}` }, el('b', { textContent: `${WORD[f.level]} · Checked fact: ` }), f.msg),
         el('p', { textContent: `Why: ${why}` }), el('p', { textContent: `Fix (advice): ${fix}` }));
     }));
+    showOpinion();
     dlg.showModal();
   };
   const validateButton = $('bar').querySelector('[data-cmd=checks]'), button = validateButton.cloneNode(true);

@@ -1,6 +1,8 @@
 // Review My Model: the preview button lists planted faults worst first; a normal launch has no button.
 const assert = require('assert');
-const { launch, tmp } = require('../helpers');
+const fs = require('fs'), path = require('path');
+const { launch, stub, tmp, until } = require('../helpers');
+const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
   test('review model: planted faults are listed worst first, for the model and a selection', async () => {
@@ -38,5 +40,45 @@ module.exports = test => {
     // the test changed the model, so closing asks to save; answer "discard"
     await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1 }); });
     await app.close();
+  });
+
+  test('review model: AI opinion is listed below the checked facts, one fix is accepted and undone', async () => {
+    const fake = await createProvider(), ud = tmp();
+    fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
+    const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1' } });
+    try {
+      await stub(app, 'showMessageBox', { response: 1 });
+      await until(page, () => !!CMDS.reviewModel);
+      await page.evaluate(async () => {
+        await api.ai.enable(); await api.ai.acceptTerms('local');
+        const col = (id, n, pk) => ({ id, n, t: 'INTEGER', pk });
+        M.e.push({ id: 'a', n: 'Orders', x: 40, y: 40, a: [col('a1', 'id', true)] }, { id: 'c', n: 'Stuff', x: 300, y: 40, a: [col('c1', 'note', false)] });
+        commit(); draw(); CMDS.reviewModel();
+      });
+      const review = page.locator('#review-dlg'), chat = page.locator('#ai-chat'), press = (where, name) => where.getByRole('button', { name, exact: true }).click();
+      const names = () => page.evaluate(() => M.e.map(e => e.n));
+      await press(review, 'Ask the AI');
+      await chat.getByLabel('Model name').fill('synthetic-model');
+      await press(chat, 'Preview');
+      await chat.getByRole('button', { name: 'Send', exact: true }).waitFor();
+      assert.strictEqual(fake.requests.length, 0); // shown before anything is sent
+      fake.script(answer('Stuff is a vague name. Why: nobody knows what it holds. Fix: rename it to Note.'));
+      await press(chat, 'Send');
+      await review.getByText('AI opinion: Stuff is a vague name').waitFor();
+      const text = await review.textContent();
+      assert.ok(text.indexOf('Checked fact') < text.indexOf('AI opinion'), text);
+      await press(review, 'Fix this one');
+      fake.script(answer(JSON.stringify([{ op: 'renameEntity', e: 'E2', n: 'Note' }])));
+      await press(chat, 'Preview'); await press(chat, 'Send');
+      await page.locator('#ai-review').getByRole('button', { name: 'Accept all (one undo step)' }).click();
+      await chat.getByText('Changes applied.').waitFor();
+      assert.deepStrictEqual(await names(), ['Orders', 'Note']);
+      await press(chat, 'Close');
+      await page.evaluate(() => CMDS.undo());
+      assert.deepStrictEqual(await names(), ['Orders', 'Stuff']);
+    } finally {
+      await stub(app, 'showMessageBox', { response: 1 });
+      await app.close(); await fake.close();
+    }
   });
 };
