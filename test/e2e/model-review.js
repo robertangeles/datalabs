@@ -22,6 +22,21 @@ module.exports = test => {
     await page.evaluate(() => { document.getElementById('review-dlg').close(); sel = 'c'; CMDS.reviewModel(); });
     got = await rows();
     assert.ok(got.length && got.every(x => x.includes('Loose')), JSON.stringify(got));
+    await page.evaluate(() => {
+      const col = (id, n, pk) => ({ id, n, t: 'INTEGER', pk });
+      document.getElementById('review-dlg').close();
+      M.e.push({ id: 'o', n: 'Order', x: 40, y: 300, a: [col('o1', 'id', true)] }, { id: 'oi', n: 'Order Item', x: 300, y: 300, a: [col('oi1', 'note', false)] },
+        { id: 'n', n: 'Note', x: 560, y: 300, a: [col('n1', 'id', true)] });
+      M.naming = { style: 'snake', requireTerms: true };
+      commit(); draw(); sel = 'o'; multi.clear?.(); CMDS.reviewModel();
+    });
+    got = await rows();
+    assert.ok(got.length === 3 && got.every(x => /Order\b/.test(x) && !x.includes('Order Item')), JSON.stringify(got));
+    await page.evaluate(() => { document.getElementById('review-dlg').close(); sel = 'n'; CMDS.reviewModel(); });
+    got = await rows();
+    assert.ok(got.length && got.every(x => !x.includes('Order Item')), JSON.stringify(got));
+    // the test changed the model, so closing asks to save; answer "discard"
+    await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1 }); });
     await app.close();
   });
 };

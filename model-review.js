@@ -14,14 +14,12 @@
   const OTHER = { error: ['The database script would be wrong or would fail.', 'Change the object named above, then run the review again.'],
     warn: ['The database may not behave the way the model says.', 'Check the object named above and change it if this is not what you meant.'],
     info: ['The script runs, but some meaning is not carried to the database.', 'No change is needed unless that meaning matters to you.'] };
-  const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
   function findings() {
     const damaged = validate(M), picked = [...new Set([sel, ...multi])].map(id => ent(M, id)).filter(Boolean);
-    // shortcut: a selection is matched by the entity or table name in the message; give findings an object id when two names can nest.
-    const names = picked.flatMap(e => [e.n, tname(e)]).map(n => new RegExp(`(^|["\\s])${escRe(n)}($|["\\s.:(])`, 'i'));
     const all = [...(damaged ? [{ level: 'error', msg: damaged }] : []), ...lint(M, tgt()), ...NAMING.lintNaming(M)];
-    const list = all.filter(f => !picked.length || names.some(n => n.test(f.msg))).sort((a, b) => RANK[a.level] - RANK[b.level]);
+    // A selection shows its own findings, plus errors about the whole model (they stop its script too).
+    const list = all.filter(f => !picked.length || (f.ids ? picked.some(e => f.ids.includes(e.id)) : f.level === 'error')).sort((a, b) => RANK[a.level] - RANK[b.level]);
     return { list, picked };
   }
 
