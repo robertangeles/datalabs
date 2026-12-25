@@ -226,15 +226,24 @@ function createAudit(options) {
       // A dropped 'send' must not report ok: the caller would send unaudited (DR-29).
       if (cleared.has(req)) { if (kind === 'send') refuse(); return; }
       inDirectory(userData, file => {
-        // A Windows append handle cannot truncate a short write, so write at the end position instead.
+        // Windows: an append handle cannot shorten a file, so append through a second one and keep fd for short writes.
         const windows = process.platform === 'win32';
         const fd = openLog(file, windows ? 0 : O_APPEND, true);
+        let out = fd;
         try {
+          if (windows) {
+            out = openLog(file, O_APPEND, false);
+            const a = fs.fstatSync(fd, { bigint: true }), b = fs.fstatSync(out, { bigint: true });
+            if (a.dev !== b.dev || a.ino !== b.ino) refuse();
+          }
           const size = fs.fstatSync(fd).size, last = Buffer.alloc(1);
           if (size && (fs.readSync(fd, last, 0, 1, size - 1) !== 1 || last[0] !== 10)) refuse();
-          if (fs.writeSync(fd, bytes, 0, bytes.length, windows ? size : null) !== bytes.length) { fs.ftruncateSync(fd, size); refuse(); }
+          if (fs.writeSync(out, bytes, 0, bytes.length, null) !== bytes.length) { fs.ftruncateSync(fd, size); refuse(); }
           if (req) live.add(req);
-        } finally { fs.closeSync(fd); }
+        } finally {
+          if (out !== fd && out !== undefined) fs.closeSync(out);
+          fs.closeSync(fd);
+        }
       });
     }),
     prune: () => maintain((file, fd, release) => {

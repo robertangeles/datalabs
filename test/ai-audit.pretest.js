@@ -4,6 +4,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { createHmac } = require('node:crypto');
 const { test } = require('node:test');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
 const { createAudit } = require('../ai-audit');
 
 const salt = Buffer.alloc(32, 7);
@@ -275,6 +277,25 @@ test('Windows: a swapped file or a non-exclusive create writes no row', stored, 
   denied(audit);
   assert.equal(missed, true);
   assert.equal(jsonl(file), before);
+});
+
+test('Windows: two app instances appending at once lose no reported row', stored, async t => {
+  const { userData, file } = setup(t), start = Date.now() + 1000;
+  const script = `
+    const [mod, userData, event, start] = process.argv.slice(1);
+    const { createAudit } = require(mod);
+    if (process.platform !== 'win32') Object.defineProperty(process, 'platform', { value: 'win32' });
+    const audit = createAudit({ userData, salt: Buffer.alloc(32, 7) });
+    while (Date.now() < +start);
+    let good = 0;
+    for (let i = 0; i < 2000; i++) if (audit.append(JSON.parse(event)).ok) good++;
+    console.log(good);`;
+  const env = windows ? process.env : { ...process.env, HOME: path.dirname(userData) };
+  const args = ['-e', script, require.resolve('../ai-audit'), userData, JSON.stringify(record()), String(start)];
+  const run = async () => Number((await promisify(execFile)(process.execPath, args, { env })).stdout);
+  const [a, b] = await Promise.all([run(), run()]);
+  assert.ok(a && b);
+  assert.equal(lines(jsonl(file)).length, a + b);
 });
 
 test('packaged app includes the audit writer', () => {
