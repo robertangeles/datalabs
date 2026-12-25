@@ -42,7 +42,12 @@ module.exports = test => {
     await key.press('Enter'); await says('Invalid AI request'); // empty field
     assert.strictEqual((await page.evaluate(() => api.optionsGet()))['ai.localPort'], 8081);
     assert.strictEqual((await app.evaluate(() => globalThis.asked)).filter(m => m === 'Clear the AI log?').length, 2);
-    await button('Close').click(); await page.keyboard.press('F1'); await page.click('#ai-open');
+    // A typed but unsaved key must not outlive the window, however it is closed.
+    for (const close of [() => button('Close').click(), () => page.keyboard.press('Escape')]) {
+      await key.fill('synthetic-key-unsaved'); await close();
+      await until(page, () => !document.querySelector('#ai-dlg').open && document.querySelector('#ai-dlg input[type=password]').value === '');
+      await page.keyboard.press('F1'); await page.click('#ai-open');
+    }
     await until(page, () => document.querySelector('#ai-dlg [aria-label="Local port"]')?.value === '8081');
     if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-settings-${width}.png` });
     await app.close();

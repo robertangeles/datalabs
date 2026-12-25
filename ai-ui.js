@@ -8,6 +8,8 @@
     el('button', { type: 'button', textContent: 'Close', onclick: () => dlg.close() }));
   dlg.append(el('h3', { textContent: 'AI Assistant' }), root, menu);
   document.body.append(dlg);
+  // Close and Escape: a key typed but not saved must not stay in the page.
+  dlg.onclose = () => root.querySelectorAll('input[type=password]').forEach(i => { i.value = ''; });
   // Rebuilt on each opening, so Turn off follows the saved setting.
   const open = async () => {
     closeHelp();
