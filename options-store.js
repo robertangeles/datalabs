@@ -9,7 +9,7 @@ const OPTS = (() => {
   const SIZED = ['BINARY', 'CHAR', 'DECIMAL', 'DECIMALN', 'MLSLABEL', 'MONEY', 'NCHAR', 'NUMERIC', 'NUMERICN', 'NVARCHAR', 'ROWID', 'VARBINARY', 'VARCHAR', 'VECTOR'], SCALED = ['DATETIMEOFFSET', 'DECIMAL', 'DECIMALN', 'MONEY', 'NUMERIC', 'NUMERICN'], NULL_OFF = ['BIT', 'COUNTER', 'SERIAL'];
   const PATH = /^(\/|[A-Za-z]:[\\/]|\\\\)/, CTRL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
   // AI consent: main alone writes these (ai-setup.js); only a version and a time are ever stored.
-  const disclosureVersion = 1, AI_KEYS = ['ai.on', 'ai.disclosure', 'ai.terms', 'ai.localPort'], PROVIDERS = ['anthropic', 'openai', 'google', 'xai', 'meta', 'local'];
+  const disclosureVersion = 2, AI_KEYS = ['ai.on', 'ai.disclosure', 'ai.terms', 'ai.localPort'], PROVIDERS = ['anthropic', 'openai', 'google', 'xai', 'meta', 'local'];
   const ack = v => !!v && typeof v === 'object' && Object.keys(v).sort().join() === 'ts,version' && Number.isSafeInteger(v.version) && v.version > 0
     && typeof v.ts === 'string' && Number.isFinite(Date.parse(v.ts)) && new Date(v.ts).toISOString() === v.ts;
   // key: [kind, default, limit]. int: [min, max]; enum: the allowed values; str: a longest length; dir: '' (the system's own choice) or an absolute folder path.

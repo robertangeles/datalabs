@@ -4,6 +4,7 @@ const OPTS = require('./options-store.js');
 
 const DISCLOSURE = [
   'By default, the assistant sends your question and model structure in scope, excluding restricted classifications. It does not extract database rows or sample values, saved credentials, governance or security records, or local paths and connection details. Do not paste secrets into a question.',
+  'Tables you have not classified are sent. Classify or exclude anything sensitive first.',
   'Requests go directly from this computer to the provider you choose, under your own account agreement and its data handling terms. Archos receives nothing.',
   'You must have the right to share the model with that provider, including when it belongs to a client.',
 ].join('\n\n');
