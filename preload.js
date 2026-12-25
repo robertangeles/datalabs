@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('api', {
     enable: () => ipcRenderer.invoke('ai:enable'), acceptTerms: provider => ipcRenderer.invoke('ai:acceptTerms', provider), turnOff: () => ipcRenderer.invoke('ai:turnOff'),
     status: provider => ipcRenderer.invoke('ai:status', { provider }), setKey: (provider, key) => ipcRenderer.invoke('ai:setKey', { provider, key }),
     revokeKey: provider => ipcRenderer.invoke('ai:revokeKey', { provider }), clearLog: () => ipcRenderer.invoke('ai:clearLog'),
+    port: port => ipcRenderer.invoke('ai:port', { port }),
     preview: request => ipcRenderer.invoke('ai:preview', request), send: (docId, previewId) => ipcRenderer.invoke('ai:send', { docId, previewId }),
     cancel: docId => ipcRenderer.invoke('ai:cancel', { docId }),
   },
