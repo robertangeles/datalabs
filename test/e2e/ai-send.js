@@ -4,7 +4,7 @@ const { launch, stub, tmp } = require('../helpers');
 const { createProvider, answer, hang, echoKeyInBody } = require('../ai-fakes/provider');
 const { createTlsProvider } = require('../ai-fakes/tls-provider');
 
-const KEY = 'synthetic-key-12345678';
+const KEY = 'k'.repeat(16);
 const table = (id, extra) => ({ id, n: `Table_${id}`, a: [{ id: `${id}_c`, n: `col_${id}`, pk: true }], ...extra });
 const model = restricted => ({ name: 'Shop', r: [], e: [table('t1'), table('t2', restricted && { sec: { cls: 'restricted' } })] });
 
