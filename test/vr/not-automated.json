@@ -1,0 +1,16 @@
+[
+ { "id": "hosted-provider-setup", "gap": "Hosted provider setup: only the local-provider path is driven." },
+ { "id": "restart-notice-screenshot", "gap": "Restart notice has no screenshot of its own; asserted as text in history-reset." },
+ { "id": "recovery-native-dialog", "gap": "Recovery prompt after relaunch is a native dialog: the harness checks the recovery file exists, deletes it, then relaunches." },
+ { "id": "native-file-dialogs", "gap": "Native file dialogs and file import/export." },
+ { "id": "other-platforms", "gap": "Windows and macOS builds, installer, hardware GPU rendering and a hosted CI runner." },
+ { "id": "exclusions-panel-vs-ipc", "gap": "The panel (real UI) covers only: a question naming a restricted object is refused, and confidential, restricted, PII and law objects are absent from a general Ask preview and its wire bytes. Session exclusion, renderer override and the Propose-mode preview are checked by direct IPC only (exclusion-controls). No session-exclusion panel interaction and no Propose send with exclusions." },
+ { "id": "f1-disclosure-not-asserted", "gap": "F1 on the 'Turn on AI Assistant' disclosure is logged (NOTE line), not asserted. Only that Escape and Cancel leave settings unchanged is asserted." },
+ { "id": "ai-proposal-after-undo", "gap": "An AI Assistant proposal after Undo is not exercised (known refusal)." },
+ {
+  "id": "non-baselined-states",
+  "gap": "These scenarios, including their failure, refusal, retry, Undo and relaunch states, are asserted but have no reviewed screenshot.",
+  "scenarios": ["history-reset", "provider-error-retry", "resource-limit", "hostile-proposal", "audit-failure", "local-unreachable", "exclusion-controls", "canvas-relate-redo", "import-error-recovery", "relate-undo-paste-sql", "undo-chain", "ribbon-clipping", "relaunch-persistence", "no-errors-no-network"]
+ },
+ { "id": "approval-trust", "gap": "results-*.json is unsigned; concurrent approvers and power loss (no fsync) are not covered." }
+]
