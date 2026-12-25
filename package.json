@@ -68,6 +68,7 @@
       "ai-transport.js",
       "ai-payload.js",
       "ai-admission.js",
+      "ai-sessions.js",
       "ai-audit.js",
       "entityeditor.js",
       "dictionary.js",

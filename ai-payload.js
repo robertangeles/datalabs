@@ -373,6 +373,10 @@ function build(M, scope = null, switches = {}) {
     columns.set(id, numbered(rows(v, 'vc'), `${alias}.`));
     origins.set(id, new Map(tb.map(t => [own(t, 'id'), own(t, 'e')])));
   }
+  // Local only: what this payload sends, for the history check and the audit counts.
+  const sentIds = new Set(Object.entries(maps).flatMap(([kind, map]) => [...map.keys()].map(id => `${kind}:${id}`)));
+  const objects = rows(M, 'e').length + rows(M, 'views').length, n_sent = e.length + views.length;
+  const counts = { n_sent, n_excluded: objects - n_sent, n_unclassified: unclassified.count, n_overridden: overridden.size };
   const aliasMap = new Map([E, A, maps.R].flatMap(m => [...m].map(([id, alias]) => [alias, id])));
   // Walk original positions so excluded rows do not shift local field paths.
   function project(kind, data, path, view) {
@@ -416,7 +420,7 @@ function build(M, scope = null, switches = {}) {
   const ready = sized(OPEN + json + CLOSE, own(switches, 'maxBytes'));
   if (deniedNames.size && mentions(ready.payload, deniedNames)) refuseExcluded();
   for (const entry of unclassified.entities) if (typeof entry.name === 'string') entry.name = escapedName(entry.name);
-  return { ...ready, aliasMap, sentText: new Set(), unclassified, overridden, withheldNames, deniedNames };
+  return { ...ready, aliasMap, sentText: new Set(), unclassified, overridden, withheldNames, deniedNames, sentIds, counts };
 }
 
 module.exports = { build, checkRequestBody, excludedRefs, REGISTER };
