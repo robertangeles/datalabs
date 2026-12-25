@@ -1,0 +1,18 @@
+{
+  "v": 2, "target": "postgres", "name": "Exam shop",
+  "e": [
+    {"id":"customer","n":"customer","x":0,"y":0,"a":[{"id":"customer_customer_id","n":"customer_id","t":"INTEGER","pk":true,"nn":true},{"id":"customer_customer_number","n":"customer_number","t":"VARCHAR(20)","nn":true},{"id":"customer_full_name","n":"full_name","t":"VARCHAR(200)","nn":true}]},
+    {"id":"product","n":"product","x":260,"y":0,"a":[{"id":"product_product_id","n":"product_id","t":"INTEGER","pk":true,"nn":true},{"id":"product_product_name","n":"product_name","t":"VARCHAR(200)","nn":true},{"id":"product_list_price","n":"list_price","t":"NUMERIC(12,2)","nn":true}]},
+    {"id":"sales_order","n":"sales_order","x":520,"y":0,"a":[{"id":"sales_order_order_id","n":"order_id","t":"INTEGER","pk":true,"nn":true},{"id":"sales_order_cust_no","n":"cust_no","t":"INTEGER","nn":true,"fk":{"rel":"customer__sales_order","ref":"customer_customer_id"}},{"id":"sales_order_ordered_at","n":"ordered_at","t":"TIMESTAMPTZ","nn":true}]},
+    {"id":"order_line","n":"order_line","x":0,"y":240,"a":[{"id":"order_line_order_id","n":"order_id","t":"INTEGER","pk":true,"nn":true,"fk":{"rel":"sales_order__order_line","ref":"sales_order_order_id"}},{"id":"order_line_line_no","n":"line_no","t":"INTEGER","pk":true,"nn":true},{"id":"order_line_product_id","n":"product_id","t":"INTEGER","nn":true,"fk":{"rel":"product__order_line","ref":"product_product_id"}},{"id":"order_line_product_name","n":"product_name","t":"VARCHAR(200)","nn":true},{"id":"order_line_unit_price","n":"unit_price","t":"NUMERIC(12,2)","nn":true},{"id":"order_line_quantity","n":"quantity","t":"INTEGER","nn":true}]},
+    {"id":"payment","n":"payment","x":260,"y":240,"a":[{"id":"payment_payment_id","n":"payment_id","t":"INTEGER","pk":true,"nn":true},{"id":"payment_client_ref","n":"client_ref","t":"INTEGER","nn":true,"fk":{"rel":"customer__payment","ref":"customer_customer_id"}},{"id":"payment_amount","n":"amount","t":"DOUBLE PRECISION","nn":true}]},
+    {"id":"tag","n":"tag","x":520,"y":240,"a":[{"id":"tag_tag_id","n":"tag_id","t":"INTEGER","pk":true,"nn":true},{"id":"tag_label","n":"label","t":"VARCHAR(50)","nn":true,"uq":true}]}
+  ],
+  "r": [
+    {"id":"customer__sales_order","p":"customer","c":"sales_order","ident":false,"card":"1:N","opt":false},
+    {"id":"sales_order__order_line","p":"sales_order","c":"order_line","ident":true,"card":"1:N","opt":false},
+    {"id":"product__order_line","p":"product","c":"order_line","ident":false,"card":"1:N","opt":false},
+    {"id":"customer__payment","p":"customer","c":"payment","ident":false,"card":"1:N","opt":false},
+    {"id":"product__tag","p":"product","c":"tag","card":"N:M"}
+  ]
+}
