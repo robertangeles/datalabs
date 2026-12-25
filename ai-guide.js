@@ -1,5 +1,6 @@
 // Guide me: from a business need to a finished model, one step at a time in the Help panel. Preview launch only, like ai-ui.js.
-// It never changes the model: the user does each step, and Next reads the model to check it.
+// It never changes the model: the user does each step, and Next reads the model to check it. Help from the assistant goes through ai-chat.js,
+// with its preview, review, accept and undo.
 const AI_GUIDE = (() => {
   const names = list => list.slice(0, 3).map(e => e.n).join(', ') + (list.length > 3 ? ` and ${list.length - 3} more` : '');
   const numbered = e => { // Phone 1, Phone 2: a list stored as columns
@@ -17,7 +18,7 @@ const AI_GUIDE = (() => {
       check: M => (M.e.length < 2 ? 'Add at least two entities.' : '') },
     { title: 'Give each entity a key',
       why: 'The key tells one instance from every other. It must be unique, never empty, and must not change. An entity that depends on another, such as Order Line, can take part of its key from its parent in the next step.',
-      click: [['first-model', 'Select Customer, then press **Edit Entity…** in the panel under the diagram (or double-click the entity).'],
+      click: [['entity-editor', 'Double-click an entity (or right-click it and choose **Edit Entity**).'],
         ['first-model', 'On the **Attributes** tab press **+ Attribute**, name it `Customer Identifier` and tick **PK**: that is its **key**.'],
         ['keys-extra', '**Alternate key**: a second thing that must be unique, like Email on Customer. Give it a name and tick its columns on the **Keys** tab.']],
       ask: 'If the key is a made-up number, what stops the same customer being added twice? Make that business fact an alternate key.',
@@ -54,17 +55,19 @@ const AI_GUIDE = (() => {
         ['naming', 'Open **Govern > Apply Naming Convention**, choose the template and the source (Logical to Physical writes table and column names), tick the objects, **Run Translation**, then **OK**.']],
       ask: 'Would a new colleague read each definition and pick the same real thing? A naming convention is optional in a small model.',
       check: M => { const bad = M.e.filter(e => !e.d?.trim()); return bad.length ? `No definition yet: ${names(bad)}.` : ''; } },
-    { title: 'Design the tables',
+    { title: 'Design the physical tables',
       why: 'The logical model says what is true; the physical model says how one database stores it. Choose the narrowest type that fits, exact decimals for money, and Not null unless "unknown" has a meaning. Add an index for columns you search or join on a lot; each one slows writes.',
-      click: [['entity-editor', 'The Attributes tab is the grid for everyday edits: names, types, keys and not null'],
-        ['first-model', 'Change **Model level** (above the diagram) to **Physical** and choose a **Database** such as PostgreSQL.'],
-        ['keys-extra', '**Inversion entry / index**: not a rule, only speed. Add one for columns you search or join on a lot.']],
+      click: [['first-model', 'Change **Model level** (above the diagram) to **Physical** and choose a **Database** such as PostgreSQL.'],
+        ['entity-editor', 'Double-click an entity (or right-click it and choose **Edit Entity**).'],
+        ['entity-editor', 'At the Physical level this tab is called **Columns**.'],
+        ['entity-editor', 'The Attributes tab is the grid for everyday edits: names, types, keys and not null'],
+        ['keys-extra', '**Inversion entry / index**: not a rule, only speed. Add one on the **Keys** tab for columns you search or join on a lot.']],
       ask: 'Does every type fit the largest real value you expect?',
       check: (M, level) => {
         const bad = M.e.filter(e => e.a.some(a => !a.t && !a.fk && !a.dom && !a.udt));
         return bad.length ? `A column has no data type: ${names(bad)}.` : level === 'physical' ? '' : 'Change Model level to Physical.';
       } },
-    { title: 'Check and save',
+    { title: 'Review and save',
       why: 'A last check finds what would stop the database being built. Then read your paragraph again: every sentence should have a place in the model.',
       click: [['first-model', 'Choose **Govern > Validate Model**. The panel under the diagram opens and lists anything that would stop the database being built'],
         ['first-model', 'Choose **Exchange > SQL Script** and pick where to save the `.sql` file.'], ['first-model', 'Press **Ctrl+S**.']],
@@ -89,11 +92,20 @@ else (() => {
     }
     const s = STEPS[at], said = el('p', { role: 'status' });
     const next = () => { if (doc !== curDoc) return show(); const missing = s.check(M, VIEW); if (missing) said.textContent = missing; else go(at + 1); };
+    // The words are only a start: the user edits them, and the title picks the assistant's topic guide.
+    const help = (mode, wish) => {
+      if (doc !== curDoc) return show();
+      if (mode === 'propose' && VIEW !== 'logical') { said.textContent = 'The assistant can change only the logical model. Change Model level to Logical first.'; return; }
+      CMDS.askAssistant({ mode, question: `I am on the step "${s.title}". ${wish}\nIn my own words: `, done: show });
+    };
     const back = button('Back', () => go(at - 1)); back.disabled = !at;
     body.replaceChildren(el('p', { className: 'hc-meta', textContent: `Guide me: step ${at + 1} of ${STEPS.length}` }), el('h3', { textContent: s.title }),
       el('h4', { textContent: 'Why' }), el('p', { textContent: s.why }),
       el('h4', { textContent: 'Where to click' }), el('ul', {}, ...s.click.map(([, text]) => el('li', {}, ...rich(text)))),
       el('h4', { textContent: 'Check' }), el('p', { textContent: s.ask }), said,
+      el('h4', { textContent: 'Help from the assistant' }), el('p', { textContent: 'Add your question or what the business needs. You see the exact request before you send it, and you review every change before it is made.' }),
+      el('p', {}, button('Ask about this step', () => help('ask', 'Look at my model and tell me what to do next.')), ' ',
+        button('Suggest changes', () => help('propose', 'Propose the changes this step needs, following any advice you already gave.'))),
       el('p', {}, back, ' ', button('Next', next), ' ', button('Skip', () => go(at + 1)), ' ', button('Stop', closeHelp)));
   }
   CMDS.guideMe = show;

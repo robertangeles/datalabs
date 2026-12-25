@@ -1,8 +1,9 @@
 // AI Assistant Help articles, in help.js's shape. Dormant: no page loads it; wiring adds them to HELP with the assistant.
 const AI_HELP = [
   { id: 'guide-me', cat: 'ai', level: 'Beginner', title: 'Guide me, step by step', summary: 'From a business need to a finished model.',
-    body: [['p', 'Seven steps: entities, keys, relationships, normalising, naming, physical design and a last check. Each one says why, where to click, and what to check. It works beside the diagram and sends nothing to a provider.'],
-      ['p', '**Next** looks at your model and names what is missing. **Skip** moves on without checking. **Stop** closes the guide; it opens at the same step until you close DataLabs. The guide never changes your model: you make each change, and Undo works as usual.']],
+    body: [['p', 'Seven steps: entities, keys, relationships, normalising, naming, physical design and a last check. Each one says why, where to click, and what to check. It works beside the diagram.'],
+      ['p', '**Ask about this step** and **Suggest changes** open the assistant with a question you can edit. Nothing is sent until you have seen the exact request and choose **Send**. Suggested changes apply to the logical model, and only after you review and accept them. Close the assistant to return to your step.'],
+      ['p', '**Next** looks at your model and names what is missing. **Skip** moves on without checking. **Stop** closes the guide; it opens at the same step until you close DataLabs. The guide never changes your model: you make or accept each change, and Undo works as usual.']],
     try: [{ label: 'Start or continue', cmd: 'guideMe' }], see: ['ai-chat'] },
   { id: 'ai-setup', cat: 'ai', level: 'Beginner', title: 'AI Assistant: set up a provider', summary: 'Choose Local or Hosted. The assistant starts off.',
     body: [['p', 'Choose **Local** (a model server on this computer, no API key) or **Hosted** (a provider over the internet, which needs an API key; this step does not ask for it). Read the data terms, then choose **Continue**. Confirm with **Turn on**, then **Accept** the provider’s terms. **Cancel** on the terms screen changes nothing.'],

@@ -123,11 +123,13 @@
   document.body.append(dlg);
   document.head.append(el('link', { rel: 'stylesheet', href: 'ai-review-dialog.css' }));
 
-  async function open() {
+  // start: Guide me's { mode, question, done }. It fills the form and never sends; done runs when the chat closes.
+  async function open(start) {
     const saved = await api.optionsGet(), terms = saved['ai.on'] ? saved['ai.terms'] || {} : {}, was = provider.value;
     closeHelp();
     if (dlg.open && !stop.hidden) return; // back from the chat's own Help: keep the review or the request in flight
     if (doc !== curDoc) { question.value = notice.textContent = ''; doc = curDoc; }
+    if (start) { mode.value = start.mode; question.value = start.question; }
     if (!chats.has(doc)) chats.set(doc, el('div', {}));
     turns.replaceChildren(chats.get(doc));
     share.checked = shared.has(M.e);
@@ -135,6 +137,8 @@
     if (terms[was]) provider.value = was;
     show('idle', provider.value ? '' : 'Set up a provider first: Help, then AI Assistant setup.');
     dlg.showModal();
+    if (start) { dlg.addEventListener('close', start.done, { once: true }); question.focus(); }
   }
-  $('ai-open').after(Object.assign(button('Ask AI Assistant', open), { id: 'ai-ask' }));
+  CMDS.askAssistant = open;
+  $('ai-open').after(Object.assign(button('Ask AI Assistant', () => open()), { id: 'ai-ask' }));
 })();
