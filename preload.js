@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('api', {
     port: port => ipcRenderer.invoke('ai:port', { port }),
     preview: request => ipcRenderer.invoke('ai:preview', request), send: (docId, previewId) => ipcRenderer.invoke('ai:send', { docId, previewId }),
     claim: (docId, proposalId, model) => ipcRenderer.invoke('ai:claim', { docId, proposalId, model }), cancel: docId => ipcRenderer.invoke('ai:cancel', { docId }),
+    reject: (docId, proposalId) => ipcRenderer.invoke('ai:reject', { docId, proposalId }),
   },
   recoverySave: call('recovery:save'), recoveryLoad: call('recovery:load'), recoveryClear: call('recovery:clear'),
   confirm: call('dialog:confirm'), info: call('dialog:info'), sqlDefault: call('sql:default'), sqlPick: call('sql:pick'), sqlWrite: call('sql:write'), rdfDir: call('rdf:dir'), rdfPick: call('rdf:pick'), rdfWrite: call('rdf:write'),
