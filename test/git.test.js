@@ -19,6 +19,8 @@ const rejects = async (p, re, msg) => { try { await p; } catch (e) { assert.ok(r
   for (const bad of ['', '-oProxyCommand=x', '--upload-pack=x', 'ext::sh -c touch% /tmp/x', 'fd::17', 'git://host/x', 'ftp://host/x', 'https://user:secret@host/x', 'a b', 'relative/path', 'host:path', 'https://x\nfoo', 'javascript:alert(1)']) assert.throws(() => git.remoteUrl(bad), /Remote address rejected/, bad);
   assert.deepStrictEqual(git.authorOf(author), author); for (const bad of [null, {}, { name: 'a', email: 'not-an-email' }, { name: 'a<b', email: 'a@b.c' }, { name: 'a\nb', email: 'a@b.c' }, { name: '', email: 'a@b.c' }]) assert.throws(() => git.authorOf(bad), /Invalid|required/, JSON.stringify(bad));
   assert.strictEqual(git.scrub('fatal: https://user:pw@host/repo not found'), 'fatal: https://***@host/repo not found');
+  for (const pw of ['pa/ss', 'pa ss', '/pass', 'p@ss/wo rd', '12/34']) assert.strictEqual(git.scrub(`fatal: 'https://user:${pw}@host/repo' not found`), "fatal: 'https://***@host/repo' not found", pw);
+  for (const u of ['https://example.com:8443/a/b.git', 'git@github.com:org/repo.git', 'file:///home/a@b.c/x.git']) assert.strictEqual(git.scrub(u), u);
 
   // ---------- init, commit, status, log ----------
   const dir = tmp(), M = sample(); M.name = 'Shop';

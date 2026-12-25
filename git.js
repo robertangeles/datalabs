@@ -111,7 +111,7 @@ function cleanEnv() {
 }
 const baseArgs = pin => [...(pin ? [`--git-dir=${path.join(pin, '.git')}`, `--work-tree=${pin}`] : []), '--no-pager', '-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${emptyHooks()}`, '-c', 'core.pager=cat', '-c', 'core.autocrlf=false',
   '-c', 'core.quotePath=false', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', '-c', 'protocol.ext.allow=never', '-c', 'advice.detachedHead=false', '-c', 'submodule.recurse=false', '-c', 'status.submoduleSummary=false'];
-const scrub = s => String(s || '').replace(/(:\/\/)[^/\s]*@/g, '$1***@'); // never echo credentials that appear in an address (up to the LAST @: a password may hold one)
+const scrub = s => String(s || '').replace(/(:\/\/)(?!\/).*@/g, '$1***@'); // never echo credentials in an address: hide up to the line's LAST @, as a password may hold @, / or spaces (file:/// has none)
 
 // git's absolute path, found once. A bare name is looked up in the working folder first on Windows, and the working folder of these commands is somebody's project folder: it may hold its own git.exe.
 let gitExe = null, gitPath = null; // (looked up again only if PATH itself changed)
