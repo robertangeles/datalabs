@@ -133,6 +133,14 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
       const logged = await log({ event: 'refused_stale', req: p.previewId, provider: p.provider, model: p.modelName, reason: 'stale' });
       return { error: 'The model changed after this proposal was made. Ask again.', ...(!logged && { warning: AUDIT_WARNING }) };
     },
+    // Rejecting uses the proposal up too, so it is logged once. No model content goes in the row.
+    async reject(docId, { proposalId }) {
+      const s = sessions.get(docId), p = s?.proposal;
+      if (!p || p.proposalId !== proposalId) return { error: STALE };
+      s.proposal = null;
+      const ok = await log({ event: 'rejected', req: p.previewId, provider: p.provider, model: p.modelName });
+      return { ok: true, ...(!ok && { warning: AUDIT_WARNING }) };
+    },
     cancel,
     // The document closed: forget it. A late answer finds no session to write to.
     close(docId) { cancel(docId); sessions.delete(docId); },

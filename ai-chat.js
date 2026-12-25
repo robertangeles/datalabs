@@ -66,7 +66,12 @@
     if (!groups.some(g => g.rows.length)) return show('idle', 'The assistant proposed no changes.');
     const fresh = () => curDoc === target && VIEW === 'logical' && snap() === before;
     openAiReviewDialog(document.body, { groups, provider: provider.selectedOptions[0].textContent }, {
-      onReject: () => { call(() => api.ai.cancel(target.id)); show('idle', 'Rejected. Your model has not changed.'); },
+      onReject: async () => {
+        const said = 'Rejected. Your model has not changed.';
+        show('idle', said);
+        const r = await call(() => api.ai.reject(target.id, proposalId));
+        if (r.warning) show('idle', `${said} ${r.warning}`);
+      },
       onAccept: async () => {
         const r = await call(() => api.ai.claim(target.id, proposalId, fresh() ? JSON.parse(before) : null));
         if (!r.model || !fresh()) return show('idle', r.error || 'The model changed after this proposal was made. Ask again.');
