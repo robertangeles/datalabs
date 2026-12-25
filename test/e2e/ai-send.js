@@ -1,0 +1,115 @@
+// AI Assistant preview, send and cancel through the real main handlers. Synthetic loopback servers only.
+const assert = require('assert'), fs = require('fs'), path = require('path');
+const { launch, stub, tmp } = require('../helpers');
+const { createProvider, answer, hang, echoKeyInBody } = require('../ai-fakes/provider');
+const { createTlsProvider } = require('../ai-fakes/tls-provider');
+
+const KEY = 'k'.repeat(16);
+const table = (id, extra) => ({ id, n: `Table_${id}`, a: [{ id: `${id}_c`, n: `col_${id}`, pk: true }], ...extra });
+const model = restricted => ({ name: 'Shop', r: [], e: [table('t1'), table('t2', restricted && { sec: { cls: 'restricted' } })] });
+
+// before(userData) runs ahead of the launch, so it can damage the audit files.
+async function start(fake, { provider = 'local', before } = {}) {
+  const ud = tmp(), log = path.join(ud, 'ai-audit.jsonl');
+  fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
+  before?.(ud);
+  const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1' } });
+  await stub(app, 'showMessageBox', { response: 1 });
+  await app.evaluate(({ safeStorage }) => Object.assign(safeStorage, {
+    isAsyncEncryptionAvailable: async () => true, getSelectedStorageBackend: () => 'gnome_libsecret',
+    encryptStringAsync: async t => Buffer.from([...t].reverse().join('')),
+    decryptStringAsync: async b => ({ result: [...String(b)].reverse().join('') }),
+  }));
+  assert.deepStrictEqual(await page.evaluate(() => api.ai.enable()), { ok: true });
+  assert.deepStrictEqual(await page.evaluate(p => api.ai.acceptTerms(p), provider), { ok: true });
+  const docId = await page.evaluate(() => curDoc.id);
+  return { app, page, log, docId,
+    preview: extra => page.evaluate(r => api.ai.preview(r), { docId, model: model(), provider, modelName: 'synthetic-model', mode: 'ask', question: 'First question', ...extra }),
+    send: (p, id = docId) => page.evaluate(([d, v]) => api.ai.send(d, v), [id, p.previewId]),
+    rows: () => fs.readFileSync(log, 'utf8').trim().split('\n').map(x => JSON.parse(x)) };
+}
+const arrived = async fake => { for (let i = 0; i < 160 && !fake.count; i++) await new Promise(r => setTimeout(r, 50)); assert.strictEqual(fake.count, 1); };
+const round = (test, name, make, run) => test('ai send: ' + name, async () => {
+  const fake = await make();
+  try { await run(fake); } finally { await fake.close(); }
+});
+
+module.exports = test => {
+  round(test, 'the previewed bytes leave once; request exclusions, host and port are ignored; a changed exclusion restarts', createProvider, async fake => {
+    const s = await start(fake);
+    const p = await s.preview({ model: model(true), question: 'Größe — 表 \u{1F600}', overrideIds: ['t2'], excludeLaw: false, excludedIds: ['t1'], host: '127.0.0.2', port: 9 });
+    assert.match(p.body, /Table_t1/); assert.doesNotMatch(p.body, /Table_t2/);
+    assert.strictEqual((await s.send(p)).answer, 'ok');
+    assert.ok((await s.send(p)).error, 'a preview is used once');
+    assert.strictEqual(fake.connections.length, 1); assert.strictEqual(fake.count, 1);
+    assert.deepStrictEqual(fake.requests[0].body, Buffer.from(p.body));
+
+    fake.script(answer('Second answer'));
+    assert.strictEqual((await s.send(await s.preview({ question: 'Second question' }))).answer, 'Second answer');
+    for (let i = 0; i < 2; i++) { // the notice stays until the next answer; the audit row does not repeat
+      const next = await s.preview({ model: model(true), question: 'Third question' });
+      assert.strictEqual(next.historyDropped, 'excluded_changed');
+      assert.doesNotMatch(next.body, /Second question|Second answer|Table_t2/);
+    }
+    assert.deepStrictEqual(s.rows().map(r => r.event), ['send', 'answer', 'send', 'answer', 'history_dropped']);
+    await s.app.close();
+  });
+
+  round(test, 'an unknown or closed document and a switched-off assistant are refused; cancel and close stop a send', createProvider, async fake => {
+    const s = await start(fake), refused = { error: 'This document is not open.' };
+    for (const docId of ['nope', '__proto__', null, 7]) assert.deepStrictEqual(await s.preview({ docId }), refused);
+    assert.deepStrictEqual(await s.page.evaluate(() => api.ai.preview()), refused);
+    const p = await s.preview();
+    assert.deepStrictEqual(await s.send(p, 'nope'), refused);
+    assert.ok((await s.preview({ question: '' })).error, 'an empty question');
+    assert.strictEqual(fake.connections.length, 0);
+
+    for (const stop of ['cancel', 'close']) {
+      fake.reset(); fake.script(hang());
+      const flight = s.send(await s.preview());
+      await arrived(fake);
+      await s.page.evaluate(([how, id]) => how === 'cancel' ? api.ai.cancel(id) : api.docClosed({ id }), [stop, s.docId]);
+      assert.deepStrictEqual(await flight, { error: 'Cancelled.' }, stop);
+    }
+    assert.deepStrictEqual(await s.preview(), refused, 'closed');
+    await s.page.evaluate(id => api.setDirty({ id, dirty: false, path: null, dir: null }), s.docId);
+    const fresh = await s.preview();
+    assert.ok(fresh.previewId);
+    assert.deepStrictEqual(await s.page.evaluate(() => api.ai.turnOff()), { ok: true });
+    assert.deepStrictEqual(await s.send(fresh), { error: 'off' });
+    assert.deepStrictEqual(await s.preview(), { error: 'off' });
+    assert.strictEqual(fake.count, 1);
+    await s.app.close();
+  });
+
+  for (const [name, before] of [['missing', ud => fs.writeFileSync(path.join(ud, 'ai-audit.salt'), 'x')], ['failing', ud => fs.mkdirSync(path.join(ud, 'ai-audit.jsonl'))]]) {
+    round(test, `a ${name} audit gives zero connections`, createProvider, async fake => {
+      const s = await start(fake, { before });
+      assert.match((await s.send(await s.preview())).error, /log cannot be written/);
+      assert.strictEqual(fake.connections.length, 0);
+      await s.app.close();
+    });
+  }
+
+  round(test, 'T-29: an audit failure after the answer still gives the redacted answer, with a warning', () => createTlsProvider('trusted'), async fake => {
+    const s = await start(fake, { provider: 'openai' });
+    // Only the destination changes; ai-transport.js still uses a real verified TLS socket.
+    await s.app.evaluate((_, { port, ca }) => {
+      const dns = process.getBuiltinModule('node:dns/promises'), https = process.getBuiltinModule('node:https'), request = https.request;
+      dns.lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+      https.request = o => request({ ...o, lookup: undefined, hostname: '127.0.0.1', servername: 'localhost', port, ca });
+    }, { port: fake.port, ca: String(fake.ca) });
+    assert.deepStrictEqual(await s.page.evaluate(k => api.ai.setKey('openai', k), KEY), { ok: true });
+    fake.script(echoKeyInBody()); fake.pause();
+    const p = await s.preview(), flight = s.send(p);
+    await arrived(fake);
+    assert.deepStrictEqual(s.rows().map(r => r.event), ['send']);
+    fs.rmSync(s.log); fs.mkdirSync(s.log);
+    fake.resume();
+    const out = await flight;
+    assert.strictEqual(out.answer, 'you sent key [redacted]');
+    assert.match(out.warning, /log could not be updated/);
+    assert.deepStrictEqual(fake.requests[0].body, Buffer.from(p.body));
+    await s.app.close();
+  });
+};
