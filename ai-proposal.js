@@ -35,7 +35,7 @@ function readOp(raw, index) {
   for (const key of Reflect.ownKeys(fields)) {
     if (key === 'op') continue;
     const check = Object.hasOwn(required, key) ? required[key] : Object.hasOwn(optional, key) ? optional[key] : null;
-    if (!check) bad('unexpected field');
+    if (!check) bad(name === 'addRel' && key === 'd' ? 'link description not allowed' : 'unexpected field');
     const { value } = fields[key];
     if (typeof value === 'string' && Buffer.byteLength(value) > (maxStringBytes[key] ?? 128)) bad(`${key} exceeds size limit`);
     if (!Object.hasOwn(fields[key], 'value') || !check(value)) bad(`invalid ${key}`);

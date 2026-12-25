@@ -18,6 +18,7 @@ const WHY = {
 function why(message) {
   if (WHY[message]) return WHY[message];
   if (/^Proposal cannot change .*\/d$/.test(message)) return 'The assistant tried to replace a description that was not sent to it. Your model has not changed. Ask again.';
+  if (/^Invalid proposal op \d+: link description not allowed$/.test(message)) return 'The assistant tried to put a description on a link, which is not allowed. Your model has not changed. Ask again.';
   return REFUSED;
 }
 const STALE = 'This proposal can no longer be used. Ask again.';

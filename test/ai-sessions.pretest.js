@@ -248,3 +248,10 @@ test('a refused description overwrite says why, without internal IDs', async () 
   assert.equal((await api.send('doc', shown.previewId)).error,
     'The assistant tried to replace a description that was not sent to it. Your model has not changed. Ask again.');
 });
+
+test('a description on a new link is refused with a reason', async () => {
+  const { api } = rig({ send: async () => ({ status: 200, bodyText: answer('[{"op":"addRel","p":"E1","c":"E1","d":"Each order line"}]') }) });
+  const shown = await api.preview('doc', ask({ mode: 'propose', namespace: 'logical' }));
+  assert.equal((await api.send('doc', shown.previewId)).error,
+    'The assistant tried to put a description on a link, which is not allowed. Your model has not changed. Ask again.');
+});
