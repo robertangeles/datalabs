@@ -241,6 +241,12 @@ npx electron-builder --win nsis portable --publish never   # Windows installer a
 
 CI uses Node.js 22; Electron 45 is pinned in `package.json`.
 
+## Local MCP transport preview (Linux, source checkout only)
+
+In a preview launch (`ARCHOS_AI_PREVIEW=1 npm start`) with the AI Assistant on, choose **Help → MCP Server**. It is off until you start it in each run, asks before accepting each client, and exposes no tools yet. Once your AI client has data, DataLabs cannot control where it goes. Turning the assistant off or quitting disconnects the client and removes the socket.
+
+Point a local stdio client at `node /absolute/path/to/datalabs-mcp.js`. There is no HTTP port. If a crash leaves `~/.datalabs-mcp/rpc.sock` behind, close every DataLabs instance and delete that file.
+
 ## Clean-room implementation
 
 Archos DataLabs is a clean-room implementation: all of its code was written from scratch, based on observation of a commercial data modeling tool the author has used in the past. It adopts the behaviour of the features and interfaces that make sense for today's data modelers.
