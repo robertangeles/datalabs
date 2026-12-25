@@ -90,7 +90,7 @@ test('a log failure after the answer returns it redacted with a warning', async 
   assert.match(out.warning, /log could not be updated/);
 });
 
-test('the real audit writer accepts both rows on Linux and blocks the dial elsewhere', async () => {
+test('the real audit writer accepts both rows on Linux and Windows and blocks the dial elsewhere', async () => {
   const userData = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'adm-'));
   let dials = 0;
   const api = createAiAdmission({
@@ -98,8 +98,9 @@ test('the real audit writer accepts both rows on Linux and blocks the dial elsew
     send: async () => { dials++; return { status: dials > 1 ? 429 : 200, bodyText: '{}' }; },
   });
   const out = await api.send('doc', api.preview('doc', REQ).previewId);
-  if (process.platform === 'linux') assert.equal((await api.send('doc', api.preview('doc', REQ).previewId)).warning, undefined);
-  assert.equal(dials, process.platform === 'linux' ? 2 : 0);
-  if (process.platform === 'linux') assert.equal(out.warning, undefined);
+  const supported = ['linux', 'win32'].includes(process.platform);
+  if (supported) assert.equal((await api.send('doc', api.preview('doc', REQ).previewId)).warning, undefined);
+  assert.equal(dials, supported ? 2 : 0);
+  if (supported) assert.equal(out.warning, undefined);
   fs.rmSync(userData, { recursive: true, force: true });
 });
