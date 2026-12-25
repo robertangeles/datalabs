@@ -34,6 +34,37 @@ const model = (n = 2) => ({ v: 2, target: 'postgres', views: [], r: [], e: Array
 const load = (page, m) => page.evaluate(x => { load(x, null, true); }, m);
 
 module.exports = test => {
+  for (const [width, height] of [[1280, 800], [800, 600]]) test(`options Help is interactive over the modal at ${width}x${height}`, async () => {
+    const { app, page } = await launch(tmp(), { panel: false });
+    try {
+      await app.evaluate(({ BrowserWindow }, [w, h]) => {
+        const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setMinimumSize(w, h); win.setContentSize(w, h);
+      }, [width, height]);
+      await until(page, ([w, h]) => innerWidth === w && innerHeight === h, [width, height]);
+      const before = await page.evaluate(() => api.optionsGet());
+      await open(page); await go(page, 'undo');
+      const field = page.locator('[data-k="undo.max"]'); await field.fill('23');
+      for (const via of ['button', 'F1']) {
+        if (via === 'button') await page.click('#opt-help'); else await field.press('F1');
+        assert.equal(await page.locator('#hc-dialog[open]').count(), 1, `${via}: Help must be the active modal`);
+        assert.match(await page.locator('#hc-body h3').textContent(), /Options: your settings/);
+        await page.locator('#hc-back').press('Enter');
+        assert.equal(await page.locator('#hc-q').evaluate(el => el === document.activeElement), true);
+        await page.locator('#hc-q').fill('Options');
+        await page.locator('#hc-body [data-hc=options]').press('Enter');
+        assert.match(await page.locator('#hc-body h3').textContent(), /Options: your settings/);
+        await page.keyboard.press('Escape');
+        assert.equal(await page.locator('#hc-dialog[open]').count(), 0);
+        assert.equal(await page.locator(via === 'button' ? '#opt-help' : '[data-k="undo.max"]').evaluate(el => el === document.activeElement), true);
+        assert.equal(await field.inputValue(), '23');
+      }
+      await page.click('#opt-cancel');
+      assert.deepEqual(await page.evaluate(() => api.optionsGet()), before);
+      await page.keyboard.press('F1');
+      await page.locator('#help #hc-q').waitFor();
+      assert.equal(await page.locator('#hc-dialog[open]').count(), 0);
+    } finally { await close(app); }
+  });
   test('options1: Help > Options lists the 18 pages in a combo and a list, every control, and no enabled control does nothing', async () => {
     const { app, page } = await launch(tmp(), { panel: false, undoPrompts: true }); const errs = []; page.on('pageerror', e => errs.push(String(e)));
     await open(page);

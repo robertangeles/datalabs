@@ -143,7 +143,7 @@ const handlers = {
   'options:get': async () => options(),
   'options:set': async v => { // refused, not repaired: the page validated what it sends
     const bad = OPTS.invalid(v); if (bad.length) return { error: 'Not saved: invalid options ' + bad.slice(0, 5).join(', ') };
-    const c = OPTS.clean(v); try { writeAtomic(dataFile('options.json'), JSON.stringify(c)); } catch (e) { return { error: 'Cannot save the options: ' + e.message }; } return c;
+    const c = { ...OPTS.clean(v), ...OPTS.aiPart(options()) }; try { writeAtomic(dataFile('options.json'), JSON.stringify(c)); } catch (e) { return { error: 'Cannot save the options: ' + e.message }; } return c;
   },
   'file:open': async () => {
     const r = await dialog.showOpenDialog(win, { filters: FILTERS, properties: ['openFile'], ...modelsDefault() });

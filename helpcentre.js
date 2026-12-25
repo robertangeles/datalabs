@@ -1,5 +1,5 @@
-// Help Centre: a docked panel (not a modal, so people can follow a guide while they work) over the articles in help.js. A page script loaded after objects.js.
-const hc = $('help'); let hcView = 'home', hcId = null, hcQ = '';
+// Help normally docks alongside the model. From Options it opens on top of the modal without dismissing the form.
+const hc = $('help'), hcDialog = $('hc-dialog'); let hcView = 'home', hcId = null, hcQ = '';
 const hcInline = t => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`(.+?)`/g, '<code>$1</code>');
 const hcDone = () => { try { return JSON.parse(localStorage.getItem('er.help.done') || '{}'); } catch { return {}; } };
 const hcSave = d => { try { localStorage.setItem('er.help.done', JSON.stringify(d)); } catch { /* private window: ticks just are not remembered */ } };
@@ -17,7 +17,7 @@ function hcRender() {
   if (hcView === 'article') {
     const a = HELP.byId[hcId];
     body.innerHTML = `<h3>${esc(a.title)}</h3><p class="hc-meta"><span class="hc-lv">${esc(a.level)}</span> ${esc(a.summary)}</p>${a.body.map(b => hcBlock(b, a)).join('')}`
-      + (a.try ? `<p class="hc-try">${a.try.map(t => `<button type="button" data-try="${esc(t.cmd)}">${esc(t.label)}</button>`).join(' ')}</p>` : '')
+      + (a.try && !hcDialog.open ? `<p class="hc-try">${a.try.map(t => `<button type="button" data-try="${esc(t.cmd)}">${esc(t.label)}</button>`).join(' ')}</p>` : '')
       + (a.tutorial ? `<p><button type="button" data-hreset="${esc(a.id)}">Clear the ticks</button></p>` : '')
       + (a.see ? `<h4>Related</h4><ul class="hc-see">${a.see.filter(i => HELP.byId[i]).map(i => `<li><a href="#" data-hc="${esc(i)}">${esc(HELP.byId[i].title)}</a></li>`).join('')}</ul>` : '');
   } else if (hcQ.trim()) {
@@ -33,17 +33,25 @@ function openHelp(id) {
   hc.hidden = false; hcQ = ''; $('hc-q').value = ''; if (id && HELP.byId[id]) { hcView = 'article'; hcId = id; } else { hcView = 'home'; hcId = null; }
   hcRender(); (id ? $('hc-body') : $('hc-q')).focus();
 }
-CMDS.help = () => (hc.hidden || hcView !== 'home' ? openHelp() : (hc.hidden = true));
+function openDialogHelp(id) {
+  hcDialog.append(hc); hc.hidden = false; hcDialog.showModal(); openHelp(id);
+}
+function closeHelp() {
+  hc.hidden = true;
+  if (hcDialog.open) { hcDialog.close(); hcDialog.before(hc); }
+}
+CMDS.help = () => (hc.hidden || hcView !== 'home' ? openHelp() : closeHelp());
 CMDS.helpArticle = id => openHelp(id);
 CMDS.helpFirst = () => openHelp('first-model');
 CMDS.editEntity = () => (sel && ent(M, sel) ? openEe(sel) : toast('Select an entity first.'));
-$('hc-close').addEventListener('click', () => { hc.hidden = true; });
-$('hc-back').addEventListener('click', () => { hcQ = ''; $('hc-q').value = ''; hcView = 'home'; hcRender(); });
+$('hc-close').addEventListener('click', closeHelp);
+$('hc-back').addEventListener('click', () => openHelp());
 $('hc-q').addEventListener('input', () => { hcQ = $('hc-q').value; hcView = 'home'; hcRender(); });
-hc.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.stopPropagation(); hc.hidden = true; } });
+hcDialog.addEventListener('cancel', ev => { ev.preventDefault(); closeHelp(); });
+hc.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeHelp(); } });
 hc.addEventListener('click', ev => {
   const t = ev.target, a = t.closest('[data-hc]'), tr = t.closest('[data-try]'), rs = t.closest('[data-hreset]');
-  if (a) { ev.preventDefault(); hcView = 'article'; hcId = a.dataset.hc; hcQ = ''; $('hc-q').value = ''; hcRender(); }
+  if (a) { ev.preventDefault(); openHelp(a.dataset.hc); }
   else if (tr && CMDS[tr.dataset.try]) CMDS[tr.dataset.try]();
   else if (rs) { const d = hcDone(); delete d[rs.dataset.hreset]; hcSave(d); hcRender(); }
 });

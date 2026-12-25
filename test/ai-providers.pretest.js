@@ -20,8 +20,9 @@ test('K-NET-1: each hosted provider has one immutable host and a fixed wire, pat
     meta: ['api.meta.ai', 'chat', '/v1/chat/completions', 'bearer'],
   });
   assert.ok(Object.isFrozen(local));
-  assert.equal(local.enabled, false);
+  assert.equal(local.enabled, true);
   assert.equal(local.host, undefined);
+  assert.equal(local.port, undefined);
   assert.equal(local.wire, 'chat');
 });
 
@@ -29,7 +30,7 @@ test('T-24: Google and Meta card text starts with the training warning regardles
   const { PROVIDER_TERMS } = providers;
   assert.ok(PROVIDER_TERMS);
   for (const route of ['google', 'google-paid']) {
-    assert.match(PROVIDER_TERMS[route].text.split('\n')[0], /^Warning: Google .*unpaid.*train/i);
+    assert.match(PROVIDER_TERMS[route].text.split('\n')[0], /^Warning: Google .*unpaid.*improve/i);
   }
   for (const route of ['meta', 'meta-standard']) {
     assert.match(PROVIDER_TERMS[route].text.split('\n')[0], /^Warning: Meta .*train.*Contributor.*Discounted/i);
@@ -46,7 +47,7 @@ test('DR-20/DR-26: card data carries dated sources, and local copy discloses ser
     assert.equal(typeof row.verified, 'boolean');
     assert.match(row.text, /\n\S/);
   }
-  assert.match(PROVIDER_TERMS.local.text, /stays on this computer\b.*\n.*server.*logs/i);
+  assert.match(PROVIDER_TERMS.local.text, /server on this computer\b.*\n.*server.*log.*forward/i);
 });
 
 test('T-25: only verified routes bound to an enabled target can be selected', () => {
@@ -57,10 +58,10 @@ test('T-25: only verified routes bound to an enabled target can be selected', ()
     assert.equal(isProviderSelectable(provider, route), false);
     assert.equal(isProviderSelectable(route), false);
   }
-  for (const provider of ['anthropic', 'openai', 'google', 'xai', 'meta']) assert.equal(isProviderSelectable(provider), true);
+  for (const provider of ['anthropic', 'openai', 'google', 'xai', 'meta', 'local']) assert.equal(isProviderSelectable(provider), true);
   assert.equal(isProviderSelectable('meta', 'meta-standard'), true);
   assert.equal(isProviderSelectable('google', 'google-paid'), true);
-  for (const [provider, route] of [['local'], ['toString'], ['__proto__'], [null], [undefined], [['openai']],
+  for (const [provider, route] of [['local', 'openai'], ['openai', 'local'], ['toString'], ['__proto__'], [null], [undefined], [['openai']],
     ['openai', 'constructor'], ['openai', 'missing'], ['openai', ['openai']], ['openai', 'xai']]) {
     assert.equal(isProviderSelectable(provider, route), false);
   }

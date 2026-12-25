@@ -1761,8 +1761,12 @@ test('round23: a project is a folder — create, save, export into it, close, re
   assert.deepStrictEqual(await page.evaluate(() => [M.name, M.concepts.length, M.crels.length, M.diagrams.length, (M.glossary || []).length, (M.metrics || []).length, M.target, M.catalog]), ['Shop Co', 5, 4, 4, 14, 1, 'databricks', 'shop_cat']);
   await cmd(page, 'goldenThread'); await until(page, () => document.getElementById('gt').open); assert.ok(/Conceptual 5/.test(await page.locator('#gt-sum').textContent())); await page.click('#gt-close');
   // ---- an older project (no project file) opens by its model.json and gets the file; a folder that is not a project is refused
-  fs.unlinkSync(pfile); await stub(app, 'showOpenDialog', { canceled: false, filePaths: [path.join(dir2, 'model.json')] }); await page.keyboard.press('Control+o'); for (let i = 0; i < 80 && !fs.existsSync(pfile); i++) await new Promise(r => setTimeout(r, 50)); assert.ok(fs.existsSync(pfile), 'opening an older project writes its project file');
-  const notProj = tmp(); fs.writeFileSync(path.join(notProj, 'model.json'), '{}'); await stub(app, 'showOpenDialog', { canceled: false, filePaths: [path.join(notProj, 'model.json')] }); await page.keyboard.press('Control+o'); await until(page, () => /not a project/.test(document.getElementById('toast').textContent));
+  const beforeReopen = await page.evaluate(() => repo.opened);
+  fs.unlinkSync(pfile); await stub(app, 'showOpenDialog', { canceled: false, filePaths: [path.join(dir2, 'model.json')] }); await page.keyboard.press('Control+o');
+  // Main writes the project file before the open reply arrives; its success toast could overwrite the next open's error.
+  await until(page, opened => repo?.opened > opened && busy === 0, beforeReopen);
+  assert.ok(fs.existsSync(pfile), 'opening an older project writes its project file');
+  const notProj = tmp(); fs.writeFileSync(path.join(notProj, 'model.json'), '{}'); await stub(app, 'showOpenDialog', { canceled: false, filePaths: [path.join(notProj, 'model.json')] }); await page.keyboard.press('Control+o'); await until(page, () => { const t = document.getElementById('toast'); return !t.hidden && /This folder is not a project/.test(t.textContent); });
   assert.deepStrictEqual(errs.filter(e => !/NaN NaN/.test(e)), [], 'no page errors: ' + errs);
   await discardAndClose(app);
 });

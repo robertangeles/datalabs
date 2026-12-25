@@ -1,0 +1,69 @@
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { test } = require('node:test');
+const { ESLint } = require('eslint');
+
+const cwd = path.join(__dirname, '..');
+// Define browser-only names in the fixture so the transport exemption is tested independently of no-undef.
+const globals = { XMLHttpRequest: 'readonly', EventSource: 'readonly' };
+const eslint = new ESLint({ cwd, overrideConfig: { languageOptions: { globals } } });
+const moduleLint = new ESLint({ cwd, overrideConfig: { languageOptions: { globals, sourceType: 'module' } } });
+
+const egress = [
+  ...["fetch('x');", "new XMLHttpRequest();", "new WebSocket('x');", "new EventSource('x');",
+    "globalThis.fetch('x');", "global['fetch']('x');"].map(source => [source, 'no-restricted-globals']),
+  ...['net', 'tls', 'http', 'https', 'http2', 'dgram', 'dns', 'dns/promises'].flatMap(name =>
+    [name, `node:${name}`].flatMap(specifier => [
+      [`require('${specifier}');`, 'no-restricted-syntax'],
+      [`import('${specifier}');`, 'no-restricted-syntax'],
+      [`import '${specifier}';`, 'no-restricted-imports'],
+    ])),
+  ["require('http').get('http://x');", 'no-restricted-syntax'],
+  ['require(`node:dns/promises`);', 'no-restricted-syntax'],
+  ["module.require('node:http');", 'no-restricted-syntax'],
+  ["process.getBuiltinModule('http');", 'no-restricted-syntax'],
+  ...[
+    "require('electron').net.request('x');",
+    "require('electron/main')['net'].request('x');",
+    "const { net: transport, ipcMain } = require('electron'); void ipcMain; transport.request('x');",
+    "const { ipcMain, ...electron } = require('electron'); void ipcMain; electron.net.request('x');",
+    "const electron = require('electron'); electron.net.request('x');",
+    "import('electron');",
+    "const net = {}; net.request('x');",
+  ].map(source => [source, 'no-restricted-syntax']),
+  ["import { net as transport } from 'electron'; transport.request('x');", 'no-restricted-imports'],
+  ["import * as electron from 'electron'; electron.net.request('x');", 'no-restricted-imports'],
+  ["import electron from 'electron'; electron.net.request('x');", 'no-restricted-imports'],
+];
+
+async function errors(source, filePath, linter = eslint) {
+  const [result] = await linter.lintText(source, { filePath });
+  return result.messages.filter(message => message.severity === 2).map(message => message.ruleId);
+}
+
+test('K-NET-6: AI files reject each forbidden egress form', async () => {
+  for (const [source, rule] of egress) {
+    const linter = rule === 'no-restricted-imports' ? moduleLint : eslint;
+    assert.ok((await errors(source, 'ai-lint-fixture.js', linter)).includes(rule), source);
+  }
+});
+
+test('K-NET-6: the transport is exempt from all egress restrictions', async () => {
+  for (const [source, rule] of egress) {
+    const linter = rule === 'no-restricted-imports' ? moduleLint : eslint;
+    assert.deepEqual(await errors(source, 'ai-transport.js', linter), [], source);
+  }
+});
+
+test('K-NET-6: non-network imports and Electron IPC stay legal in AI files', async () => {
+  const source = `
+    require('node:path');
+    require('./ai-transport');
+    const { ipcMain } = require('electron');
+    void ipcMain;
+    void require('electron/main').ipcMain;
+  `;
+  assert.deepEqual(await errors(source, 'ai-lint-fixture.js'), []);
+  assert.deepEqual(await errors("import { ipcMain } from 'electron'; void ipcMain;", 'ai-lint-fixture.js', moduleLint), []);
+  assert.deepEqual(await errors("require('http').get('http://x');", 'non-ai-lint-fixture.js'), []);
+});

@@ -1,4 +1,5 @@
 const { createHash, randomBytes, timingSafeEqual } = require('node:crypto');
+// eslint-disable-next-line no-restricted-syntax -- loopback OAuth callback server, listens only
 const { createServer } = require('node:http');
 
 // S7-92 offline scaffold only. A reserved host and no app entry point keep
