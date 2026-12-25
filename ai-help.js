@@ -3,6 +3,7 @@ const AI_HELP = [
   { id: 'ai-setup', cat: 'ai', level: 'Beginner', title: 'AI Assistant: set up a provider', summary: 'Choose Local or Hosted. The assistant starts off.',
     body: [['p', 'Choose **Local** (a model server on this computer, no API key) or **Hosted** (a provider over the internet, which needs an API key; this step does not ask for it). Read the data terms, then choose **Continue**. Confirm with **Turn on**, then **Accept** the provider’s terms. **Cancel** on the terms screen changes nothing.'],
       ['warn', 'If you choose **Turn on** and then decline the terms, the assistant stays on but the terms are not accepted.'],
+      ['p', 'While the assistant is on, setup also lets you save or remove a key (a saved key is never shown again) and set the port of the Local server. **Clear log** asks before it removes the AI log.'],
       ['p', 'Setup makes no connection and does not test the provider. Accepted terms do not mean the provider or server works.']],
     see: ['ai-scope', 'ai-trouble'] },
   { id: 'ai-scope', cat: 'ai', level: 'Beginner', title: 'AI Assistant: what it sends', summary: 'Data scope, exclusions and local servers.',

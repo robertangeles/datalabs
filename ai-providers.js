@@ -98,7 +98,8 @@ const TARGETS = Object.freeze({
   openai: hostedTarget('chat', 'api.openai.com', '/v1/chat/completions', 'bearer'),
   google: hostedTarget('gemini', 'generativelanguage.googleapis.com', '/v1beta/models/{model}:generateContent', 'x-goog-api-key'),
   xai: hostedTarget('chat', 'api.x.ai', '/v1/chat/completions', 'bearer'),
-  meta: hostedTarget('chat', 'api.meta.ai', '/v1/chat/completions', 'bearer'),
+  // Off until the destination is verified: ai-transport.js refuses every Meta send.
+  meta: Object.freeze({ ...hostedTarget('chat', 'api.meta.ai', '/v1/chat/completions', 'bearer'), enabled: false }),
   // The transport accepts only a literal loopback host and a user-configured port.
   local: Object.freeze({ wire: 'chat', path: '/v1/chat/completions', enabled: true }),
 });
