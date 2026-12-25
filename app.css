@@ -184,9 +184,11 @@ g.sel .box.concept{stroke:#d33;stroke-width:2}
 #px-sql{font:12.5px ui-monospace,monospace;min-height:260px;white-space:pre;overflow:auto}
 #sm-desc{width:100%;box-sizing:border-box}#sm-filter{margin:4px 0}
 
-/* Help Centre: docked on the right, not modal */
+/* Help Centre: docked on the right or shown over Options */
 #help{position:fixed;right:12px;top:78px;bottom:34px;width:min(430px,92vw);z-index:40;display:flex;flex-direction:column;background:#fcfbf8;border:1px solid #e4e0d4;border-radius:12px;box-shadow:0 12px 36px rgba(28,28,28,.2);overflow:hidden}
 #help[hidden]{display:none}#help header{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-bottom:1px solid #e4e0d4;background:#f7f4ed}#help header button{margin-left:6px}
+#hc-dialog{width:min(570px,90vw);height:min(640px,82vh);padding:0;overflow:hidden}
+#hc-dialog #help{position:static;width:100%;height:100%;box-sizing:border-box;border:0;box-shadow:none}
 #hc-q{margin:10px 12px 4px;box-sizing:border-box;width:calc(100% - 24px)}#hc-body{flex:1;overflow:auto;padding:4px 14px 16px;line-height:1.5;font-size:13.5px}
 #hc-body h3{margin:10px 0 2px;font-size:18px;letter-spacing:-.3px}#hc-body h4{margin:16px 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:#5f5f5d}
 #hc-body ul{margin:4px 0;padding-left:20px}#hc-body ul.hc-list,#hc-body ul.hc-see{padding-left:0;list-style:none}#hc-body code{font:12px ui-monospace,monospace;background:#f1ede2;border-radius:4px;padding:0 4px}

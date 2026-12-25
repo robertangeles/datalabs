@@ -99,8 +99,8 @@ const TARGETS = Object.freeze({
   google: hostedTarget('gemini', 'generativelanguage.googleapis.com', '/v1beta/models/{model}:generateContent', 'x-goog-api-key'),
   xai: hostedTarget('chat', 'api.x.ai', '/v1/chat/completions', 'bearer'),
   meta: hostedTarget('chat', 'api.meta.ai', '/v1/chat/completions', 'bearer'),
-  // No endpoint until the loopback transport passes review.
-  local: Object.freeze({ wire: 'chat', path: '/v1/chat/completions', enabled: false }),
+  // The transport accepts only a literal loopback host and a user-configured port.
+  local: Object.freeze({ wire: 'chat', path: '/v1/chat/completions', enabled: true }),
 });
 
 const googleTerms = 'https://ai.google.dev/gemini-api/terms';
