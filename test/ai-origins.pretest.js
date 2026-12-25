@@ -79,3 +79,49 @@ test('a child pasted without the parent it was related to does not send the mark
   assert.doesNotMatch(text, /HealthRecordId/);
   assert.match(text, /Room_1/);
 });
+
+test('a child copied from the logical model without its marked parent does not send the key name from an independent model', async () => {
+  for (const pasteFirst of [false, true]) {
+    const M = { name: 'Clinic', target: 'postgres', seq: { e: 0, r: 0 }, r: [], e: [table('h', 'HealthRecord'), table('o', 'Room')] };
+    assert.ok(addRel(M, 'h', 'o')); syncFks(M);
+    M.e[0].sec = { cls: 'restricted' };
+    const clip = copyEntities(M, ['o']);
+    if (pasteFirst) pasteEntities(M, clip); // into the logical model, then made independent
+    materialize(M);
+    const Y = mountOwned(M);
+    if (!pasteFirst) pasteEntities(Y, clip);
+    assert.match(JSON.stringify(Y.e.find(e => e.n === 'Room_1')), /"HealthRecordId"/);
+    const text = await sent(Y);
+    assert.doesNotMatch(text, /HealthRecordId/, `pasteFirst ${pasteFirst}`);
+    assert.match(text, /Room/); // (pasted straight into the independent model, Room_1 is held whole: a copy from the logical model is untraced)
+  }
+});
+
+test('a table copied from the logical model and classified afterwards is held back', async () => {
+  const M = { name: 'Clinic', target: 'postgres', seq: { e: 0, r: 0 }, r: [], e: [table('h', 'HealthRecord', { id: 'hd', n: 'DiagnosisCode', t: 'INT' }), table('o', 'Room')] };
+  materialize(M);
+  const clip = copyEntities(M, ['h']), Y = mountOwned(M);
+  pasteEntities(Y, clip);
+  M.e[0].sec = { cls: 'restricted' };
+  assert.doesNotMatch(await sent(Y), /DiagnosisCode|HealthRecord/);
+});
+
+test('what is held back stays held back when pasted into another project', async () => {
+  for (const fromLogical of [false, true]) {
+    const a = { name: 'Clinic', target: 'postgres', seq: { e: 0, r: 0 }, r: [], e: [table('h', 'HealthRecord', { id: 'hd', n: 'DiagnosisCode', t: 'INT' }), table('o', 'Room')] };
+    assert.ok(addRel(a, 'h', 'o')); syncFks(a);
+    if (!fromLogical) materialize(a);
+    a.e[0].sec = { cls: 'restricted' };
+    const X = fromLogical ? a : mountOwned(a), idOf = n => X.e.find(e => e.n === n).id;
+    for (const [names, secret] of [[['HealthRecord'], /DiagnosisCode|HealthRecord/], [['Room'], /HealthRecordId/]]) {
+      const b = { name: 'Other', target: 'postgres', seq: { e: 0, r: 0 }, r: [], e: [table('w', 'Ward')] };
+      materialize(b);
+      const Y = mountOwned(b);
+      pasteEntities(Y, copyEntities(X, names.map(idOf)));
+      assert.equal(validate(rootOf(Y)), null);
+      const text = await sent(Y);
+      assert.doesNotMatch(text, secret, `${names} fromLogical ${fromLogical}`);
+      assert.match(text, /Ward/);
+    }
+  }
+});

@@ -1148,12 +1148,16 @@ function copyEntities(M, ids) {
   const set = new Set(ids), es = M.e.filter(e => set.has(e.id)), rs = M.r.filter(r => set.has(r.p) && set.has(r.c)), keepRel = new Set(rs.map(r => r.id));
   const out = { app: 'archos-datalabs', ents: [], rels: JSON.parse(JSON.stringify(rs)), domains: [] }, doms = new Set();
   const scs = (M.sc || []).filter(c => rs.some(r => r.sc === c.id)); if (scs.length) out.sc = JSON.parse(JSON.stringify(scs)); // the clusters of the copied subtype links
-  if (MOUNTS.has(M) && !(M.physical.find(p => p.id === mountedId(M)) || {}).aiOrigins) out.untraced = true;
+  if (!MOUNTS.has(M) || !(M.physical.find(p => p.id === mountedId(M)) || {}).aiOrigins) out.untraced = true;
+  // What AI Assistant holds back here travels with the copy: another project cannot look it up by id.
+  const V = aiView(M), seen = new Map(V.e.map(e => [e.id, e])), secret = new Set((MOUNTS.get(M)?.root || M).e.filter(e => aiMarked(e.sec)).flatMap(e => e.a.map(a => a.id)));
   const cols = new Map(M.e.flatMap(x => x.a.map(a => [a.id, a])));
   for (const e of es) {
-    const c = JSON.parse(JSON.stringify(e)); delete c.lock;
+    const c = JSON.parse(JSON.stringify(e)), v = seen.get(e.id), hidden = new Set(v.a.filter(a => a.aiHide).map(a => a.id)); delete c.lock;
+    if (aiMarked(v.sec)) c.sec = JSON.parse(JSON.stringify(v.sec));
     for (const a of c.a) {
-      if (a.fk && !fkLinks(a).every(l => keepRel.has(l.rel))) { const src = cols.get(a.id); if (MOUNTS.has(M)) { const k = aiKeysOf(cols, a); if (k.length) a.aiKey = k; } a.t = type(M, src); const pt = typeSrc(M, src).pt; if (pt) a.pt = { ...pt }; delete a.fk; }
+      if (a.fk && !fkLinks(a).every(l => keepRel.has(l.rel))) { const src = cols.get(a.id), k = aiKeysOf(cols, a); if (k.length) a.aiKey = k; a.t = type(M, src); const pt = typeSrc(M, src).pt; if (pt) a.pt = { ...pt }; delete a.fk; }
+      if (hidden.has(a.id) || (!a.fk && (a.aiKey || []).some(x => secret.has(x)))) a.aiHeld = true;
       if (a.dom) doms.add(a.dom);
     }
     out.ents.push(c);
@@ -1170,6 +1174,7 @@ function pasteEntities(M, clip, dx = 40, dy = 40) {
   for (const r of copy.rels || []) rmap.set(r.id, uid());
   const made = [];
   if (copy.untraced && copy.ents.length) aiUntrace(M);
+  const known = new Set((MOUNTS.get(M)?.root || M).e.flatMap(e => e.a.map(a => a.id)));
   for (const e of copy.ents) {
     const was = e.n; let n = was, k = 1; while (have.has(n.toLowerCase())) n = `${was}_${k++}`; // A pasted copy is named <Name>_<n>, the next free n (a name that is free, e.g. after Cut, is kept)
     have.add(n.toLowerCase()); if (n !== was) delete e.pn;
@@ -1178,7 +1183,7 @@ function pasteEntities(M, clip, dx = 40, dy = 40) {
     if (sfx && e.a.some(a => a.pk)) e.pkn = (e.pkn || 'PK' + e.no) + sfx;
     if (sfx) for (const k2 of ['idx', 'ak']) for (const x of e[k2] || []) { x.n += sfx; delete x.pn; }
     delete e.no; // a pasted entity gets its own constraint number
-    delete e.sourceId; for (const a of e.a) { if (a.sourceId) a.aiFrom = a.aiFrom || a.sourceId; delete a.sourceId; delete a.dsave; delete a.rnm; } for (const k2 of ['idx', 'ak']) for (const x of e[k2] || []) delete x.sourceId; // (a copy made in an independent physical model exists only there: it is not made from the logical table its original was)
+    delete e.sourceId; for (const a of e.a) { if (a.sourceId) a.aiFrom = a.aiFrom || a.sourceId; delete a.sourceId; delete a.dsave; delete a.rnm; if (a.aiHeld && ![a.aiFrom, ...(a.aiKey || [])].some(x => known.has(x))) a.aiHide = true; delete a.aiHeld; } for (const k2 of ['idx', 'ak']) for (const x of e[k2] || []) delete x.sourceId; // (a copy made in an independent physical model exists only there: it is not made from the logical table its original was)
     e.n = n; e.id = emap.get(e.id); e.x = Math.round(e.x + dx); e.y = Math.round(e.y + dy);
     for (const a of e.a) {
       a.id = amap.get(a.id); if (a.fk) { const mp = l => ({ ...l, rel: rmap.get(l.rel), ref: amap.get(l.ref) }); setLinks(a, fkLinks(a).map(mp)); } if (a.dom) { if (dmap.has(a.dom)) a.dom = dmap.get(a.dom); else delete a.dom; }
