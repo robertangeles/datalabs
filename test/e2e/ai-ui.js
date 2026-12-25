@@ -55,6 +55,13 @@ module.exports = test => {
     await opt.getByRole('button', { name: 'Continue', exact: true }).scrollIntoViewIfNeeded();
     if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-options-${width}.png` });
     await opt.getByRole('button', { name: 'Cancel', exact: true }).first().click();
+    // Help over Options offers AI setup again: it returns to the page underneath, never a second setup
+    await page.click('#opt-help'); await page.click('#ai-open');
+    await page.locator('#hc-dialog').waitFor({ state: 'hidden' });
+    await page.waitForTimeout(300); // opening is async
+    assert.strictEqual(await dlg.isVisible(), false);
+    assert.ok(await opt.isVisible());
+    assert.ok(await page.evaluate(() => document.getElementById('opt').contains(document.activeElement)), 'focus stays in Options');
     await page.click('#opt-cancel'); await page.keyboard.press('F1'); await page.click('#ai-open'); // reopened: from the saved ai.on
     // a Turn off that cannot be saved: off in this run, said so on reopening, and retryable
     const dir = await app.evaluate(({ app }) => app.getPath('userData')), get = () => page.evaluate(() => api.optionsGet());
