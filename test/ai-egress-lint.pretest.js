@@ -12,7 +12,7 @@ const moduleLint = new ESLint({ cwd, overrideConfig: { languageOptions: { global
 const egress = [
   ...["fetch('x');", "new XMLHttpRequest();", "new WebSocket('x');", "new EventSource('x');",
     "globalThis.fetch('x');", "global['fetch']('x');"].map(source => [source, 'no-restricted-globals']),
-  ...['net', 'tls', 'http', 'https', 'http2', 'dgram', 'dns', 'dns/promises'].flatMap(name =>
+  ...['net', 'tls', 'http', 'https', 'http2', 'dgram', 'dns', 'dns/promises', 'child_process', 'module', 'undici', 'ws'].flatMap(name =>
     [name, `node:${name}`].flatMap(specifier => [
       [`require('${specifier}');`, 'no-restricted-syntax'],
       [`import('${specifier}');`, 'no-restricted-syntax'],
@@ -30,6 +30,15 @@ const egress = [
     "const electron = require('electron'); electron.net.request('x');",
     "import('electron');",
     "const net = {}; net.request('x');",
+  ].map(source => [source, 'no-restricted-syntax']),
+  ...[
+    "const s = {}; s.defaultSession.fetch('x');",
+    "const s = {}; s['fetch']('x');",
+    "const s = {}; const { fetch: get } = s; void get;",
+    "const w = {}; w.loadURL('x');",
+    "const load = require; load('http');",
+    "require.call(null, 'http');",
+    "const load = module.require; void load;",
   ].map(source => [source, 'no-restricted-syntax']),
   ["import { net as transport } from 'electron'; transport.request('x');", 'no-restricted-imports'],
   ["import * as electron from 'electron'; electron.net.request('x');", 'no-restricted-imports'],
@@ -59,6 +68,7 @@ test('K-NET-6: non-network imports and Electron IPC stay legal in AI files', asy
   const source = `
     require('node:path');
     require('./ai-transport');
+    void (typeof require === 'function' && require.main === module);
     const { ipcMain } = require('electron');
     void ipcMain;
     void require('electron/main').ipcMain;
@@ -79,4 +89,13 @@ test('K-NET-6: the MCP socket files may use only the private Unix socket', async
     for (const source of bad) assert.ok((await errors(setup + source, file)).some(rule => rule.startsWith('no-restricted-')), `${file}: ${source}`);
     for (const [source, rule] of egress) if (rule !== 'no-restricted-imports') assert.ok((await errors(source, file)).includes(rule), `${file}: ${source}`);
   }
+});
+
+test('K-UI-1: AI page scripts refuse window.document.write and HTML in el()/node() props', async () => {
+  for (const source of ["window.document.write('x');", "window.document.writeln('x');", "el('div', { innerHTML: 'x' });",
+    "node('p', '', { 'outerHTML': 'x' });", "el('iframe', { srcdoc: 'x' });"]) {
+    assert.ok((await errors(source, 'ai-ui.js')).includes('no-restricted-syntax'), source);
+  }
+  // The text-only block must not drop the egress selectors.
+  assert.ok((await errors("require('http');", 'ai-ui.js')).includes('no-restricted-syntax'));
 });
