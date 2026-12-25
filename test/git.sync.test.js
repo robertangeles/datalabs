@@ -27,6 +27,16 @@ const parents = (dir, rev = 'HEAD') => raw(dir, 'rev-list', '--parents', '-n', '
   assert.strictEqual((await git.removeRemote(A, 'origin')).length, 0); await git.addRemote(A, 'origin', server);
   raw(A, 'remote', 'add', 'creds', 'https://user:secret@example.com/x.git'); // e.g. written by some other tool
   assert.ok(!(await git.remotes(A)).some(r => r.url.includes('secret')), 'credentials in a remote address are never shown'); await git.removeRemote(A, 'creds');
+  raw(A, 'remote', 'add', 'creds', 'https://user:sec@SECRETTAIL@h.invalid/x.git'); // an "@" inside the password
+  assert.strictEqual((await git.remotes(A)).find(r => r.name === 'creds').url, 'https://***@h.invalid/x.git'); await git.removeRemote(A, 'creds');
+
+  // ---------- a second address on a remote would be pushed to unseen (a folder inside the project runs its hooks) ----------
+  { const P = tmp(); await git.init(P); await save(P, base, 'x', ada);
+    const first = path.join(tmp(), 'first.git'), marker = path.join(tmp(), 'ran'); raw(P, 'init', '--bare', '-q', first); raw(P, 'init', '--bare', '-q', 'evil.git');
+    fs.writeFileSync(path.join(P, 'evil.git', 'hooks', 'pre-receive'), `#!/bin/sh\necho ran > '${marker.replace(/\\/g, '/')}'\n`, { mode: 0o755 });
+    raw(P, 'remote', 'add', 'origin', first); raw(P, 'config', '--add', 'remote.origin.url', './evil.git');
+    await rejects(git.push(P, 'origin'), /more than one address/);
+    assert.ok(!fs.existsSync(marker), 'the hidden repository\'s hook did not run'); }
 
   // ---------- push, clone, sync state ----------
   const s0 = await git.syncState(A, 'origin'); assert.deepStrictEqual([s0.branch, s0.hasRemoteBranch, s0.ahead, s0.behind], ['main', false, 0, 0], 'nothing yet');
