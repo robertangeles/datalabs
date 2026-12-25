@@ -1,6 +1,7 @@
 // Guide me: one step at a time beside the diagram, with Next, Skip, Stop and Back. Preview launch only.
-const assert = require('assert');
-const { launch, tmp, until } = require('../helpers');
+const assert = require('assert'), fs = require('fs'), path = require('path');
+const { launch, stub, tmp, until } = require('../helpers');
+const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
   test('ai guide: a normal launch has no Guide me', async () => {
@@ -39,5 +40,57 @@ module.exports = test => {
     await press('Start or continue'); await step(1);
     assert.strictEqual(await page.evaluate(() => JSON.stringify(M)), before);
     await app.close();
+  });
+
+  test('ai guide: ask at a step, accept a suggestion from a business need, undo it', async () => {
+    const fake = await createProvider(), ud = tmp();
+    fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
+    const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1' } });
+    try {
+      await stub(app, 'showMessageBox', { response: 1 });
+      await until(page, () => !!document.getElementById('ai-guide'));
+      await page.evaluate(async () => { await api.ai.enable(); await api.ai.acceptTerms('local'); });
+      const body = page.locator('#hc-body'), dlg = page.locator('#ai-chat'), question = dlg.getByLabel('Question');
+      const guide = name => body.getByRole('button', { name, exact: true }).click(), press = name => dlg.getByRole('button', { name, exact: true }).click();
+      const shot = async name => { if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-guide-${name}.png` }); };
+      const before = await page.evaluate(() => snap());
+      await page.keyboard.press('F1'); await page.click('#ai-guide');
+
+      // Ask: the question names the step, the user adds the need, and the bytes shown are the bytes sent
+      await guide('Ask about this step');
+      assert.match(await question.inputValue(), /Find the entities/);
+      assert.strictEqual(await dlg.getByLabel('Mode', { exact: true }).inputValue(), 'ask');
+      await question.press('Control+End'); await question.pressSequentially('We sell books to customers.');
+      await dlg.getByLabel('Model name').fill('synthetic-model');
+      await press('Preview'); await dlg.getByRole('button', { name: 'Send', exact: true }).waitFor();
+      const shown = await dlg.getByLabel('Exact request').textContent();
+      assert.match(shown, /Find the entities.*We sell books to customers\./);
+      assert.strictEqual(fake.connections.length, 0); await shot('ask');
+      fake.script(answer('Start with Customer and Book.'));
+      await press('Send'); await dlg.getByText('Start with Customer and Book.').waitFor();
+      assert.deepStrictEqual(fake.requests[0].body, Buffer.from(shown));
+      await press('Close'); await body.getByText('Guide me: step 1 of 7').waitFor();
+
+      // Suggest changes: reviewed, accepted, checked by Next, then undone in one step
+      await guide('Suggest changes');
+      assert.strictEqual(await dlg.getByLabel('Mode', { exact: true }).inputValue(), 'propose');
+      fake.script(answer(JSON.stringify([{ op: 'addEntity', ref: 'c', n: 'Customer' }, { op: 'addEntity', ref: 'b', n: 'Book' }])));
+      await press('Preview'); await press('Send');
+      const accept = page.locator('#ai-review').getByRole('button', { name: 'Accept all (one undo step)' });
+      await accept.waitFor(); await shot('review');
+      assert.strictEqual(await page.evaluate(() => snap()), before);
+      await accept.click(); await dlg.getByText('Changes applied.').waitFor();
+      assert.deepStrictEqual(await page.evaluate(() => M.e.map(e => e.n)), ['Customer', 'Book']);
+      await press('Close'); await guide('Next'); await body.getByText('Guide me: step 2 of 7').waitFor(); await shot('step');
+      await page.keyboard.press('Control+z');
+      assert.deepStrictEqual(await page.evaluate(() => M.e), []);
+
+      // Only the logical model can be changed; Skip and Stop still work
+      await page.evaluate(() => { VIEW = 'physical'; });
+      await guide('Suggest changes'); await body.getByText('Change Model level to Logical first.').waitFor();
+      assert.ok(await dlg.isHidden());
+      await guide('Skip'); await body.getByText('Guide me: step 3 of 7').waitFor();
+      await guide('Stop'); assert.ok(await page.locator('#help').isHidden());
+    } finally { await app.close(); await fake.close(); }
   });
 };
