@@ -4,11 +4,16 @@ const { createHash, randomUUID } = require('node:crypto');
 const { build, checkRequestBody } = require('./ai-payload.js');
 const { TARGETS, WIRES } = require('./ai-providers.js');
 const { redactQuestion } = require('./ai-redact.js');
-const { propose } = require('./ai-worker.js');
+const { propose, NOT_JSON } = require('./ai-worker.js');
+const { HAS_DESCRIPTION } = require('./ai-invariant.js');
 
 const AUDIT_WARNING = 'The AI log could not be updated.';
 const MASK_WARNING = 'Something in your question looked like a key or password, so it was masked.';
 const REFUSED = 'The proposed change was refused. Your model has not changed.';
+const WHY = {
+  [HAS_DESCRIPTION]: 'The assistant cannot delete something that has a description. Your model has not changed. Delete it yourself.',
+  [NOT_JSON]: 'The reply was not usable as a change. Your model has not changed. Ask again.',
+};
 const STALE = 'This proposal can no longer be used. Ask again.';
 const hash = model => createHash('sha256').update(JSON.stringify(model) ?? '').digest('hex');
 const SHOWN = new Set(['EXCLUDED_NAME', 'PAYLOAD_TOO_LARGE', 'COMBINING_MARKS']); // safe, fixed-format messages
@@ -49,7 +54,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
   // Checks the reply off the main thread and keeps the result until one claim. Never asks the provider again.
   async function review(s, { previewId, provider, modelName, job, modelHash }, text, signal) {
     let result;
-    try { result = await propose({ ...job, text }, signal); } catch { return { error: signal.aborted ? 'Cancelled.' : REFUSED }; }
+    try { result = await propose({ ...job, text }, signal); } catch (e) { return { error: signal.aborted ? 'Cancelled.' : WHY[e.message] || REFUSED }; }
     if (signal.aborted) return { error: 'Cancelled.' };
     const { model, groups, counts } = result, proposalId = randomUUID();
     s.proposal = { proposalId, previewId, provider, modelName, modelHash, model };

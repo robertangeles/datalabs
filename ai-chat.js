@@ -50,6 +50,7 @@
 
   async function send() {
     const mine = ++step, id = previewId, asked = question.value;
+    const source = `AI-generated, unverified · ${provider.selectedOptions[0].textContent} · ${model.value.trim()}`;
     show('busy', 'Sent. Waiting for the answer…');
     stop.focus();
     const r = await call(() => api.ai.send(doc.id, id));
@@ -57,7 +58,7 @@
     previewId = '';
     if (r.proposalId) return propose(r);
     if (typeof r.answer !== 'string') return show('idle', [r.error, r.warning].filter(Boolean).join(' '));
-    chats.get(doc).append(el('p', {}, el('b', { textContent: 'You: ' }), asked), el('p', {}, el('b', { textContent: 'Assistant: ' }), r.answer));
+    chats.get(doc).append(el('p', {}, el('b', { textContent: 'You: ' }), asked), el('p', {}, el('b', { textContent: 'Assistant: ' }), r.answer), el('p', {}, el('small', { textContent: source })));
     question.value = '';
     show('idle', r.warning);
     turns.scrollTop = turns.scrollHeight; question.focus();
