@@ -111,6 +111,10 @@ module.exports = test => {
       https.request = o => request({ ...o, lookup: undefined, hostname: '127.0.0.1', servername: 'localhost', port, ca });
     }, { port: fake.port, ca: String(fake.ca) });
     assert.deepStrictEqual(await s.page.evaluate(k => api.ai.setKey('openai', k), KEY), { ok: true });
+    await stub(s.app, 'showMessageBox', { response: 0 }); // Cancel in main's dialog
+    assert.deepStrictEqual(await s.send(await s.preview()), { error: 'Not sent. Nothing left this computer.' });
+    assert.strictEqual(fake.connections.length, 0);
+    await stub(s.app, 'showMessageBox', { response: 1 });
     fake.script(echoKeyInBody()); fake.pause();
     const p = await s.preview(), flight = s.send(p);
     await arrived(fake);
