@@ -54,6 +54,7 @@ module.exports = test => {
       await press('Preview'); await button('Send').waitFor();
       const shown = await body.textContent();
       await press('Send'); await says('<b id="bad">First</b> answer');
+      await says('AI-generated, unverified · the local model · synthetic-model');
       assert.deepStrictEqual(fake.requests[0].body, Buffer.from(shown));
       assert.strictEqual(await page.locator('#bad').count(), 0);
       await shot('answer');

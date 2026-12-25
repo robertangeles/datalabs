@@ -7,6 +7,7 @@ const OPS_MAX = 2 * 1024 * 1024;
 // Generated foreign keys copy names into every child, so a small list can grow a model far beyond its own size.
 const GROWTH_MAX = 8 * 1024 * 1024;
 const DEPTH_MAX = 64;
+const NOT_JSON = 'Proposal is not JSON';
 const jsonBytes = value => Buffer.byteLength(JSON.stringify(value));
 
 // The provider's text. Depth is checked first because JSON.parse calls the reviver recursively.
@@ -34,7 +35,7 @@ async function propose(job, signal) {
   return offThread('ai-worker.js', job, { ms: 10_000, mb: 512, signal });
 }
 
-if (isMainThread) module.exports = { propose };
+if (isMainThread) module.exports = { propose, NOT_JSON };
 else {
   try {
     requireLogical(workerData);
@@ -51,5 +52,5 @@ else {
     syncConcepts(candidate); syncPhysical(candidate);
     if (jsonBytes(candidate) > jsonBytes(baseModel) + GROWTH_MAX) throw new Error('Proposal grows the model too much.');
     parentPort.postMessage({ ok: true, reply: finish(candidate) });
-  } catch (e) { parentPort.postMessage({ ok: false, error: String(e?.message || e) }); }
+  } catch (e) { parentPort.postMessage({ ok: false, error: e instanceof SyntaxError ? NOT_JSON : String(e?.message || e) }); }
 }
