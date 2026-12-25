@@ -155,8 +155,9 @@ async function run(dir, args, { input, timeout = 60000, allowFail = false, buffe
 }
 
 // ---------------- the worktree <-> files ----------------
-function realDirs(dir) { // folders this format owns (and the lock folder) must be real directories, never symlinks (a symlink would let a hostile repo make us write elsewhere)
-  for (const d of [...REPO.DIRS, 'locks']) {
+function realDirs(dir, rels = []) { // folders this format owns (and the lock folder) must be real directories, never symlinks (a symlink would let a hostile repo make us write elsewhere)
+  const parents = rels.flatMap(r => r.split('/').slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join('/'))); // every folder above a file about to be written (owned/<id>/...)
+  for (const d of new Set([...REPO.DIRS, 'locks', 'owned', ...parents])) {
     const p = path.join(dir, d);
     let st; try { st = fs.lstatSync(p); } catch { continue; }
     if (!st.isDirectory()) throw new Error(`"${d}" in this repository is a link or a file, not a folder; refusing to touch it.`);
@@ -164,7 +165,7 @@ function realDirs(dir) { // folders this format owns (and the lock folder) must 
 }
 // Make the worktree's managed files exactly `files` (Map path -> text). Returns the paths that changed.
 function writeWorktree(dir, files) {
-  realDirs(dir);
+  realDirs(dir, [...files.keys()]); // all checked before the first write
   const changed = [];
   for (const [rel, text] of files) {
     if (!REPO.isManaged(rel)) throw new Error('internal: refusing to write ' + rel);
@@ -220,7 +221,10 @@ async function init(dir) {
     await run(dir, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
   }
   const attrs = path.join(dir, '.gitattributes');
-  if (!fs.existsSync(attrs)) fs.writeFileSync(attrs, '*.json text eol=lf\n'); // identical bytes on every OS => no spurious diffs
+  if (!fs.existsSync(attrs)) { // a link that points at nothing yet would create a file wherever it points ('wx' alone does not stop that on Windows)
+    if (fs.lstatSync(attrs, { throwIfNoEntry: false })) throw new Error('".gitattributes" in this repository is a link that leads nowhere; refusing to write through it.');
+    fs.writeFileSync(attrs, '*.json text eol=lf\n', { flag: 'wx' }); // identical bytes on every OS => no spurious diffs
+  }
   return dir;
 }
 async function branchName(dir) { const r = await run(dir, ['symbolic-ref', '--short', '-q', 'HEAD'], { allowFail: true }); return r.code === 0 ? r.stdout.trim() : null; }
@@ -540,6 +544,8 @@ async function lock(dir, id, author, release, force) {
   else if (cur && !me) throw new Error(`Already locked by ${cur.owner.name} since ${cur.since}.`);
   realDirs(dir);
   const p = path.join(dir, rel);
+  const st = fs.lstatSync(p, { throwIfNoEntry: false });
+  if (st && !st.isFile()) throw new Error(`"${rel}" in this repository is a link or a folder, not a file; refusing to touch it.`);
   if (release) fs.rmSync(p, { force: true });
   else { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, REPO.stable({ id, owner: author, since: new Date().toISOString() })); }
   await run(dir, ['add', '-A', '--', rel]);
