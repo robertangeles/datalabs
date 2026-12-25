@@ -571,7 +571,7 @@ pn.addEventListener('input', ev => {
   else if (f === 'apt') { a.pt = a.pt || {}; setOrDrop(a.pt, tgt(), t.value.trim()); if (!Object.keys(a.pt).length) delete a.pt; }
   else if (f === 'in') idxOf(t.dataset.id).n = t.value;
   else if (f === 'vn') viewOf(sel).n = t.value; else if (f === 'vs') viewOf(sel).sql = t.value;
-  else if (f === 'ed') setOrDrop(ent(M, sel), 'd', t.value); else if (f === 'ad') setOrDrop(a, 'd', t.value);
+  else if (f === 'ed') { const e = ent(M, sel); setOrDrop(e, 'd', t.value); markTyped(e); } else if (f === 'ad') { setOrDrop(a, 'd', t.value); markTyped(a); }
   else if (f === 'vd') setOrDrop(viewOf(sel), 'd', t.value);
   else if (f === 'cn') { const c = conOf(M, sel); c.n = t.value; if (c.e) ent(M, c.e).n = t.value; }
   else if (f === 'cd') { const c = conOf(M, sel); setOrDrop(c, 'd', t.value); if (c.e) setOrDrop(ent(M, c.e), 'd', t.value); }
@@ -1264,7 +1264,7 @@ $('doc-filter').addEventListener('input', docRender);
 $('doc-table').addEventListener('input', ev => {
   const id = ev.target.dataset.did; if (!id) return;
   const [k, oid] = [id.slice(0, 1), id.slice(2)], o = k === 'e' ? ent(M, oid) : attr(M, oid);
-  setOrDrop(o, 'd', ev.target.value); commit('doc' + oid); // no re-render: the field being typed in keeps focus
+  setOrDrop(o, 'd', ev.target.value); markTyped(o); commit('doc' + oid); // no re-render: the field being typed in keeps focus
 });
 async function saveReport(kind) {
   $('doc-err').textContent = '';
