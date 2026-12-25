@@ -102,13 +102,14 @@ function byId(items) {
 }
 
 const namesOf = (items, ...keys) => items.flatMap(o => keys.map(key => own(o, key))).filter(v => typeof v === 'string' && v.length);
-// Entity and view names are always denied. Column, domain and schema names stay
-// usable when a kept object already sends the same name.
+// Entity and view names are always denied. Column names, view column aliases,
+// domain and schema names stay usable when a kept object already sends the same name.
 function deniedNames(withheld, { e, a, v, domains, schemas }) {
   const hidden = items => items.filter(o => withheld.has(o)), kept = items => items.filter(o => !withheld.has(o));
-  const names = new Set(namesOf(hidden([...e, ...v]), 'n', 'pn')), columns = namesOf(kept(a), 'n', 'pn');
+  const names = new Set(namesOf(hidden([...e, ...v]), 'n', 'pn')), vc = v.flatMap(o => rows(o, 'vc'));
+  const columns = [...namesOf(kept(a), 'n', 'pn'), ...namesOf(kept(vc), 'al')];
   for (const [secret, sent] of [
-    [namesOf(hidden(a), 'n', 'pn'), columns],
+    [[...namesOf(hidden(a), 'n', 'pn'), ...namesOf(hidden(vc), 'al')], columns],
     [namesOf(hidden(domains), 'n'), [...columns, ...namesOf(kept(domains), 'n')]],
     [[...namesOf(hidden(schemas), 'n'), ...namesOf(hidden([...e, ...v]), 'sc')], [...namesOf(kept(schemas), 'n'), ...namesOf(kept([...e, ...v]), 'sc')]],
   ]) {
@@ -297,7 +298,14 @@ const nameFields = {
 };
 
 // Compare one spelling: no invisible characters, composed and compatibility forms merged.
-const folded = text => text.replace(/\p{Default_Ignorable_Code_Point}/gu, '').normalize('NFKC');
+// NFKC is quadratic on long combining-mark runs, so refuse them first. Unicode's Stream-Safe
+// limit is 30. The two halfwidth kana marks are not \p{M} but normalize to marks.
+const longMarkRun = /[\p{M}\uff9e\uff9f]{31}/u;
+function folded(text) {
+  const visible = text.replace(/\p{Default_Ignorable_Code_Point}/gu, '');
+  if (longMarkRun.test(visible)) throw Object.assign(new Error('Request has too many combining marks in a row. Change the input.'), { code: 'COMBINING_MARKS' });
+  return visible.normalize('NFKC');
+}
 function nameMatcher(names) {
   const word = '[\\p{L}\\p{M}\\p{N}_]', patterns = [];
   const literals = [...new Set([...names].flatMap(n => [n, folded(n)]))].filter(Boolean).map(n => RegExp.escape(n));
@@ -365,6 +373,10 @@ function build(M, scope = null, switches = {}) {
     columns.set(id, numbered(rows(v, 'vc'), `${alias}.`));
     origins.set(id, new Map(tb.map(t => [own(t, 'id'), own(t, 'e')])));
   }
+  // Local only: what this payload sends, for the history check and the audit counts.
+  const sentIds = new Set(Object.entries(maps).flatMap(([kind, map]) => [...map.keys()].map(id => `${kind}:${id}`)));
+  const objects = rows(M, 'e').length + rows(M, 'views').length, n_sent = e.length + views.length;
+  const counts = { n_sent, n_excluded: objects - n_sent, n_unclassified: unclassified.count, n_overridden: overridden.size };
   const aliasMap = new Map([E, A, maps.R].flatMap(m => [...m].map(([id, alias]) => [alias, id])));
   // Walk original positions so excluded rows do not shift local field paths.
   function project(kind, data, path, view) {
@@ -408,7 +420,7 @@ function build(M, scope = null, switches = {}) {
   const ready = sized(OPEN + json + CLOSE, own(switches, 'maxBytes'));
   if (deniedNames.size && mentions(ready.payload, deniedNames)) refuseExcluded();
   for (const entry of unclassified.entities) if (typeof entry.name === 'string') entry.name = escapedName(entry.name);
-  return { ...ready, aliasMap, sentText: new Set(), unclassified, overridden, withheldNames, deniedNames };
+  return { ...ready, aliasMap, sentText: new Set(), unclassified, overridden, withheldNames, deniedNames, sentIds, counts };
 }
 
 module.exports = { build, checkRequestBody, excludedRefs, REGISTER };
