@@ -3,6 +3,8 @@ const test = require('node:test'), assert = require('node:assert/strict'), dns =
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { createAudit } = require('../ai-audit.js');
 const { createAiAdmission } = require('../ai-admission.js'), { createAiSessions } = require('../ai-sessions.js');
 const transport = require('../ai-transport.js'), { createTlsProvider } = require('./ai-fakes/tls-provider');
+const { createProvider } = require('./ai-fakes/provider'), { createAiCredentials } = require('../ai-credentials.js');
+const { PROVIDER_TERMS } = require('../ai-providers.js'), OPTS = require('../options-store.js');
 
 const KEY = 'synthetic"key-fixture', HOST = 'api.openai.com';
 const answer = text => JSON.stringify({ choices: [{ message: { content: text } }] });
@@ -126,4 +128,69 @@ test('the real audit writer accepts every row and stores no text or path', { ski
   const log = fs.readFileSync(path.join(userData, 'ai-audit.jsonl'), 'utf8');
   assert.deepEqual(log.trim().split('\n').map(x => JSON.parse(x).event), ['send', 'answer', 'history_dropped']);
   assert.doesNotMatch(log, /shop|Table_|question|First/i);
+});
+
+// Real credentials guard, admission, sessions and transport against a synthetic loopback server.
+async function localRig(t, { change = () => {}, appendOk = true, provider = 'local', keyring = () => assert.fail('keyring touched') } = {}) {
+  const fake = await createProvider(); t.after(() => fake.close());
+  const ts = '2026-12-21T00:00:00.000Z', ack = version => ({ version, ts }), rows = [];
+  const l = { fake, rows, server: { host: '127.0.0.1', port: fake.port, listenerPorts: [] },
+    options: { 'ai.on': true, 'ai.disclosure': ack(OPTS.disclosureVersion), 'ai.terms': { [provider]: ack(PROVIDER_TERMS[provider].version) } } };
+  const { binding } = createAiCredentials({ read: () => l.options, keyring, getSecret: async () => null, setSecret: keyring, revokeSecret: keyring,
+    localServer: () => l.server, now: () => Date.parse(ts) });
+  const audit = { append: async row => { rows.push(row); if (row.event === 'send') change(l); return { ok: appendOk }; } };
+  const api = createAiSessions({ audit, app: '1.0.0', admission: createAiAdmission({ app: '1.0.0', audit, binding, send: transport.send }) });
+  l.preview = extra => api.preview('doc', ask({ provider, ...extra }));
+  l.send = p => api.send('doc', p.previewId);
+  return l;
+}
+
+test('Local: the loopback server gets exactly the previewed bytes once, without a key or the keyring', async t => {
+  // A host or port in the request is ignored: only main's settings choose the server.
+  const l = await localRig(t), p = await l.preview({ question: 'Größe — 表 \u{1F600}', host: '127.0.0.2', port: 9, listenerPorts: [] });
+  assert.equal((await l.send(p)).answer, 'ok');
+  assert.ok((await l.send(p)).error);
+  assert.equal(l.fake.connections.length, 1); assert.equal(l.fake.requests.length, 1);
+  const [{ body, headers }] = l.fake.requests;
+  assert.deepEqual(body, Buffer.from(p.body)); assert.equal(headers.authorization, undefined);
+  assert.deepEqual(l.rows.map(x => [x.event, x.provider]), [['send', 'local'], ['answer', 'local']]);
+  assert.equal(l.rows[0].route, 'local'); assert.equal(l.rows[0].bytes_out, body.length);
+  if (process.platform !== 'linux') return;
+  const userData = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'loc-')); t.after(() => fs.rmSync(userData, { recursive: true, force: true }));
+  const writer = createAudit({ userData, salt: Buffer.alloc(32) });
+  for (const row of l.rows) assert.deepEqual(writer.append(row), { ok: true }, 'the real audit writer accepts the row');
+});
+
+test('Local: assistant off, old consent, a changed server or a failed audit write give zero connections', async t => {
+  const old = { version: 1, ts: '2026-12-21T00:00:00.000Z' };
+  const changes = {
+    off: l => { l.options = { ...l.options, 'ai.on': false }; },
+    'old terms': l => { l.options = { ...l.options, 'ai.terms': { local: old } }; },
+    'no terms': l => { l.options = { ...l.options, 'ai.terms': {} }; },
+    'other disclosure': l => { l.options = { ...l.options, 'ai.disclosure': { ...old, version: OPTS.disclosureVersion + 1 } }; },
+    'no server': l => { l.server = null; },
+  };
+  for (const [name, change] of Object.entries(changes)) {
+    const before = await localRig(t), p = await before.preview();
+    change(before);
+    assert.ok((await before.send(p)).error, name);
+    assert.deepEqual([before.fake.connections.length, before.rows.length], [0, 0], name);
+  }
+  changes['other port'] = l => { l.server = { ...l.server, port: l.server.port === 65535 ? 65534 : l.server.port + 1 }; };
+  for (const [name, change] of Object.entries(changes)) {
+    const during = await localRig(t, { change });
+    assert.ok((await during.send(await during.preview())).error, name);
+    assert.equal(during.fake.connections.length, 0, name);
+    assert.deepEqual(during.rows.map(x => x.event), ['send', 'cancelled'], name);
+  }
+  const failed = await localRig(t, { appendOk: false });
+  assert.match((await failed.send(await failed.preview())).error, /log cannot be written/);
+  assert.equal(failed.fake.connections.length, 0);
+});
+
+test('a hosted provider without a key is still refused, even with a local server set', async t => {
+  const lookup = t.mock.method(dns, 'lookup', () => assert.fail('DNS reached'));
+  const l = await localRig(t, { provider: 'openai', keyring: async () => true });
+  assert.ok((await l.send(await l.preview())).error);
+  assert.deepEqual([lookup.mock.callCount(), l.fake.connections.length, l.rows.length], [0, 0, 0]);
 });
