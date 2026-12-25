@@ -145,3 +145,12 @@ test('dormant: no page or main script loads it, and it has no generic write or s
   for (const f of ['index.html', 'main.js', 'preload.js', 'options-dialog.js', 'shell.js', 'app.js']) assert.doesNotMatch(src(f), /ai-first-run|createAiFirstRun/, f);
   assert.doesNotMatch(src('ai-first-run.js'), /optionsSet|localStorage|sessionStorage|indexedDB|innerHTML/);
 });
+
+test('the key window opens on the provider in use', () => {
+  const picked = using => {
+    const root = doc.createElement('div');
+    createAiFirstRun(root, { ai: {}, cards: PROVIDER_TERMS, on: true, using });
+    return all(root).find(e => e.tag === 'select').value;
+  };
+  assert.deepEqual(['openai', 'xai', 'local', ''].map(picked), ['openai', 'xai', 'anthropic', 'anthropic']);
+});
