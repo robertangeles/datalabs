@@ -100,10 +100,22 @@ test('generic options:set keeps the stored ai subtree', async () => {
   assert.deepEqual(OPTS.aiPart(written), OPTS.aiPart(OPTS.defaults()));
 });
 
-test('preload forwards no attestation, and main wires ai only for an unpackaged preview', () => {
+test('preload forwards no attestation, and main wires ai for installed Linux and Windows or a source preview, with MCP in the preview only', () => {
   let api; const sent = [];
   vm.runInNewContext(src('preload.js'), { require: () => ({ contextBridge: { exposeInMainWorld: (_, a) => { api = a; } }, ipcRenderer: { invoke: (...a) => sent.push(a), on() {} } }) });
   api.ai.enable({ version: 1 }); api.ai.acceptTerms('openai', { version: 1 }); api.ai.turnOff({ version: 1 });
   assert.deepEqual(sent, [['ai:enable'], ['ai:acceptTerms', 'openai'], ['ai:turnOff']]);
-  assert.match(src('main.js'), /if \(!app\.isPackaged && process\.env\.ARCHOS_AI_PREVIEW === '1'\) \{\s+const ai = require\('\.\/ai-main\.js'\)/);
+  const gate = src('main.js').match(/const preview = [\s\S]*?closeAiDoc = ai\.closeDoc;\n  \}/)[0];
+  const wired = (isPackaged, platform, env) => {
+    let got = 'none';
+    const scope = { app: { isPackaged, getPath() {} }, process: { platform, env: { ARCHOS_AI_PREVIEW: env } }, handlers: {}, closeAiDoc: null, openDocs: 0, dialog: 0, safeStorage: 0, win: 0, options: 0, writeAtomic: 0, dataFile: 0, getSecret: 0, setSecret: 0, secretFile: 0,
+      require: () => ({ createAiHandlers: o => { got = o.mcp ? 'ai+mcp' : 'ai'; return {}; } }) };
+    vm.runInNewContext(gate, scope);
+    return got;
+  };
+  for (const env of [undefined, '1']) {
+    assert.equal(wired(true, 'linux', env), 'ai'); assert.equal(wired(true, 'win32', env), 'ai');
+    assert.equal(wired(true, 'darwin', env), 'none');
+  }
+  assert.equal(wired(false, 'linux', '1'), 'ai+mcp'); assert.equal(wired(false, 'linux', undefined), 'none');
 });

@@ -742,10 +742,12 @@ function createWindow() {
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
-  // AI Assistant stays off for users: a packaged build registers no ai:* handler and ignores the variable.
-  if (!app.isPackaged && process.env.ARCHOS_AI_PREVIEW === '1') {
+  // AI Assistant: installed Linux and Windows apps carry it, off until the user turns it on (ai.on); a source run needs ARCHOS_AI_PREVIEW=1.
+  // The MCP server is for the source preview only: a packaged build ignores the variable.
+  const preview = !app.isPackaged && process.env.ARCHOS_AI_PREVIEW === '1';
+  if (preview || (app.isPackaged && (process.platform === 'linux' || process.platform === 'win32'))) {
     const ai = require('./ai-main.js').createAiHandlers({
-      app, openDocs, dialog, safeStorage, window: () => win, userData: app.getPath('userData'), read: options,
+      app, mcp: preview, openDocs, dialog, safeStorage, window: () => win, userData: app.getPath('userData'), read: options,
       write: next => writeAtomic(dataFile('options.json'), JSON.stringify(next)), getSecret, setSecret,
       revokeSecret: async key => { await secretFile().remove(key); return { ok: true }; },
     });

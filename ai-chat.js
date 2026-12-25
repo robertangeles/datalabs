@@ -1,4 +1,4 @@
-// AI Assistant chat: ask, read the exact request, then Send or Cancel. Like ai-ui.js, injected in an unpackaged preview launch only.
+// AI Assistant chat: ask, read the exact request, then Send or Cancel. Injected by ai-main.js, like ai-ui.js.
 /* global openAiReviewDialog -- ai-review-dialog.js, injected just before this file */
 let openAiChat; // set below, used by model-review.js
 (() => {

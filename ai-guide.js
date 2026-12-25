@@ -1,4 +1,4 @@
-// Guide me: from a business need to a finished model, one step at a time in the Help panel. Preview launch only, like ai-ui.js.
+// Guide me: from a business need to a finished model, one step at a time in the Help panel. Injected by ai-main.js, like ai-ui.js.
 // It never changes the model: the user does each step, and Next reads the model to check it. Help from the assistant goes through ai-chat.js,
 // with its preview, review, accept and undo.
 const AI_GUIDE = (() => {

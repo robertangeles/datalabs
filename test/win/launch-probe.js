@@ -1,5 +1,5 @@
-// node test/win/launch-probe.js: attach to the packaged app on debugging port 9333, print its title and version, and fail if it exposes any AI Assistant.
-// The app and this probe start from one shell with ARCHOS_AI_PREVIEW=1, so the packaged build is seen to ignore the variable.
+// node test/win/launch-probe.js: attach to a freshly installed app (Linux or Windows) on debugging port 9333, print its title and version, and
+// fail unless the AI Assistant is there but off and the MCP server is absent. Start the app and this probe with ARCHOS_AI_PREVIEW=1: the build must ignore it.
 const { chromium } = require('playwright-core'), assert = require('assert');
 (async () => {
   assert.strictEqual(process.env.ARCHOS_AI_PREVIEW, '1', 'set ARCHOS_AI_PREVIEW=1 before starting the app and this probe');
@@ -7,18 +7,16 @@ const { chromium } = require('playwright-core'), assert = require('assert');
   const page = b.contexts()[0].pages()[0];
   await page.waitForLoadState('load');
   await page.waitForSelector('#about-v', { state: 'attached' });
-  // Every ai call must be refused for having no handler; a call that answers, fails otherwise or waits on a dialog is a leak.
-  const calls = await page.evaluate(() => Promise.all(Object.entries(api.ai).map(async ([name, fn]) => [name, await Promise.race([
-    fn().then(() => 'answered', e => /No handler registered/.test(e.message) ? 'no handler' : e.message),
-    new Promise(done => setTimeout(done, 3000, 'no reply')),
-  ])])));
-  assert.ok(calls.length, 'the page has ai calls to try');
-  await page.waitForTimeout(2000); // the preview adds its scripts just after load
+  await page.waitForSelector('#ai-open', { state: 'attached' }); // the assistant's scripts arrive just after load
+  assert.strictEqual(await page.evaluate(async () => (await api.optionsGet())['ai.on']), false, 'the assistant starts off');
+  // While off, document and port calls answer "off"; the MCP calls have no handler at all.
+  const calls = await page.evaluate(() => Promise.all(['preview', 'send', 'claim', 'port', 'mcp', 'mcpPropose', 'mcpShared'].map(name =>
+    api.ai[name]({}).then(r => r?.error ?? 'answered', e => /No handler registered/.test(e.message) ? 'no handler' : e.message))));
+  assert.deepStrictEqual(calls, ['off', 'off', 'off', 'off', 'no handler', 'no handler', 'no handler']);
   await page.keyboard.press('F1');
   await page.locator('#help').waitFor();
-  const shown = await page.evaluate(() => [...document.querySelectorAll('#ai-open, #ai-ask, #ai-chat, #ai-dlg, script[src^="ai-"]')].map(e => e.id || e.getAttribute('src')));
-  const leaks = [...calls.filter(([, r]) => r !== 'no handler').map(c => c.join(': ')), ...shown];
-  assert.deepStrictEqual(leaks, [], `AI Assistant exposed: ${leaks.join(', ')}`);
-  console.log(`${await page.title()} | ${await page.locator('#about-v').textContent()} | no AI Assistant (${calls.length} ai calls refused, ARCHOS_AI_PREVIEW=1)`);
+  assert.strictEqual(await page.locator('[data-cmd=mcp], [data-cmd=mcpShared]').count(), 0, 'no MCP Server button');
+  assert.ok(await page.evaluate(() => !JSON.stringify(HELP.A).includes('MCP server')), 'Help does not offer the MCP server');
+  console.log(`${await page.title()} | ${await page.locator('#about-v').textContent()} | AI Assistant off, no MCP Server`);
   process.exit(0);
 })().catch(e => { console.log(e.message); process.exit(1); });
