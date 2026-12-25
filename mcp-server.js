@@ -1,4 +1,4 @@
-// MCP over one private Unix socket: one client at a time, approved before any reply, and no tools yet. ai-mcp.js starts and stops it.
+// MCP over one private Unix socket: one client at a time, approved before any reply, read-only tools. ai-mcp.js starts and stops it.
 const fs = require('node:fs'), os = require('node:os');
 const net = require('node:net');
 const { once } = require('node:events');
@@ -17,7 +17,7 @@ function socketPath(home) {
   return file;
 }
 
-function serve(socket, approve) {
+function serve(socket, approve, tools) {
   let state = 'await-init', rest = Buffer.alloc(0), discovered = false;
   const abort = new AbortController();
   const deadline = setTimeout(() => socket.destroy(), 60000).unref();
@@ -54,7 +54,8 @@ function serve(socket, approve) {
     } else if (state === 'ready') {
       if (!Object.hasOwn(msg, 'id')) return;
       if (!validId(id)) return socket.destroy();
-      if (method === 'tools/list') reply(id, { result: { tools: [] } });
+      if (method === 'tools/list') reply(id, { result: { tools: tools?.tools ?? [] } });
+      else if (method === 'tools/call' && tools) void tools.call(params, abort.signal).then(out => { if (!socket.destroyed) reply(id, out); }).catch(() => socket.destroy());
       else reply(id, { error: { code: -32601, message: 'Method not found' } });
     } else socket.destroy();
   }
@@ -71,20 +72,21 @@ function serve(socket, approve) {
   });
 }
 
-/** @param {{ home?: string, approve: (name: string, signal: AbortSignal) => boolean | Promise<boolean> }} config */
-function createMcpServer({ home = os.homedir(), approve }) {
+/** @param {{ home?: string, approve: (name: string, signal: AbortSignal) => boolean | Promise<boolean>, tools?: { tools: object[], call: Function } }} config */
+function createMcpServer({ home = os.homedir(), approve, tools }) {
   let server, client, startup, stopping;
   const close = s => new Promise(resolve => s.close(() => resolve()));
   async function start() {
     if (stopping) throw Error('MCP server is stopping');
     if (server) return startup;
     const file = socketPath(home);
-    const s = net.createServer(socket => {
+    // One answer can be as large as the shared payload limit.
+    const s = net.createServer({ highWaterMark: 1_048_576 }, socket => {
       socket.on('error', () => socket.destroy());
       if (client || startup || stopping) { socket.destroy(); return; }
       client = socket;
       socket.once('close', () => { if (client === socket) client = null; });
-      serve(socket, approve);
+      serve(socket, approve, tools);
     });
     s.on('error', () => { if (s.listening) void stop(); });
     server = s;
