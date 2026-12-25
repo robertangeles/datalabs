@@ -188,6 +188,33 @@ test('missing log is a no-op; clear removes all records and permits a fresh appe
   assert.equal(jsonl(file), '');
   assert.equal(fs.existsSync(`${file}.prune`), false);
   assert.deepEqual(audit.clear(), ok);
-  assert.deepEqual(audit.append(record()), ok);
+  assert.deepEqual(audit.append(record({ req: '11111111-2222-3333-4444-555555555555' })), ok);
   assert.equal(lines(jsonl(file)).length, 1);
+});
+
+test('confirmed Clear: cancel keeps rows; Clear leaves none, even after late writes', posix, async t => {
+  const { audit, file } = setup(t), sent = record({ event: 'send' });
+  delete sent.reason;
+  assert.deepEqual(audit.append(sent), ok);
+  const before = jsonl(file);
+  const answer = response => ({ showMessageBox: async (_, options) => {
+    assert.equal(options.cancelId, 0);
+    assert.equal(options.defaultId, 0);
+    return { response };
+  } });
+  assert.deepEqual(await audit.confirmClear(answer(0)), { ok: true, cancelled: true });
+  assert.deepEqual(await audit.confirmClear({ showMessageBox: async () => { throw new Error('no window'); } }), refused);
+  assert.equal(jsonl(file), before);
+  assert.deepEqual(await audit.confirmClear(answer(1)), ok);
+  assert.equal(jsonl(file), '');
+  assert.deepEqual(audit.append(sent), refused); // Unrecorded send: the caller must not send.
+  assert.equal(jsonl(file), '');
+  assert.deepEqual(audit.append({ ...sent, event: 'answer' }), ok); // Late write: dropped, no warning.
+  assert.equal(jsonl(file), '');
+  assert.deepEqual(audit.append({ ...sent, req: '11111111-2222-3333-4444-555555555555' }), ok);
+  assert.equal(lines(jsonl(file)).length, 1);
+});
+
+test('packaged app includes the audit writer', () => {
+  assert.ok(require('../package.json').build.files.includes('ai-audit.js'));
 });
