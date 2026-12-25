@@ -4,6 +4,8 @@ const { entNameProblem, fkLinks, parentKey, validate } = require('./model');
 
 const pointer = path => '/' + path.map(x => String(x).replaceAll('~', '~0').replaceAll('/', '~1')).join('/');
 const refuse = path => { throw new Error(`Proposal cannot change ${pointer(path)}`); };
+// Descriptions are never sent, so the assistant may not remove one.
+const HAS_DESCRIPTION = 'Proposal deletes a described object';
 const own = (o, key) => o != null && Object.hasOwn(o, key) ? o[key] : undefined;
 const byId = (list, path) => {
   const map = new Map();
@@ -134,6 +136,7 @@ function invariant({ baseModel, aliasMap, sentText, scope = null, switches }) {
         if (k === 'e' && field === 'a') continue; // checked as individual attribute objects below
         if (field === 'd' && (k !== 'r' || !creating) && textSent(creating ? undefined : info, field) && !(creating && newFk.has(o.id))) continue;
         if (copied(field, value)) continue;
+        if (field === 'd' && !creating) throw new Error(HAS_DESCRIPTION);
         if (field === 'no' && k !== 'a' || k === 'e' && ['x', 'y'].includes(field) && (!creating || value === 0)) continue;
         const allowed = { e: 'id n', a: 'id n t pk nn fk', r: 'id p c ident card opt copt cd' };
         const rule = own(REGISTER[k.toUpperCase()], field);
@@ -202,4 +205,4 @@ function invariant({ baseModel, aliasMap, sentText, scope = null, switches }) {
   return { record, finish };
 }
 
-module.exports = { pathDiff, invariant };
+module.exports = { pathDiff, invariant, HAS_DESCRIPTION };

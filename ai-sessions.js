@@ -4,11 +4,16 @@ const { createHash, randomUUID } = require('node:crypto');
 const { build, checkRequestBody } = require('./ai-payload.js');
 const { TARGETS, WIRES } = require('./ai-providers.js');
 const { redactQuestion } = require('./ai-redact.js');
-const { propose } = require('./ai-worker.js');
+const { propose, NOT_JSON } = require('./ai-worker.js');
+const { HAS_DESCRIPTION } = require('./ai-invariant.js');
 
 const AUDIT_WARNING = 'The AI log could not be updated.';
 const MASK_WARNING = 'Something in your question looked like a key or password, so it was masked.';
 const REFUSED = 'The proposed change was refused. Your model has not changed.';
+const WHY = {
+  [HAS_DESCRIPTION]: 'The assistant cannot delete something that has a description. Your model has not changed. Delete it yourself.',
+  [NOT_JSON]: 'The reply was not usable as a change. Your model has not changed. Ask again.',
+};
 const STALE = 'This proposal can no longer be used. Ask again.';
 const hash = model => createHash('sha256').update(JSON.stringify(model) ?? '').digest('hex');
 const SHOWN = new Set(['EXCLUDED_NAME', 'PAYLOAD_TOO_LARGE', 'COMBINING_MARKS']); // safe, fixed-format messages
@@ -49,7 +54,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
   // Checks the reply off the main thread and keeps the result until one claim. Never asks the provider again.
   async function review(s, { previewId, provider, modelName, job, modelHash, live, who = { provider, model: modelName } }, text, signal) {
     let result;
-    try { result = await propose({ ...job, text }, signal); } catch { return { error: signal.aborted ? 'Cancelled.' : REFUSED }; }
+    try { result = await propose({ ...job, text }, signal); } catch (e) { return { error: signal.aborted ? 'Cancelled.' : WHY[e.message] || REFUSED }; }
     if (signal.aborted) return { error: 'Cancelled.' };
     const { model, groups, counts } = result, proposalId = randomUUID();
     s.proposal = { proposalId, previewId, who, modelHash, model, live };
@@ -78,7 +83,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         const proposing = mode === 'propose';
         if (proposing && namespace !== 'logical') return { error: 'Changes can be proposed only for the logical model.' };
         // The selection is applied first; the size limit then measures only what would be sent.
-        const { payload, deniedNames, sentIds, counts, aliasMap, sentText } = build(model, scope, { excludedIds });
+        const { payload, deniedNames, sentIds, counts, aliasMap, sentText, unclassified } = build(model, scope, { excludedIds });
         const reason = dropReason(s, provider, sentIds, scope);
         const logged = reason ? dropHistory(s, reason) : true;
         const request = wire.request(`${payload}\n\n${question}`, s.history, modelName, mode);
@@ -90,7 +95,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
           ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds } } }) };
         const ok = await logged;
         const warning = [question !== typed && MASK_WARNING, !ok && AUDIT_WARNING].filter(Boolean).join(' ');
-        return { previewId, body, bytes, estimatedTokens, ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
+        return { previewId, body, bytes, estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
       } catch (e) { return { error: SHOWN.has(e?.code) ? e.message : 'The request could not be prepared.' }; }
     },
     async send(docId, previewId) {

@@ -18,6 +18,7 @@ test('enable asks with main-owned text and stores only version and time', async 
   const r = rig();
   assert.deepEqual(await r.api.enable({ version: 99 }), { ok: true });
   assert.equal(r.asked[0].detail, DISCLOSURE);
+  assert.match(DISCLOSURE, /Tables you have not classified are sent\. Classify or exclude anything sensitive first\./);
   assert.deepEqual(OPTS.aiPart(OPTS.clean(r.disk)), { ...enabled, 'ai.terms': {}, 'ai.localPort': 0 });
 });
 
@@ -87,7 +88,7 @@ test('terms: feature state and version are rechecked at commit', async () => {
 test('stored consent: only {version, ts} is kept, and a stale disclosure loads as off', () => {
   const bad = { version: 1, ts: TS, text: 'x' };
   assert.equal(OPTS.clean({ ...enabled, 'ai.disclosure': bad })['ai.on'], false);
-  assert.equal(OPTS.clean({ ...enabled, 'ai.disclosure': { version: 2, ts: TS } })['ai.on'], false);
+  assert.equal(OPTS.clean({ ...enabled, 'ai.disclosure': { version: OPTS.disclosureVersion + 1, ts: TS } })['ai.on'], false);
   assert.deepEqual(OPTS.clean({ 'ai.terms': { openai: bad } })['ai.terms'], {});
 });
 
