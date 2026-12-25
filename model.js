@@ -406,8 +406,10 @@ function delRel(M, id) {
 
 // Remove a relationship but keep its columns as ordinary columns (what dropping a foreign key constraint does).
 function detachRel(M, id) {
-  const r = M.r.find(x => x.id === id);
+  const r = M.r.find(x => x.id === id), cols = new Map(M.e.flatMap(e => e.a.map(a => [a.id, a])));
   M.e.forEach(e => e.a.filter(a => linkOf(a, id)).forEach(a => {
+    // (in an independent physical model the column stays as a plain one: AI Assistant must still know whose key it copied, see aiView)
+    if (MOUNTS.has(M)) { const k = [...fkKeys(cols, a, x => [x.id, x.sourceId, x.aiFrom, ...(x.aiKey || [])], new Set(a.aiKey))]; if (k.length) a.aiKey = k; }
     const keep = fkLinks(a).filter(l => l.rel !== id); if (keep.length) return setLinks(a, keep); // still serves another relationship
     const notNull = a.pk || a.nn || !r.opt, src = typeSrc(M, a);
     a.t = src.t; if (src.pt) a.pt = { ...src.pt };
@@ -1019,9 +1021,15 @@ const aiMarked = s => !!s && (['confidential', 'restricted'].includes(s.cls) || 
 function aiView(M) {
   const m = MOUNTS.get(M); if (!m) return M;
   const sec = new Map(m.root.e.filter(e => aiMarked(e.sec)).flatMap(e => [e, ...e.a].map(o => [o.id, e.sec])));
-  // A plain column that was a foreign key to a marked key (aiKey) is held back by itself, as the foreign key was.
-  const hide = a => (!a.fk && [].concat(a.aiKey || []).some(x => sec.has(x)) ? { ...a, aiHide: true } : a);
-  const Y = { ...M, e: M.e.map(e => { const id = [e, ...e.a].flatMap(o => [o.sourceId, o.aiFrom]).find(x => sec.has(x)); return { ...e, a: e.a.map(hide), ...(id ? { sec: sec.get(id) } : {}) }; }),
+  const cols = new Map(m.root.e.flatMap(e => e.a.map(a => [a.id, a])));
+  const origins = o => [o.sourceId, o.aiFrom].filter(Boolean);
+  // A plain column that was a foreign key to a marked key is held back by itself, as the foreign key was: recorded (aiKey), or still a foreign key in the logical model.
+  const keys = a => [].concat(a.aiKey || [], ...origins(a).map(x => (cols.has(x) ? [...fkKeys(cols, cols.get(x), k => [k.id])] : [])));
+  const hide = a => (!a.fk && keys(a).some(x => sec.has(x)) ? { ...a, aiHide: true } : a);
+  // A physical model made independent before origins were recorded (no aiOrigins) may hold copies of marked columns that name no source: while any table is marked, such a table is held back.
+  const old = sec.size && !(m.root.physical.find(p => p.id === m.id) || {}).aiOrigins;
+  const unknown = e => old && (e.a.length ? !e.a.every(a => origins(a).some(x => cols.has(x))) : !origins(e).some(x => m.root.e.some(l => l.id === x)));
+  const Y = { ...M, e: M.e.map(e => { const id = [e, ...e.a].flatMap(origins).find(x => sec.has(x)); return { ...e, a: e.a.map(hide), ...(id ? { sec: sec.get(id) } : unknown(e) ? { aiUnknown: true } : {}) }; }),
     physical: M.physical.map(({ owned, ...q }) => q) }; // a plain copy that still holds the owned lists does not validate, so MCP would refuse it
   delete Y.udm;
   return Y;
