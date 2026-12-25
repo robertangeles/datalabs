@@ -40,6 +40,7 @@ function createAiCredentials({ read, keyring, getSecret, setSecret, revokeSecret
         return keyOK(key) ? { configured: true, lastFour: key.slice(-4) } : { configured: false };
       }),
       'ai:setKey': handler(['provider', 'key'], async ({ provider, key }) => {
+        if (!isProviderSelectable(provider)) return { error: 'This provider is not available.' };
         if (!keyOK(key)) return { error: 'Invalid AI request' };
         if (!await keyring()) return { error: NO_KEYRING };
         if (!on()) return { error: 'off' };

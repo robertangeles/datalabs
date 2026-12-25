@@ -1,6 +1,6 @@
 // First-run setup for AI Assistant. Dormant: no page loads it. It only asks main; ai-setup.js owns the consent wording, checks and storage.
 // ai: the preload's api.ai. cards: PROVIDER_TERMS rows, for display only. previous: the provider of the open conversation, if it has turns.
-const AI_HOSTED = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google', xai: 'xAI', meta: 'Meta' };
+const AI_HOSTED = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google', xai: 'xAI' };
 const AI_UNSAVED = 'AI Assistant is off until you close DataLabs, but that could not be saved. Choose Turn off to try again.';
 const AI_RESTARTED = 'Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.';
 
