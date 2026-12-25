@@ -9,6 +9,14 @@ test('click directions are exact words of a Help article', () => {
   }
 });
 
+test('steps 2 and 6 use the words on the screen', () => {
+  const text = n => STEPS[n - 1].click.map(c => c[1]).join('\n');
+  assert.doesNotMatch(text(2), /panel/); // the panel under the diagram starts hidden
+  assert.match(text(6), /At the Physical level this tab is called \*\*Columns\*\*/);
+  assert.match(text(6), /index.*\*\*Keys\*\* tab/);
+  assert.doesNotMatch(text(6), /The Attributes tab|Edit Entity/); // Physical has no Attributes tab, and its right-click menu says Edit Table
+});
+
 test('no step title brings in the star-schema guide, and the normalising step brings in its own', () => {
   const brief = s => instructionFor('ask', `I am on the step "${s.title}". Look at my model and tell me what to do next.`);
   for (const s of STEPS) assert.ok(!brief(s).includes(GUIDES.dimensional), s.title);

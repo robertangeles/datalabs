@@ -63,6 +63,22 @@ module.exports = test => {
       assert.match(await question.inputValue(), /^I am on the step "Find the entities"\. Propose [^\n]*\nIn my own words: We lend books\. $/);
       await press('Close'); await guide('Skip'); await guide('Ask about this step');
       assert.match(await question.inputValue(), /^I am on the step "Give each entity a key"\. Look [^\n]*\nIn my own words: We lend books\. $/);
+      // Words typed in front of the starter, inside it (also inside a word) and after it all survive, and the starter appears once
+      await question.press('Control+Home'); await question.pressSequentially('I am new. ');
+      await question.evaluate(q => { const at = q.value.indexOf('model and') + 3; q.setSelectionRange(at, at); }); await question.pressSequentially('XYZ');
+      await press('Close'); await guide('Ask about this step');
+      assert.match(await question.inputValue(), /^I am on the step "Give each entity a key"\. Look at my model and tell me what to do next\.\nIn my own words: I am new\. XYZ We lend books\. $/);
+      // Part of the starter replaced: the starter may repeat, but no letter of the user's own words is lost
+      const own = 'In my own shop we lend books to readers: adults and kids.';
+      await question.press('Control+End'); await question.press('Shift+Home'); await question.pressSequentially(own);
+      await press('Close'); await guide('Ask about this step');
+      assert.ok((await question.inputValue()).endsWith(`next.\n${own}`), await question.inputValue());
+      // An edit near the end of the starter, a deletion and an undo keep the words too
+      await question.fill(''); await press('Close'); await guide('Ask about this step');
+      await question.press('Control+End'); await question.press('ArrowLeft'); await question.press('ArrowLeft'); await question.pressSequentially(' (few)');
+      await question.press('Control+End'); await question.pressSequentially('We lend toys'); await question.press('Backspace'); await question.press('Control+z'); await question.press('Control+Shift+z');
+      await press('Close'); await guide('Ask about this step');
+      assert.match(await question.inputValue(), /^I am on the step "Give each entity a key"\. Look [^\n]*\nIn my own words:  \(few\) We lend toy$/);
       // A rewritten starter is the user's text too, and an emptied box stays empty
       await question.fill('My own question'); await press('Close'); await guide('Back'); await guide('Ask about this step');
       assert.match(await question.inputValue(), /In my own words: My own question$/);

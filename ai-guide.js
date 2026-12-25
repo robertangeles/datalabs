@@ -58,9 +58,8 @@ const AI_GUIDE = (() => {
     { title: 'Design the physical tables',
       why: 'The logical model says what is true; the physical model says how one database stores it. Choose the narrowest type that fits, exact decimals for money, and Not null unless "unknown" has a meaning. Add an index for columns you search or join on a lot; each one slows writes.',
       click: [['first-model', 'Change **Model level** (above the diagram) to **Physical** and choose a **Database** such as PostgreSQL.'],
-        ['entity-editor', 'Double-click an entity (or right-click it and choose **Edit Entity**).'],
-        ['entity-editor', 'At the Physical level this tab is called **Columns**.'],
-        ['entity-editor', 'The Attributes tab is the grid for everyday edits: names, types, keys and not null'],
+        ['entity-editor', 'Double-click an entity'],
+        ['entity-editor', '**Attributes**: the columns, as a grid you can add to, delete from and reorder. At the Physical level this tab is called **Columns**.'],
         ['keys-extra', '**Inversion entry / index**: not a rule, only speed. Add one on the **Keys** tab for columns you search or join on a lot.']],
       ask: 'Does every type fit the largest real value you expect?',
       check: (M, level) => {
