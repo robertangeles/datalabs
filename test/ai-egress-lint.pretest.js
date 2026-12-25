@@ -67,3 +67,16 @@ test('K-NET-6: non-network imports and Electron IPC stay legal in AI files', asy
   assert.deepEqual(await errors("import { ipcMain } from 'electron'; void ipcMain;", 'ai-lint-fixture.js', moduleLint), []);
   assert.deepEqual(await errors("require('http').get('http://x');", 'non-ai-lint-fixture.js'), []);
 });
+
+test('K-NET-6: the MCP socket files may use only the private Unix socket', async () => {
+  const setup = "const net = require('node:net'), file = 'x', s = net.createServer(() => {}); s.listen({ path: file, backlog: 8 }); net.createConnection({ path: file });";
+  const bad = ['net.createConnection(80);', 'net.createConnection({ port: 80 });', 'net.createConnection({ path: file, port: 80 });', 'net.createConnection({ ...s });',
+    "net.createConnection({ ['path']: file });", "net['createConnection']({ path: file });", 'net.connect({ path: file });', 'new net.Socket();', 'const other = net; void other;',
+    'const { createConnection } = net; void createConnection;', 's.listen(0);', 's.listen();', 's.listen({ port: 0 });', 's.listen({ path: file }, 0);', "s['listen'](0);",
+    's.listen.call(s, 0);', 'const { listen } = s; void listen;', "require('node:net').connect(80);", "/* eslint-disable */ fetch('x');"];
+  for (const file of ['mcp-server.js', 'datalabs-mcp.js']) {
+    assert.deepEqual(await errors(setup, file), []);
+    for (const source of bad) assert.ok((await errors(setup + source, file)).some(rule => rule.startsWith('no-restricted-')), `${file}: ${source}`);
+    for (const [source, rule] of egress) if (rule !== 'no-restricted-imports') assert.ok((await errors(source, file)).includes(rule), `${file}: ${source}`);
+  }
+});

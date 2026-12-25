@@ -90,6 +90,18 @@ const aiEgressRules = {
   ],
 };
 
+// K-NET-6 for the MCP socket files: the same rules, but `net` may be loaded for one use, the private Unix socket at `file`.
+const unixCall = "CallExpression[arguments.length=1][arguments.0.type='ObjectExpression']";
+const netUse = `:matches(CallExpression[callee.property.name='createServer'], ${unixCall}[callee.property.name='createConnection'])`;
+const mcpEgressRules = { ...aiEgressRules, 'no-restricted-syntax': [
+  ...aiEgressRules['no-restricted-syntax'].filter(r => r.selector !== loadModule('node:net')),
+  ...[`${loadModule('node:net')}:not(VariableDeclarator[id.name='net'] > .init)`,
+    `Identifier[name='net']:not(VariableDeclarator > .id, ${netUse} > MemberExpression[computed=false].callee > .object)`,
+    `MemberExpression:matches([property.name=/^(listen|connect)$/], [property.value=/^(listen|connect)$/]):not(${unixCall} > [computed=false].callee)`,
+    "CallExpression[callee.property.name=/^(listen|createConnection)$/] > ObjectExpression > :not(Property[computed=false]:matches([key.name='path'][value.name='file'], [key.name='backlog']))",
+    'ObjectPattern > Property[key.name=/^(listen|connect)$/]'].map(egressSyntax),
+] };
+
 // K-UI-1: AI page scripts show text only (model replies are untrusted), so nothing there turns a string into HTML.
 // shortcut: lint sees property names only, so setAttribute('srcdoc') or Object.assign(el, { innerHTML }) pass; review catches those.
 const aiTextOnlyRules = {
@@ -110,6 +122,7 @@ module.exports = [
     rules: { 'no-unused-vars': [...rules['no-unused-vars'].slice(0, 1), { ...rules['no-unused-vars'][1], vars: 'local' }] } })),
   { files: ['preload.js'], languageOptions: { globals: { ...globals.browser } } },
   { files: ['ai-*.js'], ignores: ['ai-transport.js'], rules: aiEgressRules },
+  { files: ['mcp-server.js', 'datalabs-mcp.js'], linterOptions: { noInlineConfig: true }, rules: mcpEgressRules },
   { files: pageScripts.filter(f => f.startsWith('ai-')), rules: aiTextOnlyRules },
   // page.evaluate callbacks run in the page, so tests may name its globals (and the preload's api).
   { files: ['test/**/*.js'], languageOptions: { globals: { ...globals.browser, ...pageGlobals } } },
