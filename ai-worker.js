@@ -38,13 +38,17 @@ function refuseDamage(before, after, { ops, aliasMap, question = '' }) {
   const old = new Set(before.r.map(r => r.id)), had = new Set(before.e.map(e => e.id));
   for (const r of after.r) if (!old.has(r.id) && !(keyed(r.p) && (r.card !== 'N:M' || keyed(r.c)))) throw new Error(NO_KEY);
   if (after.e.some(e => !had.has(e.id) && !e.a.length)) throw new Error(NO_COLUMNS);
-  // Columns may move to a child only when its key is all links (subtype, junction) or it has its own date or time (history,
-  // satellite). Otherwise it is a lookup such as agency, and the link belongs the other way round.
+  // Columns may move to a child only when its key is all links (subtype, junction) or it has a date or time that dates the row:
+  // one in its key or named like a period (history, satellite). Otherwise it is a lookup such as agency, and the link belongs
+  // the other way round, even when the lookup has a date of its own (registered_date).
+  // shortcut: period names are English words; a history table dated only by, say, paid_on is refused until the word is added.
+  const period = n => /valid|effective|load|chang|record|snapshot|histor|period|(?<![a-z])(?:from|to|until|as_of|start(?:ed)?|end(?:ed)?)(?![a-z])/i
+    .test(n.replace(/([a-z])([A-Z])/g, '$1_$2'));
   for (const r of after.r) {
     if (old.has(r.id) || had.has(r.c) || !had.has(r.p)) continue;
     const gone = before.e.find(e => e.id === r.p).a.filter(a => !a.pk && !a.fk && !now.has(a.id));
     const child = after.e.find(e => e.id === r.c), moved = new Set(gone.map(a => a.n.toLowerCase()));
-    const dated = child.a.some(a => !moved.has(a.n.toLowerCase()) && /date|time/i.test(typeSrc(after, a).t || ''));
+    const dated = child.a.some(a => !moved.has(a.n.toLowerCase()) && /date|time/i.test(typeSrc(after, a).t || '') && (a.pk || period(a.n)));
     if (gone.length && !dated && !child.a.filter(a => a.pk).every(a => a.fk)) throw new Error(REVERSED);
   }
   // "drop it, or make it optional" and "make it optional, or drop it" both offer to keep the column.

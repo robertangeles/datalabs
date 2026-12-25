@@ -53,7 +53,7 @@ const SELF_NUMBERING = /\s*\b(?:GENERATED\s+(?:ALWAYS|BY\s+DEFAULT(?:\s+ON\s+NUL
 const ptype = (M, a, d) => { // typeSrc: the root column, or its domain
   const r = MD.typeSrc(M, a), fk = a.fk && MD.root(M, a) !== a, p = r.pt && r.pt[d];
   const type = p || mapTypeM(M, fk && TM.logicalOf(r.t) === 'SERIAL' ? 'INTEGER' : r.t, d);
-  return fk ? SERIAL_BASE[type.toLowerCase()] || type.replace(SELF_NUMBERING, '') : type;
+  return fk ? SERIAL_BASE[type.trim().toLowerCase()] || type.replace(SELF_NUMBERING, '') : type;
 };
 
 // ---- Generate Database options and their defaults (the same on every platform unless said)
