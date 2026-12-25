@@ -1,6 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
 const { reconcile } = require('./ci-ok.js');
 
 const sha = 'a'.repeat(40);
@@ -65,4 +66,11 @@ test('irrelevant events and foreign base repositories publish nothing', async ()
   const foreign = fixture({}, [{ ...pr, base: { ...pr.base, repo: { id: 1 } } }]);
   await foreign.run();
   assert.deepEqual(foreign.writes, []);
+});
+
+test('paused workflow has no automatic trigger and a manual run publishes nothing', async () => {
+  const workflow = readFileSync(`${__dirname}/../workflows/ci-ok.yml`, 'utf8');
+  assert.match(workflow, /^on: workflow_dispatch$/m);
+  assert.doesNotMatch(workflow, /^ {2}(pull_request_target|workflow_run|status):/m);
+  await fixture({ eventName: 'workflow_dispatch', event: {}, request: () => assert.fail('Should not call the API') }).run();
 });
