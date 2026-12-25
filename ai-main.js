@@ -9,6 +9,13 @@ const { createAiAdmission } = require('./ai-admission.js');
 const { createAiSessions } = require('./ai-sessions.js');
 const { createAudit } = require('./ai-audit.js');
 const { send } = require('./ai-transport.js');
+const { PROVIDER_TERMS } = require('./ai-providers.js');
+
+// Adds the setup dialog and Help articles to the first window (the app's own).
+const loadPage = app => app.once('browser-window-created', (_event, win) => win.webContents.on('did-finish-load', () => win.webContents.executeJavaScript(`
+  window.AI_CARDS = ${JSON.stringify({ ...PROVIDER_TERMS })};
+  for (const src of ['ai-first-run.js', 'ai-help.js', 'ai-ui.js']) document.body.append(Object.assign(document.createElement('script'), { src, async: false }));
+`)));
 
 // The audit's document-path salt: made once per user. A damaged file leaves the audit failing closed.
 function salt(userData) {
@@ -19,6 +26,7 @@ function salt(userData) {
 
 // openDocs is main's own map of the window's open documents: docId -> { path, dir }.
 function createAiHandlers({ app, dialog, window, safeStorage, userData, read, write, getSecret, setSecret, revokeSecret, openDocs }) {
+  loadPage(app);
   // A Turn off that could not be saved still counts as off until a later save works.
   let latched = false;
   const current = () => latched ? { ...read(), 'ai.on': false } : read();
@@ -51,6 +59,8 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
       sessions.preview(docId, { model, scope: Array.isArray(scope) ? new Set(scope) : scope, provider, modelName, mode, question })),
     'ai:send': forDoc((docId, { previewId }) => sessions.send(docId, previewId)),
     'ai:cancel': forDoc(docId => { sessions.cancel(docId); return { ok: true }; }),
+    // The page must see an unsaved Turn off as off, and still offer it so the save can be retried.
+    'options:get': async () => latched ? { ...current(), 'ai.unsaved': true } : current(),
     'ai:enable': () => setup.enable(),
     'ai:acceptTerms': provider => setup.acceptTerms(provider),
     'ai:turnOff': async () => {
