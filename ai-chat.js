@@ -1,0 +1,80 @@
+// AI Assistant chat: ask, read the exact request, then Send or Cancel. Like ai-ui.js, injected in an unpackaged preview launch only.
+(() => {
+  const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+  const button = (textContent, onclick) => el('button', { type: 'button', textContent, onclick });
+  const chats = new WeakMap(); // document -> its answered turns, for this run only
+  let doc, previewId = '', step = 0; // step: a reply from an earlier step (closed, cancelled) is ignored
+
+  const notice = el('p', { role: 'status' }), said = el('p', { role: 'status' }), turns = el('div', {});
+  const provider = el('select', { ariaLabel: 'Provider' }), model = el('input', { ariaLabel: 'Model name', placeholder: 'Model name' });
+  const question = el('textarea', { ariaLabel: 'Question', placeholder: 'Ask about the open model', rows: 3 });
+  const body = el('pre', { tabIndex: 0, ariaLabel: 'Exact request' }), size = el('p', {}), review = el('div', {}, size, body);
+  const ask = button('Preview', preview), sendIt = button('Send', send), stop = button('Cancel', cancel);
+  question.style.cssText = 'width:100%;box-sizing:border-box;margin-top:6px';
+  body.style.cssText = turns.style.cssText = 'max-height:28vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text';
+
+  // idle: edit and preview. review: the form is locked, so what is shown is what Send sends. busy: waiting for main.
+  function show(state, message = '') {
+    for (const c of [provider, model, question]) c.disabled = state !== 'idle';
+    ask.hidden = state !== 'idle'; ask.disabled = !provider.value;
+    review.hidden = !previewId;
+    sendIt.hidden = state !== 'review'; stop.hidden = state === 'idle';
+    said.textContent = message;
+  }
+  const call = async run => { try { return await run() || {}; } catch { return { error: 'The request failed.' }; } };
+
+  async function preview() {
+    const mine = ++step, modelName = model.value.trim();
+    if (!modelName) return show('idle', 'Type the model name first.');
+    show('busy', 'Preparing the preview…');
+    const r = await call(() => api.ai.preview({ docId: doc.id, model: M, provider: provider.value, modelName, mode: 'ask', question: question.value }));
+    if (mine !== step) return;
+    if (!r.previewId) return show('idle', r.error);
+    previewId = r.previewId;
+    notice.textContent = r.historyDropped ? AI_RESTARTED : '';
+    size.textContent = `Exactly this goes to ${provider.selectedOptions[0].textContent}: ${r.bytes} bytes, about ${r.estimatedTokens} tokens. Nothing is sent until you choose Send.`;
+    body.textContent = r.body;
+    show('review', r.warning);
+    body.scrollTop = 0; body.focus(); // not Send: a second Enter must not send
+  }
+
+  async function send() {
+    const mine = ++step, id = previewId, asked = question.value;
+    show('busy', 'Sent. Waiting for the answer…');
+    stop.focus();
+    const r = await call(() => api.ai.send(doc.id, id));
+    if (mine !== step) return;
+    previewId = '';
+    if (typeof r.answer !== 'string') return show('idle', [r.error, r.warning].filter(Boolean).join(' '));
+    chats.get(doc).append(el('p', {}, el('b', { textContent: 'You: ' }), asked), el('p', {}, el('b', { textContent: 'Assistant: ' }), r.answer));
+    question.value = '';
+    show('idle', r.warning);
+    turns.scrollTop = turns.scrollHeight; question.focus();
+  }
+
+  function cancel() {
+    const sent = previewId && sendIt.hidden;
+    step++; previewId = '';
+    call(() => api.ai.cancel(doc.id));
+    show('idle', sent ? 'Cancelled. The request may already have reached the provider.' : 'Cancelled. Nothing was sent.');
+    question.focus();
+  }
+
+  const dlg = el('dialog', { id: 'ai-chat', className: 'wide', ariaLabel: 'AI Assistant', onclose: () => { if (!stop.hidden) cancel(); } },
+    el('h3', { textContent: 'AI Assistant' }), notice, turns, provider, model, question, review, said,
+    el('menu', {}, button('Help', () => openDialogHelp('ai-chat')), ask, sendIt, stop, button('Close', () => dlg.close())));
+  document.body.append(dlg);
+
+  async function open() {
+    const saved = await api.optionsGet(), terms = saved['ai.on'] ? saved['ai.terms'] || {} : {}, was = provider.value;
+    closeHelp();
+    if (doc !== curDoc) { question.value = notice.textContent = ''; doc = curDoc; }
+    if (!chats.has(doc)) chats.set(doc, el('div', {}));
+    turns.replaceChildren(chats.get(doc));
+    provider.replaceChildren(...Object.entries({ local: 'the local model', ...AI_HOSTED }).filter(([id]) => terms[id]).map(([value, textContent]) => el('option', { value, textContent })));
+    if (terms[was]) provider.value = was;
+    show('idle', provider.value ? '' : 'Set up a provider first: Help, then AI Assistant setup.');
+    dlg.showModal();
+  }
+  $('ai-open').after(Object.assign(button('Ask AI Assistant', open), { id: 'ai-ask' }));
+})();
