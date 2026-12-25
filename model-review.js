@@ -27,7 +27,7 @@
   const el = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
   const head = el('p', { role: 'status' }), body = el('ol'), opinion = el('div', {});
   const opinions = new WeakMap(); // document -> the last AI answer, for this run only
-  const ASK = 'Review this model as a senior data modeller. Give your own judgement on design problems, worst first, in plain words. Do not repeat basic checks such as missing keys, types or naming style. One problem per line, at most 8 lines, no other text, each as: problem. Why: reason. Fix: change.';
+  const ASK = 'Review this model as a senior data modeller, including what the target database needs for keys, unique values and indexes. Give your own judgement on design and naming problems, worst first, in plain words. Do not repeat basic checks such as missing keys or types. One problem per line, at most 8 lines, no other text, each as: problem. Why: reason. Fix: change.';
   const ai = (text, how, to) => { dlg.close(); openAiChat(text, how, to); };
   // One line per problem: a Why or Fix on its own line, or text below a bare "Why:", joins the line above.
   const oneLine = s => s.replace(/\n\s*(?:(?:[-•*]|\d+[.)])\s+)?(?=[*_]*(?:why|fix)[*_ ]*:)/gi, ' ').replace(/\b((?:why|fix)[*_ ]*:[*_ ]*)\n\s*/gi, '$1 ');

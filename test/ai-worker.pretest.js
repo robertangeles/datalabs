@@ -128,6 +128,7 @@ test('500 operations fit; 501 reject', async () => {
 test('a deletion can trim a sent index and remove a sent alternate key, but not their storage', async () => {
   const job = preview(), [source] = job.baseModel.e;
   source.a.push({ id: 'col', n: 'Col', t: 'int' });
+  source.a[0].pk = false; // deleting a primary key column is refused
   source.idx = [{ id: 'ix', n: 'IX', cols: ['key', 'col'] }];
   source.ak = [{ id: 'ak', n: 'AK', cols: ['key', 'col'] }];
   const { model, groups } = await propose({ ...job, ...build(job.baseModel), ops: [{ op: 'delAttr', a: 'E1.1' }] });
@@ -221,6 +222,7 @@ test('a described key reaches the child as a copy, whether the key or the relati
   const job = preview(), d = 'Sales area';
   job.baseModel.e.push({ id: 'child', n: 'Child', x: 2, y: 2, a: [] });
   job.baseModel.r.push({ id: 'rel', p: 'source', c: 'child', card: '1:N' });
+  job.baseModel.e[0].ak = [{ id: 'ak', n: 'AK', cols: ['key'] }]; // widening a key is refused unless the old one stays unique
   syncFks(job.baseModel);
   Object.assign(job, build(job.baseModel));
   const addKey = { op: 'addAttr', e: 'E1', ref: 'area', n: 'Area', t: 'int', pk: true, d };

@@ -1,0 +1,81 @@
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const test = require('node:test');
+const { propose, KEY_LOST, KEPT, FK_RENAME } = require('../ai-worker');
+const { syncFks } = require('../model');
+const { build, instructionFor, GUIDES } = require('../ai-payload');
+
+const exam = name => {
+  const M = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/ai/exam', `${name}.model`), 'utf8'));
+  syncFks(M);
+  return M;
+};
+const job = model => {
+  const baseModel = exam(model), { aliasMap, sentText } = build(baseModel);
+  const alias = (entity, column) => {
+    const e = baseModel.e.find(x => x.n === entity), id = column ? e.a.find(x => x.n === column).id : e.id;
+    return [...aliasMap].find(([, v]) => v === id)[0];
+  };
+  return { alias, job: { namespace: 'logical', baseModel, aliasMap, sentText } };
+};
+const cols = (m, n) => m.e.find(e => e.n === n).a.map(a => [a.n, !!a.pk, !!a.fk]);
+
+test('A: the unedited Review question brings in the guide of every target database', () => {
+  const ask = fs.readFileSync(path.join(__dirname, '../model-review.js'), 'utf8').match(/const ASK = '(.*?)';/)[1];
+  for (const target of 'postgres mysql sqlite oracle sqlserver db2 databricks snowflake'.split(' ')) {
+    const text = instructionFor('ask', ask, [], target);
+    for (const topic of [target, 'physical', 'keys', 'naming']) assert.ok(text.includes(GUIDES[topic]), `${target}: ${topic}`);
+  }
+  assert.doesNotMatch(ask, /naming style/);
+});
+
+test('B1: a foreign key column added along with its relationship appears once', async () => {
+  const s = job('shop');
+  const { model } = await propose({ ...s.job, ops: [{ op: 'addEntity', ref: 'N', n: 'product_tag' },
+    { op: 'addAttr', e: 'N', ref: 'N.1', n: 'product_id', t: 'integer', pk: true, nn: true },
+    { op: 'addAttr', e: 'N', ref: 'N.2', n: 'tag_id', t: 'integer', pk: true, nn: true },
+    { op: 'addRel', p: s.alias('product'), c: 'N' }, { op: 'addRel', p: s.alias('tag'), c: 'N' }] });
+  assert.deepEqual(cols(model, 'product_tag').sort(), [['product_id', true, true], ['tag_id', true, true]]);
+});
+
+const members = s => [{ op: 'addAttr', e: s.alias('member'), ref: 'm', n: 'member_id', t: 'BIGINT', pk: true, nn: true },
+  { op: 'delAttr', a: s.alias('member', 'email') }, { op: 'addAttr', e: s.alias('member'), ref: 'x', n: 'email', t: 'VARCHAR(320)', nn: true }];
+
+test('B2: replacing a key column, so it is no longer unique, is refused', async () => {
+  const s = job('members');
+  await assert.rejects(propose({ ...s.job, ops: members(s) }), { message: KEY_LOST });
+});
+
+test('B3: renaming and retyping a key column into another is refused', async () => {
+  const s = job('members'), a = s.alias('member', 'email');
+  await assert.rejects(propose({ ...s.job, ops: [{ op: 'renameAttr', a, n: 'member_id' }, { op: 'setAttrType', a, t: 'INT AUTO_INCREMENT' },
+    { op: 'addAttr', e: s.alias('member'), ref: 'x', n: 'email', t: 'VARCHAR(320)', nn: true }] }), { message: KEY_LOST });
+});
+
+test('B4: an identifying link that widens an existing key is refused', async () => {
+  const s = job('crm');
+  await assert.rejects(propose({ ...s.job, ops: [{ op: 'addEntity', ref: 'P', n: 'party' },
+    { op: 'addAttr', e: 'P', ref: 'P.1', n: 'party_id', t: 'int', pk: true, nn: true },
+    { op: 'addRel', p: 'P', c: s.alias('customer'), ident: true, card: '1:1' }] }), { message: KEY_LOST });
+});
+
+test('B5: a column the fix offered to make nullable is not deleted', async () => {
+  const s = job('hr'), ops = [{ op: 'delAttr', a: s.alias('employee', 'middle_name') }];
+  const question = 'Fix: drop middle_name, or split full_name and make middle_name nullable.';
+  await assert.rejects(propose({ ...s.job, ops, question }), { message: KEPT });
+  assert.ok((await propose({ ...s.job, ops, question: 'Fix: drop middle_name.' })).counts.Deletions);
+});
+
+test('a foreign key rename that would be dropped is refused, not reported as applied', async () => {
+  const s = job('shop'), child = s.job.baseModel.e.find(e => e.a.some(a => a.fk)), column = child.a.find(a => a.fk);
+  await assert.rejects(propose({ ...s.job, ops: [{ op: 'renameAttr', a: s.alias(child.n, column.n), n: 'other_name' }] }), { message: FK_RENAME });
+});
+
+test('common reply slips are read: a code fence, "d": null and a column deletion sent as "e"', async () => {
+  const s = job('hr');
+  const ops = [{ op: 'delAttr', e: s.alias('employee', 'middle_name') },
+    { op: 'addAttr', e: s.alias('employee'), ref: 'n', n: 'started_on', t: 'DATE', d: null }];
+  const { counts } = await propose({ ...s.job, text: '```json\n' + JSON.stringify(ops) + '\n```' });
+  assert.deepEqual([counts.Deletions, counts.Additions], [1, 1]);
+});

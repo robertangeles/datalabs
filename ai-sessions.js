@@ -4,13 +4,16 @@ const { createHash, randomUUID } = require('node:crypto');
 const { build, checkRequestBody } = require('./ai-payload.js');
 const { TARGETS, WIRES } = require('./ai-providers.js');
 const { redactQuestion } = require('./ai-redact.js');
-const { propose, NOT_JSON } = require('./ai-worker.js');
+const { propose, NOT_JSON, KEY_LOST, KEPT, FK_RENAME } = require('./ai-worker.js');
 const { HAS_DESCRIPTION } = require('./ai-invariant.js');
 
 const AUDIT_WARNING = 'The AI log could not be updated.';
 const MASK_WARNING = 'Something in your question looked like a key or password, so it was masked.';
 const REFUSED = 'The proposed change was refused. Your model has not changed.';
 const WHY = {
+  [KEY_LOST]: 'The change was refused: it changes the primary key of an existing table, so the old key could repeat. Your model has not changed. Make that change yourself and keep the old key unique.',
+  [KEPT]: 'The change was refused: it deletes a column, but the fix also offered to keep it and make it optional. Your model has not changed. Ask for that, or delete the column yourself.',
+  [FK_RENAME]: 'The change was refused: it renames a foreign key column, which the assistant cannot do. Your model has not changed. Rename it yourself.',
   [HAS_DESCRIPTION]: 'The assistant cannot delete something that has a description. Your model has not changed. Delete it yourself.',
   [NOT_JSON]: 'The reply was not usable as a change. Your model has not changed. Ask again.',
 };
@@ -99,7 +102,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         const { previewId } = admission.preview(docId, { provider, model: modelName, path: request.path, body, parse: (status, bodyText, key) => wire.parse(status, bodyText, key, mode),
           meta: { ...(doc && { doc }), ...counts, turns: s.history.length, sw: SW } });
         s.pending = { previewId, provider, sentIds, question, modelName, shown: { bytes, objects: counts.n_sent, turns: s.history.length },
-          ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds } } }) };
+          ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question } }) };
         const ok = await logged;
         const warning = [question !== typed && MASK_WARNING, !ok && AUDIT_WARNING].filter(Boolean).join(' ');
         return { previewId, body, bytes, estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(share === true && { descriptions }), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
