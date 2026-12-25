@@ -729,6 +729,12 @@ function createWindow() {
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
+  // AI Assistant stays off for users: a packaged build registers no ai:* handler and ignores the variable.
+  if (!app.isPackaged && process.env.ARCHOS_AI_PREVIEW === '1') Object.assign(handlers, require('./ai-main.js').createAiHandlers({
+    app, dialog, safeStorage, window: () => win, userData: app.getPath('userData'), read: options,
+    write: next => writeAtomic(dataFile('options.json'), JSON.stringify(next)), getSecret, setSecret,
+    revokeSecret: async key => { await secretFile().remove(key); return { ok: true }; },
+  }));
   for (const [ch, fn] of Object.entries(handlers)) ipcMain.handle(ch, async (ev, arg) => {
     if (!fromAppPage(ev)) throw new Error('untrusted sender');
     inflight++; clearTimeout(closeTimer); closeTimer = null; // a sign of life: the close timer waits for the request to be served
