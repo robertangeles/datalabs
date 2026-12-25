@@ -86,6 +86,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
       try { save({ ...current(), 'ai.localPort': port }); return { ok: true }; } catch { return { error: 'Cannot save the options.' }; }
     },
     'ai:mcp': () => mcp.configure(),
+    'ai:mcpShared': async () => mcp.shared(),
     'ai:clearLog': () => audit.confirmClear(dialog, window()),
   };
   return { handlers, closeDoc: sessions.close };

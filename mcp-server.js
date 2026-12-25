@@ -17,13 +17,13 @@ function socketPath(home) {
   return file;
 }
 
-function serve(socket, approve, tools) {
+function serve(socket, approve, tools, onReady, onShared) {
   let state = 'await-init', rest = Buffer.alloc(0), discovered = false;
   const abort = new AbortController();
   const deadline = setTimeout(() => socket.destroy(), 60000).unref();
   socket.on('close', () => { clearTimeout(deadline); abort.abort(); });
   const wire = (id, payload) => JSON.stringify({ jsonrpc: '2.0', id, ...payload }) + '\n';
-  const reply = (id, payload) => { if (!socket.write(wire(id, payload))) socket.destroy(); };
+  const reply = (id, payload) => { const sent = socket.write(wire(id, payload)); if (!sent) socket.destroy(); return sent; };
   function message(msg) {
     if (msg?.jsonrpc !== '2.0' || typeof msg.method !== 'string') return socket.destroy();
     const { id, method, params } = msg;
@@ -48,14 +48,17 @@ function serve(socket, approve, tools) {
           serverInfo: { name: 'datalabs-mcp', version: '1.0.0' }, capabilities: { tools: {} } } });
       }).catch(() => socket.destroy());
     } else if (state === 'await-initialized' && method === 'notifications/initialized' && !Object.hasOwn(msg, 'id')) {
-      state = 'ready'; clearTimeout(deadline);
+      state = 'ready'; clearTimeout(deadline); onReady();
     } else if ((state === 'await-initialized' || state === 'ready') && method === 'ping' && validId(id)) {
       reply(id, { result: {} });
     } else if (state === 'ready') {
       if (!Object.hasOwn(msg, 'id')) return;
       if (!validId(id)) return socket.destroy();
       if (method === 'tools/list') reply(id, { result: { tools: tools?.tools ?? [] } });
-      else if (method === 'tools/call' && tools) void tools.call(params, abort.signal).then(out => { if (!socket.destroyed) reply(id, out); }).catch(() => socket.destroy());
+      else if (method === 'tools/call' && tools) void tools.call(params, abort.signal).then(out => {
+        // Kept only once handed to the socket, so the view never lists a refused or unsent result.
+        if (!socket.destroyed && reply(id, out) && out.result) onShared(params.name, JSON.stringify(out.result));
+      }).catch(() => socket.destroy());
       else reply(id, { error: { code: -32601, message: 'Method not found' } });
     } else socket.destroy();
   }
@@ -72,9 +75,10 @@ function serve(socket, approve, tools) {
   });
 }
 
-/** @param {{ home?: string, approve: (name: string, signal: AbortSignal) => boolean | Promise<boolean>, tools?: { tools: object[], call: Function } }} config */
-function createMcpServer({ home = os.homedir(), approve, tools }) {
-  let server, client, startup, stopping;
+/** @param {{ home?: string, approve: (name: string, signal: AbortSignal) => boolean | Promise<boolean>, tools?: { tools: object[], call: Function }, changed?: () => void }} config */
+function createMcpServer({ home = os.homedir(), approve, tools, changed = () => {} }) {
+  let server, client, startup, stopping, connected = false, seq = 0;
+  let results = []; // the last five results this connection received, newest first; memory only
   const close = s => new Promise(resolve => s.close(() => resolve()));
   async function start() {
     if (stopping) throw Error('MCP server is stopping');
@@ -85,8 +89,10 @@ function createMcpServer({ home = os.homedir(), approve, tools }) {
       socket.on('error', () => socket.destroy());
       if (client || startup || stopping) { socket.destroy(); return; }
       client = socket;
-      socket.once('close', () => { if (client === socket) client = null; });
-      serve(socket, approve, tools);
+      socket.once('close', () => { if (client === socket) client = null; if (!client) { connected = false; results = []; changed(); } });
+      serve(socket, approve, tools, () => { connected = true; changed(); }, (tool, body) => {
+        results = [{ seq: ++seq, tool, bytes: Buffer.byteLength(body), body }, ...results].slice(0, 5); changed();
+      });
     });
     s.on('error', () => { if (s.listening) void stop(); });
     server = s;
@@ -115,7 +121,7 @@ function createMcpServer({ home = os.homedir(), approve, tools }) {
     })().finally(() => { server = null; stopping = null; });
     return stopping;
   }
-  return { start, stop, get running() { return Boolean(server?.listening && !startup && !stopping); } };
+  return { start, stop, shared: () => ({ connected, results }), get running() { return Boolean(server?.listening && !startup && !stopping); } };
 }
 
 module.exports = { createMcpServer };
