@@ -243,6 +243,47 @@ module.exports = test => {
     } finally { await app.close(); await fake.close(); }
   });
 
+  test('ai chat: a provider that never answers times out, the question can be sent again, and Cancel leaves no late timeout', async () => {
+    const fake = await createProvider(), ud = tmp();
+    fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
+    const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1' } });
+    try {
+      await stub(app, 'showMessageBox', { response: 1 });
+      await until(page, () => !!document.getElementById('ai-ask'));
+      await page.evaluate(async () => { await api.ai.enable(); await api.ai.acceptTerms('local'); });
+      // Only the shipped 600 s local limit is shortened, only in this launched app.
+      const limit = 2000;
+      await app.evaluate((_, ms) => { const real = global.setTimeout; global.setTimeout = (run, wait, ...rest) => real(run, wait === 600_000 ? ms : wait, ...rest); }, limit);
+      await page.keyboard.press('F1'); await page.click('#ai-ask');
+      const dlg = page.locator('#ai-chat'), button = name => dlg.getByRole('button', { name, exact: true }), press = name => button(name).click();
+      const question = dlg.getByLabel('Question'), timedOut = dlg.getByText('request timed out');
+      const arrived = async () => { for (let i = 0; i < 160 && !fake.count; i++) await new Promise(r => setTimeout(r, 50)); assert.strictEqual(fake.count, 1); };
+      await dlg.getByLabel('Model name').fill('synthetic-model'); await question.fill('Describe the model');
+
+      fake.script(hang());
+      await press('Preview'); await press('Send'); await arrived();
+      await timedOut.waitFor();
+      assert.ok(await button('Preview').isEnabled() && await question.isEnabled());
+      assert.strictEqual(await button('Cancel').isVisible(), false);
+      assert.strictEqual(await question.inputValue(), 'Describe the model');
+      if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-chat-timed-out.png` });
+
+      // Send again, without retyping
+      fake.reset(); fake.script(answer('Here is the answer'));
+      await press('Preview'); await press('Send'); await dlg.getByText('Here is the answer').waitFor();
+      assert.match(fake.requests[0].body.toString(), /Describe the model/);
+      assert.strictEqual(await timedOut.count(), 0);
+
+      // Cancel before the limit: nothing about a timeout once the limit has passed
+      fake.reset(); fake.script(hang());
+      await question.fill('Slow question'); await press('Preview'); await press('Send'); await arrived();
+      await press('Cancel'); await dlg.getByText('may already have reached the provider').waitFor();
+      await page.waitForTimeout(limit + 1000);
+      assert.strictEqual(await timedOut.count(), 0);
+      assert.ok(await dlg.getByText('may already have reached the provider').isVisible());
+    } finally { await app.close(); await fake.close(); }
+  });
+
   test('ai chat: an accepted new table lands in free space and existing tables stay put', async () => {
     const fake = await createProvider(), ud = tmp();
     fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
