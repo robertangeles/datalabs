@@ -65,6 +65,23 @@ module.exports = test => {
       assert.strictEqual(fake.count, 1);
       await press('Cancel'); await says('may already have reached the provider');
 
+      // Back from the chat's own Help: a review keeps Send, a request in flight keeps Cancel, and Close still stops it
+      const viaHelp = async () => { await press('Help'); await page.click('#ai-ask'); await page.locator('#hc').waitFor({ state: 'hidden' }); };
+      const errors = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').filter(line => JSON.parse(line).event === 'error').length;
+      fake.reset(); fake.script(hang());
+      await press('Preview'); await button('Send').waitFor(); await viaHelp();
+      assert.ok(await button('Send').isVisible() && await button('Cancel').isVisible() && await question.isDisabled());
+      await press('Send');
+      for (let i = 0; i < 160 && !fake.count; i++) await new Promise(r => setTimeout(r, 50));
+      assert.strictEqual(fake.count, 1);
+      await viaHelp(); await shot('help-in-flight');
+      assert.ok(await button('Cancel').isVisible() && await question.isDisabled());
+      const before = errors();
+      await press('Close');
+      for (let i = 0; i < 100 && errors() === before; i++) await new Promise(r => setTimeout(r, 50));
+      assert.strictEqual(errors(), before + 1);
+      await open(); await press('Preview'); await button('Send').waitFor(); await press('Cancel');
+
       // Another provider: the page says the conversation restarted; with no key main refuses the send
       await dlg.getByLabel('Provider').selectOption('openai');
       await question.fill('Third question'); await press('Preview');

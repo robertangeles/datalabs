@@ -68,6 +68,7 @@
   async function open() {
     const saved = await api.optionsGet(), terms = saved['ai.on'] ? saved['ai.terms'] || {} : {}, was = provider.value;
     closeHelp();
+    if (dlg.open && !stop.hidden) return; // back from the chat's own Help: keep the review or the request in flight
     if (doc !== curDoc) { question.value = notice.textContent = ''; doc = curDoc; }
     if (!chats.has(doc)) chats.set(doc, el('div', {}));
     turns.replaceChildren(chats.get(doc));
