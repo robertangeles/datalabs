@@ -4,7 +4,7 @@ const { createMcpTools } = require('./mcp-tools.js');
 const WARNING = 'Once your AI client has this, DataLabs cannot control where it goes.';
 
 // Fixed text run in the app page: no client input reaches it.
-const SNAPSHOT = 'curDoc ? { docId: curDoc.id, model: M } : null';
+const SNAPSHOT = 'curDoc ? { docId: curDoc.id, model: aiView(M) } : null';
 
 // A proposal needs the logical view, Undo on, and no other window open that a review would cover.
 const PROPOSE_SNAPSHOT = "curDoc && VIEW === 'logical' && OPTS.cur['undo.max'] > 0 && !document.querySelector('dialog[open]:not(#mcp-shared)') ? { docId: curDoc.id, base: snap() } : null";

@@ -548,3 +548,27 @@ test('descriptions: off sends none; on sends only ones typed in DataLabs and all
   assert.deepEqual(on.descriptions, { sent: 2, notTyped: 2, omitted: ['Customer.leaky', 'Customer.ref'] });
   assert.doesNotMatch(build(M, null, { descriptions: true }).payload, /A buyer/);
 });
+
+test('a classified logical table keeps its independent physical copy out of the send', () => {
+  const { materialize } = require('../ddl.js'), { mountOwned, aiView } = require('../model.js');
+  const table = (id, n) => ({ id, n, x: 0, y: 0, a: [{ id: `${id}_k`, n: `${n}Id`, t: 'INT', pk: true }, { id: `${id}_v`, n: `${n}Note`, t: 'INT' }] });
+  const sent = M => build(aiView(M), null, {}).payload;
+  for (const sec of [{ cls: 'restricted' }, { cls: 'confidential' }, { pii: true }, { law: ['Privacy Act'] }]) {
+    const M = { name: 'Clinic', target: 'postgres', r: [], e: [table('h', 'HealthRecord'), table('o', 'Room')] };
+    materialize(M);
+    M.e[0].sec = sec; // marked after the physical model was made independent
+    const Y = mountOwned(M), payload = sent(Y);
+    assert.doesNotMatch(payload, /HealthRecord/, JSON.stringify(sec));
+    assert.match(payload, /Room/);
+    assert.equal(validate(structuredClone(aiView(Y))), null, 'MCP can read what the page hands over');
+    assert.equal(Y.e[0].sec, undefined, 'the working model is not changed');
+  }
+  // A mapping moved the columns of a marked table into another one: that table is marked too.
+  const M = { name: 'Clinic', target: 'postgres', r: [], e: [table('o', 'Room'), table('h', 'HealthRecord')],
+    dn: [{ id: 'm1', kind: 'merge', tabs: ['o', 'h'], base: 'o' }] };
+  materialize(M);
+  M.e[1].sec = { pii: true };
+  assert.doesNotMatch(sent(mountOwned(M)), /HealthRecord|Room/);
+  const plain = { r: [], e: [] };
+  assert.equal(aiView(plain), plain);
+});

@@ -30,7 +30,7 @@ function why(message) {
 const STALE = 'This proposal can no longer be used. Ask again.';
 const hash = model => createHash('sha256').update(JSON.stringify(model) ?? '').digest('hex');
 const SHOWN = new Set(['EXCLUDED_NAME', 'PAYLOAD_TOO_LARGE', 'COMBINING_MARKS']); // safe, fixed-format messages
-// Structure only: no model text or SQL literal is in the payload.
+// No model text or SQL literal is in the payload, except descriptions the user switched on (text is then true).
 const SW = { text: false, imported_text: false, literals_masked: true };
 
 // docPath(docId) is main's own absolute path for the document, or undefined when it was never saved.
@@ -103,8 +103,8 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         const { payload: body, bytes, estimatedTokens } = checkRequestBody(request.body, deniedNames);
         const doc = docPath(docId);
         const { previewId } = admission.preview(docId, { provider, model: modelName, path: request.path, body, parse: (status, bodyText, key) => wire.parse(status, bodyText, key, mode),
-          meta: { ...(doc && { doc }), ...counts, turns: s.history.length, sw: SW } });
-        s.pending = { previewId, provider, sentIds, question, modelName, shown: { bytes, objects: counts.n_sent, turns: s.history.length },
+          meta: { ...(doc && { doc }), ...counts, turns: s.history.length, sw: { ...SW, text: descriptions.sent > 0 } } });
+        s.pending = { previewId, provider, sentIds, question, modelName, shown: { bytes, objects: counts.n_sent, descriptions: descriptions.sent, turns: s.history.length },
           ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question } }) };
         const ok = await logged;
         const warning = [question !== typed && MASK_WARNING, !ok && AUDIT_WARNING].filter(Boolean).join(' ');

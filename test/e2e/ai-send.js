@@ -4,7 +4,7 @@ const { launch, stub, tmp } = require('../helpers');
 const { createProvider, answer, hang, echoKeyInBody } = require('../ai-fakes/provider');
 const { createTlsProvider } = require('../ai-fakes/tls-provider');
 
-const { syncFks, syncConcepts, syncPhysical } = require('../../model');
+const { syncFks, syncConcepts, syncPhysical, descMark } = require('../../model');
 
 const KEY = 'k'.repeat(16);
 const table = (id, extra) => ({ id, n: `Table_${id}`, a: [{ id: `${id}_c`, n: `col_${id}`, pk: true }], ...extra });
@@ -138,6 +138,11 @@ module.exports = test => {
     await stub(s.app, 'showMessageBox', { response: 0 }); // Cancel in main's dialog
     assert.deepStrictEqual(await s.send(await s.preview()), { error: 'Not sent. Nothing left this computer.' });
     assert.strictEqual(fake.connections.length, 0);
+    // The dialog says how many descriptions leave.
+    await s.app.evaluate(({ dialog }) => { dialog.showMessageBox = async (_win, o) => { global.detail = o.detail; return { response: 0 }; }; });
+    const m = model(); m.e[0].d = 'Sales orders'; m.e[0].dtyp = descMark(m.e[0].d);
+    await s.send(await s.preview({ model: m, descriptions: true }));
+    assert.match(await s.app.evaluate(() => global.detail), /2 model objects, 1 description, and 0 earlier turns/);
     await stub(s.app, 'showMessageBox', { response: 1 });
     fake.script(echoKeyInBody()); fake.pause();
     const p = await s.preview(), flight = s.send(p);
