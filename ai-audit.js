@@ -45,7 +45,7 @@ const rules = {
   route: oneOf('api_key local siwc mcp'), provider: oneOf('anthropic openai google xai meta local'), model: modelId,
   bytes_out: count, bytes_in: count, sha256_out: matches(/^[\da-f]{64}$/i),
   n_sent: count, n_excluded: count, n_unclassified: count, n_overridden: count,
-  turns: count, reason: oneOf('provider_changed excluded_changed switch_off selection_narrowed credential_pattern oversize stale'),
+  turns: count, reason: oneOf('provider_changed excluded_changed switch_off selection_narrowed credential_pattern oversize stale refusal_limit'),
   error: oneOf('offline dns tls redirect auth rate server timeout toolarge refused cancelled empty malformed invalid stale'),
   tool: oneOf('list_entities get_entity_structure get_relationships get_model_summary lint_report propose_changes unknown'), outcome: oneOf('success refused'),
   http: v => count(v) && v >= 100 && v <= 599, ms: count
@@ -56,7 +56,7 @@ const stored = {
   sw: shape({ text: bool, imported_text: bool, literals_masked: v => v === true }),
   changes: shape({ add: count, modify: count, rename: count, delete: count })
 };
-const reasonEvent = oneOf('history_dropped send_blocked refused_stale');
+const reasonEvent = oneOf('history_dropped send_blocked refused_stale mcp_call');
 const line = (value, schema) => {
   const row = fields(value, schema, required);
   if (Object.hasOwn(row, 'reason') && !reasonEvent(row.event)) refuse();
