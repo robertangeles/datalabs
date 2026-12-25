@@ -38,6 +38,16 @@ const parents = (dir, rev = 'HEAD') => raw(dir, 'rev-list', '--parents', '-n', '
     await rejects(git.push(P, 'origin'), /more than one address/);
     assert.ok(!fs.existsSync(marker), 'the hidden repository\'s hook did not run'); }
 
+  // an address made only of blanks is a real folder: it must not be trimmed away (Windows cannot name a folder like that)
+  for (const blank of process.platform === 'win32' ? [] : [' ', '\t', '\u00a0', '\r']) for (const only of [false, true]) {
+    const P = tmp(), what = `${JSON.stringify(blank)} ${only ? 'only' : 'second'} address`; await git.init(P); await save(P, base, 'x', ada);
+    const first = path.join(tmp(), 'first.git'), marker = path.join(tmp(), 'ran'); raw(P, 'init', '--bare', '-q', first); raw(P, 'init', '--bare', '-q', `./${blank}`);
+    fs.writeFileSync(path.join(P, blank, 'hooks', 'pre-receive'), `#!/bin/sh\necho ran > '${marker}'\n`, { mode: 0o755 });
+    raw(P, 'remote', 'add', 'origin', only ? blank : first); if (!only) raw(P, 'config', '--add', 'remote.origin.url', blank);
+    if (only) { assert.strictEqual((await git.remotes(P))[0].url, blank, what); await git.push(P, 'origin'); } // shown as it is, so the app asks first
+    else await rejects(git.push(P, 'origin'), /more than one address/, what);
+    assert.ok(!fs.existsSync(marker), `${what}: the hook did not run`); }
+
   // ---------- push, clone, sync state ----------
   const s0 = await git.syncState(A, 'origin'); assert.deepStrictEqual([s0.branch, s0.hasRemoteBranch, s0.ahead, s0.behind], ['main', false, 0, 0], 'nothing yet');
   await rejects(git.push(A, 'origin'), /nothing to push/);
