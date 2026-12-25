@@ -70,13 +70,15 @@ function createMcpTools({ readModel, audit, canPropose = () => false, offer }) {
     try {
       const model = await readModel(signal);
       if (signal.aborted || !model || validate(model) !== null) return await refuse();
-      const { payload, deniedNames } = build(model);
+      const { payload, deniedNames, unknown } = build(model);
       const data = select(tool, JSON.parse(payload.slice(OPEN.length, -CLOSE.length)), args);
       if (data === undefined) return await refuse(-32602, 'Entity unavailable');
       const block = OPEN + JSON.stringify(data).replace(/[<>]/gu, c => c === '<' ? '\\u003c' : '\\u003e') + CLOSE;
       // The excluded-name check again, on exactly the block that leaves.
       checkRequestBody(JSON.stringify({ messages: [{ role: 'user', content: block }] }), deniedNames);
-      const result = { content: [{ type: 'text', text: LABEL + block }] };
+      // A count only: the names of held tables do not leave.
+      const held = unknown.length ? `${unknown.length} table(s) held back: a table is classified and DataLabs cannot tell where their columns came from.\n` : '';
+      const result = { content: [{ type: 'text', text: LABEL + held + block }] };
       // No log, no data.
       if (!await record('success', Buffer.byteLength(JSON.stringify(result)))) return { error: { code: -32001, message: 'MCP read unavailable' } };
       return { result };

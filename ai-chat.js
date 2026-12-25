@@ -11,7 +11,7 @@ let openAiChat; // set below, used by model-review.js
   const provider = el('select', { ariaLabel: 'Provider' }), model = el('input', { ariaLabel: 'Model name', placeholder: 'Model name' });
   const mode = el('select', { ariaLabel: 'Mode' }, el('option', { value: 'ask', textContent: 'Ask' }), el('option', { value: 'propose', textContent: 'Change model' }));
   const question = el('textarea', { ariaLabel: 'Question', placeholder: 'Ask about the open model', rows: 3 });
-  const body = el('pre', { tabIndex: 0, ariaLabel: 'Exact request' }), size = el('p', {}), unsorted = el('p', { id: 'ai-unclassified' }), described = el('p', { id: 'ai-descriptions' }), review = el('div', {}, size, unsorted, described, body);
+  const body = el('pre', { tabIndex: 0, ariaLabel: 'Exact request' }), size = el('p', {}), unsorted = el('p', { id: 'ai-unclassified' }), held = el('p', { id: 'ai-held' }), described = el('p', { id: 'ai-descriptions' }), review = el('div', {}, size, held, unsorted, described, body);
   // Off by default, kept per open model: a replaced model is a new M.e, so it starts off again.
   const shared = new WeakSet(), share = el('input', { type: 'checkbox', onchange: () => { shared[share.checked ? 'add' : 'delete'](M.e); } });
   const shareRow = el('label', { className: 'chk' }, share, ' Send table and column descriptions typed in DataLabs');
@@ -48,6 +48,8 @@ let openAiChat; // set below, used by model-review.js
     const n = r.unclassified.length;
     unsorted.hidden = !n;
     unsorted.textContent = `${n} ${n === 1 ? 'table has' : 'tables have'} no classification and will be sent: ${r.unclassified.join(', ')}`;
+    held.hidden = !r.unknown;
+    if (r.unknown) held.textContent = `${r.unknown.length} ${r.unknown.length === 1 ? 'table is' : 'tables are'} held back, not sent: a table is classified and DataLabs cannot tell where some columns here came from: ${r.unknown.join(', ')}`;
     const ds = r.descriptions;
     described.hidden = !ds;
     if (ds) described.textContent = [`Descriptions sent: ${ds.sent}, including those of unclassified tables.`,

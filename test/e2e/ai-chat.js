@@ -27,6 +27,15 @@ module.exports = test => {
       await dlg.getByRole('button', { name: 'Preview', exact: true }).click(); await dlg.getByRole('button', { name: 'Send', exact: true }).waitFor();
       const sent = await dlg.getByLabel('Exact request').textContent();
       assert.match(sent, /Room/); assert.doesNotMatch(sent, /HealthRecord/);
+      // Made independent by an older build, with a column that names no source: the table is held back and the dialog says so.
+      await page.keyboard.press('Escape');
+      await page.evaluate(() => { delete rootOf(M).physical.find(p => p.id === M.pm).aiOrigins; M.e.find(e => e.n === 'Room').a.push({ id: 'c1', n: 'HealthCopy', t: 'INT', sourceId: null }); });
+      await page.keyboard.press('F1'); await page.click('#ai-ask');
+      await dlg.getByLabel('Model name').fill('synthetic-model'); await dlg.getByLabel('Question').fill('Describe the model');
+      await dlg.getByRole('button', { name: 'Preview', exact: true }).click(); await dlg.getByRole('button', { name: 'Send', exact: true }).waitFor();
+      assert.doesNotMatch(await dlg.getByLabel('Exact request').textContent(), /Room|HealthCopy/);
+      assert.match(await dlg.locator('#ai-held').textContent(), /^1 table is held back, not sent: .*: Room$/);
+      if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-held.png` });
     } finally { await app.close(); }
   });
 

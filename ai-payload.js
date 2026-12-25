@@ -147,7 +147,7 @@ function excludedRefs(M, scope = null, switches = {}) {
 
   // A reverse dependency queue visits each affected artifact once. Missing
   // required targets are unsafe too. Nodes are objects, not untyped raw IDs.
-  const withheld = new Set(), queue = [], dependents = new Map(), overridden = new Set();
+  const withheld = new Set(), queue = [], dependents = new Map(), overridden = new Set(), unknown = [];
   function omit(o) {
     if (o && !withheld.has(o)) { withheld.add(o); queue.push(o); }
   }
@@ -164,6 +164,7 @@ function excludedRefs(M, scope = null, switches = {}) {
     const sec = own(o, 'sec'), marked = ['confidential', 'restricted'].includes(own(sec, 'cls')) || own(sec, 'pii') === true
       || (own(switches, 'excludeLaw') !== false && list(own(sec, 'law')).length > 0) || excludedIds?.has(id(o));
     if (outside(o)) omit(o);
+    else if (own(o, 'aiUnknown') === true) { unknown.push(own(o, 'n')); omit(o); } // aiView: origin unknown, no override
     else if (marked && overrideIds?.has(id(o))) overridden.add(id(o));
     else if (marked) omit(o);
     for (const col of rows(o, 'a')) {
@@ -288,7 +289,7 @@ function excludedRefs(M, scope = null, switches = {}) {
     .map(o => ({ id: id(o), name: own(o, 'n') }));
   const ids = objects => new Set(objects.filter(o => withheld.has(o)).map(id));
   return { withheld, entities: ids(e), attributes: ids(a), relationships: ids(r), names: deniedNames(withheld, { e, a, v, domains, schemas }),
-    withheldGroups, overridden, unclassified: { count: unclassified.length, entities: unclassified } };
+    withheldGroups, overridden, unknown, unclassified: { count: unclassified.length, entities: unclassified } };
 }
 
 const OPEN = '<untrusted_data>\n', CLOSE = '\n</untrusted_data>';
@@ -484,7 +485,7 @@ function checkRequestBody(body, deniedNames, maxBytes) {
 // DataLabs (the mark matches), not an overridden table, no excluded name and no credential-like text.
 // Other text awaits the data rules decisions and the pre-egress controls (DR-8–13).
 function build(M, scope = null, switches = {}) {
-  const { withheld, withheldGroups, unclassified, overridden, names: deniedNames } = excludedRefs(M, scope, switches);
+  const { withheld, withheldGroups, unclassified, overridden, unknown, names: deniedNames } = excludedRefs(M, scope, switches);
   const withheldNames = [];
   const kept = (o, key) => rows(o, key).filter(row => !withheld.has(row));
   const e = kept(M, 'e'), r = kept(M, 'r'), sc = kept(M, 'sc'), domains = kept(M, 'domains'), views = kept(M, 'views');
@@ -563,7 +564,7 @@ function build(M, scope = null, switches = {}) {
   const ready = sized(OPEN + json + CLOSE, own(switches, 'maxBytes'));
   if (deniedNames.size && turnMentions(ready.payload, nameMatcher(deniedNames))) refuseExcluded();
   for (const entry of unclassified.entities) if (typeof entry.name === 'string') entry.name = escapedName(entry.name);
-  return { ...ready, aliasMap, sentText: new Set(), unclassified, overridden, descriptions, withheldNames, deniedNames, sentIds, counts };
+  return { ...ready, aliasMap, sentText: new Set(), unknown: unknown.map(n => escapedName(String(n))), unclassified, overridden, descriptions, withheldNames, deniedNames, sentIds, counts };
 }
 
 module.exports = { INSTRUCTIONS, GUIDES, instructionFor, build, checkRequestBody, excludedRefs, REGISTER };
