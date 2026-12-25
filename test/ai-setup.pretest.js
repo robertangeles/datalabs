@@ -105,7 +105,7 @@ test('preload forwards no attestation, and main wires ai for installed Linux and
   vm.runInNewContext(src('preload.js'), { require: () => ({ contextBridge: { exposeInMainWorld: (_, a) => { api = a; } }, ipcRenderer: { invoke: (...a) => sent.push(a), on() {} } }) });
   api.ai.enable({ version: 1 }); api.ai.acceptTerms('openai', { version: 1 }); api.ai.turnOff({ version: 1 });
   assert.deepEqual(sent, [['ai:enable'], ['ai:acceptTerms', 'openai'], ['ai:turnOff']]);
-  const gate = src('main.js').match(/const preview = [\s\S]*?closeAiDoc = ai\.closeDoc;\n  \}/)[0];
+  const gate = src('main.js').match(/const preview = [\s\S]*?closeAiDoc = ai\.closeDoc;\r?\n  \}/)[0];
   const wired = (isPackaged, platform, env) => {
     let got = 'none';
     const scope = { app: { isPackaged, getPath() {} }, process: { platform, env: { ARCHOS_AI_PREVIEW: env } }, handlers: {}, closeAiDoc: null, openDocs: 0, dialog: 0, safeStorage: 0, win: 0, options: 0, writeAtomic: 0, dataFile: 0, getSecret: 0, setSecret: 0, secretFile: 0,
