@@ -111,6 +111,30 @@ test('name guard: excluded view, schema and domain names are denied unless a kep
   assert.throws(() => build(M), { code: 'EXCLUDED_NAME' });
 });
 
+test('name guard: aliases of withheld view columns are denied unless a kept column or alias sends them', () => {
+  const view = (id, e, als) => ({ id, n: `View_${id}`, tb: [{ id: 't', e }], vc: als.map((al, i) => ({ id: `c${i}`, al, t: 't', a: `${e}1` })) });
+  const M = { e: [{ id: 'h', n: 'HiddenEntity', sec: { cls: 'restricted' }, a: [{ id: 'h1', n: 'hidden_col' }] },
+    { id: 'k', n: 'Kept', a: [{ id: 'k1', n: 'kept_col' }] }], r: [],
+  views: [view('hv', 'h', ['exec_bonus', 'KEPT_COL', 'shared_alias']), view('kv', 'k', ['shared_alias'])] };
+  const { deniedNames, payload } = build(M);
+  assert.deepEqual([...deniedNames].sort(), ['HiddenEntity', 'View_hv', 'exec_bonus', 'hidden_col']);
+  assert.equal(catalog(payload).views[0].vc[0].al, 'shared_alias');
+  assert.throws(() => checkRequestBody(JSON.stringify({ q: 'explain exec_bonus' }), deniedNames), { code: 'EXCLUDED_NAME' });
+  for (const q of ['kept_col', 'shared_alias']) assert.ok(checkRequestBody(JSON.stringify({ q }), deniedNames));
+});
+
+test('name guard: long combining-mark runs are refused before normalizing', () => {
+  const names = new Set(['Secret']), body = q => JSON.stringify({ q });
+  const attack = '\u0301\u0316'.repeat(140_000), escaped = '\\u0301\\u0316'.repeat(40_000);
+  const start = performance.now();
+  for (const text of [body(`a${attack}`), `{"q":"a${escaped}"}`, body(`a${'\uff9e\u0316\u0301'.repeat(60_000)}`), body(`a${'\u0301\u200b\u0316'.repeat(60_000)}`)]) {
+    assert.throws(() => checkRequestBody(text, names), { code: 'COMBINING_MARKS' });
+  }
+  assert.ok(performance.now() - start < 5_000); // unguarded, the first body alone takes far longer
+  assert.ok(checkRequestBody(body(`a${'\u0301'.repeat(30)} ก็ नि`), names));
+  assert.throws(() => checkRequestBody(body(`a${'\u0301'.repeat(30)} Secret`), names), { code: 'EXCLUDED_NAME' });
+});
+
 test('T-6 / K-NET-8: classified fixture sends no excluded names or reference artifacts', () => {
   const M = open('classified.model');
   const forbidden = /ZZ_X_[A-Z0-9_]+|ZZ_UDM_X_ZZ|conf_id|law_id|u[23]_id|"(?:xc|xr|xp|xl|ra|rb|rc|rd|sc1|sc2|xv|xvt1|xvc1|f1|f2|df1|bdo1|gx)"/i;
@@ -467,4 +491,35 @@ test('partial complete subtype preserves safe identifying sibling and inherited 
   assert.ok(wire.e[1].a[0].pk);
   assert.deepEqual(wire.e[1].a[0].fk, { rel: 'R1', ref: 'E1.1' });
   assert.equal(JSON.stringify(M), before);
+});
+
+test('name guard: fixed text we write never triggers, the same word from the user does', () => {
+  const { WIRES } = require('../ai-providers.js');
+  const words = 'id n role content user model messages system text parts contents assistant stream max_tokens untrusted_data catalog'.split(' ');
+  for (const word of words) for (const viaAlias of [false, true]) {
+    const M = { e: [{ id: 'o', n: 'Orders', a: [{ id: 'a', n: 'order_no' }] }, { id: 'c', n: 'Customers', a: [{ id: 'b', n: viaAlias ? 'key_col' : word }] }], r: [],
+      views: viaAlias ? [{ id: 'v', n: 'hidden_view', tb: [{ id: 't', e: 'c' }], vc: [{ id: 'vc', al: word, t: 't', a: 'b' }] }] : [] };
+    const { payload, deniedNames } = build(M, new Set(['o']));
+    assert.ok(deniedNames.has(word), word);
+    assert.deepEqual(catalog(payload).e.map(e => e.n), ['Orders']);
+    for (const [name, wire] of Object.entries(WIRES)) {
+      const body = (question, history = [], mode = 'ask') => wire.request(`${payload}\n\n${question}`, history, word, mode).body;
+      for (const mode of ['ask', 'propose']) {
+        const safe = body('list the orders', [{ question: 'hi', answerText: 'ok' }], mode);
+        // Some words are inside our own instruction, which is exempt as a whole.
+        assert.equal(checkRequestBody(safe, deniedNames).payload, safe, `${name} ${word}`);
+      }
+      for (const unsafe of [body(`show ${word}`), body('hi', [{ question: word, answerText: 'ok' }]), body('hi', [{ question: 'ok', answerText: word }])]) {
+        assert.throws(() => checkRequestBody(unsafe, deniedNames), { code: 'EXCLUDED_NAME' }, `${name} ${word}`);
+      }
+    }
+  }
+});
+
+test('name guard: a catalog block is only exempt in canonical form', () => {
+  const refused = { code: 'EXCLUDED_NAME' }, denied = new Set(['n', 'secret']);
+  const body = content => JSON.stringify({ messages: [{ role: 'user', content }] });
+  for (const json of ['{"n":"secret"}', '{"secret":1}', '{"n":"\\u0073ecret","n":"x"}', '{"n": "x"}']) {
+    assert.throws(() => checkRequestBody(body(`${OPEN}${json}${CLOSE}`), denied), refused, json);
+  }
 });
