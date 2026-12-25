@@ -159,7 +159,8 @@ async function runSize(W, H, outRoot) {
   const names = () => page.evaluate(() => M.e.map(e => e.n).sort());
   const opts = () => page.evaluate(() => api.optionsGet());
   const tab = n => page.getByRole('tab', { name: n, exact: true }).click();
-  const hasAI = () => page.evaluate(() => !!api.ai);
+  // preload always exposes api.ai; the Assistant exists only where main registered its handlers.
+  const hasAI = () => page.evaluate(() => !!api.ai && api.ai.status().then(() => true, e => !/No handler registered/.test(e.message)));
   const hasPaste = async () => { await tab('Home'); return (await page.getByRole('tabpanel').getByRole('button', { name: 'Import', exact: true }).count()) > 0; };
   const launcher = () => page.getByRole('button', { name: 'AI Assistant', exact: true });
   const el = id => page.locator(`#ai-${id}`);
