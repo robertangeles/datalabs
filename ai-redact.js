@@ -6,7 +6,25 @@ const PLAIN_HEADER = new RegExp(String.raw`(?<![\w-])${HEADER}[ \t]*[:=][ \t]*([
 const QUOTED_HEADER = new RegExp(String.raw`["']${HEADER}["'][ \t]*:[ \t]*(?:(${QUOTED})(?=[ \t]*(?:[,}\]]|$))|([^\r\n]+))`, 'dgim');
 const BEARER = /\bBearer[ \t]+([^\s"',;<>[\](){}]+)/dgi;
 
-function redact(text, key) {
+// Keys and passwords a person might type into a question. Group 1, or the whole match, is masked.
+// shortcut: known key shapes and labelled values only; add a shape when a provider is added.
+const LABEL = '(?:password|passwd|pwd|passphrase|secret|token|(?:api|access|account|secret)[_ -]?key)';
+// Not a secret: an SQL type, NULL, or a qualified column such as sessions.token.
+const TYPE = String.raw`(?:n?varchar2?|n?char|(?:n|tiny|medium|long)?text|string|n?clob|blob|binary|varbinary|bytea|raw|uuid|uniqueidentifier|(?:tiny|small|medium|big)?int|int[248]|integer|(?:big|small)?serial|number|numeric|decimal|real|float[48]?|double|(?:small)?money|bool|boolean|bit|date|datetime2?|datetimeoffset|time|timetz|timestamp|timestamptz|rowversion|interval|jsonb?|xml|(?:not[ \t]+)?null)`;
+const COLUMN = String.raw`(?:["[\x60]?\w+["\]\x60]?\.)+["[\x60]?(?:\w*(?:${LABEL}|key)|(?:\w*_)?id)["\]\x60]?`;
+const PLAIN = String.raw`(?:${TYPE}[[(]|(?:${TYPE}|${COLUMN})[,;.?!:)}\]]*(?:\s|$))`;
+const SECRETS = [
+  /(?<![A-Za-z0-9])(?:(?:sk|xai)-[\w-]{16,}|[rs]k_(?:live|test)_\w{10,}|(?:hf|gsk|npm)_[A-Za-z0-9]{20,}|whsec_[\w+/=-]{16,}|GOCSPX-[\w-]{16,}|ya29\.[\w-]{16,}|SG\.[\w-]{16,}\.[\w-]{16,}|AIza[\w-]{30,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|glpat-[\w-]{16,}|xox[a-z]-[\w-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|LLM\|\d+\|[\w-]+|eyJ[\w-]{16,}(?:\.[\w-]+)*)/dg,
+  /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/dg,
+  /:\/\/[^\s:/@]{0,128}:(\S{1,256})@/dg,
+  // SQL: PASSWORD 'x', IDENTIFIED BY 'x'. Repeats because '' escapes a quote.
+  new RegExp(String.raw`(?:password\s+(?=')|identified\s+by\s+(?:password\s+)?)((?:${QUOTED})+)`, 'dgi'),
+  // After "is", or alone on the next line, only a value with a digit counts. Markdown marks around the label are not the value.
+  new RegExp(String.raw`${LABEL}["'*_\x60]*(?:(?:[ \t]+is)?[ \t]*[:=]+>?(?![:=>])(?:[*_\x60]+(?=\s))?[ \t]*(?:(?:\r?\n[ \t]*){1,2}(?=\S*\d)(?=\S+[ \t]*(?:[\r\n]|$)))?(?![*_\x60]+\s)|[ \t]+is[ \t]+(?=\S*\d))(?!${PLAIN})((?:${QUOTED})?\S*)`, 'dgi'),
+];
+const redactQuestion = text => redact(text, undefined, SECRETS);
+
+function redact(text, key, secrets = []) {
   if (typeof text !== 'string') return '';
   let mask = '[redacted]';
   let marked;
@@ -33,6 +51,7 @@ function redact(text, key) {
   mark(QUOTED_HEADER, ([, quoted, malformed]) => quoted ? [quoted[0] + 1, quoted[1] - 1] : malformed);
   mark(PLAIN_HEADER, indices => indices[1]);
   mark(BEARER, indices => indices[1]);
+  for (const pattern of secrets) mark(pattern, indices => indices[1] ?? indices[0]);
   if (!marked) return text;
 
   let output = '', cursor = 0;
@@ -44,4 +63,4 @@ function redact(text, key) {
   return output + text.slice(cursor);
 }
 
-module.exports = { redact };
+module.exports = { redact, redactQuestion };

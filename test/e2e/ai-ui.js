@@ -1,7 +1,7 @@
 // AI Assistant in the page: setup, decline then Turn off, and Help over the setup dialog, in a preview launch only.
 const assert = require('assert');
 const fs = require('fs');
-const { launch, stub, tmp, until } = require('../helpers');
+const { launch, stub, tmp, until, cmd } = require('../helpers');
 
 module.exports = test => {
   test('ai ui: a normal launch shows nothing about AI', async () => {
@@ -10,6 +10,8 @@ module.exports = test => {
     await page.keyboard.press('F1');
     assert.strictEqual(await page.locator('#ai-open, #ai-dlg, script[src^="ai-"]').count(), 0);
     assert.doesNotMatch(await page.locator('#hc-body').textContent(), /AI Assistant/);
+    await page.click('#hc-close'); await cmd(page, 'options');
+    assert.doesNotMatch(await page.locator('#opt').textContent(), /AI Assistant/);
     await app.close();
   });
 
@@ -41,7 +43,19 @@ module.exports = test => {
     await press('Local'); await press('Continue');
     await says('Data terms accepted for the local model. No connection was made.');
     await dlg.getByRole('button', { name: 'Turn off', exact: true }).waitFor();
-    await press('Close'); await page.keyboard.press('F1'); await page.click('#ai-open'); // reopened: from the saved ai.on
+    await press('Close'); await page.keyboard.press('Escape');
+
+    // Help > Options lists AI Assistant first and opens on it; Local warns that its server may forward data
+    await cmd(page, 'options');
+    const opt = page.locator('#opt');
+    assert.strictEqual(await opt.locator('#opt-nav button').first().textContent(), 'AI Assistant');
+    await opt.getByRole('button', { name: 'Hosted', exact: true }).waitFor();
+    await opt.getByRole('button', { name: 'Local', exact: true }).click();
+    await opt.getByText('may log them or forward them elsewhere').waitFor();
+    await opt.getByRole('button', { name: 'Continue', exact: true }).scrollIntoViewIfNeeded();
+    if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-options-${width}.png` });
+    await opt.getByRole('button', { name: 'Cancel', exact: true }).first().click();
+    await page.click('#opt-cancel'); await page.keyboard.press('F1'); await page.click('#ai-open'); // reopened: from the saved ai.on
     // a Turn off that cannot be saved: off in this run, said so on reopening, and retryable
     const dir = await app.evaluate(({ app }) => app.getPath('userData')), get = () => page.evaluate(() => api.optionsGet());
     fs.chmodSync(dir, 0o500);

@@ -1,6 +1,6 @@
 // AI Assistant setup controls: key, Local port and Clear log, by mouse and keyboard, in a preview launch only. Synthetic keys.
 const assert = require('assert');
-const { launch, tmp, until } = require('../helpers');
+const { launch, tmp, until, cmd } = require('../helpers');
 
 module.exports = test => {
   for (const [width, height] of [[1280, 800], [800, 600]]) test(`ai settings: key, port and Clear log at ${width}x${height}`, async () => {
@@ -49,6 +49,11 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-open');
     }
     await until(page, () => document.querySelector('#ai-dlg [aria-label="Local port"]')?.value === '8081');
+    // The same setup inside Help > Options.
+    await button('Close').click(); await cmd(page, 'options');
+    await page.locator('#opt input[type=password]').fill('synthetic-key-options'); await page.click('#opt-cancel');
+    await until(page, () => !document.querySelector('#opt').open && document.querySelector('#opt input[type=password]').value === '');
+    await page.keyboard.press('F1'); await page.click('#ai-open');
     if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-settings-${width}.png` });
     await app.close();
   });

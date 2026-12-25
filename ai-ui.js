@@ -8,14 +8,31 @@
     el('button', { type: 'button', textContent: 'Close', onclick: () => dlg.close() }));
   dlg.append(el('h3', { textContent: 'AI Assistant' }), root, menu);
   document.body.append(dlg);
-  // Close and Escape: a key typed but not saved must not stay in the page.
-  dlg.onclose = () => root.querySelectorAll('input[type=password]').forEach(i => { i.value = ''; });
+  // A key typed but not saved must not stay in the page once its window closes.
+  const wipe = box => box.querySelectorAll('input[type=password]').forEach(i => { i.value = ''; });
+  dlg.onclose = () => wipe(root);
+  const setup = async host => {
+    const saved = await api.optionsGet();
+    createAiFirstRun(host, { ai: api.ai, cards: window.AI_CARDS, on: saved['ai.on'], unsaved: saved['ai.unsaved'] });
+  };
   // Rebuilt on each opening, so Turn off follows the saved setting.
   const open = async () => {
     closeHelp();
-    const saved = await api.optionsGet();
-    createAiFirstRun(root, { ai: api.ai, cards: window.AI_CARDS, on: saved['ai.on'], unsaved: saved['ai.unsaved'] });
+    await setup(root);
     dlg.showModal();
+  };
+  // Help > Options: AI Assistant is the first page, with the same Local or Hosted setup.
+  PAGES.unshift({ id: 'ai', title: 'AI Assistant', groups: [] });
+  optPage = 'ai';
+  const render = optRender;
+  optRender = () => {
+    render();
+    if (optPage !== 'ai') return;
+    const host = el('div', {});
+    host.style.width = '100%';
+    $('opt').querySelector('#opt-page').replaceChildren(host);
+    setup(host);
+    $('opt').onclose = () => wipe(host);
   };
   $('help').querySelector('header span').prepend(el('button', { type: 'button', id: 'ai-open', textContent: 'AI Assistant setup', onclick: open }));
 })();
