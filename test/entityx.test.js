@@ -9,7 +9,7 @@ const bad = (M, re) => { const v = MD.validate(M); assert.ok(v && re.test(v), `e
   assert.strictEqual(MD.validate(M), null);
   assert.ok(!/INDEX ak1/.test(D.sql(M, 'postgres')), 'alternate keys are generated only when the wizard option is ticked');
   assert.match(D.sql(M, 'postgres', { akIdx: true }), /CREATE UNIQUE INDEX ak1 ON "Customer"\("Email", "Joined"\)\n;/);
-  assert.ok(!/UNIQUE/.test(D.sql(M, 'databricks', { akIdx: true })), 'Databricks has no UNIQUE');
+  assert.ok(!/UNIQUE/.test(D.sql(M, 'databricks', { akIdx: true })), 'no UNIQUE is exported for Databricks');
   assert.ok(D.lint(M, 'databricks').some(l => /alternate keys are not exported/.test(l.msg)) || cust.a.some(a => a.uq), 'says so');
   MD.delAttr(M, att(M, 'cust', 'Joined').id); assert.deepStrictEqual(cust.ak, [], 'deleting a key column drops the key');
   const L = mk(); find(L.M, 'cust').lo = true;
