@@ -8,12 +8,17 @@ const BEARER = /\bBearer[ \t]+([^\s"',;<>[\](){}]+)/dgi;
 
 // Keys and passwords a person might type into a question. Group 1, or the whole match, is masked.
 // shortcut: known key shapes and labelled values only; add a shape when a provider is added.
-const TYPE = String.raw`(?:n?varchar2?|n?char|n?text|string|clob|blob|binary|varbinary|bytea|uuid|int|integer|bigint|number)(?![\w-])`;
+const LABEL = '(?:password|passwd|pwd|passphrase|secret|token|(?:api|access|account|secret)[_ -]?key)';
+// Not a secret: an SQL type, NULL, or a qualified column such as sessions.token.
+const TYPE = String.raw`(?:n?varchar2?|n?char|(?:n|tiny|medium|long)?text|string|n?clob|blob|binary|varbinary|bytea|raw|uuid|uniqueidentifier|(?:tiny|small|medium|big)?int|int[248]|integer|(?:big|small)?serial|number|numeric|decimal|real|float[48]?|double|(?:small)?money|bool|boolean|bit|date|datetime2?|datetimeoffset|time|timetz|timestamp|timestamptz|rowversion|interval|jsonb?|xml|(?:not[ \t]+)?null)`;
+const COLUMN = String.raw`(?:["[\x60]?\w+["\]\x60]?\.)+["[\x60]?(?:\w*(?:${LABEL}|key)|(?:\w*_)?id)["\]\x60]?`;
+const PLAIN = String.raw`(?:${TYPE}[[(]|(?:${TYPE}|${COLUMN})[,;.?!:)}\]]*(?:\s|$))`;
 const SECRETS = [
   /(?<![A-Za-z0-9])(?:(?:sk|xai)-[\w-]{16,}|sk_(?:live|test)_\w{10,}|AIza[\w-]{30,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|glpat-[\w-]{16,}|xox[a-z]-[\w-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|LLM\|\d+\|[\w-]+|eyJ[\w-]{16,}(?:\.[\w-]+)*)/dg,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/dg,
   /:\/\/[^\s:/@]{0,128}:(\S{1,256})@/dg,
-  new RegExp(String.raw`(?:password|passwd|pwd|passphrase|secret|token|(?:api|access|account|secret)[_ -]?key)["']?[ \t]*(?:[:=]+[ \t]*(?!${TYPE})|(?<=[ \t])is[ \t]+(?!${TYPE})(?=\S*\d))((?:${QUOTED})?\S*)`, 'dgi'),
+  // After "is", or alone on the next line, only a value with a digit counts. Markdown marks around the label are not the value.
+  new RegExp(String.raw`${LABEL}["'*_\x60]*(?:(?:[ \t]+is)?[ \t]*[:=]+>?(?![:=>])(?:[*_\x60]+(?=\s))?[ \t]*(?:(?:\r?\n[ \t]*){1,2}(?=\S*\d)(?=\S+[ \t]*(?:[\r\n]|$)))?(?![*_\x60]+\s)|[ \t]+is[ \t]+(?=\S*\d))(?!${PLAIN})((?:${QUOTED})?\S*)`, 'dgi'),
 ];
 const redactQuestion = text => redact(text, undefined, SECRETS);
 
