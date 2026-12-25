@@ -255,3 +255,17 @@ test('a description on a new link is refused with a reason', async () => {
   assert.equal((await api.send('doc', shown.previewId)).error,
     'The assistant tried to put a description on a link, which is not allowed. Your model has not changed. Ask again.');
 });
+
+test('a removed key: Send says the key is missing, before asking to send', async () => {
+  let saved = KEY, asked = 0;
+  const read = () => ({ 'ai.on': true, 'ai.disclosure': { version: OPTS.disclosureVersion },
+    'ai.terms': { openai: { version: PROVIDER_TERMS.openai.version } } });
+  const credentials = createAiCredentials({ read, keyring: async () => true, getSecret: async () => saved, now: () => Date.parse(PROVIDER_TERMS.openai.checked) });
+  const audit = { append: async () => ({ ok: true }) };
+  const api = createAiSessions({ admission: createAiAdmission({ app: '1.0.0', audit, binding: credentials.binding, send: async () => assert.fail('sent') }),
+    audit, app: '1.0.0', noKey: credentials.noKey, confirmSend: async () => { asked++; return true; } });
+  const p = await api.preview('doc', ask());
+  saved = null;
+  assert.match((await api.send('doc', p.previewId)).error, /No API key is saved for this provider/);
+  assert.equal(asked, 0);
+});

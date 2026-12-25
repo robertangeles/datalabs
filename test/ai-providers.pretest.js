@@ -159,7 +159,8 @@ for (const [name, { answer, empty, refusal, blocked }] of Object.entries(replies
   });
   test(`${name} classifies HTTP and malformed responses without reflecting raw bodies`, () => {
     for (const [status, kind] of [[302, 'redirect'], [400, 'server'], [401, 'auth'], [403, 'auth'], [413, 'toolarge'], [429, 'rate'], [500, 'server']]) {
-      assert.deepEqual(wire(name).parse(status, '<html>raw body</html>'), { error: { class: kind, msg: `HTTP ${status}` } });
+      const msg = status === 401 ? 'HTTP 401: the provider refused the API key. Check the key in AI Assistant setup.' : `HTTP ${status}`;
+      assert.deepEqual(wire(name).parse(status, '<html>raw body</html>'), { error: { class: kind, msg } });
       assert.equal(parse(status, answer).error.class, kind);
     }
     assert.equal(wire(name).parse(200, '<html>raw body</html>').error.class, 'server');
@@ -167,3 +168,18 @@ for (const [name, { answer, empty, refusal, blocked }] of Object.entries(replies
     assert.equal(parse(500, { error: { message: 'x'.repeat(500) } }).error.msg.length, 300);
   });
 }
+
+test('a refused key is said in our words, for every shape a provider answers with', () => {
+  const refused = status => ({ error: { class: 'auth', msg: `HTTP ${status}: the provider refused the API key. Check the key in AI Assistant setup.` } });
+  const parse = (status, data) => wire('chat').parse(status, JSON.stringify(data), 'sk-synthetic-dummy-WXYZ');
+  // xAI: 400 with a plain string. Google: 400 with a message. OpenAI: 401 quoting the key partly masked.
+  assert.deepEqual(parse(400, { code: 'invalid', error: 'Incorrect API key provided: sk***YZ.' }), refused(400));
+  assert.deepEqual(parse(400, { error: { message: 'API key not valid. Please pass a valid API key.' } }), refused(400));
+  assert.deepEqual(parse(401, { error: { message: 'Incorrect API key provided: sk-synth********WXYZ.' } }), refused(401));
+});
+
+test('an error never shows part of a key', () => {
+  const parse = message => wire('chat').parse(429, JSON.stringify({ error: { message } }), 'sk-synthetic-dummy-WXYZ').error.msg;
+  for (const message of ['Limit for sk-syn****', 'Limit for sk-s...YZ', 'Limit for the credential ending WXYZ']) assert.equal(parse(message), 'HTTP 429');
+  assert.equal(parse('Try later.'), 'HTTP 429: Try later.');
+});
