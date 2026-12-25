@@ -61,6 +61,7 @@
       "docstate.js",
       "ai-credentials.js",
       "ai-providers.js",
+      "ai-redact.js",
       "ai-setup.js",
       "ai-first-run.js",
       "ai-help.js",
