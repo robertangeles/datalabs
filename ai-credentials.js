@@ -11,7 +11,8 @@ const argOK = (v, fields) => !!v && Object.getPrototypeOf(v) === Object.prototyp
   && typeof v.provider === 'string' && Object.hasOwn(TARGETS, v.provider) && v.provider !== 'local';
 
 // read() returns cleaned main-owned options. keyring() is true only for a real OS keyring (never basic_text).
-function createAiCredentials({ read, keyring, getSecret, setSecret, revokeSecret, now = Date.now, table = PROVIDER_TERMS }) {
+// localServer() returns main's own { host, port, listenerPorts } for the Local provider, never values from a request.
+function createAiCredentials({ read, keyring, getSecret, setSecret, revokeSecret, localServer, now = Date.now, table = PROVIDER_TERMS }) {
   const on = () => read()['ai.on'] === true;
   const consented = provider => {
     const o = read();
@@ -48,8 +49,14 @@ function createAiCredentials({ read, keyring, getSecret, setSecret, revokeSecret
         (await revokeSecret(slot(provider)))?.ok === true ? { ok: true } : { error: 'AI key operation failed' }),
     },
     // Main only, never an IPC reply: the key bound to its provider's host, or null.
+    // Local has no key: the same consent gives its server settings, and the keyring is never touched.
     async binding(provider) {
       try {
+        if (provider === 'local') {
+          if (!consented(provider)) return null;
+          const { host, port, listenerPorts } = localServer();
+          return { provider, host, port, listenerPorts };
+        }
         if (!consented(provider) || !await keyring() || !consented(provider)) return null;
         const value = await getSecret(slot(provider));
         return keyOK(value) && consented(provider) ? { provider, host: TARGETS[provider].host, value } : null;
