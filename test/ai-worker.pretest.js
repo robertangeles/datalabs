@@ -216,3 +216,20 @@ test('a new key on an entity with an existing recursive relationship is refused;
   await assert.rejects(propose({ ...job, ops: [addKey] }), /recursive foreign key at \/r\/self/);
   assert.equal((await propose({ ...job, ops: [{ ...addKey, pk: false }] })).counts.Additions, 1);
 });
+
+test('a described key reaches the child as a copy, whether the key or the relationship is new', async () => {
+  const job = preview(), d = 'Sales area';
+  job.baseModel.e.push({ id: 'child', n: 'Child', x: 2, y: 2, a: [] });
+  job.baseModel.r.push({ id: 'rel', p: 'source', c: 'child', card: '1:N' });
+  syncFks(job.baseModel);
+  Object.assign(job, build(job.baseModel));
+  const addKey = { op: 'addAttr', e: 'E1', ref: 'area', n: 'Area', t: 'int', pk: true, d };
+  const { model: after } = await propose({ ...job, ops: [addKey] });
+  assert.equal(after.e[2].a.find(a => a.fk.ref !== 'key').d, d);
+
+  // an existing description that the preview did not send is copied too
+  Object.assign(job.baseModel.e[0].a[0], { d, note: 'Local note' });
+  const linked = await propose({ ...job, ops: [{ op: 'addEntity', ref: 'dest', n: 'Destination' }, { op: 'addRel', p: 'E1', c: 'dest' }] });
+  assert.equal(linked.model.e.at(-1).a[0].d, d);
+  assert.equal(linked.model.e.at(-1).a[0].note, 'Local note');
+});
