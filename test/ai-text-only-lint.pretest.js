@@ -6,7 +6,7 @@ const { ESLint } = require('eslint');
 
 const cwd = path.join(__dirname, '..');
 const eslint = new ESLint({ cwd });
-const aiPages = ['ai-chat.js', 'ai-first-run.js', 'ai-help.js', 'ai-ui.js'];
+const aiPages = ['ai-chat.js', 'ai-first-run.js', 'ai-guide.js', 'ai-help.js', 'ai-ui.js'];
 const hits = async (source, filePath) => (await eslint.lintText(source, { filePath }))[0].messages
   .filter(m => m.ruleId === 'no-restricted-properties').length;
 

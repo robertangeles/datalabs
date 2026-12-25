@@ -71,6 +71,7 @@
       "ai-first-run.js",
       "ai-help.js",
       "model-review.js",
+      "ai-guide.js",
       "ai-transport.js",
       "ai-payload.js",
       "ai-admission.js",
