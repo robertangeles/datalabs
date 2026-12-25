@@ -11,9 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: v1.3.5, ref: v1.3.5 }
-          - { build: main, ref: cb89139 }
-          - { build: pr79, ref: 4f3e5eb3adb9cd0e5adf6b41d1a71d0c9557bd21 }
+          - { build: main, ref: cb89139b86e46471848779c981ccf54fad79bad8 }
     defaults: { run: { shell: pwsh } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,5 +48,5 @@ jobs:
           Probe untrusted
           Probe extra-ca
           $ca = Import-Certificate -FilePath "$env:CERT_DIR\ca.pem" -CertStoreLocation Cert:\LocalMachine\Root
-          try { Probe os-store } finally { Remove-Item "Cert:\LocalMachine\Root\$($ca.Thumbprint)" }
+          try { Probe os-store; $env:NODE_USE_SYSTEM_CA = "1"; Write-Host "next: NODE_USE_SYSTEM_CA=1"; Probe os-store; Remove-Item Env:NODE_USE_SYSTEM_CA } finally { Remove-Item "Cert:\LocalMachine\Root\$($ca.Thumbprint)" }
           Probe after-removal
