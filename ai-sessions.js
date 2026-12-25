@@ -14,6 +14,12 @@ const WHY = {
   [HAS_DESCRIPTION]: 'The assistant cannot delete something that has a description. Your model has not changed. Delete it yourself.',
   [NOT_JSON]: 'The reply was not usable as a change. Your model has not changed. Ask again.',
 };
+// Only fixed wording reaches the page: never the refusal's internal path or IDs.
+function why(message) {
+  if (WHY[message]) return WHY[message];
+  if (/^Proposal cannot change .*\/d$/.test(message)) return 'The assistant tried to replace a description that was not sent to it. Your model has not changed. Ask again.';
+  return REFUSED;
+}
 const STALE = 'This proposal can no longer be used. Ask again.';
 const hash = model => createHash('sha256').update(JSON.stringify(model) ?? '').digest('hex');
 const SHOWN = new Set(['EXCLUDED_NAME', 'PAYLOAD_TOO_LARGE', 'COMBINING_MARKS']); // safe, fixed-format messages
@@ -54,7 +60,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
   // Checks the reply off the main thread and keeps the result until one claim. Never asks the provider again.
   async function review(s, { previewId, provider, modelName, job, modelHash, live, who = { provider, model: modelName } }, text, signal) {
     let result;
-    try { result = await propose({ ...job, text }, signal); } catch (e) { return { error: signal.aborted ? 'Cancelled.' : WHY[e.message] || REFUSED }; }
+    try { result = await propose({ ...job, text }, signal); } catch (e) { return { error: signal.aborted ? 'Cancelled.' : why(e.message) }; }
     if (signal.aborted) return { error: 'Cancelled.' };
     const { model, groups, counts } = result, proposalId = randomUUID();
     s.proposal = { proposalId, previewId, who, modelHash, model, live };

@@ -240,3 +240,11 @@ test('one dialog at a time, and a cancel while it is open wins over a later Send
   assert.deepEqual(await flight, { error: 'Cancelled.' });
   assert.equal(asked, 1); assert.deepEqual(r.dials, []);
 });
+
+test('a refused description overwrite says why, without internal IDs', async () => {
+  const model = M(); model.e[0].d = 'Kept private';
+  const { api } = rig({ send: async () => ({ status: 200, bodyText: answer('[{"op":"setEntityDesc","e":"E1","d":"new"}]') }) });
+  const shown = await api.preview('doc', ask({ model, mode: 'propose', namespace: 'logical' }));
+  assert.equal((await api.send('doc', shown.previewId)).error,
+    'The assistant tried to replace a description that was not sent to it. Your model has not changed. Ask again.');
+});
