@@ -18,7 +18,7 @@ test('enable asks with main-owned text and stores only version and time', async 
   const r = rig();
   assert.deepEqual(await r.api.enable({ version: 99 }), { ok: true });
   assert.equal(r.asked[0].detail, DISCLOSURE);
-  assert.deepEqual(OPTS.aiPart(OPTS.clean(r.disk)), { ...enabled, 'ai.terms': {} });
+  assert.deepEqual(OPTS.aiPart(OPTS.clean(r.disk)), { ...enabled, 'ai.terms': {}, 'ai.localPort': 0 });
 });
 
 test('cancel, dialog failure, truthy non-true answer and failed save write nothing', async () => {
@@ -91,5 +91,5 @@ test('preload forwards no attestation, and main wires ai only for an unpackaged 
   vm.runInNewContext(src('preload.js'), { require: () => ({ contextBridge: { exposeInMainWorld: (_, a) => { api = a; } }, ipcRenderer: { invoke: (...a) => sent.push(a), on() {} } }) });
   api.ai.enable({ version: 1 }); api.ai.acceptTerms('openai', { version: 1 }); api.ai.turnOff({ version: 1 });
   assert.deepEqual(sent, [['ai:enable'], ['ai:acceptTerms', 'openai'], ['ai:turnOff']]);
-  assert.ok(src('main.js').includes("if (!app.isPackaged && process.env.ARCHOS_AI_PREVIEW === '1') Object.assign(handlers, require('./ai-main.js')"));
+  assert.ok(src('main.js').includes("if (!app.isPackaged && process.env.ARCHOS_AI_PREVIEW === '1') {\n    const ai = require('./ai-main.js')"));
 });

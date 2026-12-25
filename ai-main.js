@@ -1,5 +1,5 @@
-// Main-process wiring for AI Assistant: consent, API keys, Turn off and Clear log. main.js loads it only for an
-// unpackaged preview launch, so users have no ai:* handler. No preview or send handler yet.
+// Main-process wiring for AI Assistant: consent, API keys, preview, send, cancel, Turn off and Clear log. main.js loads it only for an
+// unpackaged preview launch, so users have no ai:* handler.
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomBytes } = require('node:crypto');
@@ -8,6 +8,7 @@ const { createAiCredentials } = require('./ai-credentials.js');
 const { createAiAdmission } = require('./ai-admission.js');
 const { createAiSessions } = require('./ai-sessions.js');
 const { createAudit } = require('./ai-audit.js');
+const { send } = require('./ai-transport.js');
 
 // The audit's document-path salt: made once per user. A damaged file leaves the audit failing closed.
 function salt(userData) {
@@ -16,7 +17,8 @@ function salt(userData) {
   try { return fs.readFileSync(file); } catch { return undefined; }
 }
 
-function createAiHandlers({ app, dialog, window, safeStorage, userData, read, write, getSecret, setSecret, revokeSecret }) {
+// openDocs is main's own map of the window's open documents: docId -> { path, dir }.
+function createAiHandlers({ app, dialog, window, safeStorage, userData, read, write, getSecret, setSecret, revokeSecret, openDocs }) {
   // A Turn off that could not be saved still counts as off until a later save works.
   let latched = false;
   const current = () => latched ? { ...read(), 'ai.on': false } : read();
@@ -24,16 +26,31 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
   const keyring = async () => await safeStorage.isAsyncEncryptionAvailable() && safeStorage.getSelectedStorageBackend?.() !== 'basic_text';
 
   const audit = createAudit({ userData, salt: salt(userData) });
-  const credentials = createAiCredentials({ read: current, keyring, getSecret, setSecret, revokeSecret });
+  const credentials = createAiCredentials({ read: current, keyring, getSecret, setSecret, revokeSecret,
+    // No AI listener runs in this app yet, so there is no own port to refuse.
+    localServer: () => ({ host: '127.0.0.1', port: current()['ai.localPort'], listenerPorts: [] }) });
   const version = app.getVersion();
-  const sessions = createAiSessions({ admission: createAiAdmission({ binding: credentials.binding, audit, app: version }), audit, app: version });
+  const sessions = createAiSessions({ admission: createAiAdmission({ binding: credentials.binding, audit, send, app: version }), audit, app: version,
+    docPath: id => openDocs.get(id)?.path ?? openDocs.get(id)?.dir ?? undefined });
   const confirm = async ({ message, detail, button }) => (await dialog.showMessageBox(window(), {
     type: 'question', buttons: ['Cancel', button], defaultId: 0, cancelId: 0, noLink: true, message, detail,
   })).response === 1;
   const setup = createAiSetup({ read: current, write: save, confirm, off: sessions.off });
 
-  return {
+  // Every document request: the assistant is on and main knows the document as open.
+  const forDoc = run => async request => {
+    if (!current()['ai.on']) return { error: 'off' };
+    if (typeof request?.docId !== 'string' || !openDocs.has(request.docId)) return { error: 'This document is not open.' };
+    return run(request.docId, request);
+  };
+
+  const handlers = {
     ...credentials.handlers,
+    // Only these fields are read: exclusions, overrides, host and port are main's. scope can only narrow what is sent.
+    'ai:preview': forDoc((docId, { model, scope, provider, modelName, mode, question }) =>
+      sessions.preview(docId, { model, scope: Array.isArray(scope) ? new Set(scope) : scope, provider, modelName, mode, question })),
+    'ai:send': forDoc((docId, { previewId }) => sessions.send(docId, previewId)),
+    'ai:cancel': forDoc(docId => { sessions.cancel(docId); return { ok: true }; }),
     'ai:enable': () => setup.enable(),
     'ai:acceptTerms': provider => setup.acceptTerms(provider),
     'ai:turnOff': async () => {
@@ -43,6 +60,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     },
     'ai:clearLog': () => audit.confirmClear(dialog, window()),
   };
+  return { handlers, closeDoc: sessions.close };
 }
 
 module.exports = { createAiHandlers };

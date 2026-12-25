@@ -9,12 +9,13 @@ const OPTS = (() => {
   const SIZED = ['BINARY', 'CHAR', 'DECIMAL', 'DECIMALN', 'MLSLABEL', 'MONEY', 'NCHAR', 'NUMERIC', 'NUMERICN', 'NVARCHAR', 'ROWID', 'VARBINARY', 'VARCHAR', 'VECTOR'], SCALED = ['DATETIMEOFFSET', 'DECIMAL', 'DECIMALN', 'MONEY', 'NUMERIC', 'NUMERICN'], NULL_OFF = ['BIT', 'COUNTER', 'SERIAL'];
   const PATH = /^(\/|[A-Za-z]:[\\/]|\\\\)/, CTRL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
   // AI consent: main alone writes these (ai-setup.js); only a version and a time are ever stored.
-  const disclosureVersion = 1, AI_KEYS = ['ai.on', 'ai.disclosure', 'ai.terms'], PROVIDERS = ['anthropic', 'openai', 'google', 'xai', 'meta', 'local'];
+  const disclosureVersion = 1, AI_KEYS = ['ai.on', 'ai.disclosure', 'ai.terms', 'ai.localPort'], PROVIDERS = ['anthropic', 'openai', 'google', 'xai', 'meta', 'local'];
   const ack = v => !!v && typeof v === 'object' && Object.keys(v).sort().join() === 'ts,version' && Number.isSafeInteger(v.version) && v.version > 0
     && typeof v.ts === 'string' && Number.isFinite(Date.parse(v.ts)) && new Date(v.ts).toISOString() === v.ts;
   // key: [kind, default, limit]. int: [min, max]; enum: the allowed values; str: a longest length; dir: '' (the system's own choice) or an absolute folder path.
   const S = {
     'ai.on': ['bool', false], 'ai.disclosure': ['ack', null], 'ai.terms': ['terms', {}],
+    'ai.localPort': ['int', 0, [0, 65535]], // the local AI server's port on 127.0.0.1; 0 = not set, and the transport refuses it
     'app.maximize': ['bool', true], 'app.fullPath': ['bool', false], 'app.autoSave': ['bool', false],
     'app.autoSaveMin': ['int', 5, [1, 1440]], // minutes, 1 to 1440
     'lg.entLen': ['int', 65, [0, 256]], 'lg.case': ['enum', 'preserve', ['preserve', 'lower', 'upper']], 'lg.prefix': ['str', '', 128], 'lg.fkNote': ['enum', 'partial', ['none', 'partial']], 'lg.notation': ['enum', 'ie', NOTATIONS],
