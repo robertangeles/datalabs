@@ -9,7 +9,8 @@ const DISCLOSURE = [
 ].join('\n\n');
 
 // read() returns cleaned options; write(next) throws on failure; confirm({ message, detail, button }) is a native main-process dialog.
-function createAiSetup({ read, write, confirm, now = Date.now, table = PROVIDER_TERMS }) {
+// off() is ai-sessions off(): stops every send and clears every conversation.
+function createAiSetup({ read, write, confirm, off, now = Date.now, table = PROVIDER_TERMS }) {
   const stamp = version => ({ version, ts: new Date(now()).toISOString() });
   const save = next => { try { write(next); return { ok: true }; } catch { return { error: 'Cannot save the options.' }; } };
   const ask = async dialog => { try { return await confirm(dialog) === true; } catch { return false; } };
@@ -17,6 +18,12 @@ function createAiSetup({ read, write, confirm, now = Date.now, table = PROVIDER_
   const card = provider => isProviderSelectable(provider) && isTermsDateCurrent(table[provider].checked, now()) ? table[provider] : null;
 
   return {
+    // No confirmation. off() runs even if the save fails, so nothing keeps sending; the save error is still returned.
+    async turnOff() {
+      const saved = save({ ...read(), 'ai.on': false });
+      const stopped = await off();
+      return saved.ok ? stopped : saved;
+    },
     async enable() {
       if (read()['ai.on']) return { ok: true };
       if (!await ask({ message: 'Turn on AI Assistant?', detail: DISCLOSURE, button: 'Turn on' })) return cancelled();

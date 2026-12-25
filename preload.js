@@ -6,8 +6,12 @@ contextBridge.exposeInMainWorld('api', {
   open: call('file:open'), openRecent: call('file:openRecent'), save: call('file:save'), exportText: call('file:export'), exportMany: call('file:exportMany'), qlSave: call('ql:save'), qlOpen: call('ql:open'),
   recents: call('recent:list'), pickModel: call('file:pick'), mergeWrite: call('file:mergeWrite'), saveReport: call('report:save'), reportDir: call('report:dir'), reportPickDir: call('report:pickDir'), reportWrite: call('report:write'), saveImage: call('image:save'), openText: call('text:open'), projectNew: call('project:new'), projectOpen: call('project:open'), projectStartup: call('project:startup'), projectRecent: call('project:recent'), projectOpenRecent: call('project:openRecent'), projectReveal: call('project:reveal'), projectSummary: call('project:summary'), examplesList: call('examples:list'), examplesChoose: call('examples:choose'), examplesOpen: call('examples:open'),
   optionsGet: call('options:get'), optionsSet: call('options:set'),
-  // Dormant: no main handler yet. The page can only ask; main owns the wording, the confirmation, the version and the time (ai-setup.js).
-  ai: { enable: () => ipcRenderer.invoke('ai:enable'), acceptTerms: provider => ipcRenderer.invoke('ai:acceptTerms', provider) },
+  // Handlers exist only in an unpackaged preview launch (main.js). The page can only ask; main owns the wording, the confirmation, the version and the time.
+  ai: {
+    enable: () => ipcRenderer.invoke('ai:enable'), acceptTerms: provider => ipcRenderer.invoke('ai:acceptTerms', provider), turnOff: () => ipcRenderer.invoke('ai:turnOff'),
+    status: provider => ipcRenderer.invoke('ai:status', { provider }), setKey: (provider, key) => ipcRenderer.invoke('ai:setKey', { provider, key }),
+    revokeKey: provider => ipcRenderer.invoke('ai:revokeKey', { provider }), clearLog: () => ipcRenderer.invoke('ai:clearLog'),
+  },
   recoverySave: call('recovery:save'), recoveryLoad: call('recovery:load'), recoveryClear: call('recovery:clear'),
   confirm: call('dialog:confirm'), info: call('dialog:info'), sqlDefault: call('sql:default'), sqlPick: call('sql:pick'), sqlWrite: call('sql:write'), rdfDir: call('rdf:dir'), rdfPick: call('rdf:pick'), rdfWrite: call('rdf:write'),
   setDirty: call('app:dirty'), closeNow: call('app:closeNow'), closeAbort: call('app:closeAbort'), quit: call('app:quit'), user: call('app:user'), docClosed: call('app:docClosed'), ask3: call('dialog:ask3'),

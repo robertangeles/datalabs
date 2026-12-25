@@ -228,7 +228,7 @@ npm run test:e2e          # drives the real app in a window (Linux: run under xv
 npm run test:engines      # runs generated SQL in real engines
 ```
 
-Run one shard with `E2E_SHARD=2/4 npm run test:e2e`. The shard index starts at 1. An optional round-name substring (`npm run test:e2e -- 'round0:'`) filters the rounds before they are split by sorted name.
+Run one shard with `E2E_SHARD=2/4 npm run test:e2e`. The shard index starts at 1. An optional round-name substring (`npm run test:e2e -- 'round0:'`) filters the rounds before they are split by sorted name. In the full four-shard run, the Databricks/Snowflake golden-thread round is pinned to shard 2 to balance runtime.
 
 `test:engines` always runs SQLite and PostgreSQL. MySQL, SQL Server, Oracle and Db2 run only when you provide a server (`MYSQL_HOME`, `MSSQL_PODMAN=1`, `ORACLE_PODMAN=1`, `DB2_PODMAN=1`). A section without its server prints `UNVERIFIED`; it does not pass silently, and the run ends with `N verified, M unverified`. The end-to-end runner counts skipped rounds separately from passed ones in the same way. The full reproduction commands are at the end of [docs/V1.md](docs/V1.md).
 

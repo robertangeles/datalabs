@@ -124,8 +124,9 @@ for (const filter of ['', 'round0:']) {
     for (let index = 0; index < total; index++) {
       const shard = `${index + 1}/${total}`;
       const { selected, dispatched } = manifest(shard, filter);
-      const expected = [];
-      for (let i = index; i < eligible.length; i += total) expected.push(eligible[i]);
+      const goldenThread = 'round20: import a model file, walk the golden thread, and export Databricks and Snowflake';
+      const expected = eligible.filter((name, i) =>
+        (!filter && name === goldenThread ? 1 : i % total) === index);
       const label = `${filter ? 'filtered ' : ''}shard ${shard}`;
       assert.deepEqual(dispatched, expected, `${label} dispatch matches sorted membership`);
       assert.deepEqual(selected, dispatched, `${label} reports exactly the rounds it dispatches`);

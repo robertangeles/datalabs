@@ -105,10 +105,13 @@ const read = async (rows, fail) => { install(rows, fail); try { return await db.
   // ---- the TLS policy (S1): a remote host, nothing ticked: TLS first (verified); a server without SSL stops the connection (an attacker can rewrite the unauthenticated answer too); only "No encryption" connects plain, with the notice
   const remote = o => db.parseConn({ kind: 'mysql', host: 'db.example.com', port: 3306, user: 'u', password: 'pw-secret-9', database: 'd', ...o });
   const opened = [], wrapped = (rows, failTls, failPlain) => { install(rows); const inner = fake.createConnection; fake.createConnection = async o => { opened.push(o.ssl); if (o.ssl && failTls) throw failTls; if (!o.ssl && failPlain) throw failPlain; return inner(o); }; };
+  // Marker certificates: a verified connection must carry both stores, the default roots and the OS trust store.
+  const nodeTls = require('node:tls'), realCAs = nodeTls.getCACertificates, verifiedSsl = { rejectUnauthorized: true, ca: ['default-ca', 'system-ca'], verifyIdentity: true };
   const noSsl = Object.assign(new Error('Server does not support secure connection'), { code: 'HANDSHAKE_NO_SSL_SUPPORT' });
   try {
+    nodeTls.getCACertificates = type => [`${type}-ca`];
     opened.length = 0; wrapped(base(), noSsl);
-    await assert.rejects(db.introspectMysql(remote({})), e => e.message === 'The server db.example.com does not offer TLS: tick "No encryption" to connect without it. (The password and the schema would cross the network in plain text.)'); assert.deepStrictEqual(opened, [{ rejectUnauthorized: true, verifyIdentity: true }], 'no plain connection after the refusal');
+    await assert.rejects(db.introspectMysql(remote({})), e => e.message === 'The server db.example.com does not offer TLS: tick "No encryption" to connect without it. (The password and the schema would cross the network in plain text.)'); assert.deepStrictEqual(opened, [verifiedSsl], 'no plain connection after the refusal');
     opened.length = 0; const p = await db.introspectMysql(remote({ plain: true })); assert.deepStrictEqual(opened, [undefined], 'No encryption: one plain connection'); assert.strictEqual(p.warnings[0], db.plainWarning(remote({ plain: true })), 'the notice leads');
     // S2: an error after a plain connection carries the notice
     install(base(), [[/information_schema\.COLUMNS/, new Error('Query inactivity timeout')]]);
@@ -148,19 +151,19 @@ const read = async (rows, fail) => { install(rows, fail); try { return await db.
     seen.length = 0; refuse(Object.assign(new Error("Access denied for user 'u'"), { code: 'ER_ACCESS_DENIED_ERROR' }));
     await assert.rejects(db.introspectMysql(remote({ plain: true })), e => e.message === `Access denied for user 'u' (${db.plainWarning(remote({ plain: true }))})`); assert.strictEqual(seen.length, 1);
     seen.length = 0; refuse(Object.assign(new Error('self-signed certificate'), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' }));
-    await assert.rejects(db.introspectMysql(remote({})), e => e.code === 'DEPTH_ZERO_SELF_SIGNED_CERT' && /DNS name.*certificate chain and trust/.test(e.message) && !/Skip certificate verification|No encryption/.test(e.message)); assert.deepStrictEqual(seen.map(o => o.ssl), [{ rejectUnauthorized: true, verifyIdentity: true }], 'no plain retry after a TLS failure');
-    seen.length = 0; await assert.rejects(db.introspectMysql(remote({ ssl: true })), e => e.code === 'DEPTH_ZERO_SELF_SIGNED_CERT'); assert.deepStrictEqual(seen.map(o => o.ssl), [{ rejectUnauthorized: true, verifyIdentity: true }], 'Use TLS: verified, one connection');
+    await assert.rejects(db.introspectMysql(remote({})), e => e.code === 'DEPTH_ZERO_SELF_SIGNED_CERT' && /DNS name.*certificate chain and trust/.test(e.message) && !/Skip certificate verification|No encryption/.test(e.message)); assert.deepStrictEqual(seen.map(o => o.ssl), [verifiedSsl], 'no plain retry after a TLS failure');
+    seen.length = 0; await assert.rejects(db.introspectMysql(remote({ ssl: true })), e => e.code === 'DEPTH_ZERO_SELF_SIGNED_CERT'); assert.deepStrictEqual(seen.map(o => o.ssl), [verifiedSsl], 'Use TLS: verified, one connection');
 
     // ---- review t_8627bf15 A4: no connection ever asks for the server's key, whatever is ticked; the TLS options are the policy's (verified unless "Skip certificate verification" is ticked)
-    for (const [what, cfg, ssl] of [['remote, nothing ticked', remote({}), { rejectUnauthorized: true, verifyIdentity: true }], ['Use TLS', remote({ ssl: true }), { rejectUnauthorized: true, verifyIdentity: true }],
+    for (const [what, cfg, ssl] of [['remote, nothing ticked', remote({}), verifiedSsl], ['Use TLS', remote({ ssl: true }), verifiedSsl],
       ['Use TLS, skip verification', remote({ ssl: true, sslInsecure: true }), { rejectUnauthorized: false }], ['No encryption', remote({ plain: true }), undefined], ['this computer', local({}), undefined],
-      ['localhost, Use TLS', local({ host: 'localhost', ssl: true }), { rejectUnauthorized: true, verifyIdentity: true }], ['loopback IP, explicit skip', local({ ssl: true, sslInsecure: true }), { rejectUnauthorized: false }]]) {
+      ['localhost, Use TLS', local({ host: 'localhost', ssl: true }), verifiedSsl], ['loopback IP, explicit skip', local({ ssl: true, sslInsecure: true }), { rejectUnauthorized: false }]]) {
       seen.length = 0; install(base()); const inner = fake.createConnection; fake.createConnection = async o => { seen.push(o); return inner(o); };
       await db.introspectMysql(cfg);
       assert.strictEqual(seen.length, 1, what + ': one connection'); assert.deepStrictEqual(seen[0].ssl, ssl, what + ': ssl');
       for (const k of ['allowPublicKeyRetrieval', 'serverPublicKey']) { assert.ok(!(k in seen[0]), `${what}: no ${k}`); assert.ok(!(seen[0].ssl && k in seen[0].ssl), `${what}: no ${k} in ssl`); }
     }
-  } finally { delete require.cache[real]; }
+  } finally { nodeTls.getCACertificates = realCAs; delete require.cache[real]; }
   // ---- S3: a query returns at most db.LIMITS.rows rows, a run reads at most db.LIMITS.tables tables (the table query itself is limited to one more)
   const keep = { ...db.LIMITS };
   try {
