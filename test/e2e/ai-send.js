@@ -55,6 +55,17 @@ module.exports = test => {
     await s.app.close();
   });
 
+  round(test, 'a key typed into a question never reaches the preview, the server or the log, and the reply says so', createProvider, async fake => {
+    const s = await start(fake), secret = `sk-proj-${'Synthetic0'.repeat(4)}`;
+    const p = await s.preview({ question: `Why is ${secret} refused?` });
+    assert.match(p.body, /Why is \[redacted\] refused\?/); assert.match(p.warning, /looked like a key or password/);
+    assert.strictEqual((await s.send(p)).answer, 'ok');
+    assert.deepStrictEqual(fake.requests[0].body, Buffer.from(p.body));
+    assert.ok(!(JSON.stringify(p) + fake.requests[0].body + fs.readFileSync(s.log, 'utf8')).includes(secret));
+    assert.strictEqual((await s.preview({ question: 'Which table has the password column?' })).warning, undefined);
+    await s.app.close();
+  });
+
   round(test, 'an unknown or closed document and a switched-off assistant are refused; cancel and close stop a send', createProvider, async fake => {
     const s = await start(fake), refused = { error: 'This document is not open.' };
     for (const docId of ['nope', '__proto__', null, 7]) assert.deepStrictEqual(await s.preview({ docId }), refused);
