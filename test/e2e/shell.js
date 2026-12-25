@@ -42,6 +42,15 @@ module.exports = test => {
     await quit(app);
   });
 
+  test('shell2b: F2 opens an explorer that started hidden and moves focus into it', async () => {
+    const ud = tmp(); let { app, page } = await launch(ud, { panel: false });
+    await page.evaluate(() => CMDS.toggleExplorer()); await quit(app); // the choice is remembered
+    ({ app, page } = await launch(ud, { panel: false }));
+    assert.strictEqual(await page.evaluate(() => document.getElementById('explorer').hidden), true, 'it starts hidden');
+    await page.keyboard.press('F2'); assert.ok(await page.evaluate(() => document.getElementById('explorer').contains(document.activeElement)), 'F2 moves focus into the explorer');
+    await quit(app);
+  });
+
   test('shell3: Alt+C opens the Comments of the selected object', async () => {
     const { app, page } = await fresh(MODEL(), { panel: false });
     await page.evaluate(() => { sel = 'p'; panel(); draw(); }); await page.keyboard.press('Alt+C');

@@ -2,8 +2,10 @@
 // Main only; ai-main.js wires it for the preview launch. Closing the app forgets every conversation.
 const { build, checkRequestBody } = require('./ai-payload.js');
 const { TARGETS, WIRES } = require('./ai-providers.js');
+const { redactQuestion } = require('./ai-redact.js');
 
 const AUDIT_WARNING = 'The AI log could not be updated.';
+const MASK_WARNING = 'Something in your question looked like a key or password, so it was masked.';
 const SHOWN = new Set(['EXCLUDED_NAME', 'PAYLOAD_TOO_LARGE', 'COMBINING_MARKS']); // safe, fixed-format messages
 // Structure only: no model text or SQL literal is in the payload.
 const SW = { text: false, imported_text: false, literals_masked: true };
@@ -39,13 +41,14 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined }) 
 
   return {
     // Only these fields are read. In particular overrideIds and excludeLaw are never taken from the request.
-    async preview(docId, { model, scope = null, excludedIds, provider, modelName, mode, question }) {
+    async preview(docId, { model, scope = null, excludedIds, provider, modelName, mode, question: typed }) {
       const s = session(docId);
       if (s.inflight) return { error: 'busy' };
       s.pending = null;
       admission.invalidate(docId);
       try {
-        if (typeof question !== 'string' || !question.trim()) return { error: 'Type a question first.' };
+        if (typeof typed !== 'string' || !typed.trim()) return { error: 'Type a question first.' };
+        const question = redactQuestion(typed); // only the masked text reaches the preview, the sent bytes and the history
         const wire = Object.hasOwn(TARGETS, provider) && WIRES[TARGETS[provider].wire];
         if (!wire) return { error: 'Choose a provider first.' };
         // The selection is applied first; the size limit then measures only what would be sent.
@@ -59,7 +62,8 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined }) 
           meta: { ...(doc && { doc }), ...counts, turns: s.history.length, sw: SW } });
         s.pending = { previewId, provider, sentIds, question };
         const ok = await logged;
-        return { previewId, body, bytes, estimatedTokens, ...(s.dropped && { historyDropped: s.dropped }), ...(!ok && { warning: AUDIT_WARNING }) };
+        const warning = [question !== typed && MASK_WARNING, !ok && AUDIT_WARNING].filter(Boolean).join(' ');
+        return { previewId, body, bytes, estimatedTokens, ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
       } catch (e) { return { error: SHOWN.has(e?.code) ? e.message : 'The request could not be prepared.' }; }
     },
     async send(docId, previewId) {
