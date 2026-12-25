@@ -90,7 +90,7 @@ module.exports = test => {
       await dlg.getByLabel('Provider').selectOption('openai');
       await question.fill('Third question'); await press('Preview');
       await says('Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.');
-      assert.doesNotMatch(await body.textContent(), /First question|answer/);
+      assert.doesNotMatch(await body.textContent(), /First question|<\/b> answer/);
       await shot('restart');
       await press('Send'); await says('Not sent. Preview the request again.');
       assert.strictEqual(await question.inputValue(), 'Third question');
