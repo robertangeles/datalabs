@@ -12,12 +12,12 @@ const table = (id, extra) => ({ id, n: `Table_${id}`, a: [{ id: `${id}_c`, n: `c
 const M = () => ({ name: 'Shop', r: [], e: [table('t1'), table('t2'), table('h', { sec: { cls: 'restricted' } })] });
 const ask = extra => ({ model: M(), provider: 'openai', modelName: 'synthetic-model', mode: 'ask', question: 'First question', ...extra });
 
-function rig({ send, appendOk = () => true, writer } = {}) {
+function rig({ send, appendOk = () => true, writer, confirmSend = async () => true } = {}) {
   const r = { dials: [], rows: [], replies: [] };
   const audit = { append: async row => { r.rows.push(row); return writer ? writer.append(row) : { ok: appendOk(row) }; } };
   const admission = createAiAdmission({ app: '1.0.0', audit, binding: async provider => ({ provider, host: HOST, value: KEY }),
     send: send ?? (async (provider, wire) => { r.dials.push(wire.body); return { status: 200, bodyText: r.replies.shift() ?? answer('First answer') }; }) });
-  r.api = createAiSessions({ admission, audit, app: '1.0.0', docPath: () => '/tmp/shop.dl' });
+  r.api = createAiSessions({ admission, audit, app: '1.0.0', docPath: () => '/tmp/shop.dl', confirmSend });
   r.turn = async extra => { const p = await r.api.preview('doc', ask(extra)); return { p, out: await r.api.send('doc', p.previewId) }; };
   r.drops = () => r.rows.filter(x => x.event === 'history_dropped').map(x => x.reason);
   return r;
@@ -208,4 +208,30 @@ test('a hosted provider without a key is still refused, even with a local server
   const l = await localRig(t, { provider: 'openai', keyring: async () => true });
   assert.ok((await l.send(await l.preview())).error);
   assert.deepEqual([lookup.mock.callCount(), l.fake.connections.length, l.rows.length], [0, 0, 0]);
+});
+
+test('a hosted send without the main confirmation reaches no provider; Local is not asked', async () => {
+  // undefined: nothing wired in main. false: Cancel. The others: no click to rely on.
+  for (const confirmSend of [undefined, async () => false, async () => 'yes', async () => { throw new Error('no window'); }]) {
+    const r = rig(), admission = { invalidate() {}, preview: () => ({ previewId: 'p1' }), send: async () => r.dials.push('sent') };
+    const api = createAiSessions({ admission, audit: {}, app: '1.0.0', ...(confirmSend && { confirmSend }) });
+    await api.preview('doc', ask());
+    assert.deepEqual(await api.send('doc', 'p1'), { error: 'Not sent. Nothing left this computer.' });
+    assert.ok((await api.send('doc', 'p1')).error, 'the preview is spent');
+    assert.deepEqual(r.dials, []);
+    await api.preview('doc', ask({ provider: 'local' }));
+    await api.send('doc', 'p1');
+    assert.deepEqual(r.dials, ['sent']);
+  }
+});
+
+test('one dialog at a time, and a cancel while it is open wins over a later Send click', async () => {
+  let click, asked = 0;
+  const r = rig({ confirmSend: () => { asked++; return new Promise(done => { click = done; }); } });
+  const p = await r.api.preview('doc', ask()), flight = r.api.send('doc', p.previewId);
+  const other = await r.api.preview('other', ask());
+  assert.ok((await r.api.send('other', other.previewId)).error);
+  r.api.cancel('doc'); click(true);
+  assert.deepEqual(await flight, { error: 'Cancelled.' });
+  assert.equal(asked, 1); assert.deepEqual(r.dials, []);
 });

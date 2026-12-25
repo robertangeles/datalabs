@@ -9,7 +9,7 @@ const { createAiAdmission } = require('./ai-admission.js');
 const { createAiSessions } = require('./ai-sessions.js');
 const { createAudit } = require('./ai-audit.js');
 const { send } = require('./ai-transport.js');
-const { PROVIDER_TERMS } = require('./ai-providers.js');
+const { PROVIDER_TERMS, TARGETS } = require('./ai-providers.js');
 
 // Adds the setup dialog and Help articles to the first window (the app's own).
 const loadPage = app => app.once('browser-window-created', (_event, win) => win.webContents.on('did-finish-load', () => win.webContents.executeJavaScript(`
@@ -39,11 +39,14 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     // No AI listener runs in this app yet, so there is no own port to refuse.
     localServer: () => ({ host: '127.0.0.1', port: current()['ai.localPort'], listenerPorts: [] }) });
   const version = app.getVersion();
-  const sessions = createAiSessions({ admission: createAiAdmission({ binding: credentials.binding, audit, send, app: version }), audit, app: version,
-    docPath: id => openDocs.get(id)?.path ?? openDocs.get(id)?.dir ?? undefined });
   const confirm = async ({ message, detail, button }) => (await dialog.showMessageBox(window(), {
     type: 'question', buttons: ['Cancel', button], defaultId: 0, cancelId: 0, noLink: true, message, detail,
   })).response === 1;
+  // Every word comes from main: its own host table and counts, never a string from the page.
+  const confirmSend = ({ provider, bytes, objects, turns }) => confirm({ message: `Send this request to ${TARGETS[provider].host}?`,
+    detail: `${bytes} bytes leave this computer: your question, names and structure of ${objects} model objects, and ${turns} earlier turns.`, button: 'Send' });
+  const sessions = createAiSessions({ confirmSend, admission: createAiAdmission({ binding: credentials.binding, audit, send, app: version }), audit, app: version,
+    docPath: id => openDocs.get(id)?.path ?? openDocs.get(id)?.dir ?? undefined });
   const setup = createAiSetup({ read: current, write: save, confirm, off: sessions.off });
 
   // Every document request: the assistant is on and main knows the document as open.

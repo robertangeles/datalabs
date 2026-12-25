@@ -11,8 +11,15 @@ const SHOWN = new Set(['EXCLUDED_NAME', 'PAYLOAD_TOO_LARGE', 'COMBINING_MARKS'])
 const SW = { text: false, imported_text: false, literals_masked: true };
 
 // docPath(docId) is main's own absolute path for the document, or undefined when it was never saved.
-function createAiSessions({ admission, audit, app, docPath = () => undefined }) {
+// confirmSend asks the user, in a dialog main owns, before anything goes to a hosted provider. Without it no hosted send happens.
+function createAiSessions({ admission, audit, app, docPath = () => undefined, confirmSend = async () => false }) {
   const sessions = new Map();
+  let asking = false; // one dialog at a time, across documents
+  async function confirmed(turn) {
+    if (asking) return false;
+    asking = true;
+    try { return await confirmSend({ provider: turn.provider, ...turn.shown }) === true; } catch { return false; } finally { asking = false; }
+  }
   const session = docId => {
     if (!sessions.has(docId)) sessions.set(docId, { history: [] });
     return sessions.get(docId);
@@ -60,7 +67,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined }) 
         const doc = docPath(docId);
         const { previewId } = admission.preview(docId, { provider, model: modelName, path: request.path, body, parse: wire.parse,
           meta: { ...(doc && { doc }), ...counts, turns: s.history.length, sw: SW } });
-        s.pending = { previewId, provider, sentIds, question };
+        s.pending = { previewId, provider, sentIds, question, shown: { bytes, objects: counts.n_sent, turns: s.history.length } };
         const ok = await logged;
         const warning = [question !== typed && MASK_WARNING, !ok && AUDIT_WARNING].filter(Boolean).join(' ');
         return { previewId, body, bytes, estimatedTokens, ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
@@ -74,6 +81,9 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined }) 
       s.pending = null;
       const flight = s.inflight = new AbortController();
       try {
+        // The page can call preview and send by itself, so a hosted send also needs the user's click in main.
+        if (turn.provider !== 'local' && !await confirmed(turn)) return { error: 'Not sent. Nothing left this computer.' };
+        if (flight.signal.aborted) return { error: 'Cancelled.' }; // cancelled, closed or turned off while asking
         const reply = await admission.send(docId, previewId, flight.signal);
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // a late answer is not shown or remembered
         if (typeof reply.answer === 'string') {
