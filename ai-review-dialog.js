@@ -19,6 +19,9 @@ globalThis.openAiReviewDialog = function (host, { groups, provider }, { onAccept
     ? v.split(/\r\n?|\n/).map(name).join('\n') : name(typeof v === 'object' ? JSON.stringify(v) : v);
   const kinds = { e: 'entity', a: 'attribute', r: 'relationship', idx: 'index', ak: 'alternate key', seq: 'numbering' };
   const fields = { t: 'type', pk: 'primary key', nn: 'not null', ident: 'identifying', card: 'cardinality', opt: 'optional', copt: 'child optional', cd: 'child cardinality', d: 'description' };
+  // Accept installs every property of an added object, so each one is shown.
+  const added = (item, title) => [name(title), ...Object.entries(fields).filter(([key]) => item[key] !== undefined)
+    .map(([key, label]) => `${label}: ${value(item[key], key === 'd')}`)].join('\n');
   const order = ['deletion', 'rename', 'change', 'addition', 'description'];
   const rowsByRisk = order.map(risk => {
     const label = risk[0].toUpperCase() + risk.slice(1) + 's';
@@ -78,7 +81,8 @@ globalThis.openAiReviewDialog = function (host, { groups, provider }, { onAccept
         const kind = kinds[row.kind] ?? 'object';
         const detail = i === 2 && field ? ` · ${name(fields[field] ?? field)}` : '';
         object.append(doc.createTextNode(`${action}${kind}${row.name === undefined ? '' : ` ${name(row.name)}`}${detail}`));
-        for (const item of [row.before, row.after]) add(tr, 'td', item && typeof item === 'object' && (i === 0 || i === 3) ? name(row.name ?? kind) : value(item, risk === 'description'));
+        for (const item of [row.before, row.after]) add(tr, 'td', item && typeof item === 'object' && (i === 0 || i === 3)
+          ? i === 3 ? added(item, row.name ?? kind) : name(row.name ?? kind) : value(item, risk === 'description'));
       }
     }
   }

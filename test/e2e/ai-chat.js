@@ -148,6 +148,13 @@ module.exports = test => {
       assert.strictEqual(await page.evaluate(() => snap()), before);
       const events = fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line).event);
       assert.strictEqual(events.filter(e => e === 'accepted').length, 1);
+
+      // An added object shows everything Accept would install
+      await page.evaluate(() => globalThis.openAiReviewDialog(document.body, { groups: [{ label: 'Additions', rows: [
+        { path: '/e/t1/a/c2', kind: 'a', name: 'region', after: { id: 'c2', n: 'region', t: 'INT', pk: true, nn: true, d: 'Sales area' } }] }] },
+      { onAccept() {}, onReject() {} }));
+      assert.strictEqual(await review.locator('tr.lvl3 td').last().textContent(),
+        'region\ntype: INT\nprimary key: true\nnot null: true\ndescription: Sales area');
     } finally { await app.close(); await fake.close(); }
   });
 };
