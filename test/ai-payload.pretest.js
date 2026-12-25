@@ -65,6 +65,52 @@ test('PR2c: refuses excluded names in structure and final JSON, including escape
   assert.throws(() => build(M), refused);
 });
 
+test('name guard: invisible characters are withheld from structure', () => {
+  for (const [ch, shown] of [['\u00ad', '\\u00ad'], ['\u180e', '\\u180e'], ['\u2061', '\\u2061'], ['\u2064', '\\u2064'], ['\ufe0f', '\\ufe0f'], ['\u{e0041}', '\\u{e0041}']]) {
+    const { payload, withheldNames } = build({ e: [{ id: 'entity', n: `Pay${ch}roll` }], r: [] });
+    assert.equal(withheldNames[0]?.display, `Pay${shown}roll`);
+    assert.ok(!payload.includes(ch) && !payload.includes('roll'), shown);
+  }
+  assert.equal(catalog(build({ e: [{ id: 'entity', n: 'Año 数据' }], r: [] }).payload).e[0].n, 'Año 数据');
+});
+
+test('name guard: final body refuses nested JSON, other Unicode forms, split names and duplicate keys', () => {
+  const denied = new Set(['Café_Secret', 'A"B', 'Pay\u200broll']), refused = { code: 'EXCLUDED_NAME' };
+  const body = content => JSON.stringify({ messages: [{ role: 'user', content }] });
+  const escaped = '{"q":"\\u0043af\\u00e9_Secret"}';
+  let deep = 'Café_Secret "';
+  for (let i = 0; i < 12; i++) deep = JSON.stringify(deep);
+  for (const [why, unsafe] of Object.entries({
+    nested: body(escaped), 'nested twice': body(JSON.stringify({ args: escaped })), 'cut off': body(escaped.slice(0, -2)),
+    quoted: body(JSON.stringify({ args: JSON.stringify({ q: 'A"B' }) })),
+    NFD: body('show Café_Secret'.normalize('NFD')), fullwidth: body('Café_Secret'.replace('S', 'Ｓ')),
+    'zero-width': body('Café_\u200bSec\u2061ret'), 'soft hyphen escaped twice': body('{"q":"Caf\\u00e9_Sec\\u00adret"}'),
+    'invisible in the excluded name': body('Payroll'), 'duplicate key': '{"q":"\\u0043afé_Secret","q":"safe"}',
+    'nested duplicate key': body('{"q":"\\u0043afé_Secret","q":"safe"}'), 'too deep to check': body(deep),
+  })) assert.throws(() => checkRequestBody(unsafe, denied), refused, why);
+  for (const safe of ['Café_Secrets', 'C:\\temp\\new "quoted" \\d+', '{"q":"caf\\u00e9"}', '', '👩‍💻']) {
+    assert.equal(checkRequestBody(body(safe), denied).payload, body(safe));
+  }
+  // A name made only of invisible characters must not match everything.
+  assert.equal(checkRequestBody(body('safe'), new Set(['\u200b'])).payload, body('safe'));
+});
+
+test('name guard: excluded view, schema and domain names are denied unless a kept object sends them', () => {
+  const M = { e: [{ id: 'x', n: 'Hidden', sc: 'secret_schema', sec: { cls: 'restricted' }, a: [{ id: 'x1', dom: 'd1' }, { id: 'x2', dom: 'd2' }] },
+    { id: 'k', n: 'Kept', sc: 'dbo', a: [{ id: 'k1', n: 'email' }] }, { id: 'y', n: 'Other', sc: 'DBO', sec: { cls: 'restricted' } }], r: [],
+  views: [{ id: 'v', n: 'SecretView', pn: 'secret_v', sc: 'view_schema', tb: [{ id: 't', e: 'x' }] }],
+  domains: [{ id: 'd1', n: 'SecretDomain' }, { id: 'd2', n: 'Email' }], schemas: [{ n: 'Secret_Schema' }] };
+  const { deniedNames, payload } = build(M);
+  assert.deepEqual([...deniedNames].sort(), ['Hidden', 'Other', 'SecretDomain', 'SecretView', 'Secret_Schema', 'secret_schema', 'secret_v', 'view_schema']);
+  for (const name of deniedNames) {
+    assert.ok(!payload.includes(name), name);
+    assert.throws(() => checkRequestBody(JSON.stringify({ q: `about ${name}` }), deniedNames), { code: 'EXCLUDED_NAME' }, name);
+  }
+  assert.ok(checkRequestBody(JSON.stringify({ q: 'dbo email', payload }), deniedNames));
+  M.e[1].n = 'SecretDomain';
+  assert.throws(() => build(M), { code: 'EXCLUDED_NAME' });
+});
+
 test('T-6 / K-NET-8: classified fixture sends no excluded names or reference artifacts', () => {
   const M = open('classified.model');
   const forbidden = /ZZ_X_[A-Z0-9_]+|ZZ_UDM_X_ZZ|conf_id|law_id|u[23]_id|"(?:xc|xr|xp|xl|ra|rb|rc|rd|sc1|sc2|xv|xvt1|xvc1|f1|f2|df1|bdo1|gx)"/i;
@@ -387,14 +433,18 @@ test('exclusive domains and case-folded entity/view schemas follow closure', () 
     views: [{ id: 'v', sc: 'VIEW', tb: [{ id: 't', e: 'a' }] }, { id: 'w', sc: 'SHARED', tb: [{ id: 'u', e: 'a' }] },
       { id: 'x', sc: 'SHAREDVIEW', tb: [{ id: 't', e: 'a' }] }, { id: 'y', sc: 'SharedView', tb: [{ id: 't', e: 'b' }] }],
     domains: ['d', 'D', 'shared', 'unused'].map(id => ({ id, n: id, t: 'TEXT', nn: true })),
-    schemas: ['hidden', 'view', 'shared', 'sharedview', 'unused', ' hidden'].map(n => ({ n })) };
+    schemas: ['hidden', 'view', 'shared', 'sharedview', 'unused'].map(n => ({ n })) };
   for (const scope of [null, new Set(['b', 'v', 'w', 'x', 'y'])]) {
     if (scope) delete M.e[0].sec; // scoping alone also withholds exclusive definitions
     const wire = catalog(build(M, scope).payload);
     assert.deepEqual(wire.domains.map(d => d.n), ['D', 'shared', 'unused']);
     assert.equal(wire.e[0].a[0].dom, wire.domains[1].id);
-    assert.deepEqual(wire.schemas.map(s => s.n), ['shared', 'sharedview', 'unused', ' hidden']);
+    assert.deepEqual(wire.schemas.map(s => s.n), ['shared', 'sharedview', 'unused']);
   }
+  // Schema keys are not trimmed, so this one is kept; its text still spells the denied name.
+  M.schemas.push({ n: ' hidden' });
+  assert.ok(!excludedRefs(M, new Set(['b'])).withheld.has(M.schemas.at(-1)));
+  assert.throws(() => build(M, new Set(['b'])), { code: 'EXCLUDED_NAME' });
 });
 
 test('partial complete subtype preserves safe identifying sibling and inherited PK', () => {

@@ -94,30 +94,38 @@ const TARGETS = Object.freeze({
 });
 
 const googleTerms = 'https://ai.google.dev/gemini-api/terms';
+const googleAbuseTerms = 'https://ai.google.dev/gemini-api/docs/usage-policies';
 const metaTerms = 'https://dev.meta.ai/legal/terms-of-service';
-const googleWarning = 'Warning: Google may use unpaid Gemini API prompts and responses to train or improve its models.';
+// F10 wording (t_6a5fa374 #332). Changed cards carry version 2.
+const googleWarning = 'Warning: Google may use prompts and responses from unpaid Gemini API use to improve its products and machine learning technologies.';
+const googlePaidTraining = 'If your Gemini API project has active Cloud Billing, Google applies Paid Services data terms: it does not use prompts or responses to improve its products and processes them under its Data Processing Addendum.';
+const googlePaidRetention = 'For Paid Services, Google says it logs prompts and responses for a limited time to detect or prevent prohibited use and for any required legal or regulatory disclosures.';
+const googleAbuse = 'Google’s Gemini API abuse-monitoring policy says it retains prompts, contextual information and output for 55 days for prohibited-use monitoring and required legal or regulatory disclosures.';
 const metaWarning = 'Warning: Meta may train on inputs and outputs from Contributor (formerly Discounted) Services.';
 const terms = (provider, training, retention, sourceUrl, details = {}) => Object.freeze({
-  provider, text: `${training}\n${retention}`, sourceUrl, checked: '2026-12-21', verified: true, ...details,
+  provider, version: 1, text: `${training}\n${retention}`, sourceUrl, checked: '2026-12-21', verified: true, ...details,
 });
 
 // API keys do not identify a tier. The default routes use the conservative Google/Meta copy.
 const PROVIDER_TERMS = Object.freeze({
   __proto__: null,
-  anthropic: terms('anthropic', 'Anthropic does not train on API inputs or outputs by default; opt-in and feedback are exceptions.',
-    'API inputs and outputs are normally deleted within 30 days; flagged policy violations can be kept for up to 2 years and feedback for up to 5 years.',
+  anthropic: terms('anthropic', 'Anthropic does not use commercial API inputs or outputs to train its models by default. Related content may be used if you explicitly opt in or submit feedback or a bug report.',
+    'Anthropic normally deletes API inputs and outputs within 30 days. Data flagged for Usage Policy violations may be retained for up to two years, and feedback conversations for up to five years.',
     'https://privacy.claude.com/en/articles/7996868-is-my-data-used-for-model-training', {
-      checked: '2026-12-19', // Older of the training and retention checks.
+      version: 2, checked: '2026-12-19', // Older of the training and retention checks.
       retentionSourceUrl: 'https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data',
     }),
   openai: terms('openai', 'OpenAI does not train on API inputs or outputs unless you opt in.',
     'Abuse monitoring logs are normally retained for up to 30 days.', 'https://developers.openai.com/api/docs/guides/your-data'),
   'openai-siwc': terms('openai', 'Training terms for Sign in with ChatGPT are unverified.',
     'Retention for this route is unverified.', 'https://openai.com/policies/sign-in-with-chatgpt-terms', { verified: false }),
-  google: terms('google', googleWarning,
-    'Google may have human reviewers read unpaid content; no fixed retention period is stated. Use Paid Services for API clients in the EEA, UK and Switzerland.', googleTerms),
-  'google-paid': terms('google', googleWarning,
-    'For Paid Services, Google does not use prompts or responses to improve its products and logs them for a limited period for abuse detection and legal obligations.', googleTerms),
+  google: terms('google', googleWarning, [
+    'Google may have human reviewers read and process this content. Do not submit sensitive, confidential or personal information under Unpaid terms.',
+    'The cited Gemini API terms do not state how long Google keeps content used for product improvement or human review.',
+    googlePaidTraining, googlePaidRetention, googleAbuse,
+    'In the EEA, Switzerland and the UK, the Paid data-use terms apply even to unpaid quota, and only Paid Services may be used to make API clients available to users there.',
+  ].join('\n'), googleTerms, { version: 2, retentionSourceUrl: googleAbuseTerms }),
+  'google-paid': terms('google', googleWarning, `${googlePaidTraining}\n${googlePaidRetention}`, googleTerms, { version: 2 }),
   xai: terms('xai', 'xAI does not train on API inputs or outputs without explicit permission.',
     'API data is retained for 30 days for abuse monitoring; zero data retention is available.', 'https://docs.x.ai/developers/faq/security'),
   'xai-oauth': terms('xai', 'Third-party subscription OAuth permission and training terms are unverified.',
@@ -129,8 +137,8 @@ const PROVIDER_TERMS = Object.freeze({
   'meta-muse-code': terms('meta', 'Muse Code defaults to Contributor training terms.',
     'No fixed retention period is stated. Muse Code credentials cannot be used outside its coding harness.',
     'https://ai.developer.meta.com/docs/muse-code/subscriptions', { verified: false }),
-  local: terms('local', 'As far as DataLabs is concerned, data stays on this computer.',
-    'You are responsible for your local server’s own logs.', 'https://docs.ollama.com/faq'),
+  local: terms('local', 'DataLabs sends requests only to the server on this computer.',
+    'That local server may log them or forward them elsewhere. Check its settings.', 'https://docs.ollama.com/faq', { version: 2 }),
 });
 
 function isProviderSelectable(provider, route = provider) {

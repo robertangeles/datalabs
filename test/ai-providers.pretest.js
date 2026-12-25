@@ -30,7 +30,7 @@ test('T-24: Google and Meta card text starts with the training warning regardles
   const { PROVIDER_TERMS } = providers;
   assert.ok(PROVIDER_TERMS);
   for (const route of ['google', 'google-paid']) {
-    assert.match(PROVIDER_TERMS[route].text.split('\n')[0], /^Warning: Google .*unpaid.*train/i);
+    assert.match(PROVIDER_TERMS[route].text.split('\n')[0], /^Warning: Google .*unpaid.*improve/i);
   }
   for (const route of ['meta', 'meta-standard']) {
     assert.match(PROVIDER_TERMS[route].text.split('\n')[0], /^Warning: Meta .*train.*Contributor.*Discounted/i);
@@ -47,7 +47,7 @@ test('DR-20/DR-26: card data carries dated sources, and local copy discloses ser
     assert.equal(typeof row.verified, 'boolean');
     assert.match(row.text, /\n\S/);
   }
-  assert.match(PROVIDER_TERMS.local.text, /stays on this computer\b.*\n.*server.*logs/i);
+  assert.match(PROVIDER_TERMS.local.text, /server on this computer\b.*\n.*server.*log.*forward/i);
 });
 
 test('T-25: only verified routes bound to an enabled target can be selected', () => {
