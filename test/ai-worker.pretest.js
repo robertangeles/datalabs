@@ -92,6 +92,26 @@ test('a deletion cannot alter an unseen index, alternate key, storage or linked 
   await assert.rejects(propose({ ...job, ops: [{ op: 'renameEntity', e: 'E1', n: 'Changed' }] }), /\/concepts\/0\/n/);
 });
 
+test('an entity with indexes or alternate keys can be deleted only when every key is visible', async () => {
+  const remove = (field, keys) => {
+    const job = preview(), [source, hidden] = job.baseModel.e;
+    hidden.a.push({ id: 'hidden-key', n: 'HiddenKey', t: 'int' });
+    source[field] = keys;
+    Object.assign(job, build(job.baseModel));
+    return propose({ ...job, ops: [{ op: 'delEntity', e: 'E1' }] });
+  };
+  const key = { id: 'k', n: 'K', cols: ['key'] };
+  for (const field of ['idx', 'ak']) {
+    for (const keys of [[], [key]]) {
+      const { model, counts } = await remove(field, keys);
+      assert.deepEqual(model.e.map(e => e.id), ['private']);
+      assert.equal(counts.Deletions, 2); // entity and its column
+    }
+    for (const [bad, at] of [[{ ...key, cols: ['key', 'hidden-key'] }, 'k'], [{ ...key, st: { ts: 'fast' } }, 'k/st'], [{ ...key, zz: 1 }, 'k/zz']])
+      await assert.rejects(remove(field, [key, { ...bad, id: 'k2' }]), new RegExp(`/e/source/${field}/${at.replace('k', 'k2')}$`));
+  }
+});
+
 test('invalid descriptions and unresolved recursive FKs never return review rows', async () => {
   const job = preview();
   await assert.rejects(propose({ ...job, ops: [{ op: 'setEntityDesc', e: 'E1', d: 'GO' }] }), /Invalid proposal model:/);
@@ -180,4 +200,19 @@ test('provider text: reserved keys, depth and size are refused; brackets inside 
   await assert.rejects(run('[]' + ' '.repeat(2 * 1024 * 1024 - 1)), /exceeds 2 MB/);
   const text = JSON.stringify([{ op: 'addEntity', ref: 'new', n: 'New', d: 'a\\"' + '['.repeat(100) }]);
   assert.equal((await run(text)).model.e.at(-1).d, JSON.parse(text)[0].d);
+});
+
+test('a new key on an entity with an existing recursive relationship is refused; a gap that was already open is not', async () => {
+  const job = preview(), [source] = job.baseModel.e;
+  job.baseModel.r.push({ id: 'self', p: 'source', c: 'source', card: '1:N' });
+  assert.deepEqual(syncFks(job.baseModel).map(p => p.key), ['key']);
+  Object.assign(job, build(job.baseModel));
+  const rename = { op: 'renameEntity', e: 'E1', n: 'Changed' }, addKey = { op: 'addAttr', e: 'E1', ref: 'k2', n: 'Key2', t: 'int', pk: true };
+  assert.equal((await propose({ ...job, ops: [rename] })).counts.Renames, 1);
+  await assert.rejects(propose({ ...job, ops: [addKey] }), /recursive foreign key at \/r\/self/);
+  source.a.push({ id: 'parent-key', n: 'ParentKey', t: 'int', fk: { rel: 'self', ref: 'key', role: 'ParentKey' } });
+  assert.deepEqual(syncFks(job.baseModel), []);
+  Object.assign(job, build(job.baseModel));
+  await assert.rejects(propose({ ...job, ops: [addKey] }), /recursive foreign key at \/r\/self/);
+  assert.equal((await propose({ ...job, ops: [{ ...addKey, pk: false }] })).counts.Additions, 1);
 });

@@ -141,6 +141,9 @@ function invariant({ baseModel, aliasMap, sentText, scope = null, switches }) {
             if (own(REGISTER.FKLink, key)?.cls !== 'S') refuse([...p, 'also', i, key]);
         } else if (field === 'pt') for (const key of Object.keys(value)) {
           if (own(REGISTER.Types, key)?.cls !== 'S') refuse([...p, key]);
+        } else if (k === 'e' && ['idx', 'ak'].includes(field) && Array.isArray(value)) for (const key of value) {
+          if (excluded.withheld.has(key) || key.cols.some(id => !visible('a', id))) refuse([...p, key.id]);
+          for (const prop of Object.keys(key)) if (own(REGISTER.Key, prop)?.cls !== 'S') refuse([...p, key.id, prop]);
         } else if (value && typeof value === 'object' && field !== 'sk') refuse(p);
       }
     }
