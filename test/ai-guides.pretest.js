@@ -31,6 +31,9 @@ test('the brief states its limits, the guard stays last, and Change model text h
   for (const q of ['hello', 'index keys history']) assert.ok(instructionFor('ask', q).endsWith(GUARD));
   assert.match(INSTRUCTIONS.ask, /What you cannot see: rows/);
   assert.match(INSTRUCTIONS.ask, /Say when you are unsure/);
+  // True whether or not the user chose to send descriptions.
+  assert.doesNotMatch(INSTRUCTIONS.ask.match(/What you cannot see:[^.]*/)[0], /description/);
+  assert.match(INSTRUCTIONS.ask, /description only where an entity or column has field d\. A missing d does not prove/);
   assert.equal(instructionFor('propose', 'Review my keys', [], 'oracle'), INSTRUCTIONS.propose);
 });
 
