@@ -1,12 +1,14 @@
 // AI Assistant chat: ask, read the exact request, then Send or Cancel. Like ai-ui.js, injected in an unpackaged preview launch only.
+/* global openAiReviewDialog -- ai-review-dialog.js, injected just before this file */
 (() => {
   const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
   const button = (textContent, onclick) => el('button', { type: 'button', textContent, onclick });
   const chats = new WeakMap(); // document -> its answered turns, for this run only
-  let doc, previewId = '', step = 0; // step: a reply from an earlier step (closed, cancelled) is ignored
+  let doc, base = null, previewId = '', step = 0; // step: a reply from an earlier step (closed, cancelled) is ignored
 
   const notice = el('p', { role: 'status' }), said = el('p', { role: 'status' }), turns = el('div', {});
   const provider = el('select', { ariaLabel: 'Provider' }), model = el('input', { ariaLabel: 'Model name', placeholder: 'Model name' });
+  const mode = el('select', { ariaLabel: 'Mode' }, el('option', { value: 'ask', textContent: 'Ask' }), el('option', { value: 'propose', textContent: 'Change model' }));
   const question = el('textarea', { ariaLabel: 'Question', placeholder: 'Ask about the open model', rows: 3 });
   const body = el('pre', { tabIndex: 0, ariaLabel: 'Exact request' }), size = el('p', {}), review = el('div', {}, size, body);
   const ask = button('Preview', preview), sendIt = button('Send', send), stop = button('Cancel', cancel);
@@ -15,7 +17,7 @@
 
   // idle: edit and preview. review: the form is locked, so what is shown is what Send sends. busy: waiting for main.
   function show(state, message = '') {
-    for (const c of [provider, model, question]) c.disabled = state !== 'idle';
+    for (const c of [provider, model, mode, question]) c.disabled = state !== 'idle';
     ask.hidden = state !== 'idle'; ask.disabled = !provider.value;
     review.hidden = !previewId;
     sendIt.hidden = state !== 'review'; stop.hidden = state === 'idle';
@@ -26,8 +28,12 @@
   async function preview() {
     const mine = ++step, modelName = model.value.trim();
     if (!modelName) return show('idle', 'Type the model name first.');
+    const change = mode.value === 'propose';
+    if (change && !OPTS.cur['undo.max']) return show('idle', 'Turn Undo on in Options first.');
     show('busy', 'Preparing the preview…');
-    const r = await call(() => api.ai.preview({ docId: doc.id, model: M, provider: provider.value, modelName, mode: 'ask', question: question.value }));
+    base = change ? snap() : null; // the model the proposal is made against
+    const r = await call(() => api.ai.preview({ docId: doc.id, model: change ? JSON.parse(base) : M, provider: provider.value, modelName, mode: mode.value,
+      ...(change && { namespace: VIEW }), question: question.value }));
     if (mine !== step) return;
     if (!r.previewId) return show('idle', r.error);
     previewId = r.previewId;
@@ -45,11 +51,30 @@
     const r = await call(() => api.ai.send(doc.id, id));
     if (mine !== step) return;
     previewId = '';
+    if (r.proposalId) return propose(r);
     if (typeof r.answer !== 'string') return show('idle', [r.error, r.warning].filter(Boolean).join(' '));
     chats.get(doc).append(el('p', {}, el('b', { textContent: 'You: ' }), asked), el('p', {}, el('b', { textContent: 'Assistant: ' }), r.answer));
     question.value = '';
     show('idle', r.warning);
     turns.scrollTop = turns.scrollHeight; question.focus();
+  }
+
+  // The review is the only way in: Accept claims main's copy once, and installs it only over the unchanged model.
+  function propose({ proposalId, groups, warning }) {
+    const target = doc, before = base;
+    show('idle', warning);
+    if (!groups.some(g => g.rows.length)) return show('idle', 'The assistant proposed no changes.');
+    const fresh = () => curDoc === target && VIEW === 'logical' && snap() === before;
+    openAiReviewDialog(document.body, { groups, provider: provider.selectedOptions[0].textContent }, {
+      onReject: () => { call(() => api.ai.cancel(target.id)); show('idle', 'Rejected. Your model has not changed.'); },
+      onAccept: async () => {
+        const r = await call(() => api.ai.claim(target.id, proposalId, fresh() ? JSON.parse(before) : null));
+        if (!r.model || !fresh()) return show('idle', r.error || 'The model changed after this proposal was made. Ask again.');
+        applyModel(r.model, { reviewed: true });
+        question.value = '';
+        show('idle', ['Changes applied. One Undo restores the model.', r.warning].filter(Boolean).join(' '));
+      },
+    });
   }
 
   function cancel() {
@@ -61,9 +86,10 @@
   }
 
   const dlg = el('dialog', { id: 'ai-chat', className: 'wide', ariaLabel: 'AI Assistant', onclose: () => { if (!stop.hidden) cancel(); } },
-    el('h3', { textContent: 'AI Assistant' }), notice, turns, provider, model, question, review, said,
+    el('h3', { textContent: 'AI Assistant' }), notice, turns, provider, model, mode, question, review, said,
     el('menu', {}, button('Help', () => openDialogHelp('ai-chat')), ask, sendIt, stop, button('Close', () => dlg.close())));
   document.body.append(dlg);
+  document.head.append(el('link', { rel: 'stylesheet', href: 'ai-review-dialog.css' }));
 
   async function open() {
     const saved = await api.optionsGet(), terms = saved['ai.on'] ? saved['ai.terms'] || {} : {}, was = provider.value;

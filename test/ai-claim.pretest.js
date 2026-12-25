@@ -33,7 +33,7 @@ test('the review holds no model; one matching claim returns it, a second or a wr
   assert.deepEqual(first, { model: expected });
   assert.match(second.error, /can no longer be used/); assert.equal(second.model, undefined);
   assert.equal(r.sends, 1);
-  assert.deepEqual(r.rows.map(x => x.event), ['send', 'answer', 'proposal']);
+  assert.deepEqual(r.rows.map(x => x.event), ['send', 'answer', 'proposal', 'accepted']);
   assert.deepEqual(r.rows[2].changes, { add: 0, modify: 0, rename: 1, delete: 0 });
 });
 
