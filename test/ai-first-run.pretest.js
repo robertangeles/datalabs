@@ -1,16 +1,18 @@
 // run: node --test test/ai-first-run.pretest.js: first-run setup against the real main contract, on a synthetic clean profile. No app, no network.
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const { createAiFirstRun, AI_RESTARTED } = require('../ai-first-run.js'), { createAiSetup } = require('../ai-setup.js');
+const { createAiAdmission } = require('../ai-admission.js'), { createAiSessions } = require('../ai-sessions.js');
 const { PROVIDER_TERMS, isProviderSelectable } = require('../ai-providers.js'), OPTS = require('../options-store.js');
 const src = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), NOW = Date.parse('2026-12-25T00:00:00Z');
 
-const doc = { createElement: tag => ({ tag, style: {}, kids: [], ownerDocument: doc, setAttribute() {}, append(...k) { this.kids.push(...k); }, replaceChildren(...k) { this.kids = k; } }) };
+const doc = { createElement: tag => ({ tag, style: {}, kids: [], get children() { return this.kids; }, ownerDocument: doc, setAttribute() {}, append(...k) { this.kids.push(...k); }, replaceChildren(...k) { this.kids = k; } }) };
 const all = el => [el, ...el.kids.flatMap(all)];
 
-function rig({ answers = [], ai, cards = PROVIDER_TERMS, previous } = {}) {
+function rig({ answers = [], ai, cards = PROVIDER_TERMS, previous, off = async () => ({ ok: true }), fail } = {}) {
   const r = { disk: {}, asked: [], calls: [], done: [], root: doc.createElement('div') };
-  const main = createAiSetup({ now: () => NOW, read: () => OPTS.clean(r.disk), write: v => { r.disk = v; }, confirm: async d => { r.asked.push(d); return answers.shift() ?? false; } });
-  const bridge = ai || { enable: (...a) => { r.calls.push(['enable', ...a]); return main.enable(); }, acceptTerms: (...a) => { r.calls.push(['acceptTerms', ...a]); return main.acceptTerms(...a); } };
+  const main = createAiSetup({ now: () => NOW, read: () => OPTS.clean(r.disk), off, write: v => { if (r.fail) throw new Error('disk'); r.disk = v; }, confirm: async d => { r.asked.push(d); return answers.shift() ?? false; } });
+  const bridge = ai || { enable: (...a) => { r.calls.push(['enable', ...a]); return main.enable(); }, acceptTerms: (...a) => { r.calls.push(['acceptTerms', ...a]); return main.acceptTerms(...a); }, turnOff: () => main.turnOff() };
+  r.fail = fail;
   createAiFirstRun(r.root, { ai: bridge, cards, previous, done: id => r.done.push(id) });
   r.text = () => all(r.root).map(e => e.textContent).filter(Boolean).join('\n');
   r.find = name => all(r.root).find(e => e.tag === 'button' && e.textContent === name);
@@ -54,6 +56,40 @@ test('declined terms are reported as on but not accepted', async () => {
   r.click('Hosted'); await r.click('Continue');
   assert.deepEqual([r.disk['ai.on'], r.disk['ai.terms'], r.done], [true, {}, []]);
   assert.match(r.text(), /is on, but the data terms for Anthropic were not accepted/);
+});
+
+test('declined terms, then Turn off: off on disk, no confirmation, and a later send makes no network call', async () => {
+  const dials = [], audit = { append: async () => ({ ok: true }) };
+  let r;
+  const admission = createAiAdmission({ app: '1.0.0', audit, binding: async provider => r.disk['ai.on'] ? { provider, host: 'api.openai.com', value: 'synthetic' } : null,
+    send: async () => { dials.push(1); return { status: 200, bodyText: '{}' }; } });
+  const sessions = createAiSessions({ admission, audit, app: '1.0.0' });
+  r = rig({ answers: [true, false], off: sessions.off });
+  r.click('Hosted'); await r.click('Continue');
+  const before = await sessions.preview('doc', { model: { name: 'Shop', e: [], r: [] }, provider: 'openai', modelName: 'synthetic-model', mode: 'ask', question: 'Hi' });
+  assert.ok(before.previewId, before.error);
+  await r.click('Turn off');
+  assert.equal(r.disk['ai.on'], false);
+  assert.ok(r.disk['ai.disclosure'], 'saved acknowledgement is kept');
+  assert.equal(r.asked.length, 2, 'turning off asks nothing');
+  assert.ok((await sessions.send('doc', before.previewId)).error);
+  assert.deepEqual(dials, []);
+  assert.match(r.text(), /AI Assistant is off\./);
+  assert.equal(r.find('Turn off'), undefined);
+});
+
+test('a failed save reports an error, still stops sends, and Turn off stays available', async () => {
+  let stopped = 0;
+  const r = rig({ answers: [true, false], off: async () => { stopped++; return { ok: true }; } });
+  r.click('Hosted'); await r.click('Continue');
+  r.fail = true;
+  await r.click('Turn off');
+  assert.deepEqual([r.disk['ai.on'], stopped], [true, 1]);
+  assert.match(r.text(), /could not be turned off/);
+  assert.doesNotMatch(r.text(), /is off\./);
+  assert.ok(!r.find('Turn off').disabled);
+  r.click('Hosted'); r.click('Cancel');
+  assert.ok(r.find('Turn off'), 'still offered after looking again');
 });
 
 test('Local follows main: accepted only once its route is enabled', async () => {
