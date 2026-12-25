@@ -1096,9 +1096,36 @@ function macPick() {
 }
 const macClear = () => { $('mac-err').textContent = ''; $('mac-log').textContent = ''; };
 async function openMac() { macClear(); await macRefresh(); mac.showModal(); }
+// Reviewed additions have placeholder coordinates. Find a nearby free lane in the main
+// diagram using the renderer's bounds; never rearrange the tables already on the canvas.
+function placeReviewedTables(existing) {
+  const added = M.e.filter(e => !existing.has(e.id));
+  if (!added.length) return;
+  const c = { ...ctx(DISP), dg: null }, gap = 32;
+  const occupied = DG.entities(c).filter(e => existing.has(e.id)).map(e => DG.boxOf(c, e, e));
+  occupied.push(...DG.views(c).map(v => DG.vBox(c, v)));
+  const lane = (box, axis, cross, size, depth) => {
+    const obstacles = occupied.filter(b => b[cross] < box[cross] + box[depth] + gap && box[cross] < b[cross] + b[depth] + gap)
+      .sort((a, b) => a[axis] - b[axis]);
+    let offset = box[axis];
+    for (const b of obstacles) {
+      if (offset + box[size] + gap <= b[axis]) break;
+      offset = Math.max(offset, b[axis] + b[size] + gap);
+    }
+    return offset;
+  };
+  for (const e of added) {
+    const box = DG.boxOf(c, e, e), x = lane(box, 'x', 'y', 'w', 'h'), y = lane(box, 'y', 'x', 'h', 'w');
+    if (x - box.x <= y - box.y) box.x = e.x = x;
+    else box.y = e.y = y;
+    occupied.push(box);
+  }
+}
 // A macro's result replaces the model; a macro run cannot be undone, so macRun clears the undo history.
 function applyModel(next, options) {
+  const existing = options?.reviewed && new Set(M.e.map(e => e.id));
   M = next; mode = pend = null;
+  if (existing) placeReviewedTables(existing); // only new diagram coordinates, before the existing history commit
   if (curDg && !dgObj()) curDg = null;
   if (!ent(M, sel) && !relOf(sel) && !viewOf(sel)) sel = null;
   commit('', options); syncBar(); hint(); panel();

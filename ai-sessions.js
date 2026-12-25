@@ -52,13 +52,13 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
   }
   const log = async row => { try { return (await audit.append({ v: 1, ts: new Date().toISOString(), app, ...row }))?.ok === true; } catch { return false; } };
   // Checks the reply off the main thread and keeps the result until one claim. Never asks the provider again.
-  async function review(s, { previewId, provider, modelName, job, modelHash }, text, signal) {
+  async function review(s, { previewId, provider, modelName, job, modelHash, live, who = { provider, model: modelName } }, text, signal) {
     let result;
     try { result = await propose({ ...job, text }, signal); } catch (e) { return { error: signal.aborted ? 'Cancelled.' : WHY[e.message] || REFUSED }; }
     if (signal.aborted) return { error: 'Cancelled.' };
     const { model, groups, counts } = result, proposalId = randomUUID();
-    s.proposal = { proposalId, previewId, provider, modelName, modelHash, model };
-    const logged = await log({ event: 'proposal', req: previewId, provider, model: modelName,
+    s.proposal = { proposalId, previewId, who, modelHash, model, live };
+    const logged = await log({ event: 'proposal', req: previewId, ...who,
       changes: { add: counts.Additions, modify: counts.Changes + counts.Descriptions, rename: counts.Renames, delete: counts.Deletions } });
     return signal.aborted ? { error: 'Cancelled.' } : { proposalId, groups, counts, ...(!logged && { warning: AUDIT_WARNING }) };
   }
@@ -86,7 +86,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         const { payload, deniedNames, sentIds, counts, aliasMap, sentText, unclassified, descriptions } = build(model, scope, { excludedIds, descriptions: share === true, redact: redactQuestion });
         const reason = dropReason(s, provider, sentIds, scope, share === true);
         const logged = reason ? dropHistory(s, reason) : true;
-        const request = wire.request(`${payload}\n\n${question}`, s.history, modelName, mode);
+        const request = wire.request(`${payload}\n\n${question}`, s.history, modelName, mode, question, model.target);
         const { payload: body, bytes, estimatedTokens } = checkRequestBody(request.body, deniedNames);
         const doc = docPath(docId);
         const { previewId } = admission.preview(docId, { provider, model: modelName, path: request.path, body, parse: (status, bodyText, key) => wire.parse(status, bodyText, key, mode),
@@ -126,16 +126,30 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         return reply;
       } finally { s.inflight = null; }
     },
+    // An MCP client's operations, checked like a provider's reply. base is the page's exact snap() string, and claim gets the same string.
+    // live() turns false once the user stops allowing proposals. Returns the review, or nothing; the reason never leaves main.
+    async offer(docId, { base, opsText, live }, signal) {
+      const s = session(docId);
+      if (s.inflight || s.pending) return;
+      const flight = s.inflight = new AbortController(); // cancel, close and Turn off stop it like a send
+      try {
+        const baseModel = JSON.parse(base), { aliasMap, sentText } = build(baseModel);
+        const job = { namespace: 'logical', baseModel, aliasMap, sentText, scope: null, switches: {} };
+        const r = await review(s, { previewId: randomUUID(), who: { route: 'mcp' }, job, modelHash: hash(base), live }, opsText, AbortSignal.any([signal, flight.signal]));
+        if (r.proposalId && live() && r.groups.some(g => g.rows.length)) return r;
+        s.proposal = null;
+      } catch { /* for example, the model is too large to share */ } finally { s.inflight = null; }
+    },
     // model is the document's model now. One claim uses the proposal up, whether or not it still fits.
     async claim(docId, { proposalId, model }) {
       const s = sessions.get(docId), p = s?.proposal;
       if (!p || p.proposalId !== proposalId) return { error: STALE };
       s.proposal = null;
-      if (hash(model) === p.modelHash) {
-        const ok = await log({ event: 'accepted', req: p.previewId, provider: p.provider, model: p.modelName });
+      if ((!p.live || p.live()) && hash(model) === p.modelHash) {
+        const ok = await log({ event: 'accepted', req: p.previewId, ...p.who });
         return { model: p.model, ...(!ok && { warning: AUDIT_WARNING }) };
       }
-      const logged = await log({ event: 'refused_stale', req: p.previewId, provider: p.provider, model: p.modelName, reason: 'stale' });
+      const logged = await log({ event: 'refused_stale', req: p.previewId, ...p.who, reason: 'stale' });
       return { error: 'The model changed after this proposal was made. Ask again.', ...(!logged && { warning: AUDIT_WARNING }) };
     },
     // Rejecting uses the proposal up too, so it is logged once. No model content goes in the row.
@@ -143,7 +157,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
       const s = sessions.get(docId), p = s?.proposal;
       if (!p || p.proposalId !== proposalId) return { error: STALE };
       s.proposal = null;
-      const ok = await log({ event: 'rejected', req: p.previewId, provider: p.provider, model: p.modelName });
+      const ok = await log({ event: 'rejected', req: p.previewId, ...p.who });
       return { ok: true, ...(!ok && { warning: AUDIT_WARNING }) };
     },
     cancel,

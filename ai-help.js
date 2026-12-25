@@ -1,5 +1,9 @@
 // AI Assistant Help articles, in help.js's shape. Dormant: no page loads it; wiring adds them to HELP with the assistant.
 const AI_HELP = [
+  { id: 'guide-me', cat: 'ai', level: 'Beginner', title: 'Guide me, step by step', summary: 'From a business need to a finished model.',
+    body: [['p', 'Seven steps: entities, keys, relationships, normalising, naming, physical design and a last check. Each one says why, where to click, and what to check. It works beside the diagram and sends nothing to a provider.'],
+      ['p', '**Next** looks at your model and names what is missing. **Skip** moves on without checking. **Stop** closes the guide; it opens at the same step until you close DataLabs. The guide never changes your model: you make each change, and Undo works as usual.']],
+    try: [{ label: 'Start or continue', cmd: 'guideMe' }], see: ['ai-chat'] },
   { id: 'ai-setup', cat: 'ai', level: 'Beginner', title: 'AI Assistant: set up a provider', summary: 'Choose Local or Hosted. The assistant starts off.',
     body: [['p', 'Choose **Local** (a model server on this computer, no API key) or **Hosted** (a provider over the internet, which needs an API key; this step does not ask for it). Read the data terms, then choose **Continue**. Confirm with **Turn on**, then **Accept** the provider’s terms. **Cancel** on the terms screen changes nothing.'],
       ['warn', 'If you choose **Turn on** and then decline the terms, the assistant stays on but the terms are not accepted.'],
@@ -10,7 +14,7 @@ const AI_HELP = [
     body: [['p', 'By default the assistant sends your question and the model structure in scope, excluding restricted classifications. If you tick **Send table and column descriptions**, it also sends the descriptions you typed in DataLabs, including those of tables with no classification. It is off until you tick it. It does not extract database rows or sample values, saved credentials, governance or security records, or local paths and connection details.'],
       ['warn', 'Never type or paste secrets into a question. Share a model only if you have the right to, including a client’s model.'],
       ['p', '**Local:** DataLabs sends requests only to the server on this computer. That local server may log them or forward them elsewhere. Check its settings. **Hosted:** requests go to the provider you choose, under its data terms. Archos receives nothing.'],
-      ['p', '**MCP server (Linux):** an AI client you allow can read the open model, without excluded objects. Once your AI client has this, DataLabs cannot control where it goes. **Shared with your AI client**, in Help, shows the last five results it received, until it disconnects.']],
+      ['p', '**MCP server (Linux):** an AI client you allow can read the open model, without excluded objects. Once your AI client has this, DataLabs cannot control where it goes. **Shared with your AI client**, in Help, shows the last five results it received, until it disconnects. There you can also allow change proposals, off by default: you review each one, and nothing changes unless you accept it.']],
     see: ['ai-setup', 'ai-trouble'] },
   { id: 'ai-chat', cat: 'ai', level: 'Beginner', title: 'AI Assistant: ask a question', summary: 'Preview the exact request, then send or cancel.',
     body: [['p', 'In Help, choose **Ask AI Assistant**. Pick a provider whose terms you accepted, type its model name and your question, then choose **Preview**. You see the exact request. Nothing is sent until you choose **Send**. **Cancel** or closing the window drops it.'],

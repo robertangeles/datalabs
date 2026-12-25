@@ -43,7 +43,7 @@ module.exports = test => {
       // Preview shows the request and sends nothing, even on Enter; Cancel and closing drop it
       await question.fill('First question');
       await press('Preview'); await button('Send').waitFor();
-      assert.match(await body.textContent(), /Orders.*First question/);
+      assert.match(await body.textContent(), /Orders.*First question/); assert.match(await body.textContent(), /You are a senior data modeller/);
       assert.ok(await question.isDisabled());
       assert.strictEqual(await dlg.locator('#ai-unclassified').textContent(), '3 tables have no classification and will be sent: Orders, Customers, <i id="bad">Items</i>');
       await page.keyboard.press('Enter'); await shot('preview');
@@ -109,7 +109,7 @@ module.exports = test => {
       await dlg.getByLabel('Provider').selectOption('openai');
       await question.fill('Third question'); await press('Preview');
       await says('Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.');
-      assert.doesNotMatch(await body.textContent(), /First question|answer/);
+      assert.doesNotMatch(await body.textContent(), /First question|<\/b> answer/);
       await shot('restart');
       await press('Send'); await says('Not sent. Preview the request again.');
       assert.strictEqual(await question.inputValue(), 'Third question');
@@ -184,6 +184,40 @@ module.exports = test => {
       { onAccept() {}, onReject() {} }));
       assert.strictEqual(await review.locator('tr.lvl3 td').last().textContent(),
         'region\ntype: INT\nprimary key: true\nnot null: true\ndescription: Sales area');
+    } finally { await app.close(); await fake.close(); }
+  });
+
+  test('ai chat: an accepted new table lands in free space and existing tables stay put', async () => {
+    const fake = await createProvider(), ud = tmp();
+    fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
+    const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1' } });
+    try {
+      await stub(app, 'showMessageBox', { response: 1 });
+      await until(page, () => !!document.getElementById('ai-ask'));
+      await page.evaluate(async () => {
+        await api.ai.enable(); await api.ai.acceptTerms('local');
+        M.e.push({ id: 't1', n: 'Customer', a: [{ id: 'c1', n: 'customer_id', t: 'INT', pk: true }], x: 60, y: 40 }); commit();
+      });
+      const before = await page.evaluate(() => snap()), steps = await page.evaluate(() => hi);
+      await page.keyboard.press('F1'); await page.click('#ai-ask');
+      const dlg = page.locator('#ai-chat'), press = name => dlg.getByRole('button', { name, exact: true }).click();
+      await dlg.getByLabel('Model name').fill('synthetic-model');
+      await dlg.getByLabel('Mode', { exact: true }).selectOption('propose');
+      fake.script(answer(JSON.stringify([{ op: 'addEntity', ref: 'p', n: 'Product' },
+        { op: 'addAttr', e: 'p', ref: 'id', n: 'product_id', t: 'INT', pk: true }])));
+      await dlg.getByLabel('Question').fill('Add Product');
+      await press('Preview'); await press('Send');
+      await page.locator('#ai-review').getByRole('button', { name: 'Accept all (one undo step)' }).click();
+      await dlg.getByText('Changes applied.').waitFor();
+      const [a, b] = await page.evaluate(() => M.e.map(e => {
+        const { left, right, top, bottom } = cv.querySelector(`g[data-e="${e.id}"] > rect.box`).getBoundingClientRect();
+        return { left, right, top, bottom };
+      }));
+      assert.ok(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top, 'Product overlaps Customer');
+      assert.deepStrictEqual(await page.evaluate(() => [M.e[0].x, M.e[0].y, hi]), [60, 40, steps + 1]);
+      await press('Close'); await page.keyboard.press('Control+z');
+      const model = s => ({ ...JSON.parse(s), seq: 0 }); // undo never hands an id out again
+      assert.deepStrictEqual(model(await page.evaluate(() => snap())), model(before));
     } finally { await app.close(); await fake.close(); }
   });
 };

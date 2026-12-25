@@ -70,6 +70,7 @@
       "ai-setup.js",
       "ai-first-run.js",
       "ai-help.js",
+      "ai-guide.js",
       "ai-transport.js",
       "ai-payload.js",
       "ai-admission.js",
