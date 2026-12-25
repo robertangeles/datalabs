@@ -130,6 +130,15 @@ const rdfPicked = new Set(); // files the person chose in the RDF export's save 
 const reportPicked = new Map(); // folders the person chose in the folder dialog (Generate Reports, Compare scripts, logs): resolved path -> its real path then
 const RUNNABLE = /\.(bat|cmd|exe|com|ps1|sh|desktop|lnk|jar|msi|scr|vbs|hta|js|jse|vbe|wsf|reg|url|pif|cpl|msc|command|app|appimage|run|dll)$/i; // a report is .htm/.rtf/.txt/.sql and images: a name that starts something is never written or opened
 function realAncestorIsLiteral(p) { for (let q = path.resolve(p); ; q = path.dirname(q)) { try { return fs.realpathSync(q) === q; } catch { if (path.dirname(q) === q) return false; } } } // the nearest part of p that exists is not (inside) a link
+// A shared project can carry links (exports/ or a file in it): nothing is written through one inside the project. A file picked outside the project is not checked.
+function linkInProject(p) {
+  const rel = repoDir ? path.relative(repoDir, path.resolve(p)) : '';
+  if (!rel || path.isAbsolute(rel) || rel.split(path.sep)[0] === '..') return false;
+  let q = repoDir;
+  return rel.split(path.sep).some(part => { q = path.join(q, part); try { return fs.lstatSync(q).isSymbolicLink(); } catch { return false; } });
+}
+const LINKED = 'The file or its folder is a link to another place, so nothing was written.';
+function writeExport(file, data) { if (linkInProject(file)) throw new Error(LINKED); fs.writeFileSync(file, data); }
 // A file the page just wrote: the person is asked first, and one that could run is only shown in its folder.
 async function openWritten(file) {
   if (RUNNABLE.test(file)) { shell.showItemInFolder(file); return; }
@@ -169,7 +178,7 @@ const handlers = {
     if (!isStr(name) || typeof text !== 'string') return { error: 'bad export' };
     const r = await dialog.showSaveDialog(win, { defaultPath: exportDefault(name) });
     if (r.canceled) return null;
-    try { fs.writeFileSync(r.filePath, text); } catch (e) { return { error: e.message }; }
+    try { writeExport(r.filePath, text); } catch (e) { return { error: e.message }; }
     return { path: r.filePath };
   },
   // Quick Launch files (quicklaunch.js): our own JSON, one extension per wizard. The page never names a path: the dialogs do. They start in Options > Directories > Quick Launch.
@@ -230,7 +239,7 @@ const handlers = {
     if (typeof html !== 'string' || html.length > 40 * 1024 * 1024 || !['html', 'pdf'].includes(kind)) return { error: 'bad report' };
     const r = await dialog.showSaveDialog(win, { defaultPath: exportDefault(`model-report.${kind}`), filters: [{ name: kind.toUpperCase(), extensions: [kind] }] });
     if (r.canceled) return null;
-    try { fs.writeFileSync(r.filePath, kind === 'pdf' ? await htmlToPdf(html) : html); } catch (e) { return { error: 'Cannot save the report: ' + e.message }; }
+    try { writeExport(r.filePath, kind === 'pdf' ? await htmlToPdf(html) : html); } catch (e) { return { error: 'Cannot save the report: ' + e.message }; }
     return { path: r.filePath };
   },
   // ---- Generate Reports: the page builds every file (HTML pages are escaped and CSP-locked there); main only writes them under the chosen folder, after checking each name.
@@ -311,6 +320,7 @@ const handlers = {
       if (r.response !== 0) return { canceled: true };
     }
     try {
+      if (inDef && linkInProject(def)) return { error: LINKED };
       if (inDef) fs.mkdirSync(def, { recursive: true });
       if (fs.realpathSync(parent) !== parent) return { error: 'The folder is a link to another place, so nothing was written.' }; // (the save dialog's own path is real; a typed or planted one may not be)
       if (picked) { let st = null; try { st = fs.lstatSync(target); } catch { /* new file */ } if (st && !st.isFile()) return { error: 'The file is a link or not an ordinary file, so it was not replaced.' }; }
@@ -335,6 +345,7 @@ const handlers = {
       if (r.response !== 0) return { canceled: true };
     }
     try {
+      if (inDef && linkInProject(def)) return { error: LINKED };
       if (inDef) fs.mkdirSync(def, { recursive: true });
       if (fs.realpathSync(path.dirname(target)) !== path.dirname(target)) return { error: 'The folder is a link to another place, so nothing was written.' }; // (as sql:write: the save dialog's own path is real; a typed or planted one may not be)
       if (picked) { let st = null; try { st = fs.lstatSync(target); } catch { /* new file */ } if (st && !st.isFile()) return { error: 'The file is a link or not an ordinary file, so it was not replaced.' }; }
@@ -357,7 +368,7 @@ const handlers = {
     }
     const r = await dialog.showSaveDialog(win, { defaultPath: exportDefault(`${typeof name === 'string' && /^[\w.-]{1,120}$/.test(name) ? name.replace(/\.[^.]*$/, '') || 'diagram' : 'diagram'}.${kind}`), filters: [{ name: NAMES[kind], extensions: kind === 'jpg' ? ['jpg', 'jpeg'] : [kind] }] });
     if (r.canceled) return null;
-    try { fs.writeFileSync(r.filePath, bytes); } catch (e) { return { error: 'Cannot save the image: ' + e.message }; }
+    try { writeExport(r.filePath, bytes); } catch (e) { return { error: 'Cannot save the image: ' + e.message }; }
     return { path: r.filePath };
   },
   // ---- macros
