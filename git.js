@@ -221,8 +221,10 @@ async function init(dir) {
     await run(dir, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
   }
   const attrs = path.join(dir, '.gitattributes');
-  // identical bytes on every OS => no spurious diffs. 'wx' refuses a link that points at nothing yet, which would create a file wherever it points
-  if (!fs.existsSync(attrs)) fs.writeFileSync(attrs, '*.json text eol=lf\n', { flag: 'wx' });
+  if (!fs.existsSync(attrs)) { // a link that points at nothing yet would create a file wherever it points ('wx' alone does not stop that on Windows)
+    if (fs.lstatSync(attrs, { throwIfNoEntry: false })) throw new Error('".gitattributes" in this repository is a link that leads nowhere; refusing to write through it.');
+    fs.writeFileSync(attrs, '*.json text eol=lf\n', { flag: 'wx' }); // identical bytes on every OS => no spurious diffs
+  }
   return dir;
 }
 async function branchName(dir) { const r = await run(dir, ['symbolic-ref', '--short', '-q', 'HEAD'], { allowFail: true }); return r.code === 0 ? r.stdout.trim() : null; }
