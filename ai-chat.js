@@ -1,6 +1,6 @@
 // AI Assistant chat: ask, read the exact request, then Send or Cancel. Like ai-ui.js, injected in an unpackaged preview launch only.
 /* global openAiReviewDialog -- ai-review-dialog.js, injected just before this file */
-let openAiChat; // set below, used by model-review.js
+let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
 (() => {
   const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
   const button = (textContent, onclick) => el('button', { type: 'button', textContent, onclick });
@@ -133,6 +133,9 @@ let openAiChat; // set below, used by model-review.js
 
   // Other panels fill in the question; the user still previews and sends it here.
   openAiChat = async (text, how, to) => { await open(); if (stop.hidden) { handed = { text, draft: question.value }; question.value = text; mode.value = how; answered = to; } };
+
+  // Turn off closes the chat. The question stays in it; true says there is one, so the user can be told.
+  closeAiChat = () => { const kept = handed && question.value === handed.text ? handed.draft : question.value; dlg.close(); return !!kept.trim(); };
 
   // Which characters are Guide me's starter (s) and which the user's (u), kept per edit: comparing texts cannot tell equal words apart.
   let seen = '', own = '', from = 0;

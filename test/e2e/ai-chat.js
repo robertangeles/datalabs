@@ -39,6 +39,43 @@ module.exports = test => {
     } finally { await app.close(); }
   });
 
+  test('ai chat: Turn off from Help closes the chat, says the question is kept, and leaves Guide me usable', async () => {
+    const { app, page } = await launch(tmp(), { env: { ARCHOS_AI_PREVIEW: '1' } });
+    try {
+      await stub(app, 'showMessageBox', { response: 1 });
+      await until(page, () => !!document.getElementById('ai-ask'));
+      const on = () => page.evaluate(async () => { await api.ai.enable(); await api.ai.acceptTerms('local'); });
+      const chat = page.locator('#ai-chat'), setup = page.locator('#ai-dlg'), question = chat.getByLabel('Question');
+      const turnOff = async () => {
+        await chat.getByRole('button', { name: 'Help', exact: true }).click(); await page.click('#ai-open');
+        await setup.getByRole('button', { name: 'Turn off', exact: true }).click();
+        await setup.getByText('AI Assistant is off.').waitFor();
+        assert.strictEqual(await chat.isVisible(), false, 'the chat closed');
+      };
+      await on();
+      await page.keyboard.press('F1'); await page.click('#ai-guide');
+      await page.getByRole('button', { name: 'Ask about this step' }).click();
+      await question.press('End'); await question.pressSequentially('keep my words');
+      const typed = await question.inputValue();
+      await chat.getByLabel('Model name').fill('synthetic-model');
+      await chat.getByRole('button', { name: 'Preview', exact: true }).click(); // a request waiting for Send goes too
+      await chat.getByRole('button', { name: 'Send', exact: true }).waitFor();
+      await turnOff();
+      await setup.getByText('Your unsent question stays in the chat').waitFor();
+      if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-chat-turned-off.png` });
+      await setup.getByRole('button', { name: 'Close', exact: true }).click();
+      await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.getByText('Add at least two entities.').waitFor();
+
+      await on(); await page.keyboard.press('Escape'); await page.keyboard.press('F1'); await page.click('#ai-ask');
+      assert.strictEqual(await question.inputValue(), typed);
+      assert.strictEqual(await chat.getByRole('button', { name: 'Send', exact: true }).isVisible(), false);
+      await question.fill(''); // nothing typed: nothing to report
+      await turnOff();
+      assert.doesNotMatch(await setup.textContent(), /unsent question/);
+    } finally { await app.close(); }
+  });
+
   for (const [width, height] of [[1280, 800], [800, 600]]) test(`ai chat: preview, send, cancel, refusal and restart at ${width}x${height}`, async () => {
     const fake = await createProvider(), ud = tmp();
     fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));

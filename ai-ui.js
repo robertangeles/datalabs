@@ -61,7 +61,10 @@
     SH.update(); return reply;
   };
   showMcp();
-  const ai = { ...api.ai, enable: () => api.ai.enable().then(showMcp), turnOff: () => api.ai.turnOff().then(showMcp) };
+  const ai = { ...api.ai, enable: () => api.ai.enable().then(showMcp), turnOff: () => api.ai.turnOff().then(reply => {
+    if (closeAiChat() && reply.ok) reply.warning = [reply.warning, 'Your unsent question stays in the chat until you close DataLabs or open the chat on another model.'].filter(Boolean).join(' ');
+    return showMcp(reply);
+  }) };
   const setup = async host => {
     const saved = await api.optionsGet();
     // The chat's provider, or before the chat has one, the first accepted: the one the chat will start on.
