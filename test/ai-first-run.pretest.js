@@ -34,7 +34,7 @@ test('F10 wording: every card is shown whole, warning first, with sources and da
   for (const id of ['anthropic', 'openai', 'google', 'xai']) {
     const c = PROVIDER_TERMS[id];
     r.pick(id);
-    for (const part of [c.text, c.sourceUrl, c.retentionSourceUrl || '', `Checked ${c.checked}`]) assert.ok(r.text().includes(part), `${id}: ${part}`);
+    for (const part of [c.text, c.sourceUrl, c.retentionSourceUrl || '', c.logsSourceUrl || '', `Checked ${c.checked}`]) assert.ok(r.text().includes(part), `${id}: ${part}`);
   }
   r.pick('google');
   assert.match(all(r.root).find(e => e.textContent === PROVIDER_TERMS.google.text).textContent, /^Warning: Google may use/);
