@@ -80,6 +80,37 @@ test('oversized errors, non-JSON errors and object messages expose status only',
   }
 });
 
+test('a typed question: key shapes and labelled passwords are masked, ordinary modelling questions are not', () => {
+  const { redactQuestion } = require('../ai-redact');
+  const x = 'Synthetic0'.repeat(4), pem = kind => `-----BEGIN ${kind}PRIVATE KEY-----\n${x}`;
+  for (const secret of [`sk-proj-${x}`, `sk-ant-api03-${x}`, `xai-${x}`, `AIza${x}`, `ghp_${x}`, `github_pat_${x}`, `sk_live_${x}`,
+    `AKIA${'SYNTHETIC0SYNTHE'}`, `LLM|123|${x}`, `eyJ${x}.${x}.${x}`, `${pem('')}\n-----END PRIVATE KEY-----`, pem('RSA '),
+    `rk_live_${x}`, `GOCSPX-${x}`, `ya29.${x}`, `hf_${x}`, `gsk_${x}`, `npm_${x}`, `whsec_${x}`, `SG.${x}.${x}`,
+    `-----BEGIN PGP PRIVATE KEY BLOCK-----\n${x}\n-----END PGP PRIVATE KEY BLOCK-----`]) {
+    assert.equal(redactQuestion(`Why does (${secret}`), 'Why does ([redacted]', secret.slice(0, 8));
+  }
+  for (const [before, value, after] of [['DB_PASSWORD=', 'pass,word;1', ' fails'], ['password: ', '"two words"', ' fails'],
+    ['my password is ', 'Hunter2!', ' ok'], ['client_secret = ', 'abc', ' now'],
+    ['**password:** ', 'Synthetic0abc', ' ok'], ['**password**: ', 'Synthetic0abc', ''], ["'password' => ", "'Synthetic0abc'", ' ok'], ['token := ', 'abc', ''],
+    ['password is: ', 'Synthetic0abc', ' ok'], ['password:\n', 'Synthetic0abc', '\nWhy?'], ['**password:**\r\n', 'Synthetic0abc', ''],
+    ['password: ', 'date!Synthetic0', ''], ['users.token = ', 'abc.Synthetic0', ''], ['use postgres://app:', 'p@ss/w', '@db/shop'],
+    ["CREATE ROLE app PASSWORD ", "'it''s0'", '; fails'], ['ALTER USER app IDENTIFIED BY ', '"Fake0pw1"', ' fails'],
+    ['identified by password ', "'Fake0pw1'", ' fails']]) {
+    assert.equal(redactQuestion(before + value + after), `${before}[redacted]${after}`);
+  }
+  for (const text of ['Which table has the password column?', 'Add password: varchar(255) and token = varchar2(64).', 'Password is nullable. Why?',
+    'Are rows identified by customer_id?', 'What sets npm_package_config_registry_url?',
+    'Why is FactSales.account_key = DimAccount.account_key slow?', 'WHERE users.token = sessions.token', 'ON (a.token = "s"."token") JOIN b ON b.account_key == d.id;',
+    'account_key: smallint', 'token: timestamp', 'token: boolean, x', 'token: jsonb', 'secret_key: decimal(10,2)', 'token => text[]', '**token:** varchar(64)',
+    'Set token = NULL when the user logs out?', 'token: NOT NULL', 'Tables with a token:\nsessions', 'Add a token:\nvarchar2(64)',
+    'Is sk_customer_dimension_key the surrogate key?', 'Compare risk-assessment-summary-table with Größe — 表', 'See https://example.com:8080/docs']) {
+    assert.equal(redactQuestion(text), text);
+  }
+  const started = Date.now();
+  for (const part of ['://a:', 'password=\\"', '-eyJaaaaaaaaaa', 'sk-', '-----BEGIN ', 'token ', "password '", 'identified by ', ' ', 'password:\n', '1', 'token=a.', 'a.', '*']) for (const lead of ['', 'password:\n', 'token=']) redactQuestion(`${lead}${part.repeat(40_000)} x`);
+  assert.ok(Date.now() - started < 5000, 'hostile input stays fast');
+});
+
 test('a redaction error withholds the whole reply', t => {
   const key = 'synthetic-fail-closed-key';
   const { WIRES } = require('../ai-providers');

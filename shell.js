@@ -71,8 +71,8 @@ const SH = (() => {
       try { await img.decode(); document.body.classList.add('printing'); window.print(); } catch { toast('The diagram could not be printed.'); } finally { document.body.classList.remove('printing'); img.remove(); }
     },
     redraw: () => draw(), // F5
-    focusExplorer: () => { // F2
-      setShow('explorer', true); const x = $('explorer'); (x.querySelector('.ex-row.on[tabindex]') || x.querySelector('.ex-row[tabindex],.ex-h') || x.querySelector('[data-extab]')).focus();
+    focusExplorer: () => { // F2 (drawn now: setShow draws on the next frame, and until then a new explorer has nothing to focus)
+      setShow('explorer', true); exRender(); const x = $('explorer'); (x.querySelector('.ex-row.on[tabindex]') || x.querySelector('.ex-row[tabindex],.ex-h') || x.querySelector('[data-extab]')).focus();
     },
     toggleShadow: () => { // F7: the Shadow option of the display settings, where this diagram keeps it (its own, or the shared one); Display Options asks before clearing the undo history, this does not
       const d = dgObj(), on = !dispOf().shadow;
