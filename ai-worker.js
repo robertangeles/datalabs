@@ -13,6 +13,8 @@ const jsonBytes = value => Buffer.byteLength(JSON.stringify(value));
 const KEY_LOST = 'Proposal stops a primary key being unique';
 const KEPT = 'Proposal deletes a column the fix offered to keep';
 const FK_RENAME = 'Proposal renames a foreign key column';
+const NO_KEY = 'Proposal links from a table with no primary key';
+const NO_COLUMNS = 'Proposal adds a table with no columns';
 
 // A foreign key column is the same column however often it is generated.
 const sig = a => (a.fk ? `fk:${a.fk.ref}` : a.id);
@@ -30,7 +32,13 @@ function refuseDamage(before, after, { ops, aliasMap, question = '' }) {
     if (key.length && !(kept && (same(next.a.filter(a => a.pk)) || (next.ak || []).some(k => same(k.cols.map(id => now.get(id))))
       || want.size === 1 && next.a.some(a => a.uq && want.has(sig(a)))))) throw new Error(KEY_LOST);
   }
-  if (/\bor\b[^.]*\b(?:nullable|optional)\b/i.test(question)) for (const a of columns(before).values()) {
+  // A link from a keyless table makes no foreign key column, so columns deleted for it are simply lost.
+  const keyed = id => after.e.find(e => e.id === id)?.a.some(a => a.pk);
+  const old = new Set(before.r.map(r => r.id)), had = new Set(before.e.map(e => e.id));
+  for (const r of after.r) if (!old.has(r.id) && !(keyed(r.p) && (r.card !== 'N:M' || keyed(r.c)))) throw new Error(NO_KEY);
+  if (after.e.some(e => !had.has(e.id) && !e.a.length)) throw new Error(NO_COLUMNS);
+  // "drop it, or make it optional" and "make it optional, or drop it" both offer to keep the column.
+  if (/\bor\b[^.]*\b(?:nullable|optional)\b|\b(?:nullable|optional)\b[^.]*\bor\b[^.]*\b(?:drop|delete|remove)/i.test(question)) for (const a of columns(before).values()) {
     if (!now.has(a.id) && !a.fk && new RegExp(`(?<![\\p{L}\\p{N}_])${RegExp.escape(a.n)}(?![\\p{L}\\p{N}_])`, 'iu').test(question)) throw new Error(KEPT);
   }
   for (const op of ops) if (op.op === 'renameAttr') {
@@ -67,7 +75,7 @@ async function propose(job, signal) {
   return offThread('ai-worker.js', job, { ms: 10_000, mb: 512, signal });
 }
 
-if (isMainThread) module.exports = { propose, NOT_JSON, KEY_LOST, KEPT, FK_RENAME };
+if (isMainThread) module.exports = { propose, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS };
 else {
   try {
     requireLogical(workerData);

@@ -199,7 +199,7 @@ test('provider text: reserved keys, depth and size are refused; brackets inside 
   for (const key of ['__proto__', 'constructor', 'prototype', '\\u005f_proto__']) await assert.rejects(run(`[{"${key}":1}]`), /reserved key/);
   await assert.rejects(run('['.repeat(65) + ']'.repeat(65)), /too deep/);
   await assert.rejects(run('[]' + ' '.repeat(2 * 1024 * 1024 - 1)), /exceeds 2 MB/);
-  const text = JSON.stringify([{ op: 'addEntity', ref: 'new', n: 'New', d: 'a\\"' + '['.repeat(100) }]);
+  const text = JSON.stringify([{ op: 'addEntity', ref: 'new', n: 'New', d: 'a\\"' + '['.repeat(100) }, { op: 'addAttr', e: 'new', ref: 'new.1', n: 'id', t: 'int' }]);
   assert.equal((await run(text)).model.e.at(-1).d, JSON.parse(text)[0].d);
 });
 

@@ -49,9 +49,11 @@ function mapTypeM(M, t, d) {
 }
 // A foreign key column of a serial parent is a plain integer (contact_note.note_id serial, its child columns integer): the numbering belongs to the parent's column only.
 const SERIAL_BASE = { serial: 'integer', serial4: 'integer', bigserial: 'bigint', serial8: 'bigint', smallserial: 'smallint' };
+const SELF_NUMBERING = /\s*\b(?:GENERATED\s+(?:ALWAYS|BY\s+DEFAULT(?:\s+ON\s+NULL)?)\s+AS\s+IDENTITY(?:\s*\([^)]*\))?|IDENTITY(?:\s*\([^)]*\))?|AUTO_?INCREMENT)/gi;
 const ptype = (M, a, d) => { // typeSrc: the root column, or its domain
   const r = MD.typeSrc(M, a), fk = a.fk && MD.root(M, a) !== a, p = r.pt && r.pt[d];
-  return (fk && p && SERIAL_BASE[p.toLowerCase()]) || p || mapTypeM(M, fk && TM.logicalOf(r.t) === 'SERIAL' ? 'INTEGER' : r.t, d);
+  const type = (fk && p && SERIAL_BASE[p.toLowerCase()]) || p || mapTypeM(M, fk && TM.logicalOf(r.t) === 'SERIAL' ? 'INTEGER' : r.t, d);
+  return fk ? type.replace(SELF_NUMBERING, '') : type;
 };
 
 // ---- Generate Database options and their defaults (the same on every platform unless said)
