@@ -1,0 +1,10 @@
+{
+  "v": 2, "target": "mysql", "name": "Exam members",
+  "e": [
+    {"id":"member","n":"member","x":0,"y":0,"a":[{"id":"member_email","n":"email","t":"VARCHAR(320)","pk":true,"nn":true},{"id":"member_full_name","n":"full_name","t":"VARCHAR(200)","nn":true},{"id":"member_joined_on","n":"joined_on","t":"DATE","nn":true}]},
+    {"id":"booking","n":"booking","x":260,"y":0,"a":[{"id":"booking_booking_id","n":"booking_id","t":"INT","pk":true,"nn":true},{"id":"booking_member_email","n":"member_email","t":"VARCHAR(320)","nn":true,"fk":{"rel":"member__booking","ref":"member_email"}},{"id":"booking_booked_for","n":"booked_for","t":"DATETIME","nn":true}]}
+  ],
+  "r": [
+    {"id":"member__booking","p":"member","c":"booking","ident":false,"card":"1:N","opt":false}
+  ]
+}

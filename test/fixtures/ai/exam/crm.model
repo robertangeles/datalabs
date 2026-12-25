@@ -1,0 +1,16 @@
+{
+  "v": 2, "target": "sqlserver", "name": "Exam crm",
+  "e": [
+    {"id":"customer","n":"customer","x":0,"y":0,"a":[{"id":"customer_customer_id","n":"customer_id","t":"UNIQUEIDENTIFIER","pk":true,"nn":true},{"id":"customer_name","n":"name","t":"NVARCHAR(200)","nn":true},{"id":"customer_email","n":"email","t":"NVARCHAR(200)"},{"id":"customer_phone","n":"phone","t":"NVARCHAR(30)"}]},
+    {"id":"client","n":"client","x":260,"y":0,"a":[{"id":"client_client_id","n":"client_id","t":"INTEGER","pk":true,"nn":true},{"id":"client_name","n":"name","t":"NVARCHAR(200)","nn":true},{"id":"client_email","n":"email","t":"NVARCHAR(200)"},{"id":"client_phone","n":"phone","t":"NVARCHAR(30)"}]},
+    {"id":"contract","n":"contract","x":520,"y":0,"a":[{"id":"contract_contract_id","n":"contract_id","t":"INTEGER","pk":true,"nn":true},{"id":"contract_customer_id","n":"customer_id","t":"UNIQUEIDENTIFIER","nn":true,"fk":{"rel":"customer__contract","ref":"customer_customer_id"}},{"id":"contract_signed_on","n":"signed_on","t":"DATE","nn":true}]},
+    {"id":"invoice","n":"invoice","x":0,"y":240,"a":[{"id":"invoice_invoice_id","n":"invoice_id","t":"INTEGER","pk":true,"nn":true},{"id":"invoice_contract_id","n":"contract_id","t":"INTEGER","nn":true,"fk":{"rel":"contract__invoice","ref":"contract_contract_id"}},{"id":"invoice_customer_id","n":"customer_id","t":"UNIQUEIDENTIFIER","nn":true,"fk":{"rel":"customer__invoice","ref":"customer_customer_id"}},{"id":"invoice_total","n":"total","t":"DECIMAL(12,2)","nn":true}]},
+    {"id":"contact_person","n":"contact_person","x":260,"y":240,"a":[{"id":"contact_person_person_id","n":"person_id","t":"INTEGER","pk":true,"nn":true},{"id":"contact_person_client_id","n":"client_id","t":"INTEGER","nn":true,"fk":{"rel":"client__contact_person","ref":"client_client_id"}},{"id":"contact_person_full_name","n":"full_name","t":"NVARCHAR(200)","nn":true},{"id":"contact_person_date_of_birth","n":"date_of_birth","t":"DATE"},{"id":"contact_person_tax_file_number","n":"tax_file_number","t":"NVARCHAR(20)"},{"id":"contact_person_religion","n":"religion","t":"NVARCHAR(50)"}]}
+  ],
+  "r": [
+    {"id":"customer__contract","p":"customer","c":"contract","ident":false,"card":"1:N","opt":false},
+    {"id":"contract__invoice","p":"contract","c":"invoice","ident":false,"card":"1:N","opt":false},
+    {"id":"customer__invoice","p":"customer","c":"invoice","ident":false,"card":"1:N","opt":false},
+    {"id":"client__contact_person","p":"client","c":"contact_person","ident":false,"card":"1:N","opt":false}
+  ]
+}

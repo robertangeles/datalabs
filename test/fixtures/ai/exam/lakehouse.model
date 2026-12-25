@@ -1,0 +1,10 @@
+{
+  "v": 2, "target": "databricks", "name": "Exam lakehouse",
+  "e": [
+    {"id":"hub_customer","n":"hub_customer","x":0,"y":0,"a":[{"id":"hub_customer_customer_hk","n":"customer_hk","t":"STRING","pk":true,"nn":true},{"id":"hub_customer_customer_number","n":"customer_number","t":"STRING","nn":true},{"id":"hub_customer_customer_name","n":"customer_name","t":"STRING"},{"id":"hub_customer_load_date","n":"load_date","t":"TIMESTAMP","nn":true},{"id":"hub_customer_record_source","n":"record_source","t":"STRING","nn":true}]},
+    {"id":"app_user","n":"app_user","x":260,"y":0,"a":[{"id":"app_user_user_id","n":"user_id","t":"BIGINT","pk":true,"nn":true},{"id":"app_user_email","n":"email","t":"STRING","nn":true,"uq":true}]}
+  ],
+  "r": [
+
+  ]
+}
