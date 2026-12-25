@@ -14,9 +14,11 @@ const TYPE = String.raw`(?:n?varchar2?|n?char|(?:n|tiny|medium|long)?text|string
 const COLUMN = String.raw`(?:["[\x60]?\w+["\]\x60]?\.)+["[\x60]?(?:\w*(?:${LABEL}|key)|(?:\w*_)?id)["\]\x60]?`;
 const PLAIN = String.raw`(?:${TYPE}[[(]|(?:${TYPE}|${COLUMN})[,;.?!:)}\]]*(?:\s|$))`;
 const SECRETS = [
-  /(?<![A-Za-z0-9])(?:(?:sk|xai)-[\w-]{16,}|sk_(?:live|test)_\w{10,}|AIza[\w-]{30,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|glpat-[\w-]{16,}|xox[a-z]-[\w-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|LLM\|\d+\|[\w-]+|eyJ[\w-]{16,}(?:\.[\w-]+)*)/dg,
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/dg,
+  /(?<![A-Za-z0-9])(?:(?:sk|xai)-[\w-]{16,}|[rs]k_(?:live|test)_\w{10,}|(?:hf|gsk|npm)_[A-Za-z0-9]{20,}|whsec_[\w+/=-]{16,}|GOCSPX-[\w-]{16,}|ya29\.[\w-]{16,}|SG\.[\w-]{16,}\.[\w-]{16,}|AIza[\w-]{30,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|glpat-[\w-]{16,}|xox[a-z]-[\w-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|LLM\|\d+\|[\w-]+|eyJ[\w-]{16,}(?:\.[\w-]+)*)/dg,
+  /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/dg,
   /:\/\/[^\s:/@]{0,128}:(\S{1,256})@/dg,
+  // SQL: PASSWORD 'x', IDENTIFIED BY 'x'. Repeats because '' escapes a quote.
+  new RegExp(String.raw`(?:password\s+(?=')|identified\s+by\s+(?:password\s+)?)((?:${QUOTED})+)`, 'dgi'),
   // After "is", or alone on the next line, only a value with a digit counts. Markdown marks around the label are not the value.
   new RegExp(String.raw`${LABEL}["'*_\x60]*(?:(?:[ \t]+is)?[ \t]*[:=]+>?(?![:=>])(?:[*_\x60]+(?=\s))?[ \t]*(?:(?:\r?\n[ \t]*){1,2}(?=\S*\d)(?=\S+[ \t]*(?:[\r\n]|$)))?(?![*_\x60]+\s)|[ \t]+is[ \t]+(?=\S*\d))(?!${PLAIN})((?:${QUOTED})?\S*)`, 'dgi'),
 ];
