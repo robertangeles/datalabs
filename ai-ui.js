@@ -8,6 +8,11 @@
     el('button', { type: 'button', textContent: 'Close', onclick: () => dlg.close() }));
   dlg.append(el('h3', { textContent: 'AI Assistant' }), root, menu);
   document.body.append(dlg);
-  createAiFirstRun(root, { ai: api.ai, cards: window.AI_CARDS });
-  $('help').querySelector('header span').prepend(el('button', { type: 'button', id: 'ai-open', textContent: 'AI Assistant setup', onclick: () => { closeHelp(); dlg.showModal(); } }));
+  // Rebuilt on each opening, so Turn off follows the saved setting.
+  const open = async () => {
+    closeHelp();
+    createAiFirstRun(root, { ai: api.ai, cards: window.AI_CARDS, on: (await api.optionsGet())['ai.on'] });
+    dlg.showModal();
+  };
+  $('help').querySelector('header span').prepend(el('button', { type: 'button', id: 'ai-open', textContent: 'AI Assistant setup', onclick: open }));
 })();

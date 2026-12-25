@@ -3,13 +3,13 @@
 const AI_HOSTED = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google', xai: 'xAI', meta: 'Meta' };
 const AI_RESTARTED = 'Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.';
 
-function createAiFirstRun(root, { ai, cards, previous = '', done = () => {} }) {
+function createAiFirstRun(root, { ai, cards, previous = '', on = false, done = () => {} }) {
   const node = (tag, text = '', props = {}) => Object.assign(root.ownerDocument.createElement(tag), { textContent: text }, props);
   const status = node('p'), notice = node('p'), body = node('div');
   for (const el of [status, notice]) el.setAttribute('role', 'status');
   const button = (text, onclick) => node('button', text, { type: 'button', onclick });
 
-  let on = false; // main said yes to enable(), so there is something to turn off
+  // on: the saved ai.on, then main's replies. While true there is something to turn off.
 
   function start(message = '') {
     status.textContent = message;
@@ -59,7 +59,7 @@ function createAiFirstRun(root, { ai, cards, previous = '', done = () => {} }) {
     on = true;
     // Main accepts terms only once the assistant is on, so say plainly what state a refusal here leaves.
     if (!await ask(() => ai.acceptTerms(id))) return start(`AI Assistant is on, but the data terms for ${name} were not accepted.`);
-    body.replaceChildren();
+    body.replaceChildren(button('Turn off', turnOff));
     status.textContent = `Data terms accepted for ${name}. No connection was made.`;
     if (previous && previous !== id) notice.textContent = AI_RESTARTED;
     done(id);

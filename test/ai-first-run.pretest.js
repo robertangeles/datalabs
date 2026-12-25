@@ -8,12 +8,12 @@ const src = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), NOW = D
 const doc = { createElement: tag => ({ tag, style: {}, kids: [], get children() { return this.kids; }, ownerDocument: doc, setAttribute() {}, append(...k) { this.kids.push(...k); }, replaceChildren(...k) { this.kids = k; } }) };
 const all = el => [el, ...el.kids.flatMap(all)];
 
-function rig({ answers = [], ai, cards = PROVIDER_TERMS, previous, off = async () => ({ ok: true }), fail } = {}) {
+function rig({ answers = [], ai, cards = PROVIDER_TERMS, previous, on, off = async () => ({ ok: true }), fail } = {}) {
   const r = { disk: {}, asked: [], calls: [], done: [], root: doc.createElement('div') };
   const main = createAiSetup({ now: () => NOW, read: () => OPTS.clean(r.disk), off, write: v => { if (r.fail) throw new Error('disk'); r.disk = v; }, confirm: async d => { r.asked.push(d); return answers.shift() ?? false; } });
   const bridge = ai || { enable: (...a) => { r.calls.push(['enable', ...a]); return main.enable(); }, acceptTerms: (...a) => { r.calls.push(['acceptTerms', ...a]); return main.acceptTerms(...a); }, turnOff: () => main.turnOff() };
   r.fail = fail;
-  createAiFirstRun(r.root, { ai: bridge, cards, previous, done: id => r.done.push(id) });
+  createAiFirstRun(r.root, { ai: bridge, cards, previous, on, done: id => r.done.push(id) });
   r.text = () => all(r.root).map(e => e.textContent).filter(Boolean).join('\n');
   r.find = name => all(r.root).find(e => e.tag === 'button' && e.textContent === name);
   r.click = name => { assert.ok(!r.find(name).disabled, name); return r.find(name).onclick(); };
@@ -76,6 +76,15 @@ test('declined terms, then Turn off: off on disk, no confirmation, and a later s
   assert.deepEqual(dials, []);
   assert.match(r.text(), /AI Assistant is off\./);
   assert.equal(r.find('Turn off'), undefined);
+});
+
+test('Turn off is offered when saved on, and after acceptance', async () => {
+  assert.ok(rig({ on: true }).find('Turn off'));
+  const r = rig({ answers: [true, true] });
+  assert.equal(r.find('Turn off'), undefined);
+  r.click('Hosted'); await r.click('Continue');
+  await r.click('Turn off');
+  assert.equal(r.disk['ai.on'], false);
 });
 
 test('a failed save reports an error, still stops sends, and Turn off stays available', async () => {

@@ -39,6 +39,10 @@ module.exports = test => {
     await says('AI Assistant is off.');
     await press('Local'); await press('Continue');
     await says('Data terms accepted for the local model. No connection was made.');
+    await dlg.getByRole('button', { name: 'Turn off', exact: true }).waitFor();
+    await press('Close'); await page.keyboard.press('F1'); await page.click('#ai-open'); // reopened: from the saved ai.on
+    await press('Turn off');
+    await says('AI Assistant is off.');
     await app.close();
   });
 };
