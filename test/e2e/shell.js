@@ -29,9 +29,7 @@ module.exports = test => {
 
   test('shell2: F2 focuses the explorer; F4 opens Find; F5 redraws; F7 toggles shadows; F8 toggles the Zoom window; keys stay out of dialogs', async () => {
     const { app, page } = await fresh(MODEL(), { panel: false });
-    await page.keyboard.press('F2');
-    const at = await page.evaluate(() => { const x = document.getElementById('explorer'), a = document.activeElement; return { docs: docs.length, title: document.title, in: x.contains(a), active: a && a.outerHTML.slice(0, 120), hidden: x.hidden, dialog: document.querySelector('dialog[open]')?.id ?? null }; }); // says where focus went when this fails in CI
-    assert.ok(at.in, 'F2 moves focus into the explorer: ' + JSON.stringify(at));
+    await page.keyboard.press('F2'); assert.ok(await page.evaluate(() => document.getElementById('explorer').contains(document.activeElement)), 'F2 moves focus into the explorer');
     await page.keyboard.press('F4'); await until(page, () => document.getElementById('find').open); await page.keyboard.press('F4'); // inside the dialog the key does nothing more
     await page.keyboard.press('Escape'); await until(page, () => !document.getElementById('find').open);
     await page.evaluate(() => { window.__draws = 0; const d = draw; window.draw = () => { window.__draws++; return d(); }; }); await page.keyboard.press('F5');
@@ -41,6 +39,15 @@ module.exports = test => {
     const z0 = await page.evaluate(() => document.getElementById('zoomwin').hidden); await page.keyboard.press('F8'); assert.strictEqual(await page.evaluate(() => document.getElementById('zoomwin').hidden), !z0);
     await page.keyboard.press('F8'); assert.strictEqual(await page.evaluate(() => document.getElementById('zoomwin').hidden), z0);
     await page.keyboard.press('Shift+F8'); assert.strictEqual(await page.evaluate(() => document.getElementById('zoomwin').hidden), z0, 'Shift+F8 with the window closed does nothing (it freezes an open Zoom window: test/e2e/keys.js)');
+    await quit(app);
+  });
+
+  test('shell2b: F2 opens an explorer that started hidden and moves focus into it', async () => {
+    const ud = tmp(); let { app, page } = await launch(ud, { panel: false });
+    await page.evaluate(() => CMDS.toggleExplorer()); await quit(app); // the choice is remembered
+    ({ app, page } = await launch(ud, { panel: false }));
+    assert.strictEqual(await page.evaluate(() => document.getElementById('explorer').hidden), true, 'it starts hidden');
+    await page.keyboard.press('F2'); assert.ok(await page.evaluate(() => document.getElementById('explorer').contains(document.activeElement)), 'F2 moves focus into the explorer');
     await quit(app);
   });
 
