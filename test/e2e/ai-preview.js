@@ -1,0 +1,39 @@
+// AI Assistant wiring: no ai:* handler on a normal launch; a preview launch serves setup, keys, Turn off and Clear.
+const assert = require('assert'), fs = require('fs'), path = require('path');
+const { launch, stub, tmp } = require('../helpers');
+const channels = app => app.evaluate(({ ipcMain }) => [...ipcMain._invokeHandlers.keys()].filter(k => k.startsWith('ai:')));
+
+module.exports = test => {
+  test('ai preview: a normal launch has no ai handler', async () => {
+    delete process.env.ARCHOS_AI_PREVIEW;
+    const { app, page } = await launch(tmp());
+    assert.deepStrictEqual(await channels(app), []);
+    await assert.rejects(page.evaluate(() => api.ai.enable()), /No handler/);
+    await app.close();
+  });
+
+  test('ai preview: enable, accept, save and remove a key, turn off, clear while off', async () => {
+    const ud = tmp();
+    process.env.ARCHOS_AI_PREVIEW = '1';
+    const { app, page } = await launch(ud).finally(() => delete process.env.ARCHOS_AI_PREVIEW);
+    await app.evaluate(({ safeStorage }) => Object.assign(safeStorage, {
+      isAsyncEncryptionAvailable: async () => true, getSelectedStorageBackend: () => 'gnome_libsecret',
+      encryptStringAsync: async t => Buffer.from([...t].reverse().join('')),
+      decryptStringAsync: async b => ({ result: [...String(b)].reverse().join('') }),
+    }));
+    await stub(app, 'showMessageBox', { response: 1 });
+    const run = (fn, arg) => page.evaluate(fn, arg);
+    assert.deepStrictEqual(await run(() => api.ai.enable()), { ok: true });
+    assert.deepStrictEqual(await run(() => api.ai.acceptTerms('openai')), { ok: true });
+    assert.deepStrictEqual(await run(() => api.ai.setKey('openai', 'sk-test-12345678')), { ok: true });
+    assert.deepStrictEqual(await run(() => api.ai.status('openai')), { configured: true, lastFour: '5678' });
+    assert.deepStrictEqual(await run(() => api.ai.revokeKey('openai')), { ok: true });
+    assert.deepStrictEqual(await run(() => api.ai.status('openai')), { configured: false });
+    assert.deepStrictEqual(await run(() => api.ai.turnOff()), { ok: true });
+    const log = path.join(ud, 'ai-audit.jsonl');
+    fs.writeFileSync(log, '{"row":1}\n', { mode: 0o600 });
+    assert.deepStrictEqual(await run(() => api.ai.clearLog()), { ok: true });
+    assert.strictEqual(fs.readFileSync(log, 'utf8'), '');
+    await app.close();
+  });
+};

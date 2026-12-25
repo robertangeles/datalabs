@@ -410,8 +410,10 @@ async function introspectMysql(cfg) {
     if (verified && require('net').isIP(cfg.host.replace(/^\[(.*)\]$/, '$1'))) {
       throw Object.assign(new Error('MySQL/MariaDB cannot verify a TLS certificate by IP address. Use a DNS name listed in the server certificate.'), { code: 'MYSQL_TLS_IP_IDENTITY_UNAVAILABLE' });
     }
+    // Packaged Electron ignores NODE_EXTRA_CA_CERTS: pass the OS trust store beside the default roots, without changing the Electron fuses.
+    const ca = verified ? ['default', 'system'].flatMap(type => require('node:tls').getCACertificates(type)) : undefined;
     return mysql.createConnection({ host: cfg.host, port: cfg.port, user: cfg.user, password: cfg.password, database: cfg.database,
-      ssl: verified ? { ...ssl, verifyIdentity: true } : ssl || undefined, connectTimeout: 10000, multipleStatements: false });
+      ssl: verified ? { ...ssl, ca, verifyIdentity: true } : ssl || undefined, connectTimeout: 10000, multipleStatements: false });
   }), myNoTls);
   try {
     await c.query('SET SESSION TRANSACTION READ ONLY');
