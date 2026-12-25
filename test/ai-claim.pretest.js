@@ -16,7 +16,7 @@ function rig() {
   const audit = { append: async row => { r.rows.push(row); return { ok: true }; } };
   const admission = createAiAdmission({ app: '1.0.0', audit, binding: async provider => ({ provider, host: 'api.openai.com', value: KEY }),
     send: async () => { r.sends++; return { status: 200, bodyText: r.reply }; } });
-  r.api = createAiSessions({ admission, audit, app: '1.0.0' });
+  r.api = createAiSessions({ admission, audit, app: '1.0.0', confirmSend: async () => true });
   r.preview = extra => r.api.preview('doc', { model: M(), provider: 'openai', modelName: 'synthetic-model', mode: 'propose', namespace: 'logical', question: 'Rename it', ...extra });
   r.propose = async (reply, extra) => { if (reply !== undefined) r.reply = answer(reply); return r.api.send('doc', (await r.preview(extra)).previewId); };
   return r;
