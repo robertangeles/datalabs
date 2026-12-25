@@ -33,6 +33,8 @@ function pushRecent(p) { writeAtomic(dataFile('recent.json'), JSON.stringify([p,
 
 // ---- documents: the page holds several; it reports each one's unsaved state, file and project folder here (only ever compared, never used to reach a file) ----
 const openDocs = new Map(); // docId -> {dirty, path, dir}
+/** @type {(id: string) => void} */
+let closeAiDoc = () => {}; // the AI preview's hook: closing a document forgets its assistant session
 const isDocId = s => typeof s === 'string' && /^[\w-]{1,64}$/.test(s); // a document id is part of a recovery file name
 const anyDirty = () => [...openDocs.values()].some(d => d.dirty);
 const realOf = p => { try { return fs.realpathSync(p); } catch { return p; } };
@@ -525,7 +527,7 @@ const handlers = {
   'app:user': async () => { try { const os = require('os'); return `${process.env.USERDOMAIN || os.hostname().split('.')[0].toUpperCase()}\\${os.userInfo().username}`; } catch { return ''; } }, // the name that stamps a comment: <DOMAIN>\<user> (no domain here, so the machine's name)
   'app:quit': async () => { win.close(); }, // Home > Exit: the window's own close, which asks about unsaved documents (a page's window.close() skips the close event)
   'app:closeAbort': async () => endClose(), // the page asked about the unsaved documents and the user cancelled (or a save failed)
-  'app:docClosed': async v => { if (v && isDocId(v.id)) openDocs.delete(v.id); },
+  'app:docClosed': async v => { if (v && isDocId(v.id)) { openDocs.delete(v.id); closeAiDoc(v.id); } },
   'dialog:ask3': async ({ message }) => { // Save changes to <name>? 0 = Yes, 1 = No, 2 = Cancel
     if (!isStr(message)) return 2;
     const r = await dialog.showMessageBox(win, { type: 'question', buttons: ['Yes', 'No', 'Cancel'], defaultId: 0, cancelId: 2, message });
@@ -730,11 +732,14 @@ function createWindow() {
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   // AI Assistant stays off for users: a packaged build registers no ai:* handler and ignores the variable.
-  if (!app.isPackaged && process.env.ARCHOS_AI_PREVIEW === '1') Object.assign(handlers, require('./ai-main.js').createAiHandlers({
-    app, dialog, safeStorage, window: () => win, userData: app.getPath('userData'), read: options,
-    write: next => writeAtomic(dataFile('options.json'), JSON.stringify(next)), getSecret, setSecret,
-    revokeSecret: async key => { await secretFile().remove(key); return { ok: true }; },
-  }));
+  if (!app.isPackaged && process.env.ARCHOS_AI_PREVIEW === '1') {
+    const ai = require('./ai-main.js').createAiHandlers({
+      app, openDocs, dialog, safeStorage, window: () => win, userData: app.getPath('userData'), read: options,
+      write: next => writeAtomic(dataFile('options.json'), JSON.stringify(next)), getSecret, setSecret,
+      revokeSecret: async key => { await secretFile().remove(key); return { ok: true }; },
+    });
+    Object.assign(handlers, ai.handlers); closeAiDoc = ai.closeDoc;
+  }
   for (const [ch, fn] of Object.entries(handlers)) ipcMain.handle(ch, async (ev, arg) => {
     if (!fromAppPage(ev)) throw new Error('untrusted sender');
     inflight++; clearTimeout(closeTimer); closeTimer = null; // a sign of life: the close timer waits for the request to be served

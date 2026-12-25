@@ -1,5 +1,5 @@
 // Per-document assistant sessions: compose the preview, keep in-memory history, one send at a time.
-// Main only and dormant: nothing registers it. Closing the app forgets every conversation.
+// Main only; ai-main.js wires it for the preview launch. Closing the app forgets every conversation.
 const { build, checkRequestBody } = require('./ai-payload.js');
 const { TARGETS, WIRES } = require('./ai-providers.js');
 
