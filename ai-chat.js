@@ -132,16 +132,18 @@ let openAiChat; // set below, used by model-review.js
   // Other panels fill in the question; the user still previews and sends it here.
   openAiChat = async (text, how, to) => { await open(); if (stop.hidden) { handed = { text, draft: question.value }; question.value = text; mode.value = how; answered = to; } };
 
-  // The words typed around and inside was, longest untouched piece first; null when part of was is gone (the user rewrote it).
-  function without(text, was) {
-    if (!was) return text;
-    for (let n = was.length; n; n--) for (let i = 0; i + n <= was.length; i++) {
-      const at = text.indexOf(was.slice(i, i + n)); if (at < 0) continue;
-      const a = without(text.slice(0, at), was.slice(0, i)), b = without(text.slice(at + n), was.slice(i + n));
-      return a === null || b === null ? null : b ? a.replace(/\S$/, '$& ') + b : a;
-    }
-    return null;
-  }
+  // Which characters are Guide me's starter (s) and which the user's (u), kept per edit: comparing texts cannot tell equal words apart.
+  let seen = '', own = '', from = 0;
+  question.onbeforeinput = () => { from = question.selectionStart; if (question.value !== seen) { seen = question.value; own = 'u'.repeat(seen.length); } };
+  question.oninput = () => {
+    const now = question.value, end = now.length - question.selectionEnd, at = Math.min(from, question.selectionEnd), tail = seen.length - end;
+    const same = at <= tail && now.slice(0, at) === seen.slice(0, at) && now.slice(now.length - end) === seen.slice(tail); // else unclear, such as an undo: all the user's
+    own = same ? own.slice(0, at) + 'u'.repeat(now.length - end - at) + own.slice(tail) : 'u'.repeat(now.length);
+    seen = now;
+  };
+  // The user's words without the starter. All of the text when part of the starter is gone: the user rewrote it.
+  const typedText = () => (question.value !== seen || own.split('s').length - 1 !== starter.length ? question.value
+    : seen.replace(/[^]/g, (c, i) => (own[i] === 's' ? '\0' : c)).replace(/^\0+|\0+$/g, '').replace(/(\s?)\0+/g, (_, space) => space || ' '));
 
   // start: Guide me's { mode, question, done }. It fills the form and never sends; done runs when the chat closes.
   async function open(start) {
@@ -150,8 +152,9 @@ let openAiChat; // set below, used by model-review.js
     if (dlg.open && !stop.hidden) return; // back from the chat's own Help: keep the review or the request in flight
     if (doc !== curDoc) { question.value = notice.textContent = ''; doc = curDoc; }
     if (start) { // swap Guide me's last starter text for the new one, and keep what the user typed
-      const typed = without(question.value, starter) ?? question.value;
+      const typed = typedText();
       mode.value = start.mode; starter = start.question; question.value = starter + typed;
+      seen = question.value; own = 's'.repeat(starter.length) + 'u'.repeat(seen.length - starter.length);
     }
     if (!chats.has(doc)) chats.set(doc, el('div', {}));
     turns.replaceChildren(chats.get(doc));
