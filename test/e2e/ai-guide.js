@@ -67,6 +67,12 @@ module.exports = test => {
       await question.fill('My own question'); await press('Close'); await guide('Back'); await guide('Ask about this step');
       assert.match(await question.inputValue(), /In my own words: My own question$/);
       await question.fill(''); await press('Close');
+      // An unsent Review My Model question is not the user's words: closing puts their draft back
+      await guide('Ask about this step'); await question.press('Control+End'); await question.pressSequentially(typed); await press('Close');
+      await page.evaluate(() => CMDS.reviewModel()); await page.locator('#review-dlg').getByRole('button', { name: 'Ask the AI' }).click();
+      assert.match(await question.inputValue(), /^Review this model/); await press('Close'); await page.keyboard.press('F1'); await page.click('#ai-guide'); await guide('Ask about this step');
+      assert.match(await question.inputValue(), /^I am on the step "Find the entities"[^\n]*\nIn my own words: We lend books\. $/);
+      await question.fill(''); await press('Close');
 
       // Ask: the question names the step, the user adds the need, and the bytes shown are the bytes sent
       await guide('Ask about this step');

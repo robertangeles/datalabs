@@ -5,7 +5,7 @@ let openAiChat; // set below, used by model-review.js
   const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
   const button = (textContent, onclick) => el('button', { type: 'button', textContent, onclick });
   const chats = new WeakMap(); // document -> its answered turns, for this run only
-  let doc, base = null, starter = '', previewId = '', step = 0, answered = null; // answered: who else gets the next answer. step: a reply from an earlier step (closed, cancelled) is ignored
+  let doc, base = null, starter = '', previewId = '', step = 0, answered = null, handed = null; // handed: a panel's unsent question and the draft it covered. answered: who else gets the next answer. step: a reply from an earlier step (closed, cancelled) is ignored
 
   const notice = el('p', { role: 'status' }), said = el('p', { role: 'status' }), turns = el('div', {});
   const provider = el('select', { ariaLabel: 'Provider' }), model = el('input', { ariaLabel: 'Model name', placeholder: 'Model name' });
@@ -119,14 +119,18 @@ let openAiChat; // set below, used by model-review.js
     question.focus();
   }
 
-  const dlg = el('dialog', { id: 'ai-chat', className: 'wide', ariaLabel: 'AI Assistant', onclose: () => { if (!stop.hidden) cancel(); answered = null; } },
+  const dlg = el('dialog', { id: 'ai-chat', className: 'wide', ariaLabel: 'AI Assistant', onclose: () => {
+    if (!stop.hidden) cancel();
+    if (handed && question.value === handed.text) question.value = handed.draft; // not sent or edited: the user's draft comes back
+    answered = handed = null;
+  } },
     el('h3', { textContent: 'AI Assistant' }), notice, turns, provider, model, mode, question, shareRow, review, said,
     el('menu', {}, button('Help', () => openDialogHelp('ai-chat')), ask, sendIt, stop, button('Close', () => dlg.close())));
   document.body.append(dlg);
   document.head.append(el('link', { rel: 'stylesheet', href: 'ai-review-dialog.css' }));
 
   // Other panels fill in the question; the user still previews and sends it here.
-  openAiChat = async (text, how, to) => { await open(); if (stop.hidden) { question.value = text; mode.value = how; answered = to; } };
+  openAiChat = async (text, how, to) => { await open(); if (stop.hidden) { handed = { text, draft: question.value }; question.value = text; mode.value = how; answered = to; } };
 
   // start: Guide me's { mode, question, done }. It fills the form and never sends; done runs when the chat closes.
   async function open(start) {
