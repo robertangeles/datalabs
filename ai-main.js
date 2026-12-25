@@ -48,7 +48,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     detail: `${bytes} bytes leave this computer: your question, names and structure of ${objects} model objects, and ${turns} earlier turns.`, button: 'Send' });
   const sessions = createAiSessions({ confirmSend, admission: createAiAdmission({ binding: credentials.binding, audit, send, app: version }), audit, app: version,
     docPath: id => openDocs.get(id)?.path ?? openDocs.get(id)?.dir ?? undefined });
-  const mcp = createAiMcp({ on: () => current()['ai.on'], confirm, window, openDocs,
+  const mcp = createAiMcp({ on: () => current()['ai.on'], confirm, window, openDocs, propose: sessions.offer,
     audit: async row => (await audit.append({ v: 1, ts: new Date().toISOString(), app: version, event: 'mcp_call', ...row }))?.ok === true });
   for (const event of ['will-quit', 'render-process-gone']) app.on(event, () => { void mcp.stop(); }); // closing removes the socket before stop returns
   const setup = createAiSetup({ read: current, write: save, confirm, off: () => { void mcp.stop(); return sessions.off(); } });
@@ -86,6 +86,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
       try { save({ ...current(), 'ai.localPort': port }); return { ok: true }; } catch { return { error: 'Cannot save the options.' }; }
     },
     'ai:mcp': () => mcp.configure(),
+    'ai:mcpPropose': () => mcp.allowProposals(),
     'ai:mcpShared': async () => mcp.shared(),
     'ai:clearLog': () => audit.confirmClear(dialog, window()),
   };

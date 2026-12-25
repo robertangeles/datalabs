@@ -65,6 +65,26 @@ test('cancel while the worker checks the reply leaves nothing to claim', async (
   assert.equal(r.rows.some(x => x.event === 'proposal'), false);
 });
 
+test('an MCP offer changes nothing by itself; one claim of the same snapshot returns it, and stopping proposals voids it', async () => {
+  const base = JSON.stringify(M()), signal = new AbortController().signal;
+  let on = true;
+  const offer = (r, ops, model = base) => r.api.offer('doc', { base: model, opsText: JSON.stringify(ops), live: () => on }, signal);
+  const r = rig(), review = await offer(r, rename);
+  assert.deepEqual(Object.keys(review).sort(), ['counts', 'groups', 'proposalId']);
+  const expected = M(); expected.e[0].n = 'Renamed';
+  assert.deepEqual(await r.api.claim('doc', { proposalId: review.proposalId, model: base }), { model: expected });
+  assert.ok((await r.api.claim('doc', { proposalId: review.proposalId, model: base })).error);
+  assert.equal(r.sends, 0);
+  assert.deepEqual(r.rows.map(({ event, route, provider }) => [event, route, provider]), [['proposal', 'mcp', undefined], ['accepted', 'mcp', undefined]]);
+  const again = await offer(r, rename); on = false;
+  assert.ok((await r.api.claim('doc', { proposalId: again.proposalId, model: base })).error); on = true;
+  // Refused, empty, or an excluded name: nothing to review and no reason given.
+  const hidden = M(); hidden.e[1].sec = { cls: 'restricted' };
+  for (const [ops, model] of [[[]], [[{ op: 'renameEntity', e: 'E9', n: 'X' }]], [[{ op: 'renameEntity', e: 'E1', n: 'Table_t2' }], JSON.stringify(hidden)]]) assert.equal(await offer(r, ops, model), undefined);
+  await r.preview();
+  assert.equal(await offer(r, rename), undefined, 'a chat request waiting for Send is not replaced');
+});
+
 test('hostile replies are refused without a retry, and Object.prototype is untouched', async () => {
   const r = rig(), keys = Reflect.ownKeys(Object.prototype), add = { op: 'addEntity', ref: 'new', n: 'New' };
   const escaped = `[{"op":"renameEntity","e":"E1","n":"${KEY.replace('/', '\\/').replace('s', '\\u0073')}"}]`;

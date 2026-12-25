@@ -61,26 +61,40 @@
 
   // The review is the only way in: Accept claims main's copy once, and installs it only over the unchanged model.
   function propose({ proposalId, groups, warning }) {
-    const target = doc, before = base;
     show('idle', warning);
     if (!groups.some(g => g.rows.length)) return show('idle', 'The assistant proposed no changes.');
+    const before = base;
+    openReview({ target: doc, before, model: () => JSON.parse(before), proposalId, groups, provider: provider.selectedOptions[0].textContent },
+      (text, ok) => { if (ok) question.value = ''; show('idle', text); });
+  }
+  // say(text, ok) reports the outcome; model() is what main compares with the model it checked.
+  function openReview({ target, before, model, proposalId, groups, provider }, say) {
     const fresh = () => curDoc === target && VIEW === 'logical' && snap() === before;
-    openAiReviewDialog(document.body, { groups, provider: provider.selectedOptions[0].textContent }, {
+    openAiReviewDialog(document.body, { groups, provider }, {
       onReject: async () => {
         const said = 'Rejected. Your model has not changed.';
-        show('idle', said);
+        say(said);
         const r = await call(() => api.ai.reject(target.id, proposalId));
-        if (r.warning) show('idle', `${said} ${r.warning}`);
+        if (r.warning) say(`${said} ${r.warning}`);
       },
       onAccept: async () => {
-        const r = await call(() => api.ai.claim(target.id, proposalId, fresh() ? JSON.parse(before) : null));
-        if (!r.model || !fresh()) return show('idle', r.error || 'The model changed after this proposal was made. Ask again.');
+        const r = await call(() => api.ai.claim(target.id, proposalId, fresh() ? model() : null));
+        if (!r.model || !fresh()) return say(r.error || 'The model changed after this proposal was made. Ask again.');
         applyModel(r.model, { reviewed: true });
-        question.value = '';
-        show('idle', ['Changes applied. One Undo restores the model.', r.warning].filter(Boolean).join(' '));
+        say(['Changes applied. One Undo restores the model.', r.warning].filter(Boolean).join(' '), true);
       },
     });
   }
+
+  // An MCP client's proposal gets the same review. The client is never told the outcome.
+  api.ai.onMcpProposal(p => {
+    if (!p) return toast("An AI client's proposal was not shown: it did not pass the checks, or another window was open. Nothing changed.");
+    if (curDoc.id !== p.docId || VIEW !== 'logical' || snap() !== p.base || document.querySelector('dialog[open]:not(#mcp-shared)')) {
+      toast("An AI client's proposal was discarded because you were working. Nothing changed.");
+      return call(() => api.ai.reject(p.docId, p.proposalId));
+    }
+    openReview({ target: curDoc, before: p.base, model: () => p.base, proposalId: p.proposalId, groups: p.groups, provider: 'MCP client' }, toast);
+  });
 
   function cancel() {
     const sent = previewId && sendIt.hidden;
