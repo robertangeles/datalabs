@@ -8,6 +8,7 @@ const { createAiCredentials } = require('./ai-credentials.js');
 const { createAiAdmission } = require('./ai-admission.js');
 const { createAiSessions } = require('./ai-sessions.js');
 const { createAudit } = require('./ai-audit.js');
+const { createAiMcp } = require('./ai-mcp.js');
 const { send } = require('./ai-transport.js');
 const { PROVIDER_TERMS, TARGETS } = require('./ai-providers.js');
 
@@ -39,15 +40,17 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     // No AI listener runs in this app yet, so there is no own port to refuse.
     localServer: () => ({ host: '127.0.0.1', port: current()['ai.localPort'], listenerPorts: [] }) });
   const version = app.getVersion();
-  const confirm = async ({ message, detail, button }) => (await dialog.showMessageBox(window(), {
-    type: 'question', buttons: ['Cancel', button], defaultId: 0, cancelId: 0, noLink: true, message, detail,
+  const confirm = async ({ message, detail, button, signal }) => (await dialog.showMessageBox(window(), {
+    type: 'question', buttons: ['Cancel', button], defaultId: 0, cancelId: 0, noLink: true, message, detail, signal,
   })).response === 1;
   // Every word comes from main: its own host table and counts, never a string from the page.
   const confirmSend = ({ provider, bytes, objects, turns }) => confirm({ message: `Send this request to ${TARGETS[provider].host}?`,
     detail: `${bytes} bytes leave this computer: your question, names and structure of ${objects} model objects, and ${turns} earlier turns.`, button: 'Send' });
   const sessions = createAiSessions({ confirmSend, admission: createAiAdmission({ binding: credentials.binding, audit, send, app: version }), audit, app: version,
     docPath: id => openDocs.get(id)?.path ?? openDocs.get(id)?.dir ?? undefined });
-  const setup = createAiSetup({ read: current, write: save, confirm, off: sessions.off });
+  const mcp = createAiMcp({ on: () => current()['ai.on'], confirm });
+  for (const event of ['will-quit', 'render-process-gone']) app.on(event, () => { void mcp.stop(); }); // closing removes the socket before stop returns
+  const setup = createAiSetup({ read: current, write: save, confirm, off: () => { void mcp.stop(); return sessions.off(); } });
 
   // Every document request: the assistant is on and main knows the document as open.
   const forDoc = run => async request => {
@@ -81,6 +84,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
       if (!Number.isInteger(port) || port < 1 || port > 65535) return { error: 'Enter a port from 1 to 65535.' };
       try { save({ ...current(), 'ai.localPort': port }); return { ok: true }; } catch { return { error: 'Cannot save the options.' }; }
     },
+    'ai:mcp': () => mcp.configure(),
     'ai:clearLog': () => audit.confirmClear(dialog, window()),
   };
   return { handlers, closeDoc: sessions.close };
