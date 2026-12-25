@@ -1,13 +1,7 @@
 name: ci-ok advisory
-on:
-  # Optional initial evaluation if the repository's Actions policy permits this event.
-  pull_request_target:
-    branches: [main]
-    types: [opened, reopened, synchronize]
-  workflow_run:
-    workflows: [build, security]
-    types: [requested, in_progress, completed]
-  status:
+# Paused: automatic events marked every open PR red because nobody posts `qa-pass` yet.
+# The job below also skips manual runs, so nothing is published until the triggers return.
+on: workflow_dispatch
 
 permissions: {}
 jobs:
