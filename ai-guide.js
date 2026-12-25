@@ -37,7 +37,7 @@ const AI_GUIDE = (() => {
         const bad = M.e.filter(e => !e.a.some(a => a.pk));
         return bad.length ? `Still no key: ${names(bad)}.` : '';
       } },
-    { title: 'Add the facts and normalise',
+    { title: 'Add the details and normalise',
       why: 'Store each fact once, in the entity it describes. One value per column, no lists. Every non-key fact must depend on the whole key and on nothing else. A customer address on every order must be changed in many places, so it belongs on Customer. A price copied onto an order line is history, so it stays.',
       click: [['entity-editor', 'Double-click an entity (or right-click it and choose **Edit Entity**).'],
         ['entity-editor', '**Attributes**: the columns, as a grid you can add to, delete from and reorder.'],
