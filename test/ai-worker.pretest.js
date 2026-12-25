@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { propose } = require('../ai-worker');
-const { mountOwned, syncFks, syncConcepts, syncPhysical } = require('../model');
+const { syncFks, syncConcepts, syncPhysical } = require('../model');
 const { build } = require('../ai-payload');
 
 function preview() {
