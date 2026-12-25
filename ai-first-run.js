@@ -1,10 +1,11 @@
 // First-run setup for AI Assistant. Dormant: no page loads it. It only asks main; ai-setup.js owns the consent wording, checks and storage.
 // ai: the preload's api.ai. cards: PROVIDER_TERMS rows, for display only. previous: the provider of the open conversation, if it has turns.
+// using: the provider in use, so the key window opens on it.
 const AI_HOSTED = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google', xai: 'xAI' };
 const AI_UNSAVED = 'AI Assistant is off until you close DataLabs, but that could not be saved. Choose Turn off to try again.';
 const AI_RESTARTED = 'Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.';
 
-function createAiFirstRun(root, { ai, cards, previous = '', on = false, unsaved = false, done = () => {} }) {
+function createAiFirstRun(root, { ai, cards, previous = '', using = '', on = false, unsaved = false, done = () => {} }) {
   const node = (tag, text = '', props = {}) => Object.assign(root.ownerDocument.createElement(tag), { textContent: text }, props);
   const status = node('p'), notice = node('p'), body = node('div');
   for (const el of [status, notice]) el.setAttribute('role', 'status');
@@ -34,7 +35,7 @@ function createAiFirstRun(root, { ai, cards, previous = '', on = false, unsaved 
     const enter = act => e => { if (e.key === 'Enter') { e.preventDefault(); act(); } };
     const pick = node('select', '', { ariaLabel: 'Key provider' });
     pick.append(...Object.entries(AI_HOSTED).map(([value, name]) => node('option', name, { value })));
-    pick.value = AI_HOSTED[provider] ? provider : 'anthropic';
+    pick.value = [provider, using].find(id => AI_HOSTED[id]) || 'anthropic';
     const key = node('input', '', { type: 'password', ariaLabel: 'API key', placeholder: 'API key', autocomplete: 'off' });
     const save = () => { const value = key.value; key.value = ''; return run(() => ai.setKey(pick.value, value), 'Key saved.', 'The key was not saved.'); };
     const port = node('input', '', { inputMode: 'numeric', ariaLabel: 'Local port', placeholder: 'Local port' });
