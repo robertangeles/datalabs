@@ -28,6 +28,7 @@ function remoteUrl(s) {
   if (typeof s !== 'string' || s.length < 3 || s.length > 500 || /[\s\u0000-\u001f\u007f]/.test(s) || s.startsWith('-')) bad('not a valid address');
   if (/^[A-Za-z][A-Za-z0-9+.-]*::/.test(s)) bad('remote helpers (ext::, fd::, ...) are not allowed');
   if (/:\/\/[^/@]*:[^/@]*@/.test(s)) bad('do not put a password in the address; use SSH keys or a credential helper');
+  if (/:\/\/[^/@]*:(?!\d*(\/|$))[^@]*@/.test(s)) bad('do not put a password in the address; use SSH keys or a credential helper'); // a password holding a /
   const m = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//.exec(s);
   if (m) { if (!['https', 'http', 'ssh', 'file'].includes(m[1].toLowerCase())) bad(`the ${m[1]}:// scheme is not allowed`); return s; }
   if (/^[\w.-]+@[\w.-]+:[^\s]+$/.test(s)) return s; // user@host:path
@@ -111,7 +112,14 @@ function cleanEnv() {
 }
 const baseArgs = pin => [...(pin ? [`--git-dir=${path.join(pin, '.git')}`, `--work-tree=${pin}`] : []), '--no-pager', '-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${emptyHooks()}`, '-c', 'core.pager=cat', '-c', 'core.autocrlf=false',
   '-c', 'core.quotePath=false', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', '-c', 'protocol.ext.allow=never', '-c', 'advice.detachedHead=false', '-c', 'submodule.recurse=false', '-c', 'status.submoduleSummary=false'];
-const scrub = s => String(s || '').replace(/(:\/\/)[^/\s]*@/g, '$1***@'); // never echo credentials that appear in an address (up to the LAST @: a password may hold one)
+const scrubHost = s => String(s || '').replace(/(:\/\/)[^/\s]*@/g, '$1***@'); // only up to the first /: keeps a folder address whole, so approvals never merge two folders
+// never echo credentials in an address: hide up to the line's LAST @, as a password may hold @, / or spaces (file:// has none). No .* regex: a server controls this text and it would freeze the app
+const scrub = s => String(s || '').split('\n').map(line => {
+  const at = line.lastIndexOf('@');
+  for (let i = line.indexOf('://'); i >= 0 && i + 3 < at; i = line.indexOf('://', i + 3))
+    if (line[i + 3] !== '/' && line.slice(Math.max(0, i - 4), i).toLowerCase() !== 'file') return line.slice(0, i + 3) + '***' + line.slice(at);
+  return scrubHost(line);
+}).join('\n');
 
 // git's absolute path, found once. A bare name is looked up in the working folder first on Windows, and the working folder of these commands is somebody's project folder: it may hold its own git.exe.
 let gitExe = null, gitPath = null; // (looked up again only if PATH itself changed)
@@ -310,7 +318,7 @@ async function remotes(dir) {
   dir = checkDir(dir);
   const names = (await run(dir, ['remote'])).stdout.split('\n').filter(Boolean);
   const out = [];
-  for (const n of names) { const u = await run(dir, ['remote', 'get-url', n], { allowFail: true }); out.push({ name: n, url: scrub(u.stdout.replace(/\n$/, '')) }); }
+  for (const n of names) { const u = await run(dir, ['remote', 'get-url', n], { allowFail: true }); const raw = u.stdout.replace(/\n$/, ''); out.push({ name: n, url: (isLocalRemote(raw) ? scrubHost : scrub)(raw) }); }
   return out;
 }
 async function addRemote(dir, name, url) {

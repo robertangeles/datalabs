@@ -47,7 +47,7 @@ const rules = {
   n_sent: count, n_excluded: count, n_unclassified: count, n_overridden: count,
   turns: count, reason: oneOf('provider_changed excluded_changed switch_off selection_narrowed credential_pattern oversize stale'),
   error: oneOf('offline dns tls redirect auth rate server timeout toolarge refused cancelled empty malformed invalid stale'),
-  tool: oneOf('list_entities get_entity_structure get_relationships get_model_summary lint_report unknown'), outcome: oneOf('success refused'),
+  tool: oneOf('list_entities get_entity_structure get_relationships get_model_summary lint_report propose_changes unknown'), outcome: oneOf('success refused'),
   http: v => count(v) && v >= 100 && v <= 599, ms: count
 };
 const required = ['v', 'ts', 'app', 'event'];
