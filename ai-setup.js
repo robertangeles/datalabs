@@ -1,0 +1,39 @@
+// Main-process AI consent. Dormant: nothing registers it. The renderer supplies no wording, version or time.
+const { PROVIDER_TERMS, isProviderSelectable, isTermsDateCurrent } = require('./ai-providers.js');
+const OPTS = require('./options-store.js');
+
+const DISCLOSURE = [
+  'By default, the assistant sends your question and model structure in scope, excluding restricted classifications. It does not extract database rows or sample values, saved credentials, governance or security records, or local paths and connection details. Do not paste secrets into a question.',
+  'Requests go directly from this computer to the provider you choose, under your own account agreement and its data handling terms. Archos receives nothing.',
+  'You must have the right to share the model with that provider, including when it belongs to a client.',
+].join('\n\n');
+
+// read() returns cleaned options; write(next) throws on failure; confirm({ message, detail, button }) is a native main-process dialog.
+function createAiSetup({ read, write, confirm, now = Date.now, table = PROVIDER_TERMS }) {
+  const stamp = version => ({ version, ts: new Date(now()).toISOString() });
+  const save = next => { try { write(next); return { ok: true }; } catch { return { error: 'Cannot save the options.' }; } };
+  const ask = async dialog => { try { return await confirm(dialog) === true; } catch { return false; } };
+  const cancelled = () => ({ error: 'Not confirmed.' });
+  const card = provider => isProviderSelectable(provider) && isTermsDateCurrent(table[provider].checked, now()) ? table[provider] : null;
+
+  return {
+    async enable() {
+      if (read()['ai.on']) return { ok: true };
+      if (!await ask({ message: 'Turn on AI Assistant?', detail: DISCLOSURE, button: 'Turn on' })) return cancelled();
+      const current = read(), seen = current['ai.disclosure'];
+      return save({ ...current, 'ai.on': true, 'ai.disclosure': seen?.version === OPTS.disclosureVersion ? seen : stamp(OPTS.disclosureVersion) });
+    },
+    async acceptTerms(provider) {
+      const shown = card(provider);
+      if (!shown || !read()['ai.on']) return { error: 'This provider is not available.' };
+      if (read()['ai.terms'][provider]?.version === shown.version) return { ok: true };
+      const sources = [shown.sourceUrl, shown.retentionSourceUrl].filter(Boolean).join('\n');
+      if (!await ask({ message: `Accept the data terms for ${provider}?`, detail: `${shown.text}\n\n${sources}\nChecked ${shown.checked}`, button: 'Accept' })) return cancelled();
+      const current = read();
+      if (!current['ai.on'] || card(provider)?.version !== shown.version) return { error: 'The assistant or the terms changed. Try again.' };
+      return save({ ...current, 'ai.terms': { ...current['ai.terms'], [provider]: stamp(shown.version) } });
+    },
+  };
+}
+
+module.exports = { createAiSetup, DISCLOSURE };

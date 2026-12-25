@@ -1,14 +1,15 @@
 'use strict';
+const http = require('node:http');
 const https = require('node:https');
 const dns = require('node:dns/promises');
 const net = require('node:net');
 const { addAbortListener } = require('node:events');
 const { TARGETS } = require('./ai-providers');
 const failure = (kind, msg) => ({ error: { class: kind, msg } });
-const refused = () => failure('refused', 'HTTPS request refused');
-const failed = () => failure('server', 'HTTPS request failed');
 const tlsFailed = () => failure('tls', 'Provider TLS verification failed');
-const CONNECT_MS = 10_000, TOTAL_MS = 120_000, REQUEST_MAX = 600 * 1024, RESPONSE_MAX = 4 * 1024 * 1024;
+const CONNECT_MS = 10_000, TOTAL_MS = 120_000, LOCAL_TOTAL_MS = 600_000;
+const REQUEST_MAX = 600 * 1024, RESPONSE_MAX = 4 * 1024 * 1024;
+const validPort = port => Number.isInteger(port) && port >= 1024 && port <= 65535;
 
 // Special-use, non-unicast, transition and cloud platform addresses are not hosted destinations.
 const blocked = new net.BlockList(), globalV6 = new net.BlockList();
@@ -25,11 +26,6 @@ function publicAddress(answer) {
   if (family === 4) return !blocked.check(address);
   return family === 6 && !address.includes('%') && globalV6.check(address, 'ipv6') && !blocked.check(address, 'ipv6');
 }
-function requestError({ code } = {}) {
-  if (/^(?:ERR_(?:TLS|SSL)_|CERT_|DEPTH_ZERO_|SELF_SIGNED_|UNABLE_TO_VERIFY_|UNABLE_TO_GET_)/.test(code || '')) return tlsFailed();
-  if (/^(?:ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ENETDOWN)$/.test(code || '')) return failure('offline', 'Provider is unreachable');
-  return code === 'ETIMEDOUT' ? failure('timeout', 'HTTPS request timed out') : failed();
-}
 function validPath(target, path) {
   if (typeof path !== 'string') return false;
   if (target.wire !== 'gemini') return path === target.path;
@@ -41,22 +37,37 @@ function validPath(target, path) {
   } catch { return false; }
 }
 
-async function send(targetId, wireRequest, binding, signal) {
-  // Main must supply a binding from the provider's own credential slot, never from IPC data.
-  let target, body, headers, path;
+async function send(targetId, wireRequest, binding, signal, localConfig) {
+  // Main supplies the hosted credential binding OR current user options and its listener ports.
+  // Never populate localConfig from a model, imported text or send IPC arguments.
+  const local = targetId === 'local', protocol = local ? 'HTTP' : 'HTTPS';
+  const refused = () => failure('refused', `${protocol} request refused`);
+  const failed = () => failure('server', `${protocol} request failed`);
+  const timedOut = () => failure('timeout', `${protocol} request timed out`);
+  let target, body, headers, path, host, port;
   try {
     path = wireRequest?.path; body = wireRequest?.body;
     target = typeof targetId === 'string' && TARGETS[targetId];
-    const value = binding?.value;
-    // Meta's destination is not independently verified for credentialed traffic.
-    if (targetId === 'meta' || !target?.enabled || target.port !== 443 || binding?.provider !== targetId || binding.host !== target.host
-      || typeof value !== 'string' || !/^[\x21-\x7e]{8,512}$/.test(value) || (signal != null && !(signal instanceof AbortSignal))
+    if (!target?.enabled || (signal != null && !(signal instanceof AbortSignal))
       || process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0' || !validPath(target, path)
       || typeof body !== 'string') return refused();
+    let auth;
+    if (local) {
+      const { host: literal, port: selectedPort, listenerPorts } = localConfig || {};
+      if (binding != null || (literal !== '127.0.0.1' && literal !== '::1') || !validPort(selectedPort)
+        || !Array.isArray(listenerPorts) || listenerPorts.includes(selectedPort)) return refused();
+      host = literal; port = selectedPort;
+    } else {
+      const value = binding?.value;
+      // Meta's destination is not independently verified for credentialed traffic.
+      if (targetId === 'meta' || target.port !== 443 || binding?.provider !== targetId || binding.host !== target.host
+        || typeof value !== 'string' || !/^[\x21-\x7e]{8,512}$/.test(value)) return refused();
+      host = target.host; port = target.port;
+      auth = target.auth === 'bearer' ? { authorization: `Bearer ${value}` } : { 'x-goog-api-key': value };
+    }
     const bytes = Buffer.byteLength(body);
     if (bytes > REQUEST_MAX) return failure('toolarge', `Request is ${bytes} bytes (${Math.ceil(bytes / 3.5)} tokens [estimated]); limit is 600 KiB`);
-    headers = { 'content-type': 'application/json', 'content-length': bytes,
-      ...(target.auth === 'bearer' ? { authorization: `Bearer ${value}` } : { 'x-goog-api-key': value }),
+    headers = { 'content-type': 'application/json', 'content-length': bytes, ...auth,
       ...(target.wire === 'anthropic' ? { 'anthropic-version': '2026-10-21' } : {}) };
   } catch { return refused(); }
   return new Promise(resolve => {
@@ -69,51 +80,63 @@ async function send(targetId, wireRequest, binding, signal) {
       response?.destroy(); req?.destroy(); socket?.destroy(); agent?.destroy();
       resolve(result);
     };
-    const cancel = () => finish(failure('cancelled', 'HTTPS request cancelled'));
-    const timeout = () => finish(failure('timeout', 'HTTPS request timed out'));
+    const cancel = () => finish(failure('cancelled', `${protocol} request cancelled`));
+    const timeout = () => finish(timedOut());
+    const start = options => {
+      if (done) return;
+      req = (local ? http : https).request({ hostname: host, port, method: 'POST', path, headers, ...options });
+      req.on('error', ({ code }) => {
+        if (!local && /^(?:ERR_(?:TLS|SSL)_|CERT_|DEPTH_ZERO_|SELF_SIGNED_|UNABLE_TO_VERIFY_|UNABLE_TO_GET_)/.test(code || '')) return finish(tlsFailed());
+        if (/^(?:ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ENETDOWN)$/.test(code || '')) return finish(failure('offline', 'Provider is unreachable'));
+        finish(code === 'ETIMEDOUT' ? timedOut() : failed());
+      });
+      req.on('socket', connected => {
+        socket = connected;
+        if (done) return socket.destroy();
+        // Neither headers nor body may be flushed until the appropriate connection check passes.
+        socket.once(local ? 'connect' : 'secureConnect', () => {
+          if (done) return;
+          if (local ? socket.remoteAddress !== host : !socket.authorized) return finish(local ? refused() : tlsFailed());
+          clearTimeout(connectTimer);
+          req.end(body);
+        });
+      });
+      req.on('response', incoming => {
+        response = incoming;
+        if (done) return response.destroy();
+        const status = response.statusCode;
+        response.on('error', () => finish(failed()));
+        response.on('aborted', () => finish(failed()));
+        if (status >= 300 && status < 400) return finish(failure('redirect', `HTTP ${status} redirect refused`));
+        if (!/^application\/json(?:\s*;[^\r\n]*)?$/i.test(response.headers['content-type'] || '')
+          || (response.headers['content-encoding'] && response.headers['content-encoding'] !== 'identity')) return finish(failed());
+        let size = 0; const chunks = [];
+        response.on('data', chunk => {
+          if (done) return;
+          size += chunk.length;
+          if (size > RESPONSE_MAX) return finish(failure('toolarge', 'Response exceeds 4 MiB'));
+          chunks.push(chunk);
+        });
+        response.on('end', () => finish({ status, bodyText: Buffer.concat(chunks).toString('utf8') }));
+        response.on('close', () => { if (!done) finish(failed()); });
+      });
+    };
     try {
       if (signal?.aborted) return cancel();
       if (signal) abortListener = addAbortListener(signal, cancel);
-      connectTimer = setTimeout(timeout, CONNECT_MS); totalTimer = setTimeout(timeout, TOTAL_MS);
-      dns.lookup(target.host, { all: true, order: 'verbatim' }).then(answers => {
+      connectTimer = setTimeout(timeout, CONNECT_MS); totalTimer = setTimeout(timeout, local ? LOCAL_TOTAL_MS : TOTAL_MS);
+      if (local) {
+        // A fresh direct connection. Node bypasses lookup for IP literals; fail closed if it ever asks.
+        return start({ agent: false, lookup: (_host, _options, cb) => cb(new Error('Loopback DNS disabled')) });
+      }
+      dns.lookup(host, { all: true, order: 'verbatim' }).then(answers => {
         if (done) return;
         if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0' || !answers.length || !answers.every(publicAddress)) return finish(refused());
         const { address, family } = answers[0];
         // Fresh, direct agent; omit proxyEnv. Pin validated addresses without changing the TLS identity.
         agent = new https.Agent({ keepAlive: false, maxCachedSessions: 0 });
-        req = https.request({ hostname: target.host, servername: target.host, port: 443, method: 'POST',
-          path, headers, agent, rejectUnauthorized: true, minVersion: 'TLSv1.2', autoSelectFamily: true,
+        start({ servername: host, agent, rejectUnauthorized: true, minVersion: 'TLSv1.2', autoSelectFamily: true,
           lookup: (_host, options, cb) => options.all ? cb(null, answers) : cb(null, address, family),
-        });
-        req.on('error', error => finish(requestError(error)));
-        req.on('socket', connected => {
-          socket = connected;
-          if (done) return socket.destroy();
-          socket.once('secureConnect', () => {
-            if (done) return;
-            if (!socket.authorized) return finish(tlsFailed());
-            clearTimeout(connectTimer);
-            req.end(body);
-          });
-        });
-        req.on('response', incoming => {
-          response = incoming;
-          if (done) return response.destroy();
-          const status = response.statusCode;
-          response.on('error', () => finish(failed()));
-          response.on('aborted', () => finish(failed()));
-          if (status >= 300 && status < 400) return finish(failure('redirect', `HTTP ${status} redirect refused`));
-          if (!/^application\/json(?:\s*;[^\r\n]*)?$/i.test(response.headers['content-type'] || '')
-            || (response.headers['content-encoding'] && response.headers['content-encoding'] !== 'identity')) return finish(failed());
-          let size = 0; const chunks = [];
-          response.on('data', chunk => {
-            if (done) return;
-            size += chunk.length;
-            if (size > RESPONSE_MAX) return finish(failure('toolarge', 'Response exceeds 4 MiB'));
-            chunks.push(chunk);
-          });
-          response.on('end', () => finish({ status, bodyText: Buffer.concat(chunks).toString('utf8') }));
-          response.on('close', () => { if (!done) finish(failed()); });
         });
       }, () => finish(failure('dns', 'Provider DNS lookup failed'))).catch(() => finish(failed()));
     } catch { finish(failed()); }
