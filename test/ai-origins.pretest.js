@@ -5,7 +5,7 @@ const { test } = require('node:test');
 const { build } = require('../ai-payload.js');
 const { createMcpTools } = require('../mcp-tools.js');
 const { materialize } = require('../ddl.js');
-const { mountOwned, rootOf, aiView, addRel, syncFks, copyEntities, pasteEntities, activatePhysical, validate } = require('../model.js');
+const { mountOwned, rootOf, aiView, addRel, syncFks, copyEntities, pasteEntities, activatePhysical, validate, detachRel, delEntity } = require('../model.js');
 const { applyToModel, mergeIntoFile } = require('../compare.js');
 
 const table = (id, n, ...extra) => ({ id, n, x: 0, y: 0, a: [{ id: `${id}k`, n: `${n}Id`, t: 'INT', pk: true }, ...extra] });
@@ -148,6 +148,30 @@ test('a table of unknown origin stays held back when pasted into an unmarked pro
     assert.equal(validate(rootOf(Y)), null);
     const text = await sent(Y);
     assert.doesNotMatch(text, /DiagnosisCode|Room|HealthRecord/, `legacy ${legacy}`);
+    assert.match(text, /Ward/);
+  }
+});
+
+test('the key name of a held pasted table does not leave with its child', async () => {
+  for (const logical of [false, true]) for (const step of ['copy', 'detach', 'delete']) {
+    const a = { name: 'Clinic', target: 'postgres', seq: { e: 0, r: 0 }, r: [], e: [table('h', 'HealthRecord')] };
+    materialize(a);
+    const X = mountOwned(a);
+    const [held] = pasteEntities(X, copyEntities(a, ['h']));
+    a.e[0].sec = { cls: 'restricted' };
+    const b = { name: 'Other', target: 'postgres', seq: { e: 0, r: 0 }, r: [], e: [table('w', 'Ward')] };
+    if (!logical) materialize(b);
+    const Y = logical ? b : mountOwned(b);
+    const [parent] = pasteEntities(Y, copyEntities(X, [held]));
+    const ward = Y.e.find(e => e.n === 'Ward');
+    addRel(Y, parent, ward.id);
+    syncFks(Y);
+    if (step === 'detach') detachRel(Y, Y.r[0].id);
+    else if (step === 'delete') delEntity(Y, parent, { native: true });
+    else pasteEntities(Y, copyEntities(Y, [ward.id]));
+    assert.equal(validate(rootOf(Y)), null);
+    const text = await sent(Y);
+    assert.doesNotMatch(text, /HealthRecord/, `logical ${logical}, ${step}`);
     assert.match(text, /Ward/);
   }
 });
