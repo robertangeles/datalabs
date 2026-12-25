@@ -58,8 +58,9 @@ test('T-25: only verified routes bound to an enabled target can be selected', ()
     assert.equal(isProviderSelectable(provider, route), false);
     assert.equal(isProviderSelectable(route), false);
   }
-  for (const provider of ['anthropic', 'openai', 'google', 'xai', 'meta', 'local']) assert.equal(isProviderSelectable(provider), true);
-  assert.equal(isProviderSelectable('meta', 'meta-standard'), true);
+  for (const provider of ['anthropic', 'openai', 'google', 'xai', 'local']) assert.equal(isProviderSelectable(provider), true);
+  // Meta stays off until its destination is verified: the transport refuses every send.
+  for (const route of ['meta', 'meta-standard']) assert.equal(isProviderSelectable('meta', route), false);
   assert.equal(isProviderSelectable('google', 'google-paid'), true);
   for (const [provider, route] of [['local', 'openai'], ['openai', 'local'], ['toString'], ['__proto__'], [null], [undefined], [['openai']],
     ['openai', 'constructor'], ['openai', 'missing'], ['openai', ['openai']], ['openai', 'xai']]) {
