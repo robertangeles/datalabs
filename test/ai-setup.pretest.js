@@ -18,7 +18,7 @@ test('enable asks with main-owned text and stores only version and time', async 
   const r = rig();
   assert.deepEqual(await r.api.enable({ version: 99 }), { ok: true });
   assert.equal(r.asked[0].detail, DISCLOSURE);
-  assert.deepEqual(OPTS.aiPart(OPTS.clean(r.disk)), { ...enabled, 'ai.terms': {} });
+  assert.deepEqual(OPTS.aiPart(OPTS.clean(r.disk)), { ...enabled, 'ai.terms': {}, 'ai.localPort': 0 });
 });
 
 test('cancel, dialog failure, truthy non-true answer and failed save write nothing', async () => {
@@ -27,6 +27,19 @@ test('cancel, dialog failure, truthy non-true answer and failed save write nothi
     assert.ok((await r.api.enable()).error);
     assert.equal(r.writes, 0);
   }
+});
+
+test('only one consent dialog is open at a time, and closing it frees the next', async () => {
+  const r = rig();
+  r.disk = { ...enabled, 'ai.on': false };
+  const [first, ...rest] = await Promise.all([r.api.enable(), r.api.enable(), r.api.enable()]);
+  assert.deepEqual(first, { ok: true });
+  assert.ok(rest.every(x => x.error));
+  assert.equal(r.asked.length, 1);
+  const both = await Promise.all([r.api.acceptTerms('openai'), r.api.acceptTerms('anthropic')]);
+  assert.ok(both[1].error);
+  assert.equal(r.asked.length, 2);
+  assert.deepEqual(await r.api.acceptTerms('anthropic'), { ok: true });
 });
 
 test('terms: once per provider and version; a new version asks again', async () => {
@@ -91,5 +104,5 @@ test('preload forwards no attestation, and main wires ai only for an unpackaged 
   vm.runInNewContext(src('preload.js'), { require: () => ({ contextBridge: { exposeInMainWorld: (_, a) => { api = a; } }, ipcRenderer: { invoke: (...a) => sent.push(a), on() {} } }) });
   api.ai.enable({ version: 1 }); api.ai.acceptTerms('openai', { version: 1 }); api.ai.turnOff({ version: 1 });
   assert.deepEqual(sent, [['ai:enable'], ['ai:acceptTerms', 'openai'], ['ai:turnOff']]);
-  assert.ok(src('main.js').includes("if (!app.isPackaged && process.env.ARCHOS_AI_PREVIEW === '1') Object.assign(handlers, require('./ai-main.js')"));
+  assert.match(src('main.js'), /if \(!app\.isPackaged && process\.env\.ARCHOS_AI_PREVIEW === '1'\) \{\s+const ai = require\('\.\/ai-main\.js'\)/);
 });
