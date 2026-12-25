@@ -1,0 +1,99 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { propose } = require('../ai-worker');
+const { mountOwned, syncFks, syncConcepts, syncPhysical } = require('../model');
+const { build } = require('../ai-payload');
+
+function preview() {
+  const root = {
+    name: 'Full model', target: 'postgres', pm: 'physical',
+    e: [{ id: 'source', n: 'Source', x: 0, y: 0, a: [{ id: 'key', n: 'Key', t: 'int', pk: true }] },
+      { id: 'private', n: 'Private', x: 1, y: 1, a: [], d: 'Unsent', sec: { pii: true } }],
+    r: [],
+    physical: [{ id: 'physical', n: 'Warehouse', target: 'mysql', owned: { v: 1, entities: [], rels: [], counters: { e: 0, r: 0 } } }],
+  };
+  syncFks(root); syncPhysical(root); // preview is captured after commit normalization
+  const { aliasMap, sentText } = build(root);
+  return { baseModel: root, aliasMap, sentText, namespace: 'logical' };
+}
+
+test('the worker applies aliases and new refs to the full root, then normalizes like commit', async () => {
+  const job = preview(), before = structuredClone(job.baseModel);
+  const { model: after, groups, counts } = await propose({ ...job, ops: [
+    { op: 'renameEntity', e: 'E1', n: 'Parent' }, { op: 'addEntity', ref: 'dest', n: 'Destination' },
+    { op: 'addRel', p: 'E1', c: 'dest' },
+  ] });
+  const dest = after.e[2];
+  assert.match(dest.id, /^[\w-]+$/);
+  assert.notEqual(dest.id, 'dest');
+  assert.deepEqual(dest.a[0].fk, { rel: after.r[0].id, ref: 'key' });
+  assert.deepEqual(groups.map(g => g.label), ['Deletions', 'Renames', 'Changes', 'Additions', 'Descriptions']);
+  assert.equal(counts.Renames, 1);
+  assert.equal(counts.Additions, 3); // entity, relationship and generated FK
+  assert.equal(groups[3].rows.filter(row => row.kind === 'a').length, 1);
+  assert.equal(Object.hasOwn(dest, 'sec'), false);
+  assert.equal(after.physical[0].target, 'postgres');
+  assert.deepEqual(after.physical[0].owned, before.physical[0].owned);
+  assert.equal(JSON.stringify(after.e[1]), JSON.stringify(before.e[1]));
+  assert.deepEqual(job.baseModel, before);
+  const committed = structuredClone(after);
+  syncFks(committed); syncConcepts(committed); syncPhysical(committed);
+  assert.equal(JSON.stringify(after), JSON.stringify(committed));
+});
+
+test('a bad operation or reference rejects the whole job', async () => {
+  const job = preview(), before = structuredClone(job.baseModel);
+  const ops = [{ op: 'renameEntity', e: 'E1', n: 'Changed' }];
+  await assert.rejects(propose({ ...job, ops: [...ops, { op: 'unknown' }] }), /unknown operation/);
+  for (const e of ['E99', 'source']) await assert.rejects(propose({ ...job, ops: [...ops, { ...ops[0], e }] }), /invalid reference/);
+  assert.deepEqual(job.baseModel, before);
+});
+
+test('F1: about 1 MB of operations that would grow the model far beyond its size is refused, and the job is unchanged', async () => {
+  const job = preview(), before = JSON.stringify(job.baseModel), ops = [{ op: 'addEntity', ref: 'top', n: 'Top' }];
+  for (let i = 0; i < 249; i++) ops.push({ op: 'addAttr', e: 'top', ref: `k${i}`, n: 'k'.repeat(1000) + i, t: 'int', pk: true });
+  const small = ops.length + 2;
+  for (let i = 0; i < 124; i++) ops.push({ op: 'addEntity', ref: `c${i}`, n: `Child${i}`, d: 'd'.repeat(5800) }, { op: 'addRel', p: 'top', c: `c${i}` });
+  const bytes = Buffer.byteLength(JSON.stringify(ops));
+  assert.ok(ops.length <= 500 && bytes > 950_000 && bytes < 1_100_000, `${ops.length} ops, ${bytes} bytes`);
+  await assert.rejects(propose({ ...job, ops }), /grows the model too much/);
+  assert.ok((await propose({ ...job, ops: ops.slice(0, small) })).counts.Additions, 'the same names with one child fit');
+  // The red team's original route: one huge key name copied into every child.
+  ops[1].n = 'k'.repeat(1_000_000);
+  await assert.rejects(propose({ ...job, ops: ops.slice(0, small) }), /n exceeds size limit/);
+  assert.equal(JSON.stringify(job.baseModel), before);
+});
+
+test('the worker rejects governance edits, excluded targets and name collisions atomically', async () => {
+  const job = preview(), before = JSON.stringify(job.baseModel);
+  job.aliasMap.set('E2', 'private'); // even a mismatched receipt cannot widen the exclusion closure
+  for (const [op, why] of [
+    [{ op: 'addEntity', ref: 'new', n: 'New', sec: {} }, /unexpected field/],
+    [{ op: 'addRel', p: 'E1', c: 'private' }, /invalid reference/],
+    [{ op: 'addRel', p: 'E1', c: 'E2' }, /\/e\/private/],
+    [{ op: 'renameEntity', e: 'E1', n: 'pRiVaTe' }, /\/e\/source\/n/],
+  ]) await assert.rejects(propose({ ...job, ops: [{ op: 'renameEntity', e: 'E1', n: 'Changed' }, op] }), why);
+  assert.equal(JSON.stringify(job.baseModel), before);
+});
+
+test('a deletion cannot alter an unseen index, alternate key, storage or linked concept', async () => {
+  for (const field of ['idx', 'ak', 'st']) {
+    const job = preview(), [source, hidden] = job.baseModel.e;
+    hidden.a.push({ id: 'hidden-key', n: 'HiddenKey', t: 'int', pk: true });
+    job.baseModel.r.push({ id: 'from-hidden', p: 'private', c: 'source', card: '1:N' });
+    syncFks(job.baseModel);
+    source[field] = field === 'st' ? { part: ['key'] } : [{ id: 'constraint', n: 'Constraint', cols: ['key', source.a[1].id] }];
+    Object.assign(job, build(job.baseModel));
+    await assert.rejects(propose({ ...job, ops: [{ op: 'delAttr', a: 'E1.1' }] }), new RegExp(`/e/source/${field}`));
+  }
+  const job = preview();
+  job.baseModel.concepts = [{ id: 'concept', n: 'Source', e: 'source', x: 0, y: 0 }];
+  syncConcepts(job.baseModel);
+  await assert.rejects(propose({ ...job, ops: [{ op: 'renameEntity', e: 'E1', n: 'Changed' }] }), /\/concepts\/0\/n/);
+});
+
+test('invalid descriptions and unresolved recursive FKs never return review rows', async () => {
+  const job = preview();
+  await assert.rejects(propose({ ...job, ops: [{ op: 'setEntityDesc', e: 'E1', d: 'GO' }] }), /Invalid proposal model:/);
+  await assert.rejects(propose({ ...job, ops: [{ op: 'addRel', p: 'E1', c: 'E1' }] }), /recursive/i);
+});
