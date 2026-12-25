@@ -28,8 +28,8 @@ else {
     const candidate = require('./ai-proposal').applyOps({ model: baseModel, ops, aliases: aliasMap, uid, record });
     // Match commit()'s logical normalization before proving it stayed within the allow-list.
     const pending = syncFks(candidate);
-    const existingRels = new Set(baseModel.r.map(r => r.id));
-    const unresolved = pending.find(({ rel }) => !existingRels.has(rel));
+    const open = new Set(syncFks(structuredClone(baseModel)).map(p => `${p.rel}:${p.key}`)); // gaps the user already had
+    const unresolved = pending.find(p => !open.has(`${p.rel}:${p.key}`));
     if (unresolved) throw new Error(`Proposal cannot resolve recursive foreign key at /r/${unresolved.rel}`);
     syncConcepts(candidate); syncPhysical(candidate);
     if (jsonBytes(candidate) > jsonBytes(baseModel) + GROWTH_MAX) throw new Error('Proposal grows the model too much.');
