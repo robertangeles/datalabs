@@ -318,6 +318,7 @@ function eeInput(ev) {
   } else if (t.dataset.capidx) { eeCapIdx[t.dataset.capidx] = t.checked; eeRender();
   } else if (t.dataset.p) {
     setP(eeD, t.dataset.p, val);
+    if (t.dataset.p === 'd') markTyped(eeD);
     if (t.dataset.p === 'n') { $('ee-ok').disabled = !t.value.trim(); const pn = ee.querySelector('[data-p=pn]'); if (pn && !eeD.pn) pn.value = physName(t.value); } // OK stays off while the name is empty; the table name field mirrors the entity name as real text until it is typed over
   }
   else if (t.dataset.l) {
@@ -514,6 +515,7 @@ $('ae-body').addEventListener('input', ev => {
     if (ds.ap === 't') { const u = (M.udts || []).find(x => x.n.toLowerCase() === t.value.trim().toLowerCase()); if (u) { aeD.udt = u.id; aeD.t = u.t; } else { delete aeD.udt; aeD.t = t.value; } if (ev.type === 'change') aeRender(); return; }
     if (ds.ap === 'd') aeOv.dT = true; // the text was typed in: an emptied definition stays empty (Allow Updating shows the domain's only until then)
     setP(aeD, ds.ap, v);
+    if (ds.ap === 'd') markTyped(aeD);
     if (ds.ap === 'dom') { if (v) delete aeD.udt; const d = (M.domains || []).find(x => x.id === v); if (d && !String(aeD.n || '').trim()) { aeD.n = d.an; aeD.pn = d.cn; } if (!d && aeD.ov) delete aeD.ov; aeRender(); } // the attribute and column names start from the domain's
     else if (['ai', 'df', 'ru', 'rv', 'nt', 'frz', 'cx.all'].includes(ds.ap)) { if (ds.ap === 'df' && v) delete aeD.def; if (ds.ap === 'ru' && v) delete aeD.rt; aeRender(); }
   } else if (ds.adn) { aeOv.newDom = t.value; const c = $('ae-body').querySelector('[data-adc]'), can = !!t.value.trim() && !domTaken(t.value); c.disabled = !can; if (!can) { c.checked = false; aeOv.createDom = false; } }

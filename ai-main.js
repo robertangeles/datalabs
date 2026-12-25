@@ -63,8 +63,8 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
   const handlers = {
     ...credentials.handlers,
     // Only these fields are read: exclusions, overrides, host and port are main's. scope can only narrow what is sent.
-    'ai:preview': forDoc((docId, { model, scope, provider, modelName, mode, namespace, question }) =>
-      sessions.preview(docId, { model, scope: Array.isArray(scope) ? new Set(scope) : scope, provider, modelName, mode, namespace, question })),
+    'ai:preview': forDoc((docId, { model, scope, provider, modelName, mode, namespace, question, descriptions }) =>
+      sessions.preview(docId, { model, scope: Array.isArray(scope) ? new Set(scope) : scope, provider, modelName, mode, namespace, question, descriptions })),
     'ai:send': forDoc((docId, { previewId }) => sessions.send(docId, previewId)),
     'ai:claim': forDoc((docId, { proposalId, model }) => sessions.claim(docId, { proposalId, model })),
     'ai:reject': forDoc((docId, { proposalId }) => sessions.reject(docId, { proposalId })),
