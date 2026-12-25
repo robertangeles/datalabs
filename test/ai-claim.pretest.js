@@ -74,13 +74,27 @@ test('hostile replies are refused without a retry, and Object.prototype is untou
     JSON.stringify([{ ...add, n: KEY }]), escaped];
   for (const [i, text] of bad.entries()) {
     const out = await r.propose(text);
-    assert.match(out.error, /refused/, `${i}: ${text.slice(0, 60)}`);
+    assert.match(out.error, /refused|not usable/, `${i}: ${text.slice(0, 60)}`);
     assert.equal(out.proposalId, undefined);
     assert.ok(!JSON.stringify(out).includes(KEY));
     assert.equal(r.sends, i + 1);
   }
   assert.deepEqual(Reflect.ownKeys(Object.prototype), keys);
   assert.ok((await r.propose(JSON.stringify(rename))).proposalId, 'a good proposal still works');
+});
+
+test('deleting something with a description says why', async () => {
+  const r = rig(), withDesc = pick => { const model = M(); pick(model.e[0]).d = 'Private'; return { model }; };
+  for (const [pick, op] of [[e => e, { op: 'delEntity', e: 'E1' }], [e => e.a[0], { op: 'delAttr', a: 'E1.1' }], [e => e.a[0], { op: 'delEntity', e: 'E1' }]]) {
+    const out = await r.propose(JSON.stringify([op]), withDesc(pick));
+    assert.match(out.error, /has a description.*Delete it yourself/, JSON.stringify(op));
+  }
+});
+
+test('a reply with extra text says to ask again', async () => {
+  const r = rig();
+  for (const text of [`Here you go: ${JSON.stringify(rename)}`, `${JSON.stringify(rename)} Done.`, '```json\n[]\n```'])
+    assert.match((await r.propose(text)).error, /not usable.*has not changed.*Ask again/, text);
 });
 
 test('only the logical model can be changed, and a proposal is not remembered as a turn', async () => {

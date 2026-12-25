@@ -10,10 +10,11 @@
   const provider = el('select', { ariaLabel: 'Provider' }), model = el('input', { ariaLabel: 'Model name', placeholder: 'Model name' });
   const mode = el('select', { ariaLabel: 'Mode' }, el('option', { value: 'ask', textContent: 'Ask' }), el('option', { value: 'propose', textContent: 'Change model' }));
   const question = el('textarea', { ariaLabel: 'Question', placeholder: 'Ask about the open model', rows: 3 });
-  const body = el('pre', { tabIndex: 0, ariaLabel: 'Exact request' }), size = el('p', {}), review = el('div', {}, size, body);
+  const body = el('pre', { tabIndex: 0, ariaLabel: 'Exact request' }), size = el('p', {}), unsorted = el('p', { id: 'ai-unclassified' }), review = el('div', {}, size, unsorted, body);
   const ask = button('Preview', preview), sendIt = button('Send', send), stop = button('Cancel', cancel);
   question.style.cssText = 'width:100%;box-sizing:border-box;margin-top:6px';
   body.style.cssText = turns.style.cssText = 'max-height:28vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text';
+  unsorted.style.cssText = 'max-height:10vh;overflow:auto;overflow-wrap:anywhere;user-select:text';
 
   // idle: edit and preview. review: the form is locked, so what is shown is what Send sends. busy: waiting for main.
   function show(state, message = '') {
@@ -40,12 +41,16 @@
     notice.textContent = r.historyDropped ? AI_RESTARTED : '';
     size.textContent = `Exactly this goes to ${provider.selectedOptions[0].textContent}: ${r.bytes} bytes, about ${r.estimatedTokens} tokens. Nothing is sent until you choose Send.`;
     body.textContent = r.body;
+    const n = r.unclassified.length;
+    unsorted.hidden = !n;
+    unsorted.textContent = `${n} ${n === 1 ? 'table has' : 'tables have'} no classification and will be sent: ${r.unclassified.join(', ')}`;
     show('review', r.warning);
     body.scrollTop = 0; body.focus(); // not Send: a second Enter must not send
   }
 
   async function send() {
     const mine = ++step, id = previewId, asked = question.value;
+    const source = `AI-generated, unverified · ${provider.selectedOptions[0].textContent} · ${model.value.trim()}`;
     show('busy', 'Sent. Waiting for the answer…');
     stop.focus();
     const r = await call(() => api.ai.send(doc.id, id));
@@ -53,7 +58,7 @@
     previewId = '';
     if (r.proposalId) return propose(r);
     if (typeof r.answer !== 'string') return show('idle', [r.error, r.warning].filter(Boolean).join(' '));
-    chats.get(doc).append(el('p', {}, el('b', { textContent: 'You: ' }), asked), el('p', {}, el('b', { textContent: 'Assistant: ' }), r.answer));
+    chats.get(doc).append(el('p', {}, el('b', { textContent: 'You: ' }), asked), el('p', {}, el('b', { textContent: 'Assistant: ' }), r.answer), el('p', {}, el('small', { textContent: source })));
     question.value = '';
     show('idle', r.warning);
     turns.scrollTop = turns.scrollHeight; question.focus();
