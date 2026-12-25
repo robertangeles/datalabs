@@ -13,7 +13,12 @@ const DISCLOSURE = [
 function createAiSetup({ read, write, confirm, off, now = Date.now, table = PROVIDER_TERMS }) {
   const stamp = version => ({ version, ts: new Date(now()).toISOString() });
   const save = next => { try { write(next); return { ok: true }; } catch { return { error: 'Cannot save the options.' }; } };
-  const ask = async dialog => { try { return await confirm(dialog) === true; } catch { return false; } };
+  let asking = false; // one native dialog at a time; a second request is refused, not queued
+  const ask = async dialog => {
+    if (asking) return false;
+    asking = true;
+    try { return await confirm(dialog) === true; } catch { return false; } finally { asking = false; }
+  };
   const cancelled = () => ({ error: 'Not confirmed.' });
   const card = provider => isProviderSelectable(provider) && isTermsDateCurrent(table[provider].checked, now()) ? table[provider] : null;
 

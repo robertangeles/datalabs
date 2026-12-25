@@ -29,6 +29,19 @@ test('cancel, dialog failure, truthy non-true answer and failed save write nothi
   }
 });
 
+test('only one consent dialog is open at a time, and closing it frees the next', async () => {
+  const r = rig();
+  r.disk = { ...enabled, 'ai.on': false };
+  const [first, ...rest] = await Promise.all([r.api.enable(), r.api.enable(), r.api.enable()]);
+  assert.deepEqual(first, { ok: true });
+  assert.ok(rest.every(x => x.error));
+  assert.equal(r.asked.length, 1);
+  const both = await Promise.all([r.api.acceptTerms('openai'), r.api.acceptTerms('anthropic')]);
+  assert.ok(both[1].error);
+  assert.equal(r.asked.length, 2);
+  assert.deepEqual(await r.api.acceptTerms('anthropic'), { ok: true });
+});
+
 test('terms: once per provider and version; a new version asks again', async () => {
   const table = { ...PROVIDER_TERMS }, r = rig({ table });
   r.disk = enabled;
