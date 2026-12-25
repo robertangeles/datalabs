@@ -67,6 +67,7 @@
   // Rebuilt on each opening, so Turn off follows the saved setting.
   const open = async () => {
     closeHelp();
+    if ($('opt')?.open && optPage === 'ai') return; // Options already shows this setup: never stack a second one on it
     await setup(root);
     dlg.showModal();
   };
