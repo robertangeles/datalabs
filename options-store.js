@@ -8,8 +8,13 @@ const OPTS = (() => {
   // All 66 datatypes of Options > Logical > Default Datatype: which types take a Width, which a Scale, and which grey the Null radios (forced No).
   const SIZED = ['BINARY', 'CHAR', 'DECIMAL', 'DECIMALN', 'MLSLABEL', 'MONEY', 'NCHAR', 'NUMERIC', 'NUMERICN', 'NVARCHAR', 'ROWID', 'VARBINARY', 'VARCHAR', 'VECTOR'], SCALED = ['DATETIMEOFFSET', 'DECIMAL', 'DECIMALN', 'MONEY', 'NUMERIC', 'NUMERICN'], NULL_OFF = ['BIT', 'COUNTER', 'SERIAL'];
   const PATH = /^(\/|[A-Za-z]:[\\/]|\\\\)/, CTRL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+  // AI consent: main alone writes these (ai-setup.js); only a version and a time are ever stored.
+  const disclosureVersion = 1, AI_KEYS = ['ai.on', 'ai.disclosure', 'ai.terms'], PROVIDERS = ['anthropic', 'openai', 'google', 'xai', 'meta', 'local'];
+  const ack = v => !!v && typeof v === 'object' && Object.keys(v).sort().join() === 'ts,version' && Number.isSafeInteger(v.version) && v.version > 0
+    && typeof v.ts === 'string' && Number.isFinite(Date.parse(v.ts)) && new Date(v.ts).toISOString() === v.ts;
   // key: [kind, default, limit]. int: [min, max]; enum: the allowed values; str: a longest length; dir: '' (the system's own choice) or an absolute folder path.
   const S = {
+    'ai.on': ['bool', false], 'ai.disclosure': ['ack', null], 'ai.terms': ['terms', {}],
     'app.maximize': ['bool', true], 'app.fullPath': ['bool', false], 'app.autoSave': ['bool', false],
     'app.autoSaveMin': ['int', 5, [1, 1440]], // minutes, 1 to 1440
     'lg.entLen': ['int', 65, [0, 256]], 'lg.case': ['enum', 'preserve', ['preserve', 'lower', 'upper']], 'lg.prefix': ['str', '', 128], 'lg.fkNote': ['enum', 'partial', ['none', 'partial']], 'lg.notation': ['enum', 'ie', NOTATIONS],
@@ -31,13 +36,20 @@ const OPTS = (() => {
   const KEYS = Object.keys(S);
   const good = (k, v) => {
     const [kind, , lim] = S[k];
+    if (kind === 'ack') return v === null || ack(v);
+    if (kind === 'terms') return !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).every(p => PROVIDERS.includes(p) && ack(v[p]));
     return kind === 'bool' ? typeof v === 'boolean' : kind === 'int' ? Number.isInteger(v) && v >= lim[0] && v <= lim[1] : kind === 'enum' ? lim.includes(v)
       : kind === 'str' ? typeof v === 'string' && v.length <= lim && !CTRL.test(v) : typeof v === 'string' && (v === '' || (v.length <= 1024 && PATH.test(v) && !CTRL.test(v)));
   };
-  const defaults = () => Object.fromEntries(KEYS.map(k => [k, S[k][1]]));
+  const defaults = () => Object.fromEntries(KEYS.map(k => [k, k === 'ai.terms' ? {} : S[k][1]]));
   const own = (o, k) => !!o && typeof o === 'object' && !Array.isArray(o) && Object.prototype.hasOwnProperty.call(o, k);
   // Whatever was read (a file, a message) as a complete, valid set: a key that is missing, unknown-typed or out of range takes its default.
-  const clean = raw => Object.fromEntries(KEYS.map(k => { const v = own(raw, k) && (k === 'lg.dtype' ? TM.renamedType(raw[k]) : raw[k]); return [k, own(raw, k) && good(k, v) ? v : S[k][1]]; })); // (a Default Datatype saved under a type's earlier name takes its new one)
+  const clean = raw => { const o = Object.fromEntries(KEYS.map(k => { const v = own(raw, k) && (k === 'lg.dtype' ? TM.renamedType(raw[k]) : raw[k]); return [k, own(raw, k) && good(k, v) ? v : defaults()[k]]; })); // (a Default Datatype saved under a type's earlier name takes its new one)
+    if (o['ai.disclosure']?.version !== disclosureVersion) o['ai.on'] = false; // a stale acknowledgement turns the assistant off
+    return o;
+  };
+  // What a generic (renderer) save must carry over unchanged from disk.
+  const aiPart = v => Object.fromEntries(AI_KEYS.map(k => [k, v[k]]));
   // The keys of `raw` that are not valid options (for a request that must be refused rather than repaired).
   const invalid = raw => (!raw || typeof raw !== 'object' || Array.isArray(raw) ? ['(not an object)'] : [...Object.keys(raw).filter(k => !own(S, k)), ...KEYS.filter(k => own(raw, k) && !good(k, raw[k]))]);
   // What the dialog says about text typed into a number box.
@@ -72,6 +84,6 @@ const OPTS = (() => {
     const p = {}, c = {}; if (v['sc.pu']) p.u = v['sc.pu']; if (v['sc.pd']) p.d = v['sc.pd']; if (v['sc.ci']) c.i = v['sc.ci']; if (v['sc.cu']) c.u = v['sc.cu'];
     return Object.keys(p).length || Object.keys(c).length ? { ...(Object.keys(p).length ? { p } : {}), ...(Object.keys(c).length ? { c } : {}) } : undefined;
   };
-  return { KEYS, SIZED, SCALED, NULL_OFF, defaults, clean, invalid, good, intProblem, blank, newAttr, modelAttr, relTrg, limit: k => S[k][2], cur: defaults() }; // cur: what the page is running with (options-dialog.js loads it at start)
+  return { KEYS, SIZED, SCALED, NULL_OFF, disclosureVersion, aiPart, defaults, clean, invalid, good, intProblem, blank, newAttr, modelAttr, relTrg, limit: k => S[k][2], cur: defaults() }; // cur: what the page is running with (options-dialog.js loads it at start)
 })();
 if (typeof module !== 'undefined') module.exports = OPTS;

@@ -101,20 +101,24 @@ function byId(items) {
   return index;
 }
 
-const nameSlots = o => [own(o, 'n'), own(o, 'pn')].filter(v => typeof v === 'string' && v.length);
-function deniedNames(entities, attributes, withheld) {
-  const names = new Set(entities.filter(e => withheld.has(e)).flatMap(nameSlots));
-  const included = new Set(attributes.filter(a => !withheld.has(a)).flatMap(nameSlots));
-  const byLength = new Map();
-  for (const name of included) {
-    if (!byLength.has(name.length)) byLength.set(name.length, []);
-    byLength.get(name.length).push(name);
-  }
-  for (const name of new Set(attributes.filter(a => withheld.has(a)).flatMap(nameSlots))) {
-    // Match exactly, using JS Unicode simple case folding, not lowercasing.
-    if (included.has(name)) continue;
-    const exact = new RegExp(`^${RegExp.escape(name)}(?![\\s\\S])`, 'iu');
-    if (!byLength.get(name.length)?.some(n => exact.test(n))) names.add(name);
+const namesOf = (items, ...keys) => items.flatMap(o => keys.map(key => own(o, key))).filter(v => typeof v === 'string' && v.length);
+// Entity and view names are always denied. Column, domain and schema names stay
+// usable when a kept object already sends the same name.
+function deniedNames(withheld, { e, a, v, domains, schemas }) {
+  const hidden = items => items.filter(o => withheld.has(o)), kept = items => items.filter(o => !withheld.has(o));
+  const names = new Set(namesOf(hidden([...e, ...v]), 'n', 'pn')), columns = namesOf(kept(a), 'n', 'pn');
+  for (const [secret, sent] of [
+    [namesOf(hidden(a), 'n', 'pn'), columns],
+    [namesOf(hidden(domains), 'n'), [...columns, ...namesOf(kept(domains), 'n')]],
+    [[...namesOf(hidden(schemas), 'n'), ...namesOf(hidden([...e, ...v]), 'sc')], [...namesOf(kept(schemas), 'n'), ...namesOf(kept([...e, ...v]), 'sc')]],
+  ]) {
+    const included = new Set(sent), byLength = Map.groupBy(included, name => name.length);
+    for (const name of new Set(secret)) {
+      // Match exactly, using JS Unicode simple case folding, not lowercasing.
+      if (included.has(name)) continue;
+      const exact = new RegExp(`^${RegExp.escape(name)}(?![\\s\\S])`, 'iu');
+      if (!byLength.get(name.length)?.some(n => exact.test(n))) names.add(name);
+    }
   }
   return names;
 }
@@ -275,50 +279,49 @@ function excludedRefs(M, scope = null, switches = {}) {
   const unclassified = e.filter(o => !withheld.has(o) && !overridden.has(id(o)) && !own(own(o, 'sec'), 'cls') && own(own(o, 'sec'), 'pii') !== true)
     .map(o => ({ id: id(o), name: own(o, 'n') }));
   const ids = objects => new Set(objects.filter(o => withheld.has(o)).map(id));
-  return { withheld, entities: ids(e), attributes: ids(a), relationships: ids(r), names: deniedNames(e, a, withheld),
+  return { withheld, entities: ids(e), attributes: ids(a), relationships: ids(r), names: deniedNames(withheld, { e, a, v, domains, schemas }),
     withheldGroups, overridden, unclassified: { count: unclassified.length, entities: unclassified } };
 }
 
 const OPEN = '<untrusted_data>\n', CLOSE = '\n</untrusted_data>';
 const DEFAULT_MAX_BYTES = 600_000;
-const unsafeNameChar = /[\p{Cc}\p{Cs}\u061c\u200b-\u200f\u2028-\u202e\u2060\u2066-\u2069\ufeff]/gu;
-const escapedName = name => name.replace(unsafeNameChar, ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
+const unsafeNameChar = /[\p{Cc}\p{Cs}\p{Default_Ignorable_Code_Point}\u2028\u2029\ufff9-\ufffb]/gu;
+const escapedName = name => name.replace(unsafeNameChar, ch => {
+  const hex = ch.codePointAt(0).toString(16).padStart(4, '0');
+  return hex.length > 4 ? `\\u{${hex}}` : `\\u${hex}`;
+});
 const nameFields = {
   M: ['name', 'catalog'], E: ['n', 'pn', 'sc'], A: ['n', 'pn'], FK: ['role'], FKLink: ['role'], Key: ['n', 'pn'],
   R: ['vp', 'vc'], D: ['n'], Glossary: ['term', 'abbr'], Diagram: ['n'], Schema: ['n'],
   V: ['n', 'pn', 'sc'], ViewColumn: ['al'],
 };
 
+// Compare one spelling: no invisible characters, composed and compatibility forms merged.
+const folded = text => text.replace(/\p{Default_Ignorable_Code_Point}/gu, '').normalize('NFKC');
 function nameMatcher(names) {
-  const word = '[\\p{L}\\p{M}\\p{N}_]', patterns = [], literals = [...names].map(n => RegExp.escape(n));
+  const word = '[\\p{L}\\p{M}\\p{N}_]', patterns = [];
+  const literals = [...new Set([...names].flatMap(n => [n, folded(n)]))].filter(Boolean).map(n => RegExp.escape(n));
   for (let i = 0; i < literals.length; i += 64) {
     patterns.push(new RegExp(`(?<!${word})(?:${literals.slice(i, i + 64).join('|')})(?!${word})`, 'iu'));
   }
   return text => patterns.some(re => re.test(text));
 }
 
-// A provider JSON string may itself contain the serialized catalog block.
-function jsonHit(data, matches, embedded = false) {
-  const pending = [data];
-  while (pending.length) {
-    const next = pending.pop();
-    if (typeof next === 'string') {
-      if (matches(next)) return true;
-      if (embedded) for (const [, json] of next.matchAll(/<untrusted_data>\n([^<]*)\n<\/untrusted_data>/gu)) {
-        let catalog;
-        try { catalog = JSON.parse(json); } catch { continue; }
-        if (jsonHit(catalog, matches)) return true;
-      }
-    } else if (Array.isArray(next)) {
-      for (const value of next) pending.push(value);
-    } else if (object(next)) {
-      for (const [key, value] of Object.entries(next)) {
-        if (matches(key)) return true;
-        pending.push(value);
-      }
-    }
+const escapes = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
+const unescaped = text => text.replace(/\\(?:u([0-9a-fA-F]{4})|(["\\/bfnrt]))/g, (_, hex, ch) => hex ? String.fromCharCode(parseInt(hex, 16)) : escapes[ch] ?? ch);
+
+// Decode the text itself, not a parsed copy: parsing drops duplicate keys and
+// leaves JSON inside strings (catalog blocks, tool arguments) still escaped.
+function mentions(text, names) {
+  const matches = nameMatcher(names);
+  for (let depth = 0; depth < 8; depth++) {
+    const plain = folded(text);
+    if (matches(text) || (plain !== text && matches(plain))) return true;
+    const next = unescaped(text);
+    if (next === text) return false;
+    text = next;
   }
-  return false;
+  return true; // too deeply escaped to check, so refuse
 }
 
 function sized(payload, maxBytes = DEFAULT_MAX_BYTES) {
@@ -335,16 +338,14 @@ function refuseExcluded() {
 
 // Pass the exact serialized provider body, including history and question.
 // Callers must use the returned string unchanged for preview and transport.
+// deniedNames and withheldNames are local only: never send, store or log them.
 function checkRequestBody(body, deniedNames, maxBytes) {
   if (typeof body !== 'string' || !(deniedNames instanceof Set)) throw new TypeError('Expected a serialized body and excluded-name Set');
   const ready = sized(body, maxBytes);
   let data;
   try { data = JSON.parse(body); } catch { throw new TypeError('Expected a JSON request body'); }
   if (!object(data)) throw new TypeError('Expected a JSON request object');
-  if (deniedNames.size) {
-    const matches = nameMatcher(deniedNames);
-    if (matches(body) || jsonHit(data, matches, true)) refuseExcluded();
-  }
+  if (deniedNames.size && mentions(body, deniedNames)) refuseExcluded();
   return ready;
 }
 
@@ -405,10 +406,7 @@ function build(M, scope = null, switches = {}) {
   const data = project('M', M, 'M');
   const json = JSON.stringify(data).replace(/[<>]/gu, ch => ch === '<' ? '\\u003c' : '\\u003e');
   const ready = sized(OPEN + json + CLOSE, own(switches, 'maxBytes'));
-  if (deniedNames.size) {
-    const matches = nameMatcher(deniedNames);
-    if (matches(ready.payload) || jsonHit(data, matches)) refuseExcluded();
-  }
+  if (deniedNames.size && mentions(ready.payload, deniedNames)) refuseExcluded();
   for (const entry of unclassified.entities) if (typeof entry.name === 'string') entry.name = escapedName(entry.name);
   return { ...ready, aliasMap, sentText: new Set(), unclassified, overridden, withheldNames, deniedNames };
 }

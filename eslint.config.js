@@ -55,6 +55,40 @@ const rules = {
   'preserve-caught-error': 'off',
 };
 
+// K-NET-6: AI modules route network traffic through ai-transport.js.
+const egressMessage = 'Route network traffic through ai-transport.js.';
+const nodeEgress = ['net', 'tls', 'http', 'https', 'http2', 'dgram', 'dns', 'dns/promises']
+  .flatMap(name => [name, `node:${name}`]);
+const electronEgress = ['electron', 'electron/main', 'electron/renderer', 'electron/common'];
+const moduleLoader = "CallExpression:matches([callee.name='require'], [callee.object.name='module'][callee.property.name='require'], [callee.object.name='process'][callee.property.name='getBuiltinModule'])";
+const moduleSpecifier = (field, name) => `:matches([${field}.value='${name}'], [${field}.quasis.length=1][${field}.quasis.0.value.cooked='${name}'])`;
+const dynamicImport = name => `ImportExpression${moduleSpecifier('source', name)}`;
+const loadModule = name => `${moduleLoader}${moduleSpecifier('arguments.0', name)}`;
+const egressSyntax = selector => ({ selector, message: egressMessage });
+const aiEgressRules = {
+  'no-restricted-globals': ['error', {
+    globals: ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource'].map(name => ({ name, message: egressMessage })),
+    checkGlobalObject: true,
+    globalObjects: ['global'],
+  }],
+  'no-restricted-imports': ['error', { paths: [
+    ...nodeEgress.map(name => ({ name, message: egressMessage })),
+    ...electronEgress.map(name => ({ name, importNames: ['net', 'default'], message: egressMessage })),
+  ] }],
+  'no-restricted-syntax': ['error',
+    ...nodeEgress.flatMap(name => [loadModule(name), dynamicImport(name)]).map(egressSyntax),
+    ...electronEgress.flatMap(name => {
+      const load = loadModule(name);
+      // Electron IPC is allowed. Require explicit, static member selection rather than a namespace that contains net.
+      return [dynamicImport(name),
+        `${load}:not(VariableDeclarator[id.type='ObjectPattern'] > .init, MemberExpression > .object)`,
+        `VariableDeclarator:has(> ${load}.init) > ObjectPattern > :matches(RestElement, Property[computed=true], Property[key.name='net'], Property[key.value='net'])`,
+        `MemberExpression:has(> ${load}.object):matches([computed=true], [property.name='net'])`];
+    }).map(egressSyntax),
+    egressSyntax("MemberExpression[object.name='net']:matches([property.name='request'], [property.value='request'])"),
+  ],
+};
+
 module.exports = [
   { ignores: ['node_modules/', 'dist/', 'test/golden/'] },
   { files: ['**/*.js'], languageOptions: { ecmaVersion: ECMA }, rules },
@@ -64,6 +98,7 @@ module.exports = [
   ...pageScripts.map(f => ({ files: [f], languageOptions: { sourceType: 'script', globals: { ...globals.browser, api: 'readonly', module: 'readonly', require: 'readonly', ...othersOf(f) } },
     rules: { 'no-unused-vars': [...rules['no-unused-vars'].slice(0, 1), { ...rules['no-unused-vars'][1], vars: 'local' }] } })),
   { files: ['preload.js'], languageOptions: { globals: { ...globals.browser } } },
+  { files: ['ai-*.js'], ignores: ['ai-transport.js'], rules: aiEgressRules },
   // page.evaluate callbacks run in the page, so tests may name its globals (and the preload's api).
   { files: ['test/**/*.js'], languageOptions: { globals: { ...globals.browser, ...pageGlobals } } },
 ];
