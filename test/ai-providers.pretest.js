@@ -38,6 +38,17 @@ test('T-24: Google and Meta card text starts with the training warning regardles
   }
 });
 
+test('F10: Google cards say when a billed project still trains and still keeps logs, with the source', () => {
+  for (const route of ['google', 'google-paid']) {
+    const row = providers.PROVIDER_TERMS[route];
+    assert.match(row.text.split('\n')[0], /Contributor Tier/);
+    assert.match(row.text, /Contributor Tier, Unpaid terms apply/);
+    assert.match(row.text, /Logging is on by default for projects created on or after 26 October 2026/);
+    assert.equal(row.logsSourceUrl, 'https://ai.google.dev/gemini-api/docs/logs-policy');
+    assert.ok(row.version >= 3, 'users who accepted version 2 must accept the new wording');
+  }
+});
+
 test('DR-20/DR-26: card data carries dated sources, and local copy discloses server logging', () => {
   const { PROVIDER_TERMS } = providers;
   assert.ok(PROVIDER_TERMS && Object.isFrozen(PROVIDER_TERMS));
