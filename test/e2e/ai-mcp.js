@@ -6,8 +6,8 @@ const init = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', param
 
 module.exports = test => {
   if (process.platform === 'linux') test('ai mcp: hidden while off, refuses and allows clients, and removes its socket', async () => {
-    const home = tmp(), socket = path.join(home, '.datalabs-mcp', 'rpc.sock');
-    const { app, page } = await launch(tmp(), { env: { ARCHOS_AI_PREVIEW: '1', HOME: home } });
+    const home = tmp(), data = tmp(), socket = path.join(home, '.datalabs-mcp', 'rpc.sock');
+    const { app, page } = await launch(data, { env: { ARCHOS_AI_PREVIEW: '1', HOME: home } });
     const listed = async () => {
       await page.keyboard.press('Control+k'); await page.fill('#pal-q', 'mcp server');
       const n = await page.locator('#pal-list .pal-i').count(); await page.keyboard.press('Escape');
@@ -54,6 +54,34 @@ module.exports = test => {
     if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/mcp-shared.png` });
     await view.getByRole('button', { name: 'Close' }).click(); await shows([]);
     await cmd(page, 'mcpShared'); await shows(got.slice(0, 5));
+    // Change proposals: a separate switch, off by default. Only a real click on Accept changes the model.
+    const tools = async () => { send({ id: 8, method: 'tools/list' }); return JSON.parse(await allowed.next()).result.tools.map(x => x.name); };
+    const model = () => page.evaluate(() => snap()), before = await model(), review = page.locator('#ai-review');
+    const propose = n => read('propose_changes', { ops: [{ op: 'renameEntity', e: 'E1', n }] });
+    const minute = () => app.evaluate(() => { const now = Date.now; Date.now = () => now() + 60000; });
+    assert.ok(!(await tools()).includes('propose_changes')); assert.ok(JSON.parse(await propose('Early')).error);
+    await answer(0); await view.getByRole('button', { name: 'Allow change proposals…' }).click();
+    assert.ok(!(await tools()).includes('propose_changes'), 'Cancel keeps it off');
+    await answer(1); await view.getByRole('button', { name: 'Allow change proposals…' }).click();
+    await view.getByRole('button', { name: 'Stop change proposals' }).waitFor(); assert.ok((await tools()).includes('propose_changes'));
+    const receipt = await propose('Client name'); assert.ok(JSON.parse(receipt).result);
+    await review.getByRole('cell', { name: 'Client name', exact: true }).waitFor(); assert.strictEqual(await model(), before);
+    if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/mcp-review.png` });
+    const accept = review.getByRole('button', { name: 'Accept all (one undo step)' });
+    await accept.evaluate(b => b.click()); assert.ok(await review.isVisible(), 'a scripted click is not an Accept');
+    await review.getByRole('button', { name: 'Reject' }).click(); assert.strictEqual(await model(), before);
+    assert.match(await propose('Too soon'), /One proposal a minute/); await minute();
+    assert.strictEqual(await read('propose_changes', { ops: [{ op: 'renameEntity', e: 'E9', n: 'Nope' }] }), receipt, 'a refused proposal gets the same reply');
+    await page.waitForFunction(() => /not shown/.test(document.getElementById('toast').textContent)); assert.strictEqual(await review.count(), 0); await minute();
+    await propose('Voided'); await review.waitFor(); await page.evaluate(() => api.ai.mcpPropose()); await accept.click();
+    await page.waitForFunction(() => /changed after|no longer/.test(document.getElementById('toast').textContent)); assert.strictEqual(await model(), before, 'stopping proposals voids the review');
+    await page.evaluate(() => api.ai.mcpPropose()); await minute();
+    await propose('Client name'); await review.waitFor(); await accept.click();
+    await page.waitForFunction(() => M.e[0].n === 'Client name'); await view.getByRole('button', { name: 'Close' }).click(); await page.keyboard.press('Control+z'); await until(page, () => M.e[0].n !== 'Client name'); assert.strictEqual(await model(), before);
+    const log = fs.readFileSync(path.join(data, 'ai-audit.jsonl'), 'utf8');
+    assert.deepStrictEqual(log.trim().split('\n').map(l => JSON.parse(l)).filter(x => x.route === 'mcp').map(x => x.event), ['proposal', 'rejected', 'proposal', 'refused_stale', 'proposal', 'accepted']);
+    assert.doesNotMatch(log, /Client name|Nope|Voided/);
+    await cmd(page, 'mcpShared');
     allowed.shim.stdin.end(); await allowed.exit; await view.getByText('Waiting for a client.').waitFor(); await shows([]);
     await view.getByRole('button', { name: 'Close' }).click();
     const last = await connect(); assert.ok(last.reply.result);

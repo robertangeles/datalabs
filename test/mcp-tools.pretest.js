@@ -21,6 +21,27 @@ test('the five tools answer from the filtered payload: excluded names never leav
   }
 });
 
+test('propose_changes is absent until allowed, and its reply never depends on the model or the outcome', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  let on = false, logged = true; const offers = [], log = [];
+  const mcp = createMcpTools({ readModel: load, audit: row => { log.push(row); return logged; }, canPropose: () => on, offer: async ops => { offers.push(ops); } });
+  const propose = (args = { ops: [] }) => mcp.call({ name: 'propose_changes', arguments: args }, signal);
+  assert.equal(mcp.tools.length, 5); assert.equal((await propose()).error.code, -32602);
+  on = true;
+  assert.equal(mcp.tools.at(-1).name, 'propose_changes'); assert.match(mcp.tools.at(-1).description, /"op":"renameEntity"/);
+  for (const args of [{}, { ops: '[]' }, { ops: [], force: true }]) assert.equal((await propose(args)).error.code, -32602);
+  const replies = new Set(), waits = new Set();
+  for (const n of ['Fine', 'ZZ_X_COL_1', 'ZZ_X_NOT_THERE']) {
+    replies.add(JSON.stringify(await propose({ ops: [{ op: 'renameEntity', e: 'E1', n }] })));
+    t.mock.timers.setTime(Date.now() + 59_999); waits.add(JSON.stringify(await propose())); t.mock.timers.setTime(Date.now() + 1);
+  }
+  assert.equal(replies.size, 1); assert.equal(waits.size, 1); assert.match([...waits][0], /One proposal a minute/);
+  await new Promise(setImmediate); assert.equal(offers.length, 3);
+  assert.doesNotMatch(JSON.stringify(log), /ZZ_X_|Fine/);
+  logged = false; assert.ok((await propose()).error);
+  await new Promise(setImmediate); assert.equal(offers.length, 3, 'no log, no proposal');
+});
+
 test('no model, a failed log, unknown tools and extra arguments return no data', async () => {
   let model, logged = true;
   const t = createMcpTools({ readModel: () => model, audit: () => logged });

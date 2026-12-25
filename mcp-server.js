@@ -1,4 +1,4 @@
-// MCP over one private Unix socket: one client at a time, approved before any reply, read-only tools. ai-mcp.js starts and stops it.
+// MCP over one private Unix socket: one client at a time, approved before any reply. ai-mcp.js starts and stops it.
 const fs = require('node:fs'), os = require('node:os');
 const net = require('node:net');
 const { once } = require('node:events');

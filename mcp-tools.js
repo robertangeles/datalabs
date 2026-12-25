@@ -1,5 +1,5 @@
-// The five read-only MCP tools. Every answer is built from the Assistant's own payload, so its exclusions apply.
-const { build, checkRequestBody } = require('./ai-payload.js');
+// The five read-only MCP tools, and propose_changes while the user allows it. Every read answer is built from the Assistant's own payload, so its exclusions apply.
+const { INSTRUCTIONS, build, checkRequestBody } = require('./ai-payload.js');
 const { validate } = require('./model.js');
 const { lint } = require('./ddl.js');
 
@@ -15,6 +15,13 @@ const tools = Object.entries({
 }).map(([name, description]) => ({ name, description, inputSchema: { type: 'object', additionalProperties: false,
   ...(name === 'get_entity_structure' ? { properties: { entity: { type: 'string', pattern: entity.source } }, required: ['entity'] } : { properties: {} }) } }));
 const names = new Set(tools.map(t => t.name));
+const PROPOSE = 'propose_changes', PROPOSE_EVERY = 60_000;
+const proposeTool = { name: PROPOSE, inputSchema: { type: 'object', additionalProperties: false, required: ['ops'],
+  properties: { ops: { type: 'array', maxItems: 500, items: { type: 'object' } } } },
+  description: 'Propose model changes for the user to review in DataLabs. Nothing changes unless the user accepts. One proposal a minute, under 16 KB. Read the aliases again first.\n'
+    + INSTRUCTIONS.propose.slice(INSTRUCTIONS.propose.indexOf('\n') + 1) }; // without its first line, the reply format for a chat provider
+// The same reply whether or not the checks pass: a refusal here would confirm an excluded name.
+const RECEIPT = { content: [{ type: 'text', text: 'Proposal received. If it passes the DataLabs checks, the user can review it.' }] };
 const plain = v => v !== null && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype;
 
 function select(tool, data, args) {
@@ -33,10 +40,11 @@ function select(tool, data, args) {
 }
 
 // readModel() gives the open document's model, or nothing when the assistant is off. audit(row) resolves true once logged.
-function createMcpTools({ readModel, audit }) {
-  let pending = false;
+// canPropose() is the user's separate switch. offer(opsText, signal) checks the proposal and shows its review, after the client has its receipt.
+function createMcpTools({ readModel, audit, canPropose = () => false, offer }) {
+  let pending = false, nextProposal = 0;
   async function call(params, signal) {
-    const tool = names.has(params?.name) ? params.name : 'unknown';
+    const tool = names.has(params?.name) || (params?.name === PROPOSE && canPropose()) ? params.name : 'unknown';
     const record = async (outcome, bytes_out = 0) => {
       try { return await audit({ tool, bytes_out, outcome }) === true; } catch { return false; }
     };
@@ -46,8 +54,17 @@ function createMcpTools({ readModel, audit }) {
     };
     const args = params?.arguments === undefined ? {} : params.arguments;
     if (!plain(params) || Object.keys(params).some(k => k !== 'name' && k !== 'arguments' && k !== '_meta') || tool === 'unknown' || !plain(args) ||
-      (tool === 'get_entity_structure' ? Object.keys(args).length !== 1 || typeof args.entity !== 'string' || !entity.test(args.entity)
+      (tool === PROPOSE ? Object.keys(args).length !== 1 || !Array.isArray(args.ops) : tool === 'get_entity_structure' ? Object.keys(args).length !== 1 || typeof args.entity !== 'string' || !entity.test(args.entity)
         : Object.keys(args).length !== 0)) return refuse(-32602, 'Invalid tool or arguments');
+    if (tool === PROPOSE) {
+      // The wait is the same after a refusal, a Reject and an Accept, so it tells the client nothing.
+      if (Date.now() < nextProposal) return refuse(-32001, 'One proposal a minute. Wait, then retry');
+      nextProposal = Date.now() + PROPOSE_EVERY;
+      const opsText = JSON.stringify(args.ops);
+      if (!await record('success', Buffer.byteLength(JSON.stringify(RECEIPT)))) return { error: { code: -32001, message: 'MCP proposal unavailable' } };
+      setImmediate(() => void offer(opsText, signal));
+      return { result: RECEIPT };
+    }
     if (pending) return refuse(-32001, 'Busy: send one tool call at a time, then retry');
     pending = true;
     try {
@@ -67,7 +84,7 @@ function createMcpTools({ readModel, audit }) {
       return await (err?.code === 'PAYLOAD_TOO_LARGE' ? refuse(-32001, 'The model is too large to share') : refuse());
     } finally { pending = false; }
   }
-  return { tools, call };
+  return { get tools() { return canPropose() ? [...tools, proposeTool] : tools; }, call };
 }
 
 module.exports = { createMcpTools };
