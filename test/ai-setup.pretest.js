@@ -48,8 +48,17 @@ test('terms: off, stale, disabled or unknown routes are refused without a dialog
   const stale = rig({ now: () => Date.parse('2027-06-01') }), r = rig();
   stale.disk = r.disk = enabled;
   assert.ok((await stale.api.acceptTerms('openai')).error);
-  for (const p of ['local', 'openai-siwc', 'xai-oauth', 'meta-muse-code', 'google-paid', '__proto__', undefined]) assert.ok((await r.api.acceptTerms(p)).error, String(p));
+  for (const p of ['openai-siwc', 'xai-oauth', 'meta-muse-code', 'google-paid', '__proto__', undefined]) assert.ok((await r.api.acceptTerms(p)).error, String(p));
   assert.equal(off.asked.length + stale.asked.length + r.asked.length, 0);
+});
+
+test('terms: the enabled local route asks once with its own text', async () => {
+  const r = rig();
+  r.disk = enabled;
+  await r.api.acceptTerms('local'); await r.api.acceptTerms('local');
+  assert.equal(r.asked.length, 1);
+  assert.ok(r.asked[0].detail.startsWith(PROVIDER_TERMS.local.text));
+  assert.deepEqual(r.disk['ai.terms'], { local: { version: 2, ts: TS } });
 });
 
 test('terms: feature state and version are rechecked at commit', async () => {
