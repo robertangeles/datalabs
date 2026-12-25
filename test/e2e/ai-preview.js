@@ -12,6 +12,16 @@ module.exports = test => {
     await app.close();
   });
 
+  test('ai preview: launch removes audit rows older than 90 days and keeps newer ones', async () => {
+    const ud = tmp(), log = path.join(ud, 'ai-audit.jsonl');
+    const row = days => JSON.stringify({ v: 1, ts: new Date(Date.now() - days * 86_400_000).toISOString(), app: '1.0.0', event: 'enabled' }) + '\n';
+    const recent = row(89);
+    fs.writeFileSync(log, row(91) + recent, { mode: 0o600 });
+    const { app } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1' } });
+    assert.strictEqual(fs.readFileSync(log, 'utf8'), recent);
+    await app.close();
+  });
+
   test('ai preview: enable, accept, save and remove a key, turn off, clear while off', async () => {
     const ud = tmp();
     process.env.ARCHOS_AI_PREVIEW = '1';

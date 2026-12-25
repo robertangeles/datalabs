@@ -32,6 +32,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
   const keyring = async () => await safeStorage.isAsyncEncryptionAvailable() && safeStorage.getSelectedStorageBackend?.() !== 'basic_text';
 
   const audit = createAudit({ userData, salt: salt(userData) });
+  audit.prune(); // Retention (90 days, 10 MB). Never throws; an unusable log already refuses every send.
   const credentials = createAiCredentials({ read: current, keyring, getSecret, setSecret, revokeSecret });
   const version = app.getVersion();
   const sessions = createAiSessions({ admission: createAiAdmission({ binding: credentials.binding, audit, app: version }), audit, app: version });
