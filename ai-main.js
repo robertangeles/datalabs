@@ -1,4 +1,4 @@
-// Main-process wiring for AI Assistant: consent, API keys, preview, send, cancel, Turn off and Clear log. main.js loads it only for an
+// Main-process wiring for AI Assistant: consent, API keys, preview, send, claim, cancel, Turn off and Clear log. main.js loads it only for an
 // unpackaged preview launch, so users have no ai:* handler.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -56,9 +56,10 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
   const handlers = {
     ...credentials.handlers,
     // Only these fields are read: exclusions, overrides, host and port are main's. scope can only narrow what is sent.
-    'ai:preview': forDoc((docId, { model, scope, provider, modelName, mode, question }) =>
-      sessions.preview(docId, { model, scope: Array.isArray(scope) ? new Set(scope) : scope, provider, modelName, mode, question })),
+    'ai:preview': forDoc((docId, { model, scope, provider, modelName, mode, namespace, question }) =>
+      sessions.preview(docId, { model, scope: Array.isArray(scope) ? new Set(scope) : scope, provider, modelName, mode, namespace, question })),
     'ai:send': forDoc((docId, { previewId }) => sessions.send(docId, previewId)),
+    'ai:claim': forDoc((docId, { proposalId, model }) => sessions.claim(docId, { proposalId, model })),
     'ai:cancel': forDoc(docId => { sessions.cancel(docId); return { ok: true }; }),
     // The page must see an unsaved Turn off as off, and still offer it so the save can be retried.
     'options:get': async () => latched ? { ...current(), 'ai.unsaved': true } : current(),
