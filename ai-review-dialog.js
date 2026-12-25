@@ -1,0 +1,126 @@
+// The review of a proposed change: draws main's diff rows as text. No claim, model change or undo here; ai-chat.js does those.
+globalThis.openAiReviewDialog = function (host, { groups, provider }, { onAccept, onReject }) {
+  const doc = host.ownerDocument;
+  const add = (parent, tag, text = '', className = '') => {
+    const node = doc.createElement(tag);
+    node.className = className;
+    node.textContent = text;
+    parent.append(node);
+    return node;
+  };
+  const button = (parent, text) => {
+    const b = add(parent, 'button', text);
+    b.type = 'button';
+    return b;
+  };
+  const escape = text => '\\u' + text.charCodeAt(0).toString(16).padStart(4, '0');
+  const name = text => String(text).replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060\u2066-\u2069\ufeff]/g, escape);
+  const value = (v, description) => v === undefined ? '—' : description && typeof v === 'string'
+    ? v.split(/\r\n?|\n/).map(name).join('\n') : name(typeof v === 'object' ? JSON.stringify(v) : v);
+  const kinds = { e: 'entity', a: 'attribute', r: 'relationship', idx: 'index', ak: 'alternate key', seq: 'numbering' };
+  const fields = { t: 'type', pk: 'primary key', nn: 'not null', ident: 'identifying', card: 'cardinality', opt: 'optional', copt: 'child optional', cd: 'child cardinality', d: 'description' };
+  const order = ['deletion', 'rename', 'change', 'addition', 'description'];
+  const rowsByRisk = order.map(risk => {
+    const label = risk[0].toUpperCase() + risk.slice(1) + 's';
+    return { risk, label, rows: groups.find(g => g.label === label)?.rows ?? [] };
+  });
+  // Entity/index/key rows may omit entityId; their path still identifies the owner.
+  const entityKey = row => row.path.startsWith('/e/') ? row.path.split('/')[2] : row.entityId?.replaceAll('~', '~0').replaceAll('/', '~1');
+  const titles = new Map();
+  for (const { rows } of rowsByRisk) for (const row of rows) {
+    const title = row.entityName ?? (row.kind === 'e' ? row.name : undefined);
+    if (title !== undefined) titles.set(entityKey(row), title);
+  }
+  const total = rowsByRisk.reduce((n, g) => n + g.rows.length, 0), deletions = rowsByRisk[0].rows.length;
+  const dialog = add(host, 'dialog', '', 'wide');
+  dialog.id = 'ai-review';
+  add(dialog, 'h3', "Review the assistant's changes").id = 'ai-review-title';
+  const counts = add(dialog, 'p', rowsByRisk.map(({ risk, rows }) => `${rows.length} ${risk}${rows.length === 1 ? '' : 's'}`).join(' · '));
+  counts.id = 'ai-review-counts';
+  counts.tabIndex = -1;
+  dialog.setAttribute('aria-labelledby', 'ai-review-title');
+  dialog.setAttribute('aria-describedby', counts.id);
+  if (deletions) add(dialog, 'p', deletions === 1 ? 'This deletes 1 object. Undo restores it.' : `This deletes ${deletions} objects. Undo restores them.`);
+  const diff = add(dialog, 'section', '', 'cw-grid');
+  const source = `AI-generated, unverified${provider ? ` · ${name(provider)}` : ''}`;
+  diff.setAttribute('aria-label', source);
+  add(diff, 'p', source);
+  for (const [i, { risk, label, rows }] of rowsByRisk.entries()) {
+    if (!rows.length) continue;
+    const fold = button(add(diff, 'h4'), `${label} (${rows.length})`);
+    const table = add(diff, 'table');
+    table.id = `ai-review-group-${i}`;
+    fold.setAttribute('aria-controls', table.id);
+    table.hidden = total > 20 && i > 1;
+    const reflect = () => fold.setAttribute('aria-expanded', String(!table.hidden));
+    reflect();
+    fold.addEventListener('click', () => { table.hidden = !table.hidden; reflect(); });
+    const header = add(add(table, 'thead'), 'tr');
+    for (const title of ['Object', 'Before', 'After']) add(header, 'th', title).scope = 'col';
+    const entities = new Map();
+    for (const row of rows) {
+      const [, collection, id, field, , attrField] = row.path.split('/');
+      const key = entityKey(row);
+      if (!entities.has(key)) entities.set(key, []);
+      entities.get(key).push({ row, field: row.kind === 'a' ? attrField : field ?? (collection === 'seq' ? id : undefined) });
+    }
+    for (const [key, entityRows] of entities) {
+      const body = add(table, 'tbody');
+      const heading = add(add(body, 'tr', '', 'cw-row cw-sub'), 'th', name(titles.get(key) ?? (key === undefined ? 'Model' : 'Entity')));
+      heading.scope = 'rowgroup';
+      heading.colSpan = 3;
+      for (const { row, field } of entityRows) {
+        const tr = add(body, 'tr', '', `cw-row lvl3${i === 0 ? ' destructive' : ''}`);
+        const object = add(tr, 'th');
+        object.scope = 'row';
+        if (i === 0) add(object, 'span', '⚠', 'tag bad').setAttribute('aria-hidden', 'true');
+        const action = i === 0 ? 'Drop ' : i === 3 ? 'Add ' : '';
+        const kind = kinds[row.kind] ?? 'object';
+        const detail = i === 2 && field ? ` · ${name(fields[field] ?? field)}` : '';
+        object.append(doc.createTextNode(`${action}${kind}${row.name === undefined ? '' : ` ${name(row.name)}`}${detail}`));
+        for (const item of [row.before, row.after]) add(tr, 'td', item && typeof item === 'object' && (i === 0 || i === 3) ? name(row.name ?? kind) : value(item, risk === 'description'));
+      }
+    }
+  }
+  const check = deletions ? add(add(dialog, 'label', '', 'inl'), 'input') : null;
+  if (check) {
+    check.type = 'checkbox';
+    check.parentElement.append(doc.createTextNode(`I have reviewed the ${deletions} deletion${deletions === 1 ? '' : 's'}`));
+  }
+  const menu = add(dialog, 'menu');
+  const accept = button(menu, 'Accept all (one undo step)');
+  const ready = () => !check || check.checked;
+  accept.disabled = !ready();
+  check?.addEventListener('change', () => { accept.disabled = !ready(); });
+  let accepted = false;
+  let confirmation;
+  const canAccept = event => event.isTrusted && dialog.open && ready();
+  const finish = event => {
+    if (!canAccept(event)) return;
+    accepted = true;
+    confirmation?.close();
+    dialog.close();
+    onAccept(event);
+  };
+  accept.addEventListener('click', event => {
+    if (!canAccept(event) || confirmation) return;
+    if (deletions <= 5 && total <= 50) return finish(event);
+    const prompt = confirmation = add(dialog, 'dialog');
+    add(prompt, 'h3', 'Confirm all changes').id = 'ai-review-confirm-title';
+    add(prompt, 'p', `${total} changes including ${deletions} deletions. Accept all as one undo step?`).id = 'ai-review-confirm-summary';
+    prompt.setAttribute('aria-labelledby', 'ai-review-confirm-title');
+    prompt.setAttribute('aria-describedby', 'ai-review-confirm-summary');
+    const actions = add(prompt, 'menu');
+    const cancel = button(actions, 'Cancel');
+    cancel.autofocus = true;
+    cancel.addEventListener('click', () => prompt.close());
+    button(actions, 'Confirm and accept all').addEventListener('click', e => { if (prompt.open) finish(e); });
+    prompt.addEventListener('close', () => { prompt.remove(); confirmation = undefined; });
+    prompt.showModal();
+  });
+  button(menu, 'Reject').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => { dialog.remove(); if (!accepted) onReject(); });
+  dialog.showModal();
+  counts.focus();
+  return dialog;
+};

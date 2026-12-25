@@ -93,4 +93,61 @@ module.exports = test => {
       assert.strictEqual(fake.count, 1);
     } finally { await app.close(); await fake.close(); }
   });
+
+  for (const [width, height] of [[1280, 800], [800, 600]]) test(`ai chat: change model review, accept, undo and refusals at ${width}x${height}`, async () => {
+    const fake = await createProvider(), ud = tmp();
+    fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
+    const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1' } });
+    try {
+      await stub(app, 'showMessageBox', { response: 1 });
+      await app.evaluate(({ BrowserWindow }, [w, h]) => {
+        const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setMinimumSize(w, h); win.setContentSize(w, h);
+      }, [width, height]);
+      const dlg = page.locator('#ai-chat'), review = page.locator('#ai-review');
+      const press = name => dlg.getByRole('button', { name, exact: true }).click(), says = text => dlg.getByText(text).waitFor();
+      const accept = review.getByRole('button', { name: 'Accept all (one undo step)' });
+      const names = () => page.evaluate(() => M.e.map(e => e.n));
+      await until(page, () => !!document.getElementById('ai-ask'));
+      await page.evaluate(async () => {
+        await api.ai.enable(); await api.ai.acceptTerms('local');
+        M.e.push({ id: 't1', n: 'Orders', a: [{ id: 'c1', n: 'order_id', t: 'INT', pk: true }], x: 0, y: 0 }); commit();
+      });
+      const before = await page.evaluate(() => snap());
+      await page.keyboard.press('F1'); await page.click('#ai-ask');
+      await dlg.getByLabel('Model name').fill('synthetic-model');
+      await dlg.getByLabel('Mode', { exact: true }).selectOption('propose');
+      const propose = async () => {
+        fake.script(answer(JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'Sales' }])));
+        await dlg.getByLabel('Question').fill('Rename Orders to Sales');
+        await press('Preview'); await press('Send'); await accept.waitFor();
+      };
+
+      // Reject and a page-made click install nothing
+      await propose();
+      await accept.evaluate(b => b.click());
+      assert.ok(await review.isVisible());
+      await review.getByRole('button', { name: 'Reject' }).click(); await says('Rejected. Your model has not changed.');
+      assert.strictEqual(await page.evaluate(() => snap()), before);
+
+      // A model that changed under the review is not overwritten
+      await propose();
+      await page.evaluate(() => { M.e[0].n = 'Edited'; commit(); });
+      await accept.click(); await says('The model changed after this proposal was made. Ask again.');
+      assert.deepStrictEqual(await names(), ['Edited']);
+      await press('Close'); await page.keyboard.press('Control+z'); await page.keyboard.press('F1'); await page.click('#ai-ask');
+
+      // Accept installs what was reviewed, as one undo step, and is logged
+      await propose();
+      if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-review-${width}.png` });
+      const steps = await page.evaluate(() => hi);
+      await accept.click(); await says('Changes applied.');
+      assert.deepStrictEqual(await names(), ['Sales']);
+      assert.strictEqual(await page.evaluate(() => snap()), before.replace('"Orders"', '"Sales"'));
+      assert.strictEqual(await page.evaluate(() => hi), steps + 1);
+      await press('Close'); await page.keyboard.press('Control+z');
+      assert.strictEqual(await page.evaluate(() => snap()), before);
+      const events = fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line).event);
+      assert.strictEqual(events.filter(e => e === 'accepted').length, 1);
+    } finally { await app.close(); await fake.close(); }
+  });
 };
