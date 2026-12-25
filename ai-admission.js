@@ -4,7 +4,7 @@ const { redact } = require('./ai-redact.js');
 
 const AUDIT_WARNING = 'The answer arrived, but the AI log could not be updated.';
 
-// binding(provider) is ai-credentials' guard: null unless ai.on, current terms and a keyring key.
+// binding(provider) is ai-credentials' guard: null unless ai.on, current terms and a keyring key (Local: server settings, no key).
 // audit is the ai-audit writer; send is ai-transport's send. app is the version for audit rows.
 function createAiAdmission({ binding, audit, send, app }) {
   const reviewed = new Map(); // docId -> the only admissible preview
@@ -26,21 +26,24 @@ function createAiAdmission({ binding, audit, send, app }) {
       const { provider, model, path, body, meta, parse } = entry;
       // A newer preview, invalidate or abort during an await cancels this one.
       const stale = () => reviewed.get(docId) !== entry || signal?.aborted;
+      const local = provider === 'local';
       try {
         const key = await binding(provider);
-        if (!key || stale() || body.includes(key.value) || body.includes(JSON.stringify(key.value).slice(1, -1))) return refused();
+        if (!key || stale()) return refused();
+        if (!local && (!key.value || body.includes(key.value) || body.includes(JSON.stringify(key.value).slice(1, -1)))) return refused();
         const row = (event, extra) => ({ v: 1, ts: new Date().toISOString(), app, event, req: previewId, provider, model, ...extra });
-        const sent = row('send', { ...meta, route: 'api_key', bytes_out: Buffer.byteLength(body),
+        const sent = row('send', { ...meta, route: local ? 'local' : 'api_key', bytes_out: Buffer.byteLength(body),
           sha256_out: createHash('sha256').update(body).digest('hex') });
         if ((await audit.append(sent))?.ok !== true) return { error: 'Not sent. The AI log cannot be written.' };
-        // Consent or the key may have changed while the log was written.
+        // Consent, the key or the local server may have changed while the log was written.
         const current = await binding(provider).catch(() => null);
-        if (current?.value !== key.value || stale()) {
+        const same = !!current && (local ? current.host === key.host && current.port === key.port : current.value === key.value);
+        if (!same || stale()) {
           await audit.append(row('cancelled', { error: 'cancelled' })); // nothing left the machine
           return refused();
         }
         // A throwing transport still closes the send row.
-        const reply = await send(provider, { path, body }, current, signal)
+        const reply = await send(provider, { path, body }, local ? undefined : current, signal, local ? current : undefined)
           .catch(() => ({ error: { class: 'server', msg: 'The AI request failed.' } }));
         const bodyText = reply.bodyText === undefined ? undefined : redact(reply.bodyText, current.value);
         const parsed = reply.error || !parse ? {} : parse(reply.status, reply.bodyText, current.value);
