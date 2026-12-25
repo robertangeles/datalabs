@@ -595,6 +595,17 @@ test('columns a mapping copied or a paste duplicated keep the marking of their s
       assert.equal(validate(structuredClone(view)), null, why);
     }
   }
+  // A role-named foreign key of the rolled-down table is re-created under the child, so it is withheld too.
+  const R = model([rolldown]);
+  R.e[0].a.pop(); // key and foreign key only: no other copied column marks the child
+  R.e.push(table('d', 'Doctor', col('d_k', 'DoctorId', true)));
+  R.e[0].a.push({ id: 'h_d', n: 'CanaryRole', t: 'INT', fk: { rel: 'r2', ref: 'd_k', role: 'CanaryRole' } });
+  R.r.push({ id: 'r2', p: 'd', c: 'h', card: '1:N' });
+  materialize(R);
+  R.e[0].sec = { cls: 'restricted' };
+  const RY = mountOwned(R);
+  assert.match(JSON.stringify(RY.e), /CanaryRole/);
+  assert.doesNotMatch(build(aiView(RY), null, {}).payload, /CanaryRole/);
   // Pasted table, and a column copied into another table: both made before the marking.
   const M = model([colmap]);
   materialize(M);

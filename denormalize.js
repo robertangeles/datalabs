@@ -114,7 +114,11 @@ const DN = (() => {
         for (const [ref, role] of roles) res[rid + ':' + ref] = { action: 'role', name: role };
       }
     }
-    MD.delEntity(X, P.id); MD.syncFks(X, res); return true;
+    MD.delEntity(X, P.id); MD.syncFks(X, res);
+    // the parent's own foreign key columns are re-created by syncFks under each child: they come from the parent too
+    const made = new Set(kids.flatMap(C => up.map(q => gid(q.id, 'd' + C.id))));
+    for (const C of kids) for (const a of C.a) if (MD.fkLinks(a).some(l => made.has(l.rel))) copied(a, P.a[0]);
+    return true;
   }
   function merge(X, rec) {
     const tabs = (rec.tabs || []).map(id => MD.ent(X, id)), base = MD.ent(X, rec.base) || tabs[0];
