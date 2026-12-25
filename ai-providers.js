@@ -1,6 +1,6 @@
 // The caller assembles the current user turn and owns transport and the active credential.
 const { redact } = require('./ai-redact');
-const { INSTRUCTIONS } = require('./ai-payload');
+const { instructionFor } = require('./ai-payload');
 function checkedText(value) {
   if (typeof value !== 'string') throw new TypeError('Expected text in the user turn or history');
   return value;
@@ -11,10 +11,10 @@ function jsonRequest(path, data, headers = {}) {
 }
 
 function requester(build) {
-  return (payload, history, model, mode) => {
+  return (payload, history, model, mode, question, target) => {
     if (typeof model !== 'string' || !/^[\w.:-]{1,100}$/.test(model) || model.includes('..')) throw new TypeError('Invalid model name');
     if (mode !== 'ask' && mode !== 'propose') throw new TypeError('Invalid assistant mode');
-    const instruction = INSTRUCTIONS[mode];
+    const instruction = instructionFor(mode, question, history, target);
     const messages = history.flatMap(({ question, answerText }) => [
       { role: 'user', content: checkedText(question) }, { role: 'assistant', content: checkedText(answerText) },
     ]);
