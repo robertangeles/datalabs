@@ -29,7 +29,7 @@ const SW = { text: false, imported_text: false, literals_masked: true };
 
 // docPath(docId) is main's own absolute path for the document, or undefined when it was never saved.
 // confirmSend asks the user, in a dialog main owns, before anything goes to a hosted provider. Without it no hosted send happens.
-function createAiSessions({ admission, audit, app, docPath = () => undefined, confirmSend = async () => false }) {
+function createAiSessions({ admission, audit, app, docPath = () => undefined, confirmSend = async () => false, noKey = async () => false }) {
   const sessions = new Map();
   let asking = false; // one dialog at a time, across documents
   async function confirmed(turn) {
@@ -113,6 +113,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
       s.pending = null;
       const flight = s.inflight = new AbortController();
       try {
+        if (await noKey(turn.provider)) return { error: 'Not sent. No API key is saved for this provider. Save one in AI Assistant setup.' };
         // The page can call preview and send by itself, so a hosted send also needs the user's click in main.
         if (turn.provider !== 'local' && !await confirmed(turn)) return { error: 'Not sent. Nothing left this computer.' };
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // cancelled, closed or turned off while asking

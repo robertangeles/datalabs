@@ -111,7 +111,7 @@ module.exports = test => {
       await says('Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.');
       assert.doesNotMatch(await body.textContent(), /First question|<\/b> answer/);
       await shot('restart');
-      await press('Send'); await says('Not sent. Preview the request again.');
+      await press('Send'); await says('Not sent. No API key is saved for this provider.');
       assert.strictEqual(await question.inputValue(), 'Third question');
       assert.strictEqual(fake.count, 1);
     } finally { await app.close(); await fake.close(); }

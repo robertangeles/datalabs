@@ -52,12 +52,19 @@ function parser(read) {
       }
       return { text };
     }
+    // Redact the complete field before truncating, never the raw response body. xAI sends the error as a plain string.
+    const message = data?.error?.message ?? data?.error;
+    let detail = hasText(message) ? redact(message, key) : '';
+    // A refused key gets our own words: providers quote it partly masked (OpenAI), and xAI and Google answer 400.
+    if (status === 401 || ((status === 400 || status === 403) && /api[ _-]?key/i.test(detail))) {
+      return failure('auth', `HTTP ${status}: the provider refused the API key. Check the key in AI Assistant setup.`);
+    }
+    // Any other error that looks like it shows a masked key, or its last characters, loses its detail.
+    if (/\*{3}|•{3}|\w(\.{3}|…)\w/.test(detail) || (key && detail.includes(key.slice(-4)))) detail = '';
     const kind = status >= 300 && status < 400 ? 'redirect'
       : status === 401 || status === 403 ? 'auth'
       : status === 413 ? 'toolarge' : status === 429 ? 'rate' : 'server';
-    // Redact the complete field before truncating, never the raw response body.
-    const message = data?.error?.message;
-    return failure(kind, (`HTTP ${status}` + (hasText(message) ? `: ${redact(message, key)}` : '')).slice(0, 300));
+    return failure(kind, (`HTTP ${status}` + (detail ? `: ${detail}` : '')).slice(0, 300));
   };
   // Fail closed: a thrown error can quote the key, so nothing from it or the reply gets out.
   return (status, bodyText, key, mode) => {

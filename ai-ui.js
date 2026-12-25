@@ -64,7 +64,9 @@
   const ai = { ...api.ai, enable: () => api.ai.enable().then(showMcp), turnOff: () => api.ai.turnOff().then(showMcp) };
   const setup = async host => {
     const saved = await api.optionsGet();
-    createAiFirstRun(host, { ai, cards: window.AI_CARDS, on: saved['ai.on'], unsaved: saved['ai.unsaved'] });
+    // The chat's provider, or before the chat has one, the first accepted: the one the chat will start on.
+    const using = $('ai-chat')?.querySelector('[aria-label=Provider]').value || Object.keys(AI_HOSTED).find(id => saved['ai.terms']?.[id]);
+    createAiFirstRun(host, { ai, using, cards: window.AI_CARDS, on: saved['ai.on'], unsaved: saved['ai.unsaved'] });
   };
   // Rebuilt on each opening, so Turn off follows the saved setting.
   const open = async () => {

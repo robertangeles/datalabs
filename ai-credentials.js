@@ -49,6 +49,10 @@ function createAiCredentials({ read, keyring, getSecret, setSecret, revokeSecret
       'ai:revokeKey': handler(['provider'], async ({ provider }) =>
         (await revokeSecret(slot(provider)))?.ok === true ? { ok: true } : { error: 'AI key operation failed' }),
     },
+    // Main only: true when a send would fail because no usable key is saved.
+    async noKey(provider) {
+      try { return provider !== 'local' && consented(provider) && !(await keyring() && keyOK(await getSecret(slot(provider)))); } catch { return false; }
+    },
     // Main only, never an IPC reply: the key bound to its provider's host, or null.
     // Local has no key: the same consent gives its server settings, and the keyring is never touched.
     async binding(provider) {
