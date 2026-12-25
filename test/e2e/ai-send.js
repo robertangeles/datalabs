@@ -4,6 +4,8 @@ const { launch, stub, tmp } = require('../helpers');
 const { createProvider, answer, hang, echoKeyInBody } = require('../ai-fakes/provider');
 const { createTlsProvider } = require('../ai-fakes/tls-provider');
 
+const { syncFks, syncConcepts, syncPhysical } = require('../../model');
+
 const KEY = 'k'.repeat(16);
 const table = (id, extra) => ({ id, n: `Table_${id}`, a: [{ id: `${id}_c`, n: `col_${id}`, pk: true }], ...extra });
 const model = restricted => ({ name: 'Shop', r: [], e: [table('t1'), table('t2', restricted && { sec: { cls: 'restricted' } })] });
@@ -35,6 +37,28 @@ const round = (test, name, make, run) => test('ai send: ' + name, async () => {
 });
 
 module.exports = test => {
+  round(test, 'a proposed change is reviewed, claimed once, and refused after the model changed', createProvider, async fake => {
+    const s = await start(fake), m = { ...model(), target: 'postgres' };
+    m.e.forEach(e => { e.x = e.y = 0; e.a[0].t = 'int'; });
+    syncFks(m); syncConcepts(m); syncPhysical(m);
+    const ask = async () => {
+      fake.script(answer(JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'Renamed' }])));
+      return s.send(await s.preview({ model: m, mode: 'propose', namespace: 'logical', question: 'Rename the first table' }));
+    };
+    const claim = (id, now) => s.page.evaluate(a => api.ai.claim(...a), [s.docId, id, now]);
+    const first = await ask();
+    assert.strictEqual(first.counts?.Renames, 1, JSON.stringify(first));
+    const { model: next } = await claim(first.proposalId, m);
+    assert.deepStrictEqual(next, { ...m, e: [{ ...m.e[0], n: 'Renamed' }, m.e[1]] });
+    assert.ok((await claim(first.proposalId, m)).error, 'a claim works once');
+    const second = await ask();
+    assert.match((await claim(second.proposalId, { ...m, name: 'Edited' })).error, /model changed/);
+    assert.ok((await claim(second.proposalId, m)).error);
+    assert.strictEqual(fake.count, 2);
+    assert.deepStrictEqual(s.rows().map(r => r.event), ['send', 'answer', 'proposal', 'send', 'answer', 'proposal', 'refused_stale']);
+    await s.app.close();
+  });
+
   round(test, 'the previewed bytes leave once; request exclusions, host and port are ignored; a changed exclusion restarts', createProvider, async fake => {
     const s = await start(fake);
     const p = await s.preview({ model: model(true), question: 'Größe — 表 \u{1F600}', overrideIds: ['t2'], excludeLaw: false, excludedIds: ['t1'], host: '127.0.0.2', port: 9 });
@@ -52,6 +76,17 @@ module.exports = test => {
       assert.doesNotMatch(next.body, /Second question|Second answer|Table_t2/);
     }
     assert.deepStrictEqual(s.rows().map(r => r.event), ['send', 'answer', 'send', 'answer', 'history_dropped']);
+    await s.app.close();
+  });
+
+  round(test, 'a key typed into a question never reaches the preview, the server or the log, and the reply says so', createProvider, async fake => {
+    const s = await start(fake), secret = `sk-proj-${'Synthetic0'.repeat(4)}`;
+    const p = await s.preview({ question: `Why is ${secret} refused?` });
+    assert.match(p.body, /Why is \[redacted\] refused\?/); assert.match(p.warning, /looked like a key or password/);
+    assert.strictEqual((await s.send(p)).answer, 'ok');
+    assert.deepStrictEqual(fake.requests[0].body, Buffer.from(p.body));
+    assert.ok(!(JSON.stringify(p) + fake.requests[0].body + fs.readFileSync(s.log, 'utf8')).includes(secret));
+    assert.strictEqual((await s.preview({ question: 'Which table has the password column?' })).warning, undefined);
     await s.app.close();
   });
 
@@ -100,6 +135,10 @@ module.exports = test => {
       https.request = o => request({ ...o, lookup: undefined, hostname: '127.0.0.1', servername: 'localhost', port, ca });
     }, { port: fake.port, ca: String(fake.ca) });
     assert.deepStrictEqual(await s.page.evaluate(k => api.ai.setKey('openai', k), KEY), { ok: true });
+    await stub(s.app, 'showMessageBox', { response: 0 }); // Cancel in main's dialog
+    assert.deepStrictEqual(await s.send(await s.preview()), { error: 'Not sent. Nothing left this computer.' });
+    assert.strictEqual(fake.connections.length, 0);
+    await stub(s.app, 'showMessageBox', { response: 1 });
     fake.script(echoKeyInBody()); fake.pause();
     const p = await s.preview(), flight = s.send(p);
     await arrived(fake);

@@ -10,7 +10,7 @@ const ECMA = 2024;
 const PAGES = ['index.html', 'automation-host.html'];
 const scriptsOf = Object.fromEntries(PAGES.map(p => [p, [...fs.readFileSync(path.join(__dirname, p), 'utf8').matchAll(/<script src="([^"]+)"/g)].map(m => m[1])]));
 // ai-main.js injects these three in a preview launch; no <script> tag names them.
-const pageScripts = [...new Set([...Object.values(scriptsOf).flat(), 'ai-first-run.js', 'ai-help.js', 'ai-ui.js'])];
+const pageScripts = [...new Set([...Object.values(scriptsOf).flat(), 'ai-first-run.js', 'ai-help.js', 'ai-ui.js', 'ai-chat.js'])];
 
 // Top-level declarations of a script, plus window.X = ... assignments (read elsewhere as a bare X). A const is read-only to
 // the other scripts; let, var, function and window.X can be assigned from them.
@@ -90,6 +90,16 @@ const aiEgressRules = {
   ],
 };
 
+// K-UI-1: AI page scripts show text only (model replies are untrusted), so nothing there turns a string into HTML.
+// shortcut: lint sees property names only, so setAttribute('srcdoc') or Object.assign(el, { innerHTML }) pass; review catches those.
+const aiTextOnlyRules = {
+  'no-restricted-properties': ['error', ...[
+    ...['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'srcdoc', 'setHTMLUnsafe', 'parseHTMLUnsafe', 'createContextualFragment', 'parseFromString']
+      .map(property => ({ property })),
+    ...['write', 'writeln'].map(property => ({ object: 'document', property })),
+  ].map(r => ({ ...r, message: 'AI screens are text-only: use textContent or createElement.' }))],
+};
+
 module.exports = [
   { ignores: ['node_modules/', 'dist/', 'test/golden/'] },
   { files: ['**/*.js'], languageOptions: { ecmaVersion: ECMA }, rules },
@@ -100,6 +110,7 @@ module.exports = [
     rules: { 'no-unused-vars': [...rules['no-unused-vars'].slice(0, 1), { ...rules['no-unused-vars'][1], vars: 'local' }] } })),
   { files: ['preload.js'], languageOptions: { globals: { ...globals.browser } } },
   { files: ['ai-*.js'], ignores: ['ai-transport.js'], rules: aiEgressRules },
+  { files: pageScripts.filter(f => f.startsWith('ai-')), rules: aiTextOnlyRules },
   // page.evaluate callbacks run in the page, so tests may name its globals (and the preload's api).
   { files: ['test/**/*.js'], languageOptions: { globals: { ...globals.browser, ...pageGlobals } } },
 ];

@@ -69,7 +69,7 @@ function findObject(model, kind, id) {
   }
 }
 
-function applyOps({ model, ops, aliases, uid }) {
+function applyOps({ model, ops, aliases, uid, record = () => {} }) {
   if (!Array.isArray(ops) || ops.length > 500) throw new Error('Expected a list of at most 500 proposal operations');
   if (!Array.isArray(model?.e) || !Array.isArray(model?.r) || !(aliases instanceof Map) || typeof uid !== 'function') {
     throw new Error('Expected a root model, preview alias map and ID allocator');
@@ -83,15 +83,17 @@ function applyOps({ model, ops, aliases, uid }) {
         : (!ids.has(token) && aliasKind[kind].test(token) ? aliases.get(token) : undefined);
       const object = typeof id === 'string' && findObject(after, kind, id);
       if (!object) bad('unknown or invalid reference');
+      record(kind, id, op.op);
       return object;
     };
-    const allocate = (kind, ref) => {
+    const allocate = (kind, ref, origin) => {
       if (ref !== undefined && (refs.has(ref) || aliases.has(ref) || ids.has(ref))) bad('ref already in use');
       const id = uid();
       if (typeof id !== 'string' || !/^[\w-]{1,64}$/.test(id) || ids.has(id) || aliases.has(id) || refs.has(id) || id === ref) {
         bad('ID allocator did not return a fresh ID');
       }
       ids.add(id);
+      record(kind, id, op.op, origin);
       if (ref !== undefined) refs.set(ref, { kind, id });
       return id;
     };
@@ -103,9 +105,11 @@ function applyOps({ model, ops, aliases, uid }) {
       case 'renameEntity': target('e', e).n = n; break;
       case 'setEntityDesc': target('e', e).d = d; break;
       case 'delEntity': delEntity(after, target('e', e).id); break;
-      case 'addAttr':
-        target('e', e).a.push({ id: allocate('a', ref), n, t, pk, ...(nn === undefined ? {} : { nn }), ...(d === undefined ? {} : { d }) });
+      case 'addAttr': {
+        const owner = target('e', e);
+        owner.a.push({ id: allocate('a', ref, owner.id), n, t, pk, ...(nn === undefined ? {} : { nn }), ...(d === undefined ? {} : { d }) });
         break;
+      }
       case 'renameAttr': target('a', a).n = n; break;
       case 'setAttrType': target('a', a).t = t; break;
       case 'setAttrNull': target('a', a).nn = nn; break;
@@ -115,7 +119,7 @@ function applyOps({ model, ops, aliases, uid }) {
         const p = target('e', op.p).id, c = target('e', op.c).id;
         if (ident && card !== 'N:M' && identRing(after, p, c)) bad('identifying relationship cycle');
         // Stage only the relationship. The worker's normalisation materialises its foreign keys.
-        after.r.push({ id: allocate('r'), p, c, ident, card, opt });
+        after.r.push({ id: allocate('r', undefined, [p, c]), p, c, ident, card, opt });
         break;
       }
       case 'delRel': delRel(after, target('r', r).id); break;

@@ -1,3 +1,4 @@
+const { INSTRUCTIONS } = require('../ai-payload');
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
@@ -58,8 +59,9 @@ test('T-25: only verified routes bound to an enabled target can be selected', ()
     assert.equal(isProviderSelectable(provider, route), false);
     assert.equal(isProviderSelectable(route), false);
   }
-  for (const provider of ['anthropic', 'openai', 'google', 'xai', 'meta', 'local']) assert.equal(isProviderSelectable(provider), true);
-  assert.equal(isProviderSelectable('meta', 'meta-standard'), true);
+  for (const provider of ['anthropic', 'openai', 'google', 'xai', 'local']) assert.equal(isProviderSelectable(provider), true);
+  // Meta stays off until its destination is verified: the transport refuses every send.
+  for (const route of ['meta', 'meta-standard']) assert.equal(isProviderSelectable('meta', route), false);
   assert.equal(isProviderSelectable('google', 'google-paid'), true);
   for (const [provider, route] of [['local', 'openai'], ['openai', 'local'], ['toString'], ['__proto__'], [null], [undefined], [['openai']],
     ['openai', 'constructor'], ['openai', 'missing'], ['openai', ['openai']], ['openai', 'xai']]) {
@@ -106,7 +108,7 @@ for (const [name, [path, headers, body]] of Object.entries(golden)) {
   });
   test(`${name} propose mode changes only the fixed instruction`, () => {
     const ask = request(payload, [], 'model', 'ask');
-    assert.deepEqual(request(payload, [], 'model', 'propose'), { ...ask, body: ask.body.replace('Answer questions about the model.', 'Propose model changes for review.') });
+    assert.deepEqual(request(payload, [], 'model', 'propose'), { ...ask, body: ask.body.replace(INSTRUCTIONS.ask, () => JSON.stringify(INSTRUCTIONS.propose).slice(1, -1)) });
     assert.throws(() => request(payload, [], 'model', 'tool'), /mode/i);
   });
   test(`${name} rejects invalid model names before constructing a request`, () => {

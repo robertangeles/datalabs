@@ -31,7 +31,7 @@ const reply = text => hasText(text) ? { text } : failure('empty', 'Provider retu
 const GEMINI_BLOCKED = new Set(['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII', 'IMAGE_SAFETY']);
 
 function parser(read) {
-  const parse = (status, bodyText, key) => {
+  const parse = (status, bodyText, key, mode) => {
     const ok = status >= 200 && status < 300;
     let data;
     // Drop oversized error detail instead of parsing a truncated JSON body.
@@ -43,7 +43,14 @@ function parser(read) {
     }
     if (ok) {
       const result = read(data);
-      return typeof result.text === 'string' ? { text: redact(result.text, key) } : result;
+      if (typeof result.text !== 'string') return result;
+      const text = redact(result.text, key);
+      // A masked operation would change the model to the mask, so the whole proposal is refused. JSON escapes can hide a key.
+      if (mode === 'propose') {
+        const plain = result.text.replace(/\\(?:u([\da-f]{4})|\/)/gi, (_, hex) => hex ? String.fromCharCode(parseInt(hex, 16)) : '/');
+        if (text !== result.text || redact(plain, key) !== plain) return failure('invalid', 'The proposal looked like it contained a key or password, so it was refused.');
+      }
+      return { text };
     }
     const kind = status >= 300 && status < 400 ? 'redirect'
       : status === 401 || status === 403 ? 'auth'
@@ -53,8 +60,8 @@ function parser(read) {
     return failure(kind, (`HTTP ${status}` + (hasText(message) ? `: ${redact(message, key)}` : '')).slice(0, 300));
   };
   // Fail closed: a thrown error can quote the key, so nothing from it or the reply gets out.
-  return (status, bodyText, key) => {
-    try { return parse(status, bodyText, key); } catch { return failure('server', 'Provider reply withheld'); }
+  return (status, bodyText, key, mode) => {
+    try { return parse(status, bodyText, key, mode); } catch { return failure('server', 'Provider reply withheld'); }
   };
 }
 
@@ -98,7 +105,8 @@ const TARGETS = Object.freeze({
   openai: hostedTarget('chat', 'api.openai.com', '/v1/chat/completions', 'bearer'),
   google: hostedTarget('gemini', 'generativelanguage.googleapis.com', '/v1beta/models/{model}:generateContent', 'x-goog-api-key'),
   xai: hostedTarget('chat', 'api.x.ai', '/v1/chat/completions', 'bearer'),
-  meta: hostedTarget('chat', 'api.meta.ai', '/v1/chat/completions', 'bearer'),
+  // Off until the destination is verified: ai-transport.js refuses every Meta send.
+  meta: Object.freeze({ ...hostedTarget('chat', 'api.meta.ai', '/v1/chat/completions', 'bearer'), enabled: false }),
   // The transport accepts only a literal loopback host and a user-configured port.
   local: Object.freeze({ wire: 'chat', path: '/v1/chat/completions', enabled: true }),
 });

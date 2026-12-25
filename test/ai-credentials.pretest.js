@@ -80,3 +80,11 @@ test('bad renderer arguments reach no keyring', async () => {
   for (const key of ['short', 'x'.repeat(513), 'line\nbreak-key', 7]) assert.deepStrictEqual(await h['ai:setKey']({ provider: PROVIDER, key }), { error: 'Invalid AI request' });
   assert.deepStrictEqual(calls, []);
 });
+
+test('Meta: no key is stored or bound, even with saved terms', async () => {
+  const options = { ...consent(), 'ai.terms': { meta: { version: PROVIDER_TERMS.meta.version } } };
+  const { ai, calls, h } = fake({ options, secrets: { 'ai:meta': KEY } });
+  assert.deepStrictEqual(await h['ai:setKey']({ provider: 'meta', key: KEY }), { error: 'This provider is not available.' });
+  assert.strictEqual(await ai.binding('meta'), null);
+  assert.deepStrictEqual(calls, []);
+});

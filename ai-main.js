@@ -1,4 +1,4 @@
-// Main-process wiring for AI Assistant: consent, API keys, preview, send, cancel, Turn off and Clear log. main.js loads it only for an
+// Main-process wiring for AI Assistant: consent, API keys, preview, send, claim, cancel, Turn off and Clear log. main.js loads it only for an
 // unpackaged preview launch, so users have no ai:* handler.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -9,12 +9,12 @@ const { createAiAdmission } = require('./ai-admission.js');
 const { createAiSessions } = require('./ai-sessions.js');
 const { createAudit } = require('./ai-audit.js');
 const { send } = require('./ai-transport.js');
-const { PROVIDER_TERMS } = require('./ai-providers.js');
+const { PROVIDER_TERMS, TARGETS } = require('./ai-providers.js');
 
 // Adds the setup dialog and Help articles to the first window (the app's own).
 const loadPage = app => app.once('browser-window-created', (_event, win) => win.webContents.on('did-finish-load', () => win.webContents.executeJavaScript(`
   window.AI_CARDS = ${JSON.stringify({ ...PROVIDER_TERMS })};
-  for (const src of ['ai-first-run.js', 'ai-help.js', 'ai-ui.js']) document.body.append(Object.assign(document.createElement('script'), { src, async: false }));
+  for (const src of ['ai-first-run.js', 'ai-help.js', 'ai-ui.js', 'ai-chat.js']) document.body.append(Object.assign(document.createElement('script'), { src, async: false }));
 `)));
 
 // The audit's document-path salt: made once per user. A damaged file leaves the audit failing closed.
@@ -39,11 +39,14 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     // No AI listener runs in this app yet, so there is no own port to refuse.
     localServer: () => ({ host: '127.0.0.1', port: current()['ai.localPort'], listenerPorts: [] }) });
   const version = app.getVersion();
-  const sessions = createAiSessions({ admission: createAiAdmission({ binding: credentials.binding, audit, send, app: version }), audit, app: version,
-    docPath: id => openDocs.get(id)?.path ?? openDocs.get(id)?.dir ?? undefined });
   const confirm = async ({ message, detail, button }) => (await dialog.showMessageBox(window(), {
     type: 'question', buttons: ['Cancel', button], defaultId: 0, cancelId: 0, noLink: true, message, detail,
   })).response === 1;
+  // Every word comes from main: its own host table and counts, never a string from the page.
+  const confirmSend = ({ provider, bytes, objects, turns }) => confirm({ message: `Send this request to ${TARGETS[provider].host}?`,
+    detail: `${bytes} bytes leave this computer: your question, names and structure of ${objects} model objects, and ${turns} earlier turns.`, button: 'Send' });
+  const sessions = createAiSessions({ confirmSend, admission: createAiAdmission({ binding: credentials.binding, audit, send, app: version }), audit, app: version,
+    docPath: id => openDocs.get(id)?.path ?? openDocs.get(id)?.dir ?? undefined });
   const setup = createAiSetup({ read: current, write: save, confirm, off: sessions.off });
 
   // Every document request: the assistant is on and main knows the document as open.
@@ -56,9 +59,10 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
   const handlers = {
     ...credentials.handlers,
     // Only these fields are read: exclusions, overrides, host and port are main's. scope can only narrow what is sent.
-    'ai:preview': forDoc((docId, { model, scope, provider, modelName, mode, question }) =>
-      sessions.preview(docId, { model, scope: Array.isArray(scope) ? new Set(scope) : scope, provider, modelName, mode, question })),
+    'ai:preview': forDoc((docId, { model, scope, provider, modelName, mode, namespace, question }) =>
+      sessions.preview(docId, { model, scope: Array.isArray(scope) ? new Set(scope) : scope, provider, modelName, mode, namespace, question })),
     'ai:send': forDoc((docId, { previewId }) => sessions.send(docId, previewId)),
+    'ai:claim': forDoc((docId, { proposalId, model }) => sessions.claim(docId, { proposalId, model })),
     'ai:cancel': forDoc(docId => { sessions.cancel(docId); return { ok: true }; }),
     // The page must see an unsaved Turn off as off, and still offer it so the save can be retried.
     'options:get': async () => latched ? { ...current(), 'ai.unsaved': true } : current(),
@@ -68,6 +72,13 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
       const reply = await setup.turnOff();
       if (reply.error) latched = true;
       return reply;
+    },
+    // With no port, reads it. The Local server is always on 127.0.0.1; only its port is chosen here.
+    'ai:port': async ({ port } = {}) => {
+      if (!current()['ai.on']) return { error: 'off' };
+      if (port === undefined) return { ok: true, port: current()['ai.localPort'] };
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return { error: 'Enter a port from 1 to 65535.' };
+      try { save({ ...current(), 'ai.localPort': port }); return { ok: true }; } catch { return { error: 'Cannot save the options.' }; }
     },
     'ai:clearLog': () => audit.confirmClear(dialog, window()),
   };
