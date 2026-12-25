@@ -55,7 +55,7 @@ module.exports = test => {
     assert.match((await claim(second.proposalId, { ...m, name: 'Edited' })).error, /model changed/);
     assert.ok((await claim(second.proposalId, m)).error);
     assert.strictEqual(fake.count, 2);
-    assert.deepStrictEqual(s.rows().map(r => r.event), ['send', 'answer', 'proposal', 'send', 'answer', 'proposal', 'refused_stale']);
+    assert.deepStrictEqual(s.rows().map(r => r.event), ['send', 'answer', 'proposal', 'accepted', 'send', 'answer', 'proposal', 'refused_stale']);
     await s.app.close();
   });
 

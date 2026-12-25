@@ -126,12 +126,13 @@ const world = ev => { const p = screen(ev); return { x: (p.x - V.tx) / V.s, y: (
 const snap = () => JSON.stringify(rootOf(M)); // (the file's model: an independent physical model's lists are part of it)
 function resetHistory() { hist = [snap()]; hi = 0; lastKey = ''; }
 // Consecutive commits with the same key (typing in one field) collapse into one undo step.
-function commit(key = '') {
+function commit(key = '', { reviewed = false } = {}) {
   if (!isMounted(M)) syncMount(); // (an edit that assigned a copy of the file's model leaves the working model of an independent physical model to be mounted again)
-  const need = syncFks(M);
+  // A reviewed assistant change was already normalised before its diff: install exactly what was shown.
+  const need = reviewed ? [] : syncFks(M);
   // foreign keys follow their parent keys; a recursive relationship that gained a key column needs a role name for it (on an independent physical model: its own, M is its working model)
-  syncConcepts(M); // linked concepts follow their entities
-  syncPhysical(M); // the active physical model keeps its own copy of the database settings
+  if (!reviewed) syncConcepts(M); // linked concepts follow their entities
+  if (!reviewed) syncPhysical(M); // the active physical model keeps its own copy of the database settings
   if (isMounted(M)) { // an independent physical model is checked on its own after every edit: a bad one is refused and the model stays as it was
     ownedSources(M); const bad = OWN_LOGICAL.some(k => M[k] !== undefined) ? 'Concepts, data lineage and data flows belong to the logical model: switch to it to change them.' : ownedProblem(rootOf(M), mountedId(M)); // (an editor that made one here would write names of logical tables: refused, never dropped silently)
     if (bad) { restoreM(hist[hi]); syncMount(); refresh(); draw(); panel(); return toast('Not applied: ' + bad.replace(/^unsafe SQL: /, '')); }
@@ -1096,11 +1097,11 @@ function macPick() {
 const macClear = () => { $('mac-err').textContent = ''; $('mac-log').textContent = ''; };
 async function openMac() { macClear(); await macRefresh(); mac.showModal(); }
 // A macro's result replaces the model; a macro run cannot be undone, so macRun clears the undo history.
-function applyModel(next) {
+function applyModel(next, options) {
   M = next; mode = pend = null;
   if (curDg && !dgObj()) curDg = null;
   if (!ent(M, sel) && !relOf(sel) && !viewOf(sel)) sel = null;
-  commit(); syncBar(); hint(); panel();
+  commit('', options); syncBar(); hint(); panel();
 }
 const macRun = tracked(async () => {
   if (macBusy) return;

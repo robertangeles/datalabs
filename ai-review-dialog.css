@@ -1,0 +1,7 @@
+#ai-review .cw-grid{max-height:48vh;overflow:auto;border:1px solid var(--line,#ccd);padding:0 8px}
+#ai-review h4{margin:6px 0}
+#ai-review table{width:100%;table-layout:fixed;border-collapse:collapse}
+#ai-review :is(th,td){text-align:left;vertical-align:top;padding:3px 8px;border-bottom:1px solid var(--line,#e3e6ee);overflow-wrap:anywhere;white-space:pre-wrap}
+#ai-review .cw-sub th{background:var(--head,#f4f6fa)}
+#ai-review .lvl3 th{padding-left:20px;font-weight:normal}
+#ai-review .tag.bad{color:#a11;margin-right:6px}
