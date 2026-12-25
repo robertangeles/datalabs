@@ -15,7 +15,7 @@ const { PROVIDER_TERMS, TARGETS } = require('./ai-providers.js');
 // Adds the setup dialog and Help articles to the first window (the app's own).
 const loadPage = app => app.once('browser-window-created', (_event, win) => win.webContents.on('did-finish-load', () => win.webContents.executeJavaScript(`
   window.AI_CARDS = ${JSON.stringify({ ...PROVIDER_TERMS })};
-  for (const src of ['ai-first-run.js', 'ai-help.js', 'ai-ui.js', 'ai-review-dialog.js', 'ai-chat.js']) document.body.append(Object.assign(document.createElement('script'), { src, async: false }));
+  for (const src of ['ai-first-run.js', 'ai-help.js', 'ai-ui.js', 'ai-guide.js', 'ai-review-dialog.js', 'ai-chat.js', 'model-review.js']) document.body.append(Object.assign(document.createElement('script'), { src, async: false }));
 `)));
 
 // The audit's document-path salt: made once per user. A damaged file leaves the audit failing closed.
@@ -63,8 +63,8 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
   const handlers = {
     ...credentials.handlers,
     // Only these fields are read: exclusions, overrides, host and port are main's. scope can only narrow what is sent.
-    'ai:preview': forDoc((docId, { model, scope, provider, modelName, mode, namespace, question }) =>
-      sessions.preview(docId, { model, scope: Array.isArray(scope) ? new Set(scope) : scope, provider, modelName, mode, namespace, question })),
+    'ai:preview': forDoc((docId, { model, scope, provider, modelName, mode, namespace, question, descriptions }) =>
+      sessions.preview(docId, { model, scope: Array.isArray(scope) ? new Set(scope) : scope, provider, modelName, mode, namespace, question, descriptions })),
     'ai:send': forDoc((docId, { previewId }) => sessions.send(docId, previewId)),
     'ai:claim': forDoc((docId, { proposalId, model }) => sessions.claim(docId, { proposalId, model })),
     'ai:reject': forDoc((docId, { proposalId }) => sessions.reject(docId, { proposalId })),
