@@ -59,6 +59,6 @@ test('the guides state the rules the senior modeller exam found missing', () => 
     ['Is this SQL Server key a problem?', 'sqlserver', /narrow ever-increasing column.*NONCLUSTERED/],
     ['Does SQLite check this?', 'sqlite', /off by default/],
     ['Is this safe in Snowflake?', 'snowflake', /Hybrid tables do enforce/],
-    ['hello', 'db2', /no nn means nullable/],
+    ['hello', 'db2', /NOT NULL if it has pk, nn or ai \(identity\) true, if its domain has nn true, or if it has fk to a relationship with opt false; otherwise it is nullable\. A user-defined type/],
   ]) assert.match(instructionFor('ask', question, [], target), rule, question);
 });
