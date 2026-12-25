@@ -704,12 +704,12 @@ const viewProblem = sql => fragmentProblem(sql, { view: true }) || (sql.trim() &
 // Every raw-SQL field in the model: [{where, msg}]
 const isPlain = o => o && typeof o === 'object' && !Array.isArray(o);
 function rawProblems(M) {
-  const out = [], chk = (where, p) => p && out.push({ where, msg: `${where} ${p}` });
+  const out = [], chk = (where, p, id) => p && out.push({ where, msg: `${where} ${p}`, ...(id && { id }) }); // id: the entity, when there is one
   for (const e of M.e) for (const a of e.a) {
     const w = `${e.n}.${a.n}`;
-    if (a.t !== undefined) chk(w + ': data type', fragmentProblem(a.t));
-    for (const [d, t] of Object.entries(a.pt || {})) chk(`${w}: ${d} type`, fragmentProblem(t));
-    if (a.def !== undefined) chk(w + ': default', fragmentProblem(a.def));
+    if (a.t !== undefined) chk(w + ': data type', fragmentProblem(a.t), e.id);
+    for (const [d, t] of Object.entries(a.pt || {})) chk(`${w}: ${d} type`, fragmentProblem(t), e.id);
+    if (a.def !== undefined) chk(w + ': default', fragmentProblem(a.def), e.id);
   }
   for (const dm of M.domains || []) {
     chk(`Domain ${dm.n}: data type`, fragmentProblem(dm.t));
@@ -717,13 +717,13 @@ function rawProblems(M) {
     if (dm.def !== undefined) chk(`Domain ${dm.n}: default`, exprProblem(dm.def));
     if (dm.rt !== undefined) chk(`Domain ${dm.n}: rule`, exprProblem(dm.rt));
   }
-  for (const a of M.e.flatMap(e => e.a)) if (a.rt !== undefined) chk(`${a.n}: check constraint`, exprProblem(a.rt));
+  for (const e of M.e) for (const a of e.a) if (a.rt !== undefined) chk(`${a.n}: check constraint`, exprProblem(a.rt), e.id);
   for (const [k, w] of [['defaults', 'Default Value'], ['rules', 'Validation Rule']]) for (const o of M[k] || []) chk(`${w} ${o.n}`, exprProblem(o.x)); // @var is the column placeholder, not an @file command
   for (const u of M.udts || []) { // every text a user datatype can carry is checked, whether or not the editor writes it
     chk(`User datatype ${u.n}: base type`, fragmentProblem(u.t)); chk(`User datatype ${u.n}: name`, typeof u.n === 'string' && /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(u.n) ? 'has a control character' : null);
     if (u.def !== undefined) chk(`User datatype ${u.n}: default`, exprProblem(u.def)); if (u.rt !== undefined) chk(`User datatype ${u.n}: rule`, exprProblem(u.rt));
   }
-  for (const a of M.e.flatMap(e => e.a)) if (a.rt !== undefined) chk(`${a.n}: check constraint`, fragmentProblem(a.rt.replace(/@var/g, 'col')));
+  for (const e of M.e) for (const a of e.a) if (a.rt !== undefined) chk(`${a.n}: check constraint`, fragmentProblem(a.rt.replace(/@var/g, 'col')), e.id);
   for (const [k, w] of [['defaults', 'Default Value'], ['rules', 'Validation Rule']]) for (const o of M[k] || []) chk(`${w} ${o.n}`, fragmentProblem(String(o.x).replace(/@var/g, 'col'))); // @var is the column placeholder, not an @file command
   for (const u of M.udts || []) chk(`User datatype ${u.n}: base type`, fragmentProblem(u.t));
   for (const v of M.views || []) {

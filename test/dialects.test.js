@@ -320,7 +320,7 @@ COMMENT ON TABLE customers IS 'Who buys';
   const bad = one('JSON_OBJECT', { def: undefined }); bad.e[0].a.push({ id: 'j', n: 'J', t: 'TIMESTAMP', def: 'CURRENT_TIMESTAMP', pk: false }, { id: 's', n: 'S', t: 'SERIAL', pk: false });
   const before = ddl.sql(bad, 'sqlserver', { header: false }); assert.strictEqual(refused(bad).length, 3);
   for (const re of [/\n    C +JSON_OBJECT +NULL,/, /\n    J +timestamp +DEFAULT CURRENT_TIMESTAMP NULL,/, /\n    S +int IDENTITY\(1,1\) +NULL,/]) assert.match(before, re); lacks(before, 'refuses'); lacks(before, 'Msg ');
-  assert.strictEqual(ddl.sql(bad, 'sqlserver', { header: false }), before, 'linting does not change the script'); assert.deepStrictEqual(Object.keys(refused(bad)[0]).sort(), ['level', 'msg', 'refused']);
+  assert.strictEqual(ddl.sql(bad, 'sqlserver', { header: false }), before, 'linting does not change the script'); assert.deepStrictEqual(Object.keys(refused(bad)[0]).sort(), ['ids', 'level', 'msg', 'refused']);
   // every listed name is a logical type, and the lists exist where the engine tests read them
   for (const f of PL.families({ gen: true })) for (const [k, l] of Object.entries(f.rejects || {})) { assert.ok(f.maps[k], f.id + ': ' + k + ' is a grid'); for (const n of l) assert.ok(TM.LOGICAL_LIST.includes(n), f.id + ' ' + k + ': ' + n); }
   assert.ok(PL.resolve('mysql', 'mysql', 'MySQL 8.x').rejects.includes('JSON_OBJECT') && PL.defaultProfile('oracle').rejects.includes('COUNTER') && PL.resolve('db2', 'db2', 'IBM Db2 for LUW 11.x-12.x').rejects.includes('VECTOR'));

@@ -709,17 +709,20 @@ const lintCounts = L => { const n = lv => L.filter(x => x.level === lv).length, 
 function lint(M00, d = M00.target || 'postgres') {
   const M0 = MD.activeView(M00), M = JSON.parse(JSON.stringify(M0)); // (an independent physical model is linted as itself)
   M.r.filter(r => relDdl(r).nm).forEach(r => MD.resolveNM(M, r.id));
-  const out = [], add = (level, msg) => out.push({ level, msg });
-  const prof = PL.resolve(d, M.platform, M.version, M.mapping), faults = COL_FAULTS[d] || [], gen = genOf(M.gen, d), refuse = (at, why) => out.push({ level: 'warn', msg: `${at}: ${PL.label(prof)} refuses ${why}. The script is left as generated; change the column before running it.`, refused: true });
-  MD.rawProblems(M0).forEach(p => add('error', 'Unsafe SQL: ' + p.msg + '. Export is blocked until this is fixed.'));
+  // ids: the entities a finding is about (Review My Model filters a selection by them); none for a finding about the whole model
+  let ids;
+  const out = [], add = (level, msg, of = ids) => out.push({ level, msg, ...(of && { ids: of }) });
+  const prof = PL.resolve(d, M.platform, M.version, M.mapping), faults = COL_FAULTS[d] || [], gen = genOf(M.gen, d), refuse = (at, why) => out.push({ level: 'warn', msg: `${at}: ${PL.label(prof)} refuses ${why}. The script is left as generated; change the column before running it.`, refused: true, ids });
+  MD.rawProblems(M0).forEach(p => add('error', 'Unsafe SQL: ' + p.msg + '. Export is blocked until this is fixed.', p.id && [p.id]));
   const maxLen = NAMEMAX[d], seenT = new Map(), keyed = new Set(); // keyed: columns that are part of a key or an index
   for (const e of M.e) { e.a.filter(a => a.pk || a.uq).forEach(a => keyed.add(a.id)); (e.idx || []).forEach(i => i.cols.forEach(c => keyed.add(c))); }
   const tooLong = (kind, name, where) => { if (name.length > maxLen) add('error', `${kind} name "${name}"${where} is longer than ${maxLen} characters for ${d}.`); else if (d === 'oracle' && name.length > 30) add('warn', `${kind} name "${name}"${where} is longer than 30 characters; Oracle before 12.2 rejects it.`); };
   for (const e of M.e) {
     if (e.lo) continue; // logical only
+    ids = [e.id];
     const t = fold(d, tname(e));
     const tk = t.toLowerCase(); // the database folds unquoted names, so names that differ only in case collide
-    if (seenT.has(tk)) add('error', `Two entities map to table "${t}" (${seenT.get(tk)} and ${e.n}).`); else seenT.set(tk, e.n);
+    if (seenT.has(tk)) add('error', `Two entities map to table "${t}" (${seenT.get(tk).n} and ${e.n}).`, [seenT.get(tk).id, e.id]); else seenT.set(tk, e);
     tooLong('Table', t, '');
     if (!gen.owner && t.includes('.')) add('warn', `${e.n}: the part before the last dot of "${t}" is the owner, and Generate Owner is off, so the script writes the table as "${t.split('.').pop()}" and a script read back has no "${t.slice(0, t.lastIndexOf('.'))}".`);
     if (!e.a.some(a => a.pk)) add('warn', `${e.n} has no primary key.`);
@@ -769,14 +772,16 @@ function lint(M00, d = M00.target || 'postgres') {
       if (seenT.has(fold(d, i.pn || physName(i.n)).toLowerCase()) && d === 'postgres') add('error', `Index "${i.n}" has the same name as a table (Postgres shares one namespace).`);
     }
   }
-  for (const r of M.r) if (!r.lo && !r.dng) for (const w of riUnwritten(M, d, r.trg && r.trg.p)) add('warn', `Relationship ${(MD.ent(M, r.p) || {}).n} -> ${(MD.ent(M, r.c) || {}).n}: ${w} is set, but the ${PL.label(prof)} script this tool writes cannot express it; the foreign key is written without it.`);
+  ids = undefined;
+  for (const r of M.r) if (!r.lo && !r.dng) for (const w of riUnwritten(M, d, r.trg && r.trg.p)) add('warn', `Relationship ${(MD.ent(M, r.p) || {}).n} -> ${(MD.ent(M, r.c) || {}).n}: ${w} is set, but the ${PL.label(prof)} script this tool writes cannot express it; the foreign key is written without it.`, [r.p, r.c]);
   if (DUP_INDEX[d] && !MD.rawProblems(M0).length) for (const t of toSchema(M, d, M.gen).tables) { // (the tables as the script writes them: the generator's own keys and indexes)
     const keys = new Map([...(t.pk.length ? [[t.pk.join('\0'), 'primary key']] : []), ...t.uniques.map(u => [u.cols.join('\0'), 'unique key'])]);
-    for (const i of t.indexes) { const k = keys.get(i.cols.join('\0')); if (k) out.push({ level: DUP_INDEX[d].level, msg: `${t.name}: index ${i.name} is on the same columns (${i.cols.join(', ')}) as the ${k}; ${DUP_INDEX[d].then}.`, ...(DUP_INDEX[d].refused ? { refused: true } : {}) }); }
+    for (const i of t.indexes) { const k = keys.get(i.cols.join('\0')); if (k) out.push({ level: DUP_INDEX[d].level, msg: `${t.name}: index ${i.name} is on the same columns (${i.cols.join(', ')}) as the ${k}; ${DUP_INDEX[d].then}.`, ids: [t.key], ...(DUP_INDEX[d].refused ? { refused: true } : {}) }); }
   }
   if (LAKE[d]) {
     for (const e of M.e) {
-      if (d === 'snowflake' && (M.metrics || []).length && e === M.e[0]) add('warn', `${M.metrics.length} Databricks metric view(s) are not exported to Snowflake (it has its own semantic views).`);
+      ids = [e.id];
+      if (d === 'snowflake' && (M.metrics || []).length && e === M.e[0]) add('warn', `${M.metrics.length} Databricks metric view(s) are not exported to Snowflake (it has its own semantic views).`, null);
       if (d === 'databricks' && ((e.ak || []).length || e.a.some(a => a.uq)) && !e.a.some(a => a.uq)) add('warn', `${e.n}: Databricks has no UNIQUE constraint; alternate keys are not exported.`);
       if (d === 'databricks' && e.a.some(a => a.uq)) add('warn', `${e.n}: Databricks has no UNIQUE constraint; it is not exported.`);
       if (e.idx && e.idx.some(i => i.cols.length && (d === 'databricks' || i.uq))) add('warn', `${e.n}: ${d === 'databricks' ? 'Databricks writes only non-unique indexes (as bloom filters)' : 'Snowflake writes no unique indexes'}; the others are not exported.`);
@@ -786,6 +791,7 @@ function lint(M00, d = M00.target || 'postgres') {
       if (Object.keys(e.tags || {}).length > 50 && d === 'snowflake') add('error', `${e.n} has more than 50 tags; Snowflake allows 50 per object.`);
     }
   }
+  ids = undefined;
   if ((M.dbusers || []).length + (M.dbroles || []).length && d !== 'sqlserver' && d !== 'oracle') add('warn', `Users and roles are written for SQL Server and Oracle only; they are not exported to ${d}.`);
   if (d === 'oracle' && (M.dbusers || []).some(u => u.pw)) add('warn', 'An Oracle user password is written into the script as typed (a quoted literal): keep real passwords out of the model.');
   for (const p of M.procs || []) {
