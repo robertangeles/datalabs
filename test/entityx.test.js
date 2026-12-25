@@ -10,7 +10,10 @@ const bad = (M, re) => { const v = MD.validate(M); assert.ok(v && re.test(v), `e
   assert.ok(!/INDEX ak1/.test(D.sql(M, 'postgres')), 'alternate keys are generated only when the wizard option is ticked');
   assert.match(D.sql(M, 'postgres', { akIdx: true }), /CREATE UNIQUE INDEX ak1 ON "Customer"\("Email", "Joined"\)\n;/);
   assert.ok(!/UNIQUE/.test(D.sql(M, 'databricks', { akIdx: true })), 'no UNIQUE is exported for Databricks');
-  assert.ok(D.lint(M, 'databricks').some(l => /alternate keys are not exported/.test(l.msg)) || cust.a.some(a => a.uq), 'says so');
+  const said = X => D.lint(X, 'databricks').map(l => l.msg).filter(m => /UNIQUE constraints for Databricks/.test(m)).join();
+  assert.match(said(M), /so the constraint is left out/, 'a unique column: says the constraint is left out');
+  const K = clone(M); att(K, 'cust', 'Email').uq = false;
+  assert.match(said(K), /so alternate keys are left out/, 'an alternate key with no unique column says so too');
   MD.delAttr(M, att(M, 'cust', 'Joined').id); assert.deepStrictEqual(cust.ak, [], 'deleting a key column drops the key');
   const L = mk(); find(L.M, 'cust').lo = true;
   const out = D.sql(L.M, 'postgres'); assert.ok(!/CREATE TABLE "Customer"\(/.test(out)); assert.ok(!/REFERENCES "Customer"\(/.test(out), 'no FK to a logical-only entity');

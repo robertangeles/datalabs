@@ -783,7 +783,7 @@ function lint(M00, d = M00.target || 'postgres') {
       ids = [e.id];
       if (d === 'snowflake' && (M.metrics || []).length && e === M.e[0]) add('warn', `${M.metrics.length} Databricks metric view(s) are not exported to Snowflake (it has its own semantic views).`, null);
       if (d === 'databricks' && ((e.ak || []).length || e.a.some(a => a.uq)) && !e.a.some(a => a.uq)) add('warn', `${e.n}: DataLabs does not export UNIQUE constraints for Databricks, so alternate keys are left out.`);
-      if (d === 'databricks' && e.a.some(a => a.uq)) add('warn', `${e.n}: DataLabs does not export UNIQUE constraints for Databricks, so it is left out.`);
+      if (d === 'databricks' && e.a.some(a => a.uq)) add('warn', `${e.n}: DataLabs does not export UNIQUE constraints for Databricks, so the constraint is left out.`);
       if (e.idx && e.idx.some(i => i.cols.length && (d === 'databricks' || i.uq))) add('warn', `${e.n}: ${d === 'databricks' ? 'Databricks writes only non-unique indexes (as bloom filters)' : 'Snowflake writes no unique indexes'}; the others are not exported.`);
       if (!e.sc && M.catalog) add('warn', `${e.n} has no schema, so it is created in the default schema of ${M.catalog}.`);
       const pk = e.a.filter(a => a.pk); if (pk.length && d === 'databricks' && pk.some(a => a.nn === false)) add('warn', `${e.n}: Databricks needs primary key columns to be NOT NULL.`);
