@@ -10,7 +10,10 @@
   const provider = el('select', { ariaLabel: 'Provider' }), model = el('input', { ariaLabel: 'Model name', placeholder: 'Model name' });
   const mode = el('select', { ariaLabel: 'Mode' }, el('option', { value: 'ask', textContent: 'Ask' }), el('option', { value: 'propose', textContent: 'Change model' }));
   const question = el('textarea', { ariaLabel: 'Question', placeholder: 'Ask about the open model', rows: 3 });
-  const body = el('pre', { tabIndex: 0, ariaLabel: 'Exact request' }), size = el('p', {}), unsorted = el('p', { id: 'ai-unclassified' }), review = el('div', {}, size, unsorted, body);
+  const body = el('pre', { tabIndex: 0, ariaLabel: 'Exact request' }), size = el('p', {}), unsorted = el('p', { id: 'ai-unclassified' }), described = el('p', { id: 'ai-descriptions' }), review = el('div', {}, size, unsorted, described, body);
+  // Off by default, kept per open model: a replaced model is a new M.e, so it starts off again.
+  const shared = new WeakSet(), share = el('input', { type: 'checkbox', onchange: () => { shared[share.checked ? 'add' : 'delete'](M.e); } });
+  const shareRow = el('label', { className: 'chk' }, share, ' Send table and column descriptions typed in DataLabs');
   const ask = button('Preview', preview), sendIt = button('Send', send), stop = button('Cancel', cancel);
   question.style.cssText = 'width:100%;box-sizing:border-box;margin-top:6px';
   body.style.cssText = turns.style.cssText = 'max-height:28vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text';
@@ -18,7 +21,7 @@
 
   // idle: edit and preview. review: the form is locked, so what is shown is what Send sends. busy: waiting for main.
   function show(state, message = '') {
-    for (const c of [provider, model, mode, question]) c.disabled = state !== 'idle';
+    for (const c of [provider, model, mode, question, share]) c.disabled = state !== 'idle';
     ask.hidden = state !== 'idle'; ask.disabled = !provider.value;
     review.hidden = !previewId;
     sendIt.hidden = state !== 'review'; stop.hidden = state === 'idle';
@@ -34,7 +37,7 @@
     show('busy', 'Preparing the preview…');
     base = change ? snap() : null; // the model the proposal is made against
     const r = await call(() => api.ai.preview({ docId: doc.id, model: change ? JSON.parse(base) : M, provider: provider.value, modelName, mode: mode.value,
-      ...(change && { namespace: VIEW }), question: question.value }));
+      ...(change && { namespace: VIEW }), question: question.value, descriptions: share.checked }));
     if (mine !== step) return;
     if (!r.previewId) return show('idle', r.error);
     previewId = r.previewId;
@@ -44,6 +47,11 @@
     const n = r.unclassified.length;
     unsorted.hidden = !n;
     unsorted.textContent = `${n} ${n === 1 ? 'table has' : 'tables have'} no classification and will be sent: ${r.unclassified.join(', ')}`;
+    const ds = r.descriptions;
+    described.hidden = !ds;
+    if (ds) described.textContent = [`Descriptions sent: ${ds.sent}, including those of unclassified tables.`,
+      ds.notTyped && `${ds.notTyped} not sent: not typed in DataLabs (edit one to send it).`,
+      ds.omitted.length && `${ds.omitted.length} not sent: excluded name or credential-like text in ${ds.omitted.join(', ')}.`].filter(Boolean).join(' ');
     show('review', r.warning);
     body.scrollTop = 0; body.focus(); // not Send: a second Enter must not send
   }
@@ -110,7 +118,7 @@
   }
 
   const dlg = el('dialog', { id: 'ai-chat', className: 'wide', ariaLabel: 'AI Assistant', onclose: () => { if (!stop.hidden) cancel(); } },
-    el('h3', { textContent: 'AI Assistant' }), notice, turns, provider, model, mode, question, review, said,
+    el('h3', { textContent: 'AI Assistant' }), notice, turns, provider, model, mode, question, shareRow, review, said,
     el('menu', {}, button('Help', () => openDialogHelp('ai-chat')), ask, sendIt, stop, button('Close', () => dlg.close())));
   document.body.append(dlg);
   document.head.append(el('link', { rel: 'stylesheet', href: 'ai-review-dialog.css' }));
@@ -124,6 +132,7 @@
     if (start) { mode.value = start.mode; question.value = start.question; }
     if (!chats.has(doc)) chats.set(doc, el('div', {}));
     turns.replaceChildren(chats.get(doc));
+    share.checked = shared.has(M.e);
     provider.replaceChildren(...Object.entries({ local: 'the local model', ...AI_HOSTED }).filter(([id]) => terms[id]).map(([value, textContent]) => el('option', { value, textContent })));
     if (terms[was]) provider.value = was;
     show('idle', provider.value ? '' : 'Set up a provider first: Help, then AI Assistant setup.');
