@@ -63,6 +63,7 @@
       "ai-providers.js",
       "ai-redact.js",
       "ai-main.js",
+      "ai-ui.js",
       "ai-setup.js",
       "ai-first-run.js",
       "ai-help.js",
