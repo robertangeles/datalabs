@@ -56,6 +56,18 @@ module.exports = test => {
       const before = await page.evaluate(() => snap());
       await page.keyboard.press('F1'); await page.click('#ai-guide');
 
+      // Typed words survive Close, a change of button and a change of step; the starter text is not repeated
+      const typed = 'We lend books. ';
+      await guide('Ask about this step'); await question.press('Control+End'); await question.pressSequentially(typed); await press('Close');
+      await guide('Suggest changes');
+      assert.match(await question.inputValue(), /^I am on the step "Find the entities"\. Propose [^\n]*\nIn my own words: We lend books\. $/);
+      await press('Close'); await guide('Skip'); await guide('Ask about this step');
+      assert.match(await question.inputValue(), /^I am on the step "Give each entity a key"\. Look [^\n]*\nIn my own words: We lend books\. $/);
+      // A rewritten starter is the user's text too, and an emptied box stays empty
+      await question.fill('My own question'); await press('Close'); await guide('Back'); await guide('Ask about this step');
+      assert.match(await question.inputValue(), /In my own words: My own question$/);
+      await question.fill(''); await press('Close');
+
       // Ask: the question names the step, the user adds the need, and the bytes shown are the bytes sent
       await guide('Ask about this step');
       assert.match(await question.inputValue(), /Find the entities/);

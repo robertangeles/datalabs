@@ -4,7 +4,7 @@
   const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
   const button = (textContent, onclick) => el('button', { type: 'button', textContent, onclick });
   const chats = new WeakMap(); // document -> its answered turns, for this run only
-  let doc, base = null, previewId = '', step = 0; // step: a reply from an earlier step (closed, cancelled) is ignored
+  let doc, base = null, starter = '', previewId = '', step = 0; // step: a reply from an earlier step (closed, cancelled) is ignored
 
   const notice = el('p', { role: 'status' }), said = el('p', { role: 'status' }), turns = el('div', {});
   const provider = el('select', { ariaLabel: 'Provider' }), model = el('input', { ariaLabel: 'Model name', placeholder: 'Model name' });
@@ -129,7 +129,10 @@
     closeHelp();
     if (dlg.open && !stop.hidden) return; // back from the chat's own Help: keep the review or the request in flight
     if (doc !== curDoc) { question.value = notice.textContent = ''; doc = curDoc; }
-    if (start) { mode.value = start.mode; question.value = start.question; }
+    if (start) { // swap Guide me's last starter text for the new one, and keep what the user typed
+      const typed = question.value.startsWith(starter) ? question.value.slice(starter.length) : question.value;
+      mode.value = start.mode; starter = start.question; question.value = starter + typed;
+    }
     if (!chats.has(doc)) chats.set(doc, el('div', {}));
     turns.replaceChildren(chats.get(doc));
     share.checked = shared.has(M.e);
