@@ -1,4 +1,6 @@
-# `ci-ok` (advisory)
+# `ci-ok` (advisory, paused)
+
+**Paused:** the workflow has no automatic triggers and publishes nothing, because without a posted `qa-pass` it marked every open PR red. Once QA can post `qa-pass`, restore the `pull_request_target`, `workflow_run` and `status` triggers from #71. The rest of this page describes it when active.
 
 The six required checks are unchanged. This check is a point-in-time report, not a merge control. Actions app `15368` identifies GitHub Actions, not a particular trusted workflow. GitHub also [warns that manually created Actions check runs can attach to a different check suite](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks#check-runs-created-with-github_token-stay-expected). Do not cut over or enable auto-merge on this evidence.
 
