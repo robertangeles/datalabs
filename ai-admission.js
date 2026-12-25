@@ -1,4 +1,4 @@
-// One-use admission of reviewed send bytes. Main only and dormant: nothing registers it.
+// One-use admission of reviewed send bytes. Main only; ai-main.js wires it for the preview launch.
 const { randomUUID, createHash } = require('node:crypto');
 const { redact } = require('./ai-redact.js');
 
