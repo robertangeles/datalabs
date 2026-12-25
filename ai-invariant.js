@@ -126,17 +126,22 @@ function invariant({ baseModel, aliasMap, sentText, scope = null, switches }) {
     // Check each leaf in an atomic insert/delete, not just its containing object's ID.
     function objectFields(k, info, creating) {
       const { o, path } = info;
+      // syncFks copies the parent key's text onto the foreign key it generates, and records it in fk.ns.
+      const parent = creating && k === 'a' && newFk.has(o.id) ? next.a.get(fkLinks(o)[0].ref)?.o : undefined;
+      const copied = (field, value) => ['d', 'note'].includes(field) && value === parent?.[field];
       for (const [field, value] of Object.entries(o)) {
         const p = [...path, field];
         if (k === 'e' && field === 'a') continue; // checked as individual attribute objects below
         if (field === 'd' && (k !== 'r' || !creating) && textSent(creating ? undefined : info, field) && !(creating && newFk.has(o.id))) continue;
+        if (copied(field, value)) continue;
         if (field === 'no' && k !== 'a' || k === 'e' && ['x', 'y'].includes(field) && (!creating || value === 0)) continue;
         const allowed = { e: 'id n', a: 'id n t pk nn fk', r: 'id p c ident card opt copt cd' };
         const rule = own(REGISTER[k.toUpperCase()], field);
         if (rule?.cls !== 'S' || creating && !allowed[k].split(' ').includes(field)) refuse(p);
         // Only these structured S fields may be removed/created; check their children too.
         if (field === 'fk') {
-          for (const key of Object.keys(value)) if (!['rel', 'ref', 'role', 'also'].includes(key)) refuse([...p, key]);
+          for (const key of Object.keys(value)) if (!['rel', 'ref', 'role', 'also'].includes(key) &&
+            !(key === 'ns' && Object.entries(value.ns).every(([f, v]) => copied(f, v)))) refuse([...p, key]);
           for (const [i, link] of (value.also || []).entries()) for (const key of Object.keys(link))
             if (own(REGISTER.FKLink, key)?.cls !== 'S') refuse([...p, 'also', i, key]);
         } else if (field === 'pt') for (const key of Object.keys(value)) {
