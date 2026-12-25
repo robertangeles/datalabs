@@ -11,17 +11,51 @@
   // A key typed but not saved must not stay in the page once its window closes.
   const wipe = box => box.querySelectorAll('input[type=password]').forEach(i => { i.value = ''; });
   dlg.onclose = () => wipe(root);
-  // MCP Server sits after Options on the ribbon, and so in Ctrl+K, only while the assistant is on.
-  const item = { cmd: 'mcp', icon: 'props', label: 'MCP Server', tip: 'Start or stop the local MCP server for this run', big: 1 };
+  // These two sit after Options on the ribbon, and so in Ctrl+K, only while the assistant is on.
+  const items = [{ cmd: 'mcp', icon: 'props', label: 'MCP Server', tip: 'Start or stop the local MCP server for this run', big: 1 },
+    { cmd: 'mcpShared', icon: 'props', label: 'Shared with your AI client', tip: 'See exactly what DataLabs returned to the connected AI client', big: 1 }];
   const settings = SH.RIBBON.find(([id]) => id === 'help')[2].find(([id]) => id === 'help.options')[2];
-  const options = $('bar').querySelector('[data-cmd=options]').closest('.rcol'), column = options.cloneNode(true), face = column.querySelector('button');
-  face.dataset.cmd = item.cmd; face.title = item.tip; face.ariaLabel = face.querySelector('.lb').textContent = item.label; delete face.dataset.tip0;
+  const options = $('bar').querySelector('[data-cmd=options]').closest('.rcol');
+  const columns = items.map(item => {
+    const column = options.cloneNode(true), face = column.querySelector('button');
+    face.dataset.cmd = item.cmd; face.title = item.tip; face.ariaLabel = face.querySelector('.lb').textContent = item.label; delete face.dataset.tip0;
+    return column;
+  });
   CMDS.mcp = async () => { const r = await api.ai.mcp(); if (r.error) toast(r.error); };
   EMPTY_OK.add('mcp');
+  // Shared with your AI client: main's own copy of each result this connection received, as text.
+  const shared = el('dialog', { id: 'mcp-shared', className: 'wide', ariaLabel: 'Shared with your AI client' });
+  const state = el('p', { role: 'status' }), list = el('div'), foot = el('menu', {});
+  foot.append(el('button', { type: 'button', textContent: 'Close', onclick: () => shared.close() }));
+  shared.append(el('h3', { textContent: 'Shared with your AI client' }), el('p', { textContent: 'This shows the last five results DataLabs returned on this connection. It does not show what your client sends onward. It clears when the client disconnects.' }), state, list, foot);
+  document.body.append(shared);
+  let asked = 0;
+  const paint = async () => {
+    const mine = ++asked;
+    if (!shared.open) return;
+    const { running, connected, results } = await api.ai.mcpShared();
+    if (mine !== asked || !shared.open) return;
+    state.textContent = !running ? 'The MCP server is off.' : !connected ? 'Waiting for a client.' : results.length ? `Connected. Results shown: ${results.length}.` : 'Connected. Nothing shared yet.';
+    // Keep entries already on screen, so focus and scrolling survive a new result.
+    const old = new Map([...list.children].map(n => [n.dataset.seq, n]));
+    const next = results.map(({ seq, tool, bytes, body }) => {
+      if (old.has(String(seq))) return old.get(String(seq));
+      const entry = el('section'), title = `${tool}: ${bytes} bytes`, text = el('pre', { textContent: body, tabIndex: 0, ariaLabel: title });
+      text.style.cssText = 'max-height:24vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;direction:ltr;unicode-bidi:isolate';
+      entry.dataset.seq = seq; entry.append(el('strong', { textContent: title }), text);
+      return entry;
+    });
+    for (const n of old.values()) if (!next.includes(n)) n.remove();
+    next.forEach((n, i) => { if (list.children[i] !== n) list.insertBefore(n, list.children[i] ?? null); });
+  };
+  shared.onclose = () => { asked++; list.replaceChildren(); };
+  api.ai.onMcpChanged(paint);
+  CMDS.mcpShared = () => { if (!shared.open) shared.showModal(); return paint(); };
+  EMPTY_OK.add('mcpShared');
   const showMcp = async reply => {
     const on = (await api.optionsGet())['ai.on'];
-    settings.splice(1, 1, ...on ? [item] : []);
-    if (on) options.after(column); else column.remove();
+    settings.splice(0, settings.length, ...settings.filter(i => !items.includes(i)));
+    if (on) { settings.splice(1, 0, ...items); options.after(...columns); } else { columns.forEach(c => c.remove()); shared.close(); }
     SH.update(); return reply;
   };
   showMcp();

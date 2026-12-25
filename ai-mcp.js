@@ -15,7 +15,8 @@ function createAiMcp({ on, confirm, window, openDocs, audit }) {
     const open = await window().webContents.mainFrame.executeJavaScript(SNAPSHOT);
     if (on() && mcp.running && openDocs.has(open?.docId)) return open.model;
   }
-  const mcp = createMcpServer({ tools: createMcpTools({ readModel, audit }), approve: async (name, signal) => await confirm({ signal, message: `Allow MCP client “${name}”?`,
+  const changed = () => { const win = window(); if (win && !win.isDestroyed()) win.webContents.send('ai:mcpChanged'); };
+  const mcp = createMcpServer({ changed, tools: createMcpTools({ readModel, audit }), approve: async (name, signal) => await confirm({ signal, message: `Allow MCP client “${name}”?`,
     detail: `Client names are self-reported. The client can read the open model, without excluded objects. ${WARNING}`, button: 'Allow this connection' }) && mcp.running && on() && !signal.aborted });
   const stop = () => { epoch++; return mcp.stop(); };
 
@@ -33,7 +34,9 @@ function createAiMcp({ on, confirm, window, openDocs, audit }) {
       return {};
     } catch { return { error: 'Cannot start the private MCP socket. Check whether another DataLabs instance is using it.' }; } finally { asking = false; }
   }
-  return { configure, stop };
+  // What the connected client received, for the page to show. Nothing once the assistant is off.
+  const shared = () => on() ? { running: mcp.running, ...mcp.shared() } : { running: false, connected: false, results: [] };
+  return { configure, stop, shared };
 }
 
 module.exports = { createAiMcp };
