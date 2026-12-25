@@ -13,7 +13,7 @@ contextBridge.exposeInMainWorld('api', {
     revokeKey: provider => ipcRenderer.invoke('ai:revokeKey', { provider }), clearLog: () => ipcRenderer.invoke('ai:clearLog'),
     port: port => ipcRenderer.invoke('ai:port', { port }),
     preview: request => ipcRenderer.invoke('ai:preview', request), send: (docId, previewId) => ipcRenderer.invoke('ai:send', { docId, previewId }),
-    cancel: docId => ipcRenderer.invoke('ai:cancel', { docId }),
+    claim: (docId, proposalId, model) => ipcRenderer.invoke('ai:claim', { docId, proposalId, model }), cancel: docId => ipcRenderer.invoke('ai:cancel', { docId }),
   },
   recoverySave: call('recovery:save'), recoveryLoad: call('recovery:load'), recoveryClear: call('recovery:clear'),
   confirm: call('dialog:confirm'), info: call('dialog:info'), sqlDefault: call('sql:default'), sqlPick: call('sql:pick'), sqlWrite: call('sql:write'), rdfDir: call('rdf:dir'), rdfPick: call('rdf:pick'), rdfWrite: call('rdf:write'),

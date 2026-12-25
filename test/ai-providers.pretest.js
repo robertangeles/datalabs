@@ -1,3 +1,4 @@
+const { INSTRUCTIONS } = require('../ai-payload');
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
@@ -107,7 +108,7 @@ for (const [name, [path, headers, body]] of Object.entries(golden)) {
   });
   test(`${name} propose mode changes only the fixed instruction`, () => {
     const ask = request(payload, [], 'model', 'ask');
-    assert.deepEqual(request(payload, [], 'model', 'propose'), { ...ask, body: ask.body.replace('Answer questions about the model.', 'Propose model changes for review.') });
+    assert.deepEqual(request(payload, [], 'model', 'propose'), { ...ask, body: ask.body.replace(INSTRUCTIONS.ask, () => JSON.stringify(INSTRUCTIONS.propose).slice(1, -1)) });
     assert.throws(() => request(payload, [], 'model', 'tool'), /mode/i);
   });
   test(`${name} rejects invalid model names before constructing a request`, () => {

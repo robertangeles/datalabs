@@ -1,11 +1,16 @@
 // Per-document assistant sessions: compose the preview, keep in-memory history, one send at a time.
 // Main only; ai-main.js wires it for the preview launch. Closing the app forgets every conversation.
+const { createHash, randomUUID } = require('node:crypto');
 const { build, checkRequestBody } = require('./ai-payload.js');
 const { TARGETS, WIRES } = require('./ai-providers.js');
 const { redactQuestion } = require('./ai-redact.js');
+const { propose } = require('./ai-worker.js');
 
 const AUDIT_WARNING = 'The AI log could not be updated.';
 const MASK_WARNING = 'Something in your question looked like a key or password, so it was masked.';
+const REFUSED = 'The proposed change was refused. Your model has not changed.';
+const STALE = 'This proposal can no longer be used. Ask again.';
+const hash = model => createHash('sha256').update(JSON.stringify(model) ?? '').digest('hex');
 const SHOWN = new Set(['EXCLUDED_NAME', 'PAYLOAD_TOO_LARGE', 'COMBINING_MARKS']); // safe, fixed-format messages
 // Structure only: no model text or SQL literal is in the payload.
 const SW = { text: false, imported_text: false, literals_masked: true };
@@ -40,34 +45,49 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
     // A deleted object counts as excluded: its name is still in the old turns.
     if (gone.length) return gone.some(id => /^[EV]:/.test(id) && scope && !scope.has(id.slice(2))) ? 'selection_narrowed' : 'excluded_changed';
   }
+  const log = async row => { try { return (await audit.append({ v: 1, ts: new Date().toISOString(), app, ...row }))?.ok === true; } catch { return false; } };
+  // Checks the reply off the main thread and keeps the result until one claim. Never asks the provider again.
+  async function review(s, { previewId, provider, modelName, job, modelHash }, text, signal) {
+    let result;
+    try { result = await propose({ ...job, text }, signal); } catch { return { error: signal.aborted ? 'Cancelled.' : REFUSED }; }
+    if (signal.aborted) return { error: 'Cancelled.' };
+    const { model, groups, counts } = result, proposalId = randomUUID();
+    s.proposal = { proposalId, previewId, provider, modelName, modelHash, model };
+    const logged = await log({ event: 'proposal', req: previewId, provider, model: modelName,
+      changes: { add: counts.Additions, modify: counts.Changes + counts.Descriptions, rename: counts.Renames, delete: counts.Deletions } });
+    return signal.aborted ? { error: 'Cancelled.' } : { proposalId, groups, counts, ...(!logged && { warning: AUDIT_WARNING }) };
+  }
   function cancel(docId) {
     admission.invalidate(docId);
     const s = sessions.get(docId);
-    if (s) { s.pending = null; s.inflight?.abort(); }
+    if (s) { s.pending = s.proposal = null; s.inflight?.abort(); }
   }
 
   return {
     // Only these fields are read. In particular overrideIds and excludeLaw are never taken from the request.
-    async preview(docId, { model, scope = null, excludedIds, provider, modelName, mode, question: typed }) {
+    async preview(docId, { model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed }) {
       const s = session(docId);
       if (s.inflight) return { error: 'busy' };
-      s.pending = null;
+      s.pending = s.proposal = null;
       admission.invalidate(docId);
       try {
         if (typeof typed !== 'string' || !typed.trim()) return { error: 'Type a question first.' };
         const question = redactQuestion(typed); // only the masked text reaches the preview, the sent bytes and the history
         const wire = Object.hasOwn(TARGETS, provider) && WIRES[TARGETS[provider].wire];
         if (!wire) return { error: 'Choose a provider first.' };
+        const proposing = mode === 'propose';
+        if (proposing && namespace !== 'logical') return { error: 'Changes can be proposed only for the logical model.' };
         // The selection is applied first; the size limit then measures only what would be sent.
-        const { payload, deniedNames, sentIds, counts } = build(model, scope, { excludedIds });
+        const { payload, deniedNames, sentIds, counts, aliasMap, sentText } = build(model, scope, { excludedIds });
         const reason = dropReason(s, provider, sentIds, scope);
         const logged = reason ? dropHistory(s, reason) : true;
         const request = wire.request(`${payload}\n\n${question}`, s.history, modelName, mode);
         const { payload: body, bytes, estimatedTokens } = checkRequestBody(request.body, deniedNames);
         const doc = docPath(docId);
-        const { previewId } = admission.preview(docId, { provider, model: modelName, path: request.path, body, parse: wire.parse,
+        const { previewId } = admission.preview(docId, { provider, model: modelName, path: request.path, body, parse: (status, bodyText, key) => wire.parse(status, bodyText, key, mode),
           meta: { ...(doc && { doc }), ...counts, turns: s.history.length, sw: SW } });
-        s.pending = { previewId, provider, sentIds, question, shown: { bytes, objects: counts.n_sent, turns: s.history.length } };
+        s.pending = { previewId, provider, sentIds, question, modelName, shown: { bytes, objects: counts.n_sent, turns: s.history.length },
+          ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds } } }) };
         const ok = await logged;
         const warning = [question !== typed && MASK_WARNING, !ok && AUDIT_WARNING].filter(Boolean).join(' ');
         return { previewId, body, bytes, estimatedTokens, ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
@@ -86,6 +106,11 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // cancelled, closed or turned off while asking
         const reply = await admission.send(docId, previewId, flight.signal);
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // a late answer is not shown or remembered
+        // A proposal is not remembered as a turn: its aliases belong to this preview only.
+        if (turn.job && typeof reply.answer === 'string') {
+          const reviewed = await review(s, turn, reply.answer, flight.signal);
+          return reply.warning && !reviewed.error ? { ...reviewed, warning: reply.warning } : reviewed;
+        }
         if (typeof reply.answer === 'string') {
           s.history.push({ question: turn.question, answerText: reply.answer });
           s.provider = turn.provider;
@@ -95,6 +120,15 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         }
         return reply;
       } finally { s.inflight = null; }
+    },
+    // model is the document's model now. One claim uses the proposal up, whether or not it still fits.
+    async claim(docId, { proposalId, model }) {
+      const s = sessions.get(docId), p = s?.proposal;
+      if (!p || p.proposalId !== proposalId) return { error: STALE };
+      s.proposal = null;
+      if (hash(model) === p.modelHash) return { model: p.model };
+      const logged = await log({ event: 'refused_stale', req: p.previewId, provider: p.provider, model: p.modelName, reason: 'stale' });
+      return { error: 'The model changed after this proposal was made. Ask again.', ...(!logged && { warning: AUDIT_WARNING }) };
     },
     cancel,
     // The document closed: forget it. A late answer finds no session to write to.

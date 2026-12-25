@@ -14,6 +14,15 @@ test('the deadline rejects with a timeout message and terminates the worker', { 
   assert.equal(terminate.mock.calls[0].this.threadId, -1);
 });
 
+test('abort stops a running worker without waiting for the deadline', { timeout: 1500 }, async t => {
+  const terminate = t.mock.method(Worker.prototype, 'terminate'), stop = new AbortController();
+  const pending = offThread(script, 'hang', { ms: 10_000, mb: 32, signal: stop.signal });
+  stop.abort();
+  await assert.rejects(pending, { code: 'ERR_OFFTHREAD_ABORTED' });
+  await assert.rejects(offThread(script, 'hang', { ms: 10_000, mb: 32, signal: stop.signal }), { code: 'ERR_OFFTHREAD_ABORTED' });
+  assert.equal(terminate.mock.callCount(), 1);
+});
+
 test('hitting the worker heap budget rejects as out of memory', { timeout: 10000 }, async () => {
   await assert.rejects(offThread(script, 'oom', { ms: 8000, mb: 16 }), {
     code: 'ERR_WORKER_OUT_OF_MEMORY', message: 'Worker ran out of memory.',

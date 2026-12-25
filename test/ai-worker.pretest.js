@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { propose } = require('../ai-worker');
-const { syncFks, syncConcepts, syncPhysical } = require('../model');
+const { mountOwned, syncFks, syncConcepts, syncPhysical } = require('../model');
 const { build } = require('../ai-payload');
 
 function preview() {
@@ -116,6 +116,90 @@ test('invalid descriptions and unresolved recursive FKs never return review rows
   const job = preview();
   await assert.rejects(propose({ ...job, ops: [{ op: 'setEntityDesc', e: 'E1', d: 'GO' }] }), /Invalid proposal model:/);
   await assert.rejects(propose({ ...job, ops: [{ op: 'addRel', p: 'E1', c: 'E1' }] }), /recursive/i);
+});
+
+test('500 operations fit; 501 reject', async () => {
+  const job = preview(), op = { op: 'renameEntity', e: 'E1', n: 'Changed' };
+  const ops = Array(500).fill(op);
+  assert.equal((await propose({ ...job, ops })).model.e[0].n, 'Changed');
+  await assert.rejects(propose({ ...job, ops: [...ops, op] }), /at most 500/);
+});
+
+test('a deletion can trim a sent index and remove a sent alternate key, but not their storage', async () => {
+  const job = preview(), [source] = job.baseModel.e;
+  source.a.push({ id: 'col', n: 'Col', t: 'int' });
+  source.idx = [{ id: 'ix', n: 'IX', cols: ['key', 'col'] }];
+  source.ak = [{ id: 'ak', n: 'AK', cols: ['key', 'col'] }];
+  const { model, groups } = await propose({ ...job, ...build(job.baseModel), ops: [{ op: 'delAttr', a: 'E1.1' }] });
+  assert.deepEqual(model.e[0].idx[0].cols, ['col']);
+  assert.deepEqual(model.e[0].ak, []);
+  assert.ok(groups.flatMap(g => g.rows).some(row => row.path.startsWith('/e/source/idx/')));
+  source.ak[0].st = { part: ['key'] };
+  await assert.rejects(propose({ ...job, ...build(job.baseModel), ops: [{ op: 'delAttr', a: 'E1.1' }] }), /\/e\/source\/ak\/ak\/st/);
+});
+
+test('an included parent cannot rename a generated FK on an excluded child', async () => {
+  const job = preview();
+  job.baseModel.r.push({ id: 'link', p: 'source', c: 'private', card: '1:N' });
+  syncFks(job.baseModel);
+  await assert.rejects(propose({ ...job, ops: [{ op: 'renameAttr', a: 'E1.1', n: 'Changed' }] }), /\/e\/private\/a\/.+\/n/);
+});
+
+test('a sent relationship deletion reports its generated FK removal before a rename', async () => {
+  const job = preview();
+  job.baseModel.e.push({ id: 'child', n: 'Child', x: 0, y: 0, a: [] });
+  job.baseModel.r.push({ id: 'link', p: 'source', c: 'child', card: '1:N' });
+  syncFks(job.baseModel);
+  const { model, groups, counts } = await propose({ ...job, ...build(job.baseModel), ops: [
+    { op: 'delRel', r: 'R1' }, { op: 'renameAttr', a: 'E1.1', n: 'Changed' },
+  ] });
+  assert.equal(model.r.length, 0);
+  assert.equal(model.e[2].a.length, 0);
+  assert.deepEqual(groups[0].rows.map(r => r.kind), ['a', 'r']);
+  assert.deepEqual([counts.Deletions, counts.Renames], [2, 1]);
+});
+
+test('excluded entities and unsent text are byte-identical on the classified fixture', async () => {
+  const baseModel = JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, 'fixtures/ai/classified.model')));
+  syncFks(baseModel); syncConcepts(baseModel); syncPhysical(baseModel);
+  const { aliasMap, sentText } = build(baseModel);
+  const { model } = await propose({ baseModel, aliasMap, sentText, namespace: 'logical',
+    ops: [{ op: 'renameEntity', e: 'E1', n: 'Changed' }] });
+  const expected = structuredClone(baseModel);
+  expected.e.find(e => e.id === aliasMap.get('E1')).n = 'Changed';
+  assert.equal(JSON.stringify(model), JSON.stringify(expected));
+});
+
+test('only the logical preview namespace and a root model are accepted', async () => {
+  const job = preview();
+  for (const namespace of [undefined, 'physical']) await assert.rejects(propose({ ...job, namespace, ops: [] }), /logical/i);
+  await assert.rejects(propose({ ...job, baseModel: mountOwned(job.baseModel), ops: [] }), /logical/i);
+});
+
+test('existing descriptions require exact preview paths, including after an excluded row', async () => {
+  const job = preview();
+  job.baseModel.e.reverse();
+  job.baseModel.e[1].d = 'Unsent entity text';
+  job.baseModel.e[1].a[0].d = 'Unsent column text';
+  const before = JSON.stringify(job.baseModel);
+  const edit = { op: 'setEntityDesc', e: 'E1', d: 'Edited' };
+  await assert.rejects(propose({ ...job, ops: [edit] }), /\/e\/source\/d/);
+  await assert.rejects(propose({ ...job, sentText: new Set(['M.e[0].d']), ops: [edit] }), /\/e\/source\/d/);
+  const { model, counts } = await propose({ ...job, sentText: new Set(['M.e[1].d']), ops: [edit] });
+  assert.equal(model.e[1].d, 'Edited');
+  assert.equal(JSON.stringify(model.e[0]), JSON.stringify(job.baseModel.e[0]));
+  assert.equal(JSON.stringify(model.e[1].a), JSON.stringify(job.baseModel.e[1].a));
+  assert.equal(counts.Descriptions, 1);
+  assert.equal(JSON.stringify(job.baseModel), before);
+});
+
+test('provider text: reserved keys, depth and size are refused; brackets inside strings do not count as depth', async () => {
+  const job = preview(), run = text => propose({ ...job, text });
+  for (const key of ['__proto__', 'constructor', 'prototype', '\\u005f_proto__']) await assert.rejects(run(`[{"${key}":1}]`), /reserved key/);
+  await assert.rejects(run('['.repeat(65) + ']'.repeat(65)), /too deep/);
+  await assert.rejects(run('[]' + ' '.repeat(2 * 1024 * 1024 - 1)), /exceeds 2 MB/);
+  const text = JSON.stringify([{ op: 'addEntity', ref: 'new', n: 'New', d: 'a\\"' + '['.repeat(100) }]);
+  assert.equal((await run(text)).model.e.at(-1).d, JSON.parse(text)[0].d);
 });
 
 test('a new key on an entity with an existing recursive relationship is refused; a gap that was already open is not', async () => {

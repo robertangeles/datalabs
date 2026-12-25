@@ -4,6 +4,8 @@ const { launch, stub, tmp } = require('../helpers');
 const { createProvider, answer, hang, echoKeyInBody } = require('../ai-fakes/provider');
 const { createTlsProvider } = require('../ai-fakes/tls-provider');
 
+const { syncFks, syncConcepts, syncPhysical } = require('../../model');
+
 const KEY = 'k'.repeat(16);
 const table = (id, extra) => ({ id, n: `Table_${id}`, a: [{ id: `${id}_c`, n: `col_${id}`, pk: true }], ...extra });
 const model = restricted => ({ name: 'Shop', r: [], e: [table('t1'), table('t2', restricted && { sec: { cls: 'restricted' } })] });
@@ -35,6 +37,28 @@ const round = (test, name, make, run) => test('ai send: ' + name, async () => {
 });
 
 module.exports = test => {
+  round(test, 'a proposed change is reviewed, claimed once, and refused after the model changed', createProvider, async fake => {
+    const s = await start(fake), m = { ...model(), target: 'postgres' };
+    m.e.forEach(e => { e.x = e.y = 0; e.a[0].t = 'int'; });
+    syncFks(m); syncConcepts(m); syncPhysical(m);
+    const ask = async () => {
+      fake.script(answer(JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'Renamed' }])));
+      return s.send(await s.preview({ model: m, mode: 'propose', namespace: 'logical', question: 'Rename the first table' }));
+    };
+    const claim = (id, now) => s.page.evaluate(a => api.ai.claim(...a), [s.docId, id, now]);
+    const first = await ask();
+    assert.strictEqual(first.counts?.Renames, 1, JSON.stringify(first));
+    const { model: next } = await claim(first.proposalId, m);
+    assert.deepStrictEqual(next, { ...m, e: [{ ...m.e[0], n: 'Renamed' }, m.e[1]] });
+    assert.ok((await claim(first.proposalId, m)).error, 'a claim works once');
+    const second = await ask();
+    assert.match((await claim(second.proposalId, { ...m, name: 'Edited' })).error, /model changed/);
+    assert.ok((await claim(second.proposalId, m)).error);
+    assert.strictEqual(fake.count, 2);
+    assert.deepStrictEqual(s.rows().map(r => r.event), ['send', 'answer', 'proposal', 'send', 'answer', 'proposal', 'refused_stale']);
+    await s.app.close();
+  });
+
   round(test, 'the previewed bytes leave once; request exclusions, host and port are ignored; a changed exclusion restarts', createProvider, async fake => {
     const s = await start(fake);
     const p = await s.preview({ model: model(true), question: 'Größe — 表 \u{1F600}', overrideIds: ['t2'], excludeLaw: false, excludedIds: ['t1'], host: '127.0.0.2', port: 9 });
