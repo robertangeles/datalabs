@@ -126,7 +126,10 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
       const s = sessions.get(docId), p = s?.proposal;
       if (!p || p.proposalId !== proposalId) return { error: STALE };
       s.proposal = null;
-      if (hash(model) === p.modelHash) return { model: p.model };
+      if (hash(model) === p.modelHash) {
+        const ok = await log({ event: 'accepted', req: p.previewId, provider: p.provider, model: p.modelName });
+        return { model: p.model, ...(!ok && { warning: AUDIT_WARNING }) };
+      }
       const logged = await log({ event: 'refused_stale', req: p.previewId, provider: p.provider, model: p.modelName, reason: 'stale' });
       return { error: 'The model changed after this proposal was made. Ask again.', ...(!logged && { warning: AUDIT_WARNING }) };
     },
