@@ -48,7 +48,8 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     detail: `${bytes} bytes leave this computer: your question, names and structure of ${objects} model objects, and ${turns} earlier turns.`, button: 'Send' });
   const sessions = createAiSessions({ confirmSend, admission: createAiAdmission({ binding: credentials.binding, audit, send, app: version }), audit, app: version,
     docPath: id => openDocs.get(id)?.path ?? openDocs.get(id)?.dir ?? undefined });
-  const mcp = createAiMcp({ on: () => current()['ai.on'], confirm });
+  const mcp = createAiMcp({ on: () => current()['ai.on'], confirm, window, openDocs,
+    audit: async row => (await audit.append({ v: 1, ts: new Date().toISOString(), app: version, event: 'mcp_call', ...row }))?.ok === true });
   for (const event of ['will-quit', 'render-process-gone']) app.on(event, () => { void mcp.stop(); }); // closing removes the socket before stop returns
   const setup = createAiSetup({ read: current, write: save, confirm, off: () => { void mcp.stop(); return sessions.off(); } });
 
@@ -66,6 +67,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
       sessions.preview(docId, { model, scope: Array.isArray(scope) ? new Set(scope) : scope, provider, modelName, mode, namespace, question })),
     'ai:send': forDoc((docId, { previewId }) => sessions.send(docId, previewId)),
     'ai:claim': forDoc((docId, { proposalId, model }) => sessions.claim(docId, { proposalId, model })),
+    'ai:reject': forDoc((docId, { proposalId }) => sessions.reject(docId, { proposalId })),
     'ai:cancel': forDoc(docId => { sessions.cancel(docId); return { ok: true }; }),
     // The page must see an unsaved Turn off as off, and still offer it so the save can be retried.
     'options:get': async () => latched ? { ...current(), 'ai.unsaved': true } : current(),

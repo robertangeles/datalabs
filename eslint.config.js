@@ -58,7 +58,8 @@ const rules = {
 
 // K-NET-6: AI modules route network traffic through ai-transport.js.
 const egressMessage = 'Route network traffic through ai-transport.js.';
-const nodeEgress = ['net', 'tls', 'http', 'https', 'http2', 'dgram', 'dns', 'dns/promises']
+// child_process can run curl; module hands out createRequire.
+const nodeEgress = ['net', 'tls', 'http', 'https', 'http2', 'dgram', 'dns', 'dns/promises', 'child_process', 'module', 'undici', 'ws']
   .flatMap(name => [name, `node:${name}`]);
 const electronEgress = ['electron', 'electron/main', 'electron/renderer', 'electron/common'];
 const moduleLoader = "CallExpression:matches([callee.name='require'], [callee.object.name='module'][callee.property.name='require'], [callee.object.name='process'][callee.property.name='getBuiltinModule'])";
@@ -66,6 +67,8 @@ const moduleSpecifier = (field, name) => `:matches([${field}.value='${name}'], [
 const dynamicImport = name => `ImportExpression${moduleSpecifier('source', name)}`;
 const loadModule = name => `${moduleLoader}${moduleSpecifier('arguments.0', name)}`;
 const egressSyntax = selector => ({ selector, message: egressMessage });
+// shortcut: lint matches names written out, so a computed name (s['fe' + 'tch']), Reflect.get, eval or an aliased
+// process.getBuiltinModule or globalThis pass, and so does a package not listed above; review catches those.
 const aiEgressRules = {
   'no-restricted-globals': ['error', {
     globals: ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource'].map(name => ({ name, message: egressMessage })),
@@ -87,6 +90,12 @@ const aiEgressRules = {
         `MemberExpression:has(> ${load}.object):matches([computed=true], [property.name='net'])`];
     }).map(egressSyntax),
     egressSyntax("MemberExpression[object.name='net']:matches([property.name='request'], [property.value='request'])"),
+    // Electron session.fetch and window loadURL, called or destructured.
+    ...['MemberExpression:matches([property.name=/^(fetch|loadURL)$/], [property.value=/^(fetch|loadURL)$/])',
+      'ObjectPattern > Property:matches([key.name=/^(fetch|loadURL)$/], [key.value=/^(fetch|loadURL)$/])',
+      // require may only be called, type-checked or asked for .main: an alias would dodge the module checks above.
+      "Identifier[name='require']:not(CallExpression > .callee, UnaryExpression[operator='typeof'] > .argument, MemberExpression[property.name='main'] > .object, MemberExpression > .property)",
+      "MemberExpression[property.name='require']:not(CallExpression > .callee)"].map(egressSyntax),
   ],
 };
 
@@ -103,13 +112,21 @@ const mcpEgressRules = { ...aiEgressRules, 'no-restricted-syntax': [
 ] };
 
 // K-UI-1: AI page scripts show text only (model replies are untrusted), so nothing there turns a string into HTML.
-// shortcut: lint sees property names only, so setAttribute('srcdoc') or Object.assign(el, { innerHTML }) pass; review catches those.
+// shortcut: lint sees names written out, so setAttribute('srcdoc') or a computed props key pass; review catches those.
+const textOnlyMessage = 'AI screens are text-only: use textContent or createElement.';
 const aiTextOnlyRules = {
   'no-restricted-properties': ['error', ...[
     ...['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'srcdoc', 'setHTMLUnsafe', 'parseHTMLUnsafe', 'createContextualFragment', 'parseFromString']
       .map(property => ({ property })),
     ...['write', 'writeln'].map(property => ({ object: 'document', property })),
-  ].map(r => ({ ...r, message: 'AI screens are text-only: use textContent or createElement.' }))],
+  ].map(r => ({ ...r, message: textOnlyMessage }))],
+  // AI page scripts are ai-*.js, so this list replaces their egress one and has to repeat it.
+  'no-restricted-syntax': [...aiEgressRules['no-restricted-syntax'], ...[
+    // window.document.write and friends.
+    'MemberExpression[object.property.name="document"][property.name=/^write(ln)?$/]',
+    // el() and node() Object.assign their props onto the element.
+    'ObjectExpression > Property:matches([key.name=/^(innerHTML|outerHTML|srcdoc)$/], [key.value=/^(innerHTML|outerHTML|srcdoc)$/])',
+  ].map(selector => ({ selector, message: textOnlyMessage }))],
 };
 
 module.exports = [
@@ -122,7 +139,7 @@ module.exports = [
     rules: { 'no-unused-vars': [...rules['no-unused-vars'].slice(0, 1), { ...rules['no-unused-vars'][1], vars: 'local' }] } })),
   { files: ['preload.js'], languageOptions: { globals: { ...globals.browser } } },
   { files: ['ai-*.js'], ignores: ['ai-transport.js'], rules: aiEgressRules },
-  { files: ['mcp-server.js', 'datalabs-mcp.js'], linterOptions: { noInlineConfig: true }, rules: mcpEgressRules },
+  { files: ['mcp-server.js', 'mcp-tools.js', 'datalabs-mcp.js'], linterOptions: { noInlineConfig: true }, rules: mcpEgressRules },
   { files: pageScripts.filter(f => f.startsWith('ai-')), rules: aiTextOnlyRules },
   // page.evaluate callbacks run in the page, so tests may name its globals (and the preload's api).
   { files: ['test/**/*.js'], languageOptions: { globals: { ...globals.browser, ...pageGlobals } } },
