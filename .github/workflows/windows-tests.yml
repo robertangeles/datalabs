@@ -1,27 +1,54 @@
+# QA throwaway (t_52b113e6). Never merge. Manual start, read-only token, synthetic certificates, disposable runner only.
 name: windows-tests
-# Runs every unit-test command on Windows separately (npm test stops at the first failure) and lists all that fail.
 on: workflow_dispatch
 permissions:
   contents: read
-
 jobs:
-  tests:
+  mysql-ca:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: v1.3.5, ref: v1.3.5 }
+          - { build: main, ref: cb89139 }
+          - { build: pr79, ref: 4f3e5eb3adb9cd0e5adf6b41d1a71d0c9557bd21 }
+    defaults: { run: { shell: pwsh } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ matrix.ref }}', path: src }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version-file: .nvmrc }
       - run: npm ci
-      - shell: pwsh
+        working-directory: src
+      - name: Get the installer (released file for v1.3.5, built for the others)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ matrix.build }}
         run: |
-          # each command of the test script as an argument array (no string is ever run as PowerShell)
-          $cmds = @(node -e "console.log(JSON.stringify(require('./package.json').scripts.test.split(/\s*&&\s*/).filter(Boolean).map(c => c.trim().split(/\s+/))))" | ConvertFrom-Json)
-          $failed = @()
-          foreach ($c in $cmds) {
-            $exe = $c[0]; $rest = @($c | Select-Object -Skip 1); $line = $c -join ' '
-            $out = & $exe $rest 2>&1 | Out-String # an array passed to a native command becomes one argument per element
-            if ($LASTEXITCODE -ne 0) { $failed += $line; Write-Host "FAIL $line"; ($out -split "`n" | Select-Object -Last 25) | ForEach-Object { Write-Host "    $_" } } # the failing run's own output: a second run can pass and hide why
-          }
-          Write-Host "$($cmds.Count) commands, $($failed.Count) failed"
-          if ($failed.Count) { exit 1 }
+          if ($env:BUILD -eq 'v1.3.5') { gh release download v1.3.5 -p '*windows-client.exe' -D src/dist }
+          else { cd src; npx electron-builder --win nsis --publish never }
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Install and probe
+        env:
+          OPENSSL: C:\Program Files\Git\usr\bin\openssl.exe
+          BUILD: ${{ matrix.build }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Get-Item src/dist/*windows-client.exe).FullName
+          Write-Host "BUILD $env:BUILD $(git -C src rev-parse HEAD) $((Get-CimInstance Win32_OperatingSystem).Caption) installer sha256 $((Get-FileHash $setup).Hash)"
+          $p = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exit $($p.ExitCode)" }
+          $exe = "$env:LOCALAPPDATA\Programs\Archos DataLabs\Archos DataLabs.exe"
+          $env:CERT_DIR = "$env:RUNNER_TEMP\ca"
+          function Probe($mode) { node test/win/mysql-ca-probe.js $exe src/node_modules $mode; if ($LASTEXITCODE -ne 0) { throw "probe $mode did not run" } }
+          node test/win/mysql-ca-probe.js --certs $env:CERT_DIR
+          if ($LASTEXITCODE -ne 0) { throw 'no certificates' }
+          Probe untrusted
+          Probe extra-ca
+          $ca = Import-Certificate -FilePath "$env:CERT_DIR\ca.pem" -CertStoreLocation Cert:\LocalMachine\Root
+          try { Probe os-store } finally { Remove-Item "Cert:\LocalMachine\Root\$($ca.Thumbprint)" }
+          Probe after-removal
