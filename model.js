@@ -1011,7 +1011,7 @@ const aiMarked = s => !!s && (['confidential', 'restricted'].includes(s.cls) || 
 function aiView(M) {
   const m = MOUNTS.get(M); if (!m) return M;
   const sec = new Map(m.root.e.filter(e => aiMarked(e.sec)).flatMap(e => [e, ...e.a].map(o => [o.id, e.sec])));
-  const Y = { ...M, e: M.e.map(e => { const from = [e, ...e.a].find(o => sec.has(o.sourceId)); return from ? { ...e, sec: sec.get(from.sourceId) } : e; }),
+  const Y = { ...M, e: M.e.map(e => { const id = [e, ...e.a].flatMap(o => [o.sourceId, o.aiFrom]).find(x => sec.has(x)); return id ? { ...e, sec: sec.get(id) } : e; }),
     physical: M.physical.map(({ owned, ...q }) => q) }; // a plain copy that still holds the owned lists does not validate, so MCP would refuse it
   delete Y.udm;
   return Y;
@@ -1152,7 +1152,7 @@ function pasteEntities(M, clip, dx = 40, dy = 40) {
     if (sfx && e.a.some(a => a.pk)) e.pkn = (e.pkn || 'PK' + e.no) + sfx;
     if (sfx) for (const k2 of ['idx', 'ak']) for (const x of e[k2] || []) { x.n += sfx; delete x.pn; }
     delete e.no; // a pasted entity gets its own constraint number
-    delete e.sourceId; for (const a of e.a) { delete a.sourceId; delete a.dsave; delete a.rnm; } for (const k2 of ['idx', 'ak']) for (const x of e[k2] || []) delete x.sourceId; // (a copy made in an independent physical model exists only there: it is not made from the logical table its original was)
+    delete e.sourceId; for (const a of e.a) { if (a.sourceId) a.aiFrom = a.aiFrom || a.sourceId; delete a.sourceId; delete a.dsave; delete a.rnm; } for (const k2 of ['idx', 'ak']) for (const x of e[k2] || []) delete x.sourceId; // (a copy made in an independent physical model exists only there: it is not made from the logical table its original was)
     e.n = n; e.id = emap.get(e.id); e.x = Math.round(e.x + dx); e.y = Math.round(e.y + dy);
     for (const a of e.a) {
       a.id = amap.get(a.id); if (a.fk) { const mp = l => ({ ...l, rel: rmap.get(l.rel), ref: amap.get(l.ref) }); setLinks(a, fkLinks(a).map(mp)); } if (a.dom) { if (dmap.has(a.dom)) a.dom = dmap.get(a.dom); else delete a.dom; }

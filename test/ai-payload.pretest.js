@@ -572,3 +572,35 @@ test('a classified logical table keeps its independent physical copy out of the 
   const plain = { r: [], e: [] };
   assert.equal(aiView(plain), plain);
 });
+
+test('columns a mapping copied or a paste duplicated keep the marking of their source', () => {
+  const { materialize } = require('../ddl.js'), { mountOwned, aiView, copyEntities, pasteEntities } = require('../model.js'), { drop } = require('../attrmove.js'), { descMark } = require('../model.js');
+  const col = (id, n, pk) => ({ id, n, t: 'INT', ...(pk ? { pk: true } : {}) });
+  const table = (id, n, ...a) => ({ id, n, x: 0, y: 0, a });
+  const model = dn => ({ name: 'Clinic', target: 'postgres', e: [
+    table('h', 'HealthRecord', col('h_k', 'HealthId', true), { ...col('h_v', 'Diagnosis'), d: 'Secret clinical note', dtyp: descMark('Secret clinical note') }), table('v', 'Visit', col('v_k', 'VisitId', true)), table('o', 'Room', col('o_k', 'RoomId', true)),
+  ], r: [{ id: 'r1', p: 'h', c: 'v', card: '1:N' }], dn });
+  const rolldown = { id: 'm1', kind: 'rolldown', parent: 'h', kids: ['v'] }, colmap = { id: 'm2', kind: 'colmap', col: 'h_v', to: 'o' };
+  const split = { id: 'm3', kind: 'vsplit', t: 'v', parts: [{ tn: 'VisitA', en: 'VisitA' }, { tn: 'VisitB', en: 'VisitB' }], cols: [['h_v-dv'], []] };
+  for (const dn of [[rolldown], [colmap], [rolldown, split], [colmap, { ...split, t: 'o', cols: [['h_v-cm2'], []] }]]) {
+    for (const before of [true, false]) {
+      const M = model(dn), why = `${dn.map(m => m.kind)} marked ${before ? 'before' : 'after'}`;
+      if (before) M.e[0].sec = { cls: 'restricted' };
+      materialize(M);
+      M.e[0].sec = { cls: 'restricted' };
+      const Y = mountOwned(M), view = aiView(Y);
+      assert.match(JSON.stringify(Y.e), /Diagnosis/, why);
+      let p; try { p = build(view, null, { descriptions: true }).payload; } catch (e) { e.message = why + ' ' + e.message; throw e; }
+      assert.doesNotMatch(p, /Diagnosis|Secret clinical/, why);
+      assert.equal(validate(structuredClone(view)), null, why);
+    }
+  }
+  // Pasted table, and a column copied into another table: both made before the marking.
+  const M = model([colmap]);
+  materialize(M);
+  const Y = mountOwned(M), named = n => Y.e.find(e => e.n === n);
+  pasteEntities(Y, copyEntities(Y, [named('HealthRecord').id]));
+  assert.ok(drop(Y, named('HealthRecord').a[1].id, named('Visit').id, { copy: true, area: 'nonkey', after: null }).id);
+  M.e[0].sec = { pii: true };
+  assert.doesNotMatch(build(aiView(Y), null, { descriptions: true }).payload, /Diagnosis|HealthRecord|Secret clinical/);
+});

@@ -18,7 +18,7 @@ const AMV = (() => {
   }
   // An inherited (foreign key) attribute stays where it is: what is copied is a plain attribute with the parent key's type (no message).
   function plainCopy(M, a, key) {
-    const c = JSON.parse(JSON.stringify(a)); c.id = MD.uid(); delete c.sourceId; // (a copy made in an independent physical model exists only there)
+    const c = JSON.parse(JSON.stringify(a)); c.id = MD.uid(); if (c.sourceId) c.aiFrom = c.aiFrom || c.sourceId; delete c.sourceId; // (a copy made in an independent physical model exists only there; aiFrom keeps AI Assistant's marking)
     if (a.fk) {
       c.t = MD.type(M, a); const pt = MD.typeSrc(M, a).pt; if (pt) c.pt = { ...pt }; else delete c.pt; delete c.fk; delete c.ov;
       const over = MD.fkNul(a), mand = MD.fkLinks(a).some(l => { const r = M.r.find(x => x.id === l.rel); return r && !MD.relOpt(r); });
