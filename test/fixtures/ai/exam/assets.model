@@ -1,0 +1,9 @@
+{
+  "v": 2, "target": "db2", "name": "Exam assets",
+  "e": [
+    {"id":"asset","n":"asset","x":0,"y":0,"a":[{"id":"asset_asset_id","n":"asset_id","t":"INTEGER","pk":true,"nn":true},{"id":"asset_serial_number","n":"serial_number","t":"VARCHAR(40)","uq":true},{"id":"asset_description","n":"description","t":"VARCHAR(200)","nn":true}]}
+  ],
+  "r": [
+
+  ]
+}

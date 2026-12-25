@@ -343,7 +343,8 @@ const PROPOSE = `Propose model changes for review. Reply with only a JSON array 
 Name existing objects by their aliases: E1 is an entity, E1.1 a column, R1 a relationship. A new object gets your own unique ref, which later operations may use.
 Operations (? marks an optional field): {"op":"addEntity","ref","n":name,"d"?:description}, {"op":"renameEntity","e","n"}, {"op":"setEntityDesc","e","d"}, {"op":"delEntity","e"},
 {"op":"addAttr","e","ref","n","t":type,"pk"?:bool,"nn"?:bool,"d"?}, {"op":"renameAttr","a","n"}, {"op":"setAttrType","a","t"}, {"op":"setAttrNull","a","nn":true for NOT NULL}, {"op":"setAttrDesc","a","d"}, {"op":"delAttr","a"},
-{"op":"addRel","p":parent,"c":child,"ident"?:bool,"card"?:"1:N"|"1:1"|"N:M","opt"?:bool}, {"op":"delRel","r"}. Foreign key columns are created from relationships; do not add them.`;
+{"op":"addRel","p":parent,"c":child,"ident"?:bool,"card"?:"1:N"|"1:1"|"N:M","opt"?:bool}, {"op":"delRel","r"}. Foreign key columns are created from relationships; do not add them. addRel takes no description ("d").
+You see an existing description only where an entity or column has field d. A missing d does not prove that no description exists: do not set a description on an existing object unless the user asks for that.`;
 const BRIEF = `You are a senior data modeller helping someone work on the model below in DataLabs. Answer the question asked, for this model, not in general.
 How to answer:
 - Give the answer or recommendation first, then the reason, then the main trade-off. Stay under 200 words unless a design is asked for. Mention at most one unrelated problem, in one line. Plain text only: the app does not render Markdown or tables.

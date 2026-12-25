@@ -1,0 +1,10 @@
+{
+  "v": 2, "target": "snowflake", "name": "Exam warehouse",
+  "e": [
+    {"id":"dim_customer","n":"dim_customer","x":0,"y":0,"a":[{"id":"dim_customer_customer_key","n":"customer_key","t":"NUMBER","pk":true,"nn":true},{"id":"dim_customer_email","n":"email","t":"VARCHAR","nn":true,"uq":true},{"id":"dim_customer_region","n":"region","t":"VARCHAR"}]},
+    {"id":"fact_sales","n":"fact_sales","x":260,"y":0,"a":[{"id":"fact_sales_order_no","n":"order_no","t":"VARCHAR","pk":true,"nn":true},{"id":"fact_sales_line_no","n":"line_no","t":"NUMBER","pk":true,"nn":true},{"id":"fact_sales_customer_key","n":"customer_key","t":"NUMBER","nn":true,"fk":{"rel":"dim_customer__fact_sales","ref":"dim_customer_customer_key"}},{"id":"fact_sales_quantity","n":"quantity","t":"NUMBER","nn":true},{"id":"fact_sales_unit_price","n":"unit_price","t":"NUMBER(12,2)","nn":true},{"id":"fact_sales_line_amount","n":"line_amount","t":"NUMBER(12,2)","nn":true},{"id":"fact_sales_order_shipping_fee","n":"order_shipping_fee","t":"NUMBER(12,2)","nn":true}]}
+  ],
+  "r": [
+    {"id":"dim_customer__fact_sales","p":"dim_customer","c":"fact_sales","ident":false,"card":"1:N","opt":false}
+  ]
+}

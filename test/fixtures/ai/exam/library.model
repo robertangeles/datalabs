@@ -1,0 +1,10 @@
+{
+  "v": 2, "target": "sqlite", "name": "Exam library",
+  "e": [
+    {"id":"book","n":"book","x":0,"y":0,"a":[{"id":"book_book_id","n":"book_id","t":"INTEGER","pk":true,"nn":true},{"id":"book_title","n":"title","t":"TEXT","nn":true}]},
+    {"id":"loan","n":"loan","x":260,"y":0,"a":[{"id":"loan_loan_id","n":"loan_id","t":"INTEGER","pk":true,"nn":true},{"id":"loan_book_id","n":"book_id","t":"INTEGER","nn":true,"fk":{"rel":"book__loan","ref":"book_book_id"}},{"id":"loan_due_on","n":"due_on","t":"TEXT","nn":true}]}
+  ],
+  "r": [
+    {"id":"book__loan","p":"book","c":"loan","ident":false,"card":"1:N","opt":false}
+  ]
+}
