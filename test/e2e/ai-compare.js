@@ -55,11 +55,80 @@ async function readMcp(home) {
   } finally { shim.stdin.end(); }
 }
 
+async function checkKeyringRefusal({ app, page, ud, fake }) {
+  const options = path.join(ud, 'options.json'), secrets = path.join(ud, 'secrets.json');
+  const saved = Buffer.from('{"db:synthetic":"c3ludGhldGlj"}\n');
+  fs.writeFileSync(secrets, saved, { mode: 0o600 });
+  const openHelp = async id => {
+    await until(page, button => !!document.getElementById(button), id);
+    await page.keyboard.press('F1'); await page.click(`#${id}`);
+  };
+  await openHelp('ai-open');
+  const setup = page.locator('#ai-dlg');
+  const button = (within, name) => within.getByRole('button', { name, exact: true });
+  const press = name => button(setup, name).click();
+  await press('Cloud'); await press('Continue');
+  await setup.getByText('Data terms accepted for Anthropic. No connection was made.', { exact: true }).waitFor();
+  const key = setup.getByLabel('API key');
+  const storage = () => page.evaluate(() => [Object.entries(localStorage), Object.entries(sessionStorage)]);
+  const priorOptions = fs.readFileSync(options), priorStorage = await storage();
+  const marker = 'synthetic-refused-key-e3';
+  for (const mode of ['unavailable', 'basic_text']) {
+    // The real IPC and secret store run; only the OS keyring is substituted.
+    await app.evaluate(({ safeStorage }, kind) => {
+      safeStorage.isAsyncEncryptionAvailable = async () => kind === 'basic_text';
+      safeStorage.getSelectedStorageBackend = () => kind;
+      globalThis.e3EncryptCalls = 0;
+      safeStorage.encryptStringAsync = async () => { globalThis.e3EncryptCalls++; throw new Error('Unexpected encryption'); };
+    }, mode);
+    await key.fill(marker); await press('Save key');
+    await setup.getByText('API key not saved: no OS keyring available', { exact: true }).waitFor({ timeout: 5000 });
+    assert.equal(await key.inputValue(), '');
+    assert.deepEqual(await page.evaluate(() => api.ai.status('anthropic')), { configured: false, unavailable: true });
+    assert.equal(await app.evaluate(() => globalThis.e3EncryptCalls), 0);
+    assert.equal(await app.evaluate((_, value) => Object.values(process.env).some(s => s.includes(value)), marker), false);
+    assert.deepEqual(fs.readFileSync(secrets), saved, 'secret store bytes unchanged');
+    assert.deepEqual(fs.readFileSync(options), priorOptions, 'options bytes unchanged during refusal');
+    assert.deepEqual(await storage(), priorStorage, 'browser storage unchanged during refusal');
+    assert.equal(fake.connections.length, 0, 'no loopback connection during refusal');
+    console.log(`E3 ${mode}: visible refusal, empty input, no encryption, secrets/options/browser storage unchanged, no key in environment, zero loopback connections.`);
+  }
+  if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, 'e3-keyring-refusal.png') });
+  await press('Back');
+  await setup.getByText('Use a local model server without an API key.', { exact: true }).waitFor();
+  await press('Local'); await press('Continue');
+  await setup.getByText('Data terms accepted for the local model. No connection was made.', { exact: true }).waitFor();
+  assert.equal(await key.count(), 0);
+  await setup.getByLabel('Local port').fill(String(fake.port)); await press('Save port');
+  await setup.getByText('Local port saved.', { exact: true }).waitFor();
+  await setup.getByLabel('Local model name').fill('synthetic-model'); await press('Save model');
+  await setup.getByText('Local model saved.', { exact: true }).waitFor();
+  assert.equal(fake.connections.length, 0, 'Local setup does not connect');
+  await press('Close'); await openHelp('ai-ask');
+  const chat = page.locator('#ai-chat');
+  await chat.getByLabel('Provider', { exact: true }).selectOption('local');
+  assert.equal(await chat.getByLabel('Model name').inputValue(), 'synthetic-model');
+  await chat.getByLabel('Question').fill('List the tables.');
+  await button(chat, 'Preview').click();
+  fake.script(answer('The compared model describes a ward.'));
+  await button(chat, 'Send').click();
+  await chat.getByText('The compared model describes a ward.', { exact: true }).waitFor();
+  assert.equal(fake.count, 1);
+  assert.equal(fake.connections.length, 1);
+  for (const header of ['authorization', 'x-api-key']) assert.equal(fake.requests[0].headers[header], undefined);
+  assert.equal(fake.requests[0].body.includes(marker), false);
+  assert.deepEqual(fs.readFileSync(secrets), saved);
+  console.log('E3 Local: accepted after refusal with no key, then one unauthenticated loopback request and a visible answer; secret store unchanged.');
+}
+
 module.exports = test => {
-  for (const level of ['physical', 'logical']) for (const toTarget of [false, true]) {
+  const cases = [['physical', false], ['physical', true], ['logical', false], ['logical', true], ['logical', false, true]];
+  for (const [level, toTarget, keyring] of cases) {
     if (process.platform !== 'linux') continue;
-    const disable = level === 'logical' && !toTarget;
-    test(`ai compare: ${level} ${toTarget ? 'into target file' : 'into current model'} holds copied metadata after reopen${disable ? ' and E17 Turn off stops sharing' : ''}`, async () => {
+    const disable = level === 'logical' && !toTarget && !keyring;
+    const title = keyring ? 'E3 refuses a hosted key without a keyring and Local works without a key' :
+      `${level} ${toTarget ? 'into target file' : 'into current model'} holds copied metadata after reopen${disable ? ' and E17 Turn off stops sharing' : ''}`;
+    test(`ai compare: ${title}`, async () => {
       const home = tmp(), ud = tmp(), left = path.join(home, 'left.erm'), right = path.join(home, 'right.erm');
       const phy = level === 'physical', dest = toTarget ? right : left, fake = await createProvider();
       let app;
@@ -111,20 +180,31 @@ module.exports = test => {
         for (const n of hidden) assert.ok(present.includes(n), `reopened model retains ${n}: ${present}`);
         assert.ok(present.includes('public_detail'));
         await stub(app, 'showMessageBox', { response: 1 });
+        if (keyring) { await checkKeyringRefusal({ app, page, ud, fake }); return; }
         await until(page, () => !!document.getElementById('ai-ask'));
         await page.evaluate(async () => { await api.ai.enable(); await api.ai.acceptTerms('local'); });
         await command('mcp'); const mcp = await readMcp(home);
         await page.keyboard.press('F1'); await page.click('#ai-ask');
         const chat = page.locator('#ai-chat');
+        const checkLabels = !phy && toTarget; // Leave the current-model E17 turn-off case independent.
+        const source = 'AI-generated, unverified · the local model · synthetic-model';
+        const destination = /^Destination: the local model · synthetic-model(?: · |$)/;
+        const addressedSend = chat.getByRole('button', { name: 'Send', exact: true,
+          description: destination });
+        const identifiesDestination = async turn => {
+          assert.ok(await chat.getByText(destination).isVisible(), `DR-22: ${turn} preview displays its destination`);
+          assert.ok(await addressedSend.isVisible(), `DR-22: ${turn} Send identifies its provider and model`);
+        };
         await chat.getByLabel('Model name').fill('synthetic-model'); await chat.getByLabel('Question').fill('Describe the model');
         await chat.getByRole('button', { name: 'Preview', exact: true }).click();
         const send = chat.getByRole('button', { name: 'Send', exact: true }); await send.waitFor();
+        if (checkLabels) await identifiesDestination('first');
         const preview = await chat.getByLabel('Exact request').textContent();
         assert.equal(fake.connections.length, 0, 'first preview has not reached the provider');
         fake.script(answer('The compared model describes a ward.'));
         await send.click();
         await chat.locator('.ai-answer').getByText('The compared model describes a ward.', { exact: true }).waitFor();
-        await chat.getByText('AI-generated, unverified · the local model · synthetic-model', { exact: true }).waitFor();
+        await chat.getByText(source, { exact: true }).waitFor();
         assert.equal(fake.count, 1); assert.deepEqual(fake.requests[0].body, Buffer.from(preview));
         for (const output of [preview, mcp]) {
           assert.match(output, /room_id/);
@@ -132,6 +212,26 @@ module.exports = test => {
         }
         const leaked = output => hidden.filter(n => output.includes(n)).join(',');
         assert.equal(`chat wire: ${leaked(preview)}; MCP: ${leaked(mcp)}`, 'chat wire: ; MCP: ');
+        if (checkLabels) {
+          await chat.getByLabel('Question').fill('Which tables have a primary key?');
+          await chat.getByRole('button', { name: 'Preview', exact: true }).click();
+          await send.waitFor();
+          await identifiesDestination('second');
+          assert.equal(fake.count, 1, 'second preview has not reached the provider');
+          fake.script(answer('The ward and room tables have primary keys.'));
+          await send.click();
+          const answers = chat.locator('.ai-answer');
+          const second = answers.nth(1);
+          await second.getByText('The ward and room tables have primary keys.', { exact: true }).waitFor();
+          assert.equal(await answers.count(), 2);
+          assert.equal(fake.count, 2);
+          for (const [i, reply] of ['The compared model describes a ward.', 'The ward and room tables have primary keys.'].entries()) {
+            const turn = answers.nth(i);
+            assert.ok(await turn.getByText(reply, { exact: true }).isVisible());
+            assert.ok(await turn.locator('header').getByText(source, { exact: true }).isVisible(), `DR-22: answer ${i + 1} identifies its provider and model in its header`);
+          }
+          console.log(`DR-22: both Send controls identified the local model · synthetic-model; both answer headers read “${source}”; 2 loopback requests.`);
+        }
         if (!disable) return;
         await app.evaluate(({ safeStorage }) => {
           safeStorage.isAsyncEncryptionAvailable = async () => true;
