@@ -28,6 +28,7 @@ async function start(fake, { provider = 'local', before } = {}) {
   return { app, page, log, docId,
     preview: extra => page.evaluate(r => api.ai.preview(r), { docId, model: model(), provider, modelName: 'synthetic-model', mode: 'ask', question: 'First question', ...extra }),
     send: (p, id = docId) => page.evaluate(([d, v]) => api.ai.send(d, v), [id, p.previewId]),
+    acknowledge: p => page.evaluate(([d, v]) => api.ai.acknowledge(d, v), [docId, p.previewId]),
     rows: () => fs.readFileSync(log, 'utf8').trim().split('\n').map(x => JSON.parse(x)) };
 }
 const arrived = async fake => { for (let i = 0; i < 160 && !fake.count; i++) await new Promise(r => setTimeout(r, 50)); assert.strictEqual(fake.count, 1); };
@@ -64,12 +65,15 @@ module.exports = test => {
     const p = await s.preview({ model: model(true), question: 'Größe — 表 \u{1F600}', overrideIds: ['t2'], excludeLaw: false, excludedIds: ['t1'], host: '127.0.0.2', port: 9 });
     assert.match(p.body, /Table_t1/); assert.doesNotMatch(p.body, /Table_t2/);
     assert.strictEqual((await s.send(p)).answer, 'ok');
+    assert.deepStrictEqual(await s.acknowledge(p), { ok: true });
     assert.ok((await s.send(p)).error, 'a preview is used once');
     assert.strictEqual(fake.connections.length, 1); assert.strictEqual(fake.count, 1);
     assert.deepStrictEqual(fake.requests[0].body, Buffer.from(p.body));
 
     fake.script(answer('Second answer'));
-    assert.strictEqual((await s.send(await s.preview({ question: 'Second question' }))).answer, 'Second answer');
+    const second = await s.preview({ question: 'Second question' });
+    assert.strictEqual((await s.send(second)).answer, 'Second answer');
+    assert.deepStrictEqual(await s.acknowledge(second), { ok: true });
     for (let i = 0; i < 2; i++) { // the notice stays until the next answer; the audit row does not repeat
       const next = await s.preview({ model: model(true), question: 'Third question' });
       assert.strictEqual(next.historyDropped, 'excluded_changed');
@@ -126,28 +130,35 @@ module.exports = test => {
     });
   }
 
-  round(test, 'T-29: an audit failure after the answer still gives the redacted answer, with a warning', () => createTlsProvider('trusted'), async fake => {
-    const s = await start(fake, { provider: 'openai' });
+  round(test, 'T-29: a mocked OpenRouter answer is redacted and shown despite an audit failure', () => createTlsProvider('trusted'), async fake => {
+    const s = await start(fake, { provider: 'openrouter' }), modelName = 'fixture/assistant:free';
+    const preview = extra => s.preview({ modelName, ...extra });
     // Only the destination changes; ai-transport.js still uses a real verified TLS socket.
     await s.app.evaluate((_, { port, ca }) => {
       const dns = process.getBuiltinModule('node:dns/promises'), https = process.getBuiltinModule('node:https'), request = https.request;
       dns.lookup = async () => [{ address: '93.184.216.34', family: 4 }];
-      https.request = o => request({ ...o, lookup: undefined, hostname: '127.0.0.1', servername: 'localhost', port, ca });
+      https.request = o => {
+        if (o.hostname !== 'openrouter.ai' || o.path !== '/api/v1/chat/completions') throw new Error('Unexpected Cloud destination');
+        return request({ ...o, lookup: undefined, hostname: '127.0.0.1', servername: 'localhost', port, ca });
+      };
     }, { port: fake.port, ca: String(fake.ca) });
-    assert.deepStrictEqual(await s.page.evaluate(k => api.ai.setKey('openai', k), KEY), { ok: true });
+    assert.deepStrictEqual(await s.page.evaluate(k => api.ai.setKey('openrouter', k), KEY), { ok: true });
     await stub(s.app, 'showMessageBox', { response: 0 }); // Cancel in main's dialog
-    assert.deepStrictEqual(await s.send(await s.preview()), { error: 'Not sent. Nothing left this computer.' });
+    assert.deepStrictEqual(await s.send(await preview()), { error: 'Not sent. Nothing left this computer.' });
     assert.strictEqual(fake.connections.length, 0);
     // The dialog says how many descriptions leave.
     await s.app.evaluate(({ dialog }) => { dialog.showMessageBox = async (_win, o) => { global.detail = o.detail; return { response: 0 }; }; });
     const m = model(); m.e[0].d = 'Sales orders'; m.e[0].dtyp = descMark(m.e[0].d);
-    await s.send(await s.preview({ model: m, descriptions: true }));
+    await s.send(await preview({ model: m, descriptions: true }));
     assert.match(await s.app.evaluate(() => global.detail), /2 model objects, 1 description, and 0 earlier turns/);
     await stub(s.app, 'showMessageBox', { response: 1 });
     fake.script(echoKeyInBody()); fake.pause();
-    const p = await s.preview(), flight = s.send(p);
+    const p = await preview(), flight = s.send(p);
     await arrived(fake);
     assert.deepStrictEqual(s.rows().map(r => r.event), ['send']);
+    assert.strictEqual(s.rows()[0].provider, 'openrouter');
+    assert.strictEqual(fake.requests[0].headers.authorization, `Bearer ${KEY}`);
+    assert.strictEqual(JSON.parse(fake.requests[0].body).model, modelName);
     fs.rmSync(s.log); fs.mkdirSync(s.log);
     fake.resume();
     const out = await flight;

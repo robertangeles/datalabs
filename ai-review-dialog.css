@@ -1,3 +1,7 @@
+.ai-setup-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:12px;margin-bottom:12px}
+.ai-setup-group{min-inline-size:0;padding:10px 12px;margin:0 0 8px;border:1px solid var(--line,#ccd);border-radius:6px;overflow-wrap:anywhere}
+.ai-setup-group legend{font-weight:600;padding:0 5px}
+.ai-setup-group button{margin:6px 6px 0 0}
 #ai-review .cw-grid{max-height:48vh;overflow:auto;border:1px solid var(--line,#ccd);padding:0 8px}
 #ai-review h4{margin:6px 0}
 #ai-review table{width:100%;table-layout:fixed;border-collapse:collapse}

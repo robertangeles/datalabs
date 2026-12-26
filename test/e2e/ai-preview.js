@@ -35,10 +35,23 @@ module.exports = test => {
     const run = (fn, arg) => page.evaluate(fn, arg);
     assert.deepStrictEqual(await run(() => api.ai.enable()), { ok: true });
     assert.deepStrictEqual(await run(() => api.ai.acceptTerms('openai')), { ok: true });
+    // K-CRED-6: check the entire disposable store, not just the renderer's status.
+    const file = path.join(ud, 'secrets.json');
+    const saved = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+    const unrelated = { 'ai:anthropic': 'fixture-other', 'db:fixture': 'fixture-db' };
+    fs.writeFileSync(file, JSON.stringify(unrelated), { mode: 0o600 });
     assert.deepStrictEqual(await run(() => api.ai.setKey('openai', 'sk-test-12345678')), { ok: true });
     assert.deepStrictEqual(await run(() => api.ai.status('openai')), { configured: true, lastFour: '5678' });
+    const original = saved()['ai:openai'];
+    assert.ok(original);
+    const replacement = 'synthetic-replacement-4321';
+    assert.deepStrictEqual(await run(key => api.ai.setKey('openai', key), replacement), { ok: true });
+    assert.deepStrictEqual(await run(() => api.ai.status('openai')), { configured: true, lastFour: '4321' });
+    assert.notStrictEqual(saved()['ai:openai'], original);
+    assert.deepStrictEqual(saved(), { ...unrelated, 'ai:openai': Buffer.from(replacement).reverse().toString('base64') });
     assert.deepStrictEqual(await run(() => api.ai.revokeKey('openai')), { ok: true });
     assert.deepStrictEqual(await run(() => api.ai.status('openai')), { configured: false });
+    assert.deepStrictEqual(saved(), unrelated);
     assert.deepStrictEqual(await run(() => api.ai.turnOff()), { ok: true });
     const log = path.join(ud, 'ai-audit.jsonl');
     fs.writeFileSync(log, '{"row":1}\n', { mode: 0o600 });

@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const { spawn } = require('node:child_process'), readline = require('node:readline');
 const { launch, stub, tmp, until } = require('../helpers');
-const { createProvider } = require('../ai-fakes/provider');
+const { createProvider, answer } = require('../ai-fakes/provider');
 const { addRel, syncFks } = require('../../model');
 const { materialize } = require('../../ddl');
 
@@ -58,7 +58,8 @@ async function readMcp(home) {
 module.exports = test => {
   for (const level of ['physical', 'logical']) for (const toTarget of [false, true]) {
     if (process.platform !== 'linux') continue;
-    test(`ai compare: ${level} ${toTarget ? 'into target file' : 'into current model'} holds copied metadata after reopen`, async () => {
+    const disable = level === 'logical' && !toTarget;
+    test(`ai compare: ${level} ${toTarget ? 'into target file' : 'into current model'} holds copied metadata after reopen${disable ? ' and E17 Turn off stops sharing' : ''}`, async () => {
       const home = tmp(), ud = tmp(), left = path.join(home, 'left.erm'), right = path.join(home, 'right.erm');
       const phy = level === 'physical', dest = toTarget ? right : left, fake = await createProvider();
       let app;
@@ -118,8 +119,12 @@ module.exports = test => {
         await chat.getByLabel('Model name').fill('synthetic-model'); await chat.getByLabel('Question').fill('Describe the model');
         await chat.getByRole('button', { name: 'Preview', exact: true }).click();
         const send = chat.getByRole('button', { name: 'Send', exact: true }); await send.waitFor();
-        const preview = await chat.getByLabel('Exact request').textContent(); await send.click();
-        for (let i = 0; i < 100 && !fake.requests[0]?.body; i++) await new Promise(r => setTimeout(r, 30));
+        const preview = await chat.getByLabel('Exact request').textContent();
+        assert.equal(fake.connections.length, 0, 'first preview has not reached the provider');
+        fake.script(answer('The compared model describes a ward.'));
+        await send.click();
+        await chat.locator('.ai-answer').getByText('The compared model describes a ward.', { exact: true }).waitFor();
+        await chat.getByText('AI-generated, unverified · the local model · synthetic-model', { exact: true }).waitFor();
         assert.equal(fake.count, 1); assert.deepEqual(fake.requests[0].body, Buffer.from(preview));
         for (const output of [preview, mcp]) {
           assert.match(output, /room_id/);
@@ -127,6 +132,33 @@ module.exports = test => {
         }
         const leaked = output => hidden.filter(n => output.includes(n)).join(',');
         assert.equal(`chat wire: ${leaked(preview)}; MCP: ${leaked(mcp)}`, 'chat wire: ; MCP: ');
+        if (!disable) return;
+        await app.evaluate(({ safeStorage }) => {
+          safeStorage.isAsyncEncryptionAvailable = async () => true;
+          safeStorage.getSelectedStorageBackend = () => 'gnome_libsecret';
+          safeStorage.encryptStringAsync = async s => Buffer.from(s).reverse();
+          safeStorage.decryptStringAsync = async b => ({ result: Buffer.from(b).reverse().toString(), shouldReEncrypt: false });
+        });
+        assert.deepEqual(await page.evaluate(() => api.ai.setKey('openai', 'synthetic-compare')), { ok: true });
+        assert.equal((await page.evaluate(() => api.ai.status('openai'))).configured, true);
+        // Status is unavailable while off. Compare the disposable keyring bytes without re-enabling.
+        const stored = () => fs.readFileSync(path.join(ud, 'secrets.json'));
+        const before = stored();
+        const request = await page.evaluate(() => ({ docId: curDoc.id, model: JSON.parse(snap()), provider: 'local', modelName: 'synthetic-model', mode: 'ask', question: 'Describe the room' }));
+        const pending = await page.evaluate(r => api.ai.preview(r), request);
+        assert.ok(pending.previewId);
+        assert.equal(fake.connections.length, 1);
+        await chat.getByRole('button', { name: 'Help', exact: true }).click(); await page.click('#ai-open');
+        const setup = page.locator('#ai-dlg');
+        assert.equal(await chat.isVisible(), true);
+        await setup.getByRole('button', { name: 'Turn off', exact: true }).click();
+        await setup.getByText('AI Assistant is off.').waitFor();
+        assert.equal(await chat.isVisible(), false);
+        assert.deepEqual(await page.evaluate(([doc, id]) => api.ai.send(doc, id), [request.docId, pending.previewId]), { error: 'off' });
+        assert.deepEqual(await page.evaluate(r => api.ai.preview(r), request), { error: 'off' });
+        assert.equal(fake.connections.length, 1);
+        assert.equal(fake.count, 1);
+        assert.ok(before.equals(stored()), 'Turn off preserves the stored synthetic key');
       } finally { if (app) await app.close(); await fake.close(); }
     });
   }

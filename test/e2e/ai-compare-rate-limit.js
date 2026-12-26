@@ -1,0 +1,148 @@
+const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
+const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { createProvider, status, huge, hang, answer } = require('../ai-fakes/provider');
+
+module.exports = test => {
+  test('ai compare: E8 provider 429 shows bounded recovery advice and preserves unsaved edits', () => run('rate'));
+  test('ai compare: E8 oversized reply preserves unsaved edits and allows retry', () => run('oversize'));
+  test('ai compare: E8 provider 500 preserves unsaved edits and allows retry', () => run('server'));
+  test('ai compare: E8 silent provider timeout allows retry without changing the model', () => run('timeout'));
+
+  async function run(scenario) {
+    const ud = tmp(), source = path.join(ud, 'source.erm'), dest = path.join(ud, 'destination.erm');
+    const table = n => ({ id: n, n, pn: n, x: 0, y: 0, sec: { cls: 'public' }, a: [{ id: `${n}_key`, n: 'fixture_key', t: 'INT', pk: true }] });
+    const control = table('FixtureHarbor'), copied = table('FixtureOrchard');
+    const model = e => JSON.stringify({ name: 'Compare rate limit fixture', target: 'postgres', e, r: [] });
+    fs.writeFileSync(dest, model([control])); fs.writeFileSync(source, model([control, copied]));
+    const diskBefore = fs.readFileSync(dest);
+    const advice = 'Rate limit reached. Wait a minute and preview again.', marker = 'E8_PROVIDER_DIAGNOSTIC';
+    // Short enough to parse, but with a diagnostic past the display cap. The advice comes from the fake provider.
+    const response = { error: { message: `${advice} ${'quota '.repeat(60)}${marker}` } };
+    const fake = await createProvider();
+    let app;
+    try {
+      const limit = 4 * 1024 * 1024, retry = 'Both tables have a primary key.';
+      const silent = scenario === 'timeout', server = scenario === 'server';
+      if (silent) fake.script(hang(), answer(retry));
+      else if (scenario === 'oversize') fake.script(huge(limit + 1), answer(retry));
+      else if (server) fake.script(status(500, { error: { message: `${'busy '.repeat(80)}${marker}` } }), answer(retry));
+      else fake.script(status(429, response));
+      fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
+      const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
+      app = started.app; const { page } = started;
+      page.setDefaultTimeout(8000);
+      // Shorten only the local provider deadline in this disposable app.
+      if (silent) await app.evaluate(() => {
+        const real = global.setTimeout;
+        global.setTimeout = (run, wait, ...rest) => real(run, wait === 600_000 ? 2000 : wait, ...rest);
+      });
+      await stub(app, 'showOpenDialog', { canceled: false, filePaths: [dest] });
+      await cmd(page, 'open'); await until(page, file => cur === file, dest);
+      await page.selectOption('#viewmode', 'logical'); await until(page, () => VIEW === 'logical');
+      assert.deepEqual(await page.evaluate(() => M.e.map(e => e.n)), [control.n]);
+      await cmd(page, 'compare'); await page.check('#cw-body input[value=file]');
+      await stub(app, 'showOpenDialog', { canceled: false, filePaths: [source] });
+      const next = () => page.click('#cw-next');
+      await next(); await page.locator('#cw-body input[name=cw-model]').first().check();
+      await next(); await next(); await next(); await until(page, () => cw.page === 'results');
+      await page.selectOption('#cw-setall', 'toCurrent');
+      await stub(app, 'showMessageBox', { response: 0 });
+      await page.click('#cw-finish'); await page.locator('#cw').waitFor({ state: 'hidden' });
+      const modelState = () => page.evaluate(() => ({ bytes: snap(), dirty: document.title.includes('*'), path: cur }));
+      const before = await modelState();
+      assert.deepEqual(JSON.parse(before.bytes).e.map(e => e.n), [control.n, copied.n]);
+      assert.equal(before.dirty, true, 'Compare left an unsaved edit');
+
+      await until(page, () => !!document.getElementById('ai-ask'));
+      await stub(app, 'showMessageBox', { response: 1 });
+      assert.deepEqual(await page.evaluate(() => api.ai.enable()), { ok: true });
+      assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
+      await page.keyboard.press('F1'); await page.click('#ai-ask');
+      const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
+      await chat.getByLabel('Model name').fill('synthetic-model');
+      await chat.getByLabel('Question').fill('Describe the compared model');
+      await button('Preview').click(); await button('Send').waitFor();
+      const preview = await chat.getByLabel('Exact request').textContent();
+      assert.ok(preview.includes(copied.n), 'preview includes the Compare copy');
+      assert.equal(fake.count, 0, 'preview does not transmit');
+      await button('Send').click();
+      if (scenario !== 'rate') {
+        if (silent) await button('Cancel').waitFor();
+        const message = chat.getByRole('status').filter({ hasText: silent ? /^HTTP request timed out/ : server ? /^HTTP 500/ : /^Response exceeds/ });
+        await message.waitFor();
+        const displayed = await message.textContent();
+        if (silent) {
+          assert.equal(displayed, 'HTTP request timed out. Preview and send again.');
+          assert.equal(fake.requests[0].behaviour, 'hang');
+        } else if (server) {
+          assert.match(displayed, /^HTTP 500: Server error\. Wait a moment and preview again\./);
+          assert.ok(displayed.length <= 300);
+          assert.ok(!(await chat.textContent()).includes(marker));
+        } else {
+          assert.equal(displayed, 'Response exceeds 4 MiB. Ask for a shorter answer and preview again.');
+          assert.ok(fake.requests[0].bytesSent > limit);
+        }
+        assert.equal(fake.count, 1);
+        assert.deepEqual(fake.requests[0].body, Buffer.from(preview));
+        assert.deepEqual(await modelState(), before);
+        assert.deepEqual(fs.readFileSync(dest), diskBefore);
+        if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, `e8-${scenario}.png`) });
+
+        if (silent) assert.equal(await chat.getByLabel('Question').inputValue(), 'Describe the compared model');
+        else if (!server) await chat.getByLabel('Question').fill('Describe the compared model in one sentence');
+        await button('Preview').click(); await button('Send').waitFor();
+        const second = await chat.getByLabel('Exact request').textContent();
+        if (silent || server) assert.equal(second, preview);
+        assert.equal(fake.count, 1);
+        await button('Send').click();
+        await chat.getByText(retry, { exact: true }).waitFor();
+        assert.deepEqual(fake.requests[1].body, Buffer.from(second));
+        await button('Close').click(); await chat.waitFor({ state: 'hidden' });
+        const design = page.locator('#bar .rp.on[data-tab=design]');
+        assert.equal(await design.count(), 0, 'Design ribbon is not the active ribbon yet');
+        await page.click('#rtabs [data-tab=design]'); await design.waitFor();
+        assert.equal(fake.count, 2);
+        assert.deepEqual(await modelState(), before);
+        assert.deepEqual(fs.readFileSync(dest), diskBefore);
+        const rows = fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(row => row.req);
+        assert.deepEqual(rows.map(row => row.event), ['send', 'error', 'send', 'answer']);
+        assert.equal(rows[1].error, silent ? 'timeout' : server ? 'server' : 'toolarge');
+        assert.equal(rows[1].req, rows[0].req);
+        assert.equal(rows[3].req, rows[2].req);
+        assert.notEqual(rows[0].req, rows[2].req);
+        if (server) assert.equal(rows[1].http, 500);
+        console.log(`E8: ${silent ? 'silent loopback provider' : server ? 'HTTP 500' : fake.requests[0].bytesSent + ' padding bytes'}; correlated audit error=${rows[1].error}; ${displayed.length} characters: ${displayed} Retry displayed: ${retry} Design ribbon responded; unsaved snapshot and file unchanged throughout.`);
+        return;
+      }
+      const message = chat.getByRole('status').filter({ hasText: /^HTTP 429:/ });
+      await message.waitFor();
+      const displayed = await message.textContent();
+      assert.ok(displayed.startsWith(`HTTP 429: ${advice}`));
+      assert.ok(displayed.length <= 300, 'rate-limit status is capped at 300 characters');
+      assert.ok(!(await chat.textContent()).includes(marker), 'no diagnostic marker in the panel');
+      assert.ok(await button('Preview').isEnabled(), 'the user can preview again');
+      assert.equal(fake.count, 1, 'no automatic retry');
+      assert.equal(fake.requests[0].behaviour, 'status');
+      assert.deepEqual(fake.requests[0].body, Buffer.from(preview));
+      if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, 'e8-provider-429.png') });
+
+      await button('Close').click(); await chat.waitFor({ state: 'hidden' });
+      const design = page.locator('#bar .rp.on[data-tab=design]');
+      assert.equal(await design.count(), 0, 'Design ribbon is not the active ribbon yet');
+      await page.click('#rtabs [data-tab=design]'); await design.waitFor();
+      assert.equal(fake.count, 1, 'returning to the model did not retry');
+      assert.deepEqual(await modelState(), before, 'same model, exact snapshot bytes and unsaved edit');
+      assert.deepEqual(fs.readFileSync(dest), diskBefore, 'destination file bytes unchanged');
+      const audit = fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8');
+      for (const text of [marker, advice, 'quota quota']) assert.ok(!audit.includes(text), 'audit must exclude provider text');
+      const events = audit.trim().split('\n').map(line => JSON.parse(line)).filter(row => row.req);
+      assert.deepEqual(events.map(row => row.event), ['send', 'error']);
+      const [send, { v, ts, app: version, event, req, provider, model: modelName, ...detail }] = events;
+      assert.equal(req, send.req);
+      assert.deepEqual(detail, { error: 'rate', http: 429, bytes_in: Buffer.byteLength(JSON.stringify(response)) });
+      console.log(`E8: one loopback 429; ${displayed.length}-character status retained recovery advice and omitted the marker. Design ribbon responded; snapshot and file bytes unchanged; audit error=rate, no provider text.`);
+    } finally {
+      try { await app?.close(); } finally { await fake.close(); }
+    }
+  }
+};
