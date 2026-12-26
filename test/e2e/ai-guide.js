@@ -98,7 +98,7 @@ module.exports = test => {
       const draft = await question.inputValue();
       await press('Collapse'); await dlg.waitFor({ state: 'hidden' });
       assert.strictEqual(await body.getByText('Guide me: step 1 of 7').isVisible(), false);
-      await page.getByRole('button', { name: 'Reopen AI Assistant' }).click();
+      await page.locator('#ai-chat-reopen').click();
       assert.strictEqual(await question.inputValue(), draft);
       await dlg.getByLabel('Model name').fill('synthetic-model');
       await press('Preview'); await dlg.getByRole('button', { name: 'Send', exact: true }).waitFor();

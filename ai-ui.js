@@ -57,6 +57,7 @@
   document.documentElement.setAttribute('data-ai-chat-off', ''); // wait for the saved preference before showing chat entry points
   const showAiControls = async reply => {
     const saved = await api.optionsGet(), on = saved['ai.on'];
+    document.documentElement.toggleAttribute('data-ai-on', !!on);
     // Keep first-run discovery; a previously enabled Assistant that is now off leaves only setup.
     document.documentElement.toggleAttribute('data-ai-chat-off', !on && !!(saved['ai.disclosure'] || saved['ai.unsaved']));
     settings.splice(0, settings.length, ...settings.filter(i => !items.includes(i)));

@@ -66,7 +66,7 @@ module.exports = test => {
       await send.evaluate(el => el.pending.then(() => true));
       assert.equal(await answers.count(), 0, 'no late answer while closed');
       assert.equal(await review.isVisible(), false, 'no late proposal while closed');
-      await button('Close').click();
+      assert.equal(await chat.isVisible(), false, 'closing the document also closes its dock');
       await openFile();
       assert.notEqual(await page.evaluate(() => curDoc.id), id, 'same file opened as a new document');
       const before = await snapshot();

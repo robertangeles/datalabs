@@ -85,11 +85,11 @@ module.exports = test => {
         assert.deepEqual(await state(), copy, 'the matching copy is active before the click');
       }
       await accept.click();
-      const outcome = chat.getByText(/The model changed after this proposal was made|Changes applied/);
+      const outcome = editOriginal ? chat.getByText(/The model changed after this proposal was made|Changes applied/) : page.locator('#toast');
       await outcome.waitFor();
       assert.deepEqual(await state(), unchanged, 'active snapshot, undo and redo are unchanged after refusal');
       assert.equal(await outcome.textContent(), 'The model changed after this proposal was made. Ask again.');
-      await button('Close').click();
+      if (editOriginal) await button('Close').click();
       await switchTo(files[editOriginal ? 1 : 0]);
       assert.deepEqual(await state(), editOriginal ? copy : original, 'inactive snapshot, undo and redo are unchanged');
       if (editOriginal) {

@@ -52,7 +52,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const provider = el('select', { ariaLabel: 'Provider' }), model = el('input', { ariaLabel: 'Model name', placeholder: 'Model name' });
   provider.onchange = () => { model.value = provider.value === 'local' && localDefault ? localDefault : model.value === localDefault ? '' : model.value; };
   const mode = el('select', { ariaLabel: 'Mode' }, el('option', { value: 'auto', textContent: 'Detect intent' }), el('option', { value: 'ask', textContent: 'Ask' }), el('option', { value: 'propose', textContent: 'Change model' }));
-  const question = el('textarea', { ariaLabel: 'Question', placeholder: 'Ask about the model or describe a change', rows: 6 });
+  const question = el('textarea', { ariaLabel: 'Question', placeholder: 'Ask about the model or describe a change', rows: 3 });
   const body = el('pre', { tabIndex: 0, ariaLabel: 'Exact request' }), size = el('p', {}), destination = el('p', { id: 'ai-chat-destination' }), intent = el('p', {});
   const unsorted = el('p', { id: 'ai-unclassified' }), held = el('p', { id: 'ai-held' }), described = el('p', { id: 'ai-descriptions' });
   const exception = el('p', {});
@@ -90,14 +90,10 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     tableButtons();
   }
   const ask = button('Preview', () => preview()), sendIt = button('Send', send), stop = button('Cancel', cancel);
-  sendIt.setAttribute('aria-describedby', destination.id);
-  const reopen = button('Reopen AI Assistant', () => open());
-  reopen.id = 'ai-chat-reopen'; reopen.hidden = true;
-  reopen.setAttribute('aria-controls', 'ai-chat');
-  const collapse = button('Collapse', () => { reopen.hidden = false; dlg.close(); reopen.focus(); });
-  question.style.cssText = 'width:100%;box-sizing:border-box;margin-top:6px';
-  body.style.cssText = turns.style.cssText = 'max-height:28vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text';
-  unsorted.style.cssText = 'max-height:10vh;overflow:auto;overflow-wrap:anywhere;user-select:text';
+  ask.className = sendIt.className = 'primary'; sendIt.setAttribute('aria-describedby', destination.id);
+  const reopen = Object.assign(button('AI Assistant', () => open()), { id: 'ai-chat-reopen' });
+  const collapse = Object.assign(button('»', () => { dlg.close(); reopen.focus(); }), { ariaLabel: 'Collapse' });
+  body.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;user-select:text';
 
   // idle: edit and preview. review: the form is locked, so what is shown is what Send sends. busy: waiting for main.
   function show(state, message = '') {
@@ -107,6 +103,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     // Keep Send in place while waiting so a second click cannot land on Help.
     sendIt.hidden = !previewId; sendIt.disabled = state !== 'review';
     stop.hidden = state === 'idle';
+    reopen.textContent = `AI Assistant${state === 'busy' ? ' · waiting' : state === 'review' || deferred ? ' · review' : ''}`;
     said.textContent = message;
   }
   const call = async run => { try { return await run() || {}; } catch { return { error: 'The request failed.' }; } };
@@ -155,7 +152,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       ds.omitted.length && `${ds.omitted.length} not sent: excluded name in ${ds.omitted.join(', ')}.`].filter(Boolean).join(' ');
     show('review', r.warning);
     body.scrollTop = 0;
-    if (dlg.contains(document.activeElement)) body.focus(); // not Send: a second Enter must not send
+    review.scrollIntoView({ block: 'start' });
+    if (dlg.contains(document.activeElement)) body.focus({ preventScroll: true }); // not Send: a second Enter must not send
   }
 
   async function send() {
@@ -182,13 +180,14 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (mine !== step) return;
     const focused = dlg.contains(document.activeElement);
     show('idle', r.warning);
+    if (!dlg.open) reopen.textContent = 'AI Assistant · reply ready';
     if (answered) {
       const to = answered;
       const deliver = () => { closeChat(); to(r.answer, source); };
       if (dlg.open) return deliver();
       deferred = deliver;
     }
-    turns.scrollTop = turns.scrollHeight;
+    turns.parentElement.scrollTop = turns.scrollHeight;
     if (focused) question.focus();
   }
 
@@ -200,7 +199,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (!groups.some(g => g.rows.length)) return show('idle', 'The assistant proposed no changes. Treat that fix as advice only.');
     const before = base;
     openReview({ target: doc, before, model: () => JSON.parse(before), proposalId, groups, provider: provider.selectedOptions[0].textContent },
-      (text, ok) => { if (ok) { question.value = ''; mode.value = 'auto'; } show('idle', text); });
+      (text, ok) => { if (!dlg.open) return toast(text); if (ok) { question.value = ''; mode.value = 'auto'; } show('idle', text); });
   }
   // say(text, ok) reports the outcome; model() is what main compares with the model it checked.
   function openReview({ target, before, model, proposalId, groups, provider }, say) {
@@ -240,7 +239,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   }
 
   function closeChat(restoreGuide = true) {
-    dlg.close(); reopen.hidden = true;
+    dlg.close();
     if (!stop.hidden || deferred) cancel(); else step++;
     deferred = null;
     if (handed && question.value === handed.text) { question.value = handed.draft; mode.value = handed.mode; }
@@ -248,11 +247,12 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const done = guideDone; guideDone = null; if (restoreGuide) done?.();
   }
   const dlg = el('dialog', { id: 'ai-chat', ariaLabel: 'AI Assistant', onkeydown: ev => {
-    if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeChat(); }
+    if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); collapse.click(); }
   } },
-    el('h3', { textContent: 'AI Assistant' }), el('div', { className: 'ai-chat-content' }, notice, turns, provider, model, mode, question, shareRow, sharing, review), said,
-    el('menu', {}, button('Help', () => openDialogHelp('ai-chat')), ask, sendIt, stop, collapse, button('Close', () => closeChat())));
-  $('main').append(dlg, reopen);
+    el('header', {}, el('h3', { textContent: 'AI Assistant' }), Object.assign(button('?', () => openDialogHelp('ai-chat')), { ariaLabel: 'Help' }), collapse), el('div', {}, provider, model),
+    el('div', { className: 'ai-chat-content' }, notice, turns, review, said),
+    el('footer', {}, mode, question, shareRow, sharing, el('menu', {}, ask, sendIt, stop, button('Close', () => closeChat()))));
+  $('main').append(dlg, reopen); reopen.setAttribute('aria-controls', dlg.id);
   document.head.append(el('link', { rel: 'stylesheet', href: 'ai-review-dialog.css' }));
 
   // Other panels fill in the question; the user still previews and sends it here.
@@ -279,17 +279,16 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     : seen.replace(/[^]/g, (c, i) => (own[i] === 's' ? '\0' : c)).replace(/^\0+|\0+$/g, '').replace(/(\s?)\0+/g, (_, space) => space || ' '));
 
   window.hasAiChat = () => chats.has(curDoc);
-  window.leaveAiChat = () => {
-    const keepTab = dlg.open || !reopen.hidden;
+  window.leaveAiChat = (replace = false) => {
     closeChat(false);
-    if (doc === curDoc) drafts.set(doc, [question.value, mode.value, starter, seen, own]);
+    if (replace) { chats.delete(curDoc); drafts.delete(curDoc); }
+    else if (doc === curDoc) drafts.set(doc, [question.value, mode.value, starter, seen, own]);
     doc = undefined;
     turns.replaceChildren();
-    reopen.hidden = !keepTab;
+    reopen.textContent = 'AI Assistant';
   };
 
   function showChat() {
-    reopen.hidden = true;
     dlg.show();
     (stop.hidden ? (provider.value && !model.value ? model : question) : sendIt.disabled ? stop : body).focus();
   }
@@ -300,6 +299,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const target = curDoc, mine = step;
     const [saved, holds] = await Promise.all([api.optionsGet(), call(() => api.ai.exclusions(target.id))]);
     if (target !== curDoc || mine !== step || (!saved['ai.on'] && (saved['ai.disclosure'] || saved['ai.unsaved']))) return;
+    document.documentElement.toggleAttribute('data-ai-on', !!saved['ai.on']);
     const was = provider.value;
     closeHelp();
     if (deferred) { const resume = deferred; deferred = null; showChat(); resume(); return; }

@@ -72,7 +72,7 @@ module.exports = test => {
       await button('Send').waitFor();
       await page.mouse.move(0, 0);
       const surface = await chat.evaluate(el => getComputedStyle(el).backgroundColor);
-      assert.equal(luminance(surface) < 0.5, theme === 'dark', `${theme}: preview surface must match theme (${surface})`);
+      assert.ok(luminance(surface) >= 0.5, `${theme}: preview must match the app’s light surface (${surface})`);
       const destination = `Destination: the local model · synthetic-model · 127.0.0.1:${fake.port}`;
       assert.match(await body.textContent(), /ThemeInventory/);
       assert.ok((await body.textContent()).includes(cancelledQuestion));
@@ -80,12 +80,12 @@ module.exports = test => {
         ['sharing disclosure', exact('1 table has no classification and will be sent: ThemeInventory')],
         ['Send', button('Send')], ['Cancel', button('Cancel')]];
       const ratios = [];
-      const inspect = async (label, locator, snippet) => ratios.push(`${label} ${(await checkText(locator, `${theme} ${label}`, snippet)).toFixed(2)}:1`);
+      const inspect = async (label, locator, snippet) => { await locator.evaluate(el => el.scrollIntoView({ block: 'start' })); ratios.push(`${label} ${(await checkText(locator, `${theme} ${label}`, snippet)).toFixed(2)}:1`); };
       for (const [label, locator] of checks) await inspect(label, locator);
       await inspect('exact request start', body, 'synthetic-model');
       await body.press('Control+End');
-      await until(page, () => { const pre = document.querySelector('#ai-chat pre'); return pre.scrollHeight - pre.clientHeight - pre.scrollTop <= 1; });
-      await inspect('exact request question', body, cancelledQuestion);
+      await until(page, () => { const thread = document.querySelector('#ai-chat .ai-chat-content'); return thread.scrollHeight - thread.clientHeight - thread.scrollTop <= 1; });
+      ratios.push(`exact request question ${(await checkText(body, 'exact request question', cancelledQuestion)).toFixed(2)}:1`);
       if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, `preview-${theme}.png`) });
       assert.equal(fake.connections.length, 0, 'opening preview must not connect');
       await button('Cancel').click();

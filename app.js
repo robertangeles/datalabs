@@ -183,7 +183,7 @@ function boxesOverlap(d, detail) { // do any two boxes of this diagram (null = t
   return b.some((p, i) => b.slice(i + 1).some(q => Math.min(p.x + p.w, q.x + q.w) > Math.max(p.x, q.x) && Math.min(p.y + p.h, q.y + q.h) > Math.max(p.y, q.y)));
 }
 function load(model, path, restored, importNotes = [], repoInfo = null) {
-  window.leaveAiChat?.();
+  window.leaveAiChat?.(true);
   syncFks(model); // models from before role names keep their foreign key names as role names
   if (repo && !repoInfo) api.repoClose(); // leaving the repository: the main process forgets it too
   repo = repoInfo && { ...repoInfo, opened: repoInfo.opened || ++repoOpens }; M = mountFor(model); GLO.sync(M); syncConcepts(M); cur = path; notes = importNotes; sel = mode = pend = null; curDg = null; PANES[1].dg = null; multi.clear(); resetHistory();
