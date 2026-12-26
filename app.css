@@ -1,6 +1,7 @@
 html,body{margin:0;height:100%;font:13px system-ui,sans-serif;color:#222}
 body{display:flex;flex-direction:column}
 [hidden]{display:none!important}
+[data-ai-chat-off] :is(#ai-ask,#ai-guide-ask,.review-ask-ai){display:none}
 #ribbon{background:#f3f4f6;border-bottom:1px solid #c9cdd6;user-select:none}
 #rtop{display:flex;align-items:flex-end;gap:10px;padding:3px 6px 0;background:#e9ecf1}
 #qat{display:flex;gap:1px;align-items:center;padding:0 6px 3px 0;border-right:1px solid #c9cdd6}

@@ -76,14 +76,23 @@ module.exports = test => {
       await press('Close');
       await setup.waitFor({ state: 'hidden' });
       assert.deepEqual(fs.readFileSync(optionsFile), before, 'closing setup after dismissal must not write consent');
-      await openHelp('ai-ask');
       const chat = page.locator('#ai-chat');
-      await chat.getByText('Set up a provider first: Help, then AI Assistant setup.', { exact: true }).waitFor();
-      assert.equal(await chat.getByRole('button', { name: 'Preview', exact: true }).isDisabled(), true);
+      if (prior) {
+        await page.keyboard.press('F1');
+        await page.locator('#ai-open').waitFor();
+        assert.equal(await page.getByRole('button', { name: 'Ask AI Assistant', exact: true }).count(), 0);
+        await page.evaluate(() => CMDS.askAssistant());
+        assert.equal(await chat.isVisible(), false, 'stale consent must not open chat');
+        await page.keyboard.press('Escape');
+      } else {
+        await openHelp('ai-ask');
+        await chat.getByText('Set up a provider first: Help, then AI Assistant setup.', { exact: true }).waitFor();
+        assert.equal(await chat.getByRole('button', { name: 'Preview', exact: true }).isDisabled(), true);
+        await chat.getByRole('button', { name: 'Close', exact: true }).click();
+      }
       assert.deepEqual(await page.evaluate(() => api.ai.preview({ docId: curDoc.id, model: M, provider: 'local', modelName: 'synthetic-model', question: 'List the tables.' })), { error: 'off' });
       assertOffline();
-      await chat.getByRole('button', { name: 'Close', exact: true }).click();
-      console.log(`${scenario} dismissal: merged model reopened, Assistant off, consent ${JSON.stringify(prior)} unchanged, Preview disabled, 0 provider connections and requests.`);
+      console.log(`${scenario} dismissal: merged model reopened, Assistant off, consent ${JSON.stringify(prior)} unchanged, ${prior ? 'chat unavailable' : 'Preview disabled'}, 0 provider connections and requests.`);
 
       await app.evaluate(() => { globalThis.acknowledge = true; });
       await openHelp('ai-open');
