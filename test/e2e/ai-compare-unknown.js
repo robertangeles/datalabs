@@ -3,20 +3,24 @@ const { launch, stub, tmp, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
-  test('ai Compare T-2: unknown fields stay out of preview and provider bytes', async () => {
+  test('ai Compare T-2: unknown fields stay out of preview and provider bytes; T-1: exact default context replaces stale structure', async () => {
     const ud = tmp(), dest = path.join(ud, 'dest.erm'), source = path.join(ud, 'source.erm');
     const markers = ['Root', 'Entity', 'Attribute', 'Relationship'].map(level => `ZZ_Compare${level}_ZZ`);
-    const table = 'FixtureOrchard', column = 'orchard_key', rel = 'harbor_dock';
+    const table = 'ZZ_Orchard_ZZ', column = 'ZZ_OrchardKey_ZZ', rel = 'harbor_dock';
+    const retired = 'ZZ_Retired_ZZ', held = 'ZZ_Restricted_ZZ';
+    const modelName = 'ZZ_Model_ZZ', privateText = 'ZZ_Description_ZZ', privateCode = 'ZZ_Code_ZZ';
     const entity = (id, n, key) => ({ id, n, pn: n, x: 0, y: 0, sec: { cls: 'public' }, a: [{ id: key, n: key, t: 'INT', pk: true }] });
     const base = {
-      name: 'Compare unknown field fixture', target: 'postgres', zz_new: markers[0],
-      e: [entity('harbor', 'FixtureHarbor', 'harbor_key'), entity('dock', 'FixtureDock', 'dock_key')],
-      r: [{ id: rel, p: 'harbor', c: 'dock', ident: false, card: '1:N', opt: false, zz_new: markers[3] }],
+      name: modelName, target: 'postgres', zz_new: markers[0],
+      e: [entity('harbor', 'ZZ_Harbor_ZZ', 'harbor_key'), entity('dock', 'ZZ_Dock_ZZ', 'dock_key'),
+        { ...entity('held', held, 'held_key'), sec: { cls: 'restricted' } }],
+      r: [{ id: rel, p: 'harbor', c: 'dock', ident: false, card: '1:N', opt: false, vp: 'ZZ_Relation_ZZ', zz_new: markers[3] }],
     };
     const orchard = entity('orchard', table, column);
-    orchard.zz_new = markers[1]; orchard.a[0].zz_new = markers[2];
-    // Compare copies the new entity and its attribute; the root and relationship already exist in the destination.
-    fs.writeFileSync(dest, JSON.stringify(base));
+    orchard.zz_new = markers[1]; orchard.d = privateText;
+    orchard.a[0].zz_new = markers[2]; orchard.a[0].def = `'${privateCode}'`;
+    // Compare adds the orchard and deletes the retired table; the root and relationship stay in place.
+    fs.writeFileSync(dest, JSON.stringify({ ...base, e: [...base.e, entity('retired', retired, 'retired_key')] }));
     fs.writeFileSync(source, JSON.stringify({ ...base, e: [...base.e, orchard] }));
     const fake = await createProvider();
     let app;
@@ -29,7 +33,25 @@ module.exports = test => {
       await stub(app, 'showOpenDialog', { canceled: false, filePaths: [dest] });
       await command('open'); await until(page, f => cur === f, dest);
       await page.selectOption('#viewmode', 'logical'); await until(page, () => VIEW === 'logical');
-      assert.equal(await page.evaluate(n => M.e.some(e => e.n === n), table), false, 'table is not in the destination before Compare');
+      await until(page, () => !!document.getElementById('ai-ask'));
+      await stub(app, 'showMessageBox', { response: 1 });
+      assert.deepEqual(await page.evaluate(() => api.ai.enable()), { ok: true });
+      assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
+      const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
+      const previewRequest = async () => {
+        await page.keyboard.press('F1'); await page.click('#ai-ask');
+        assert.equal(await chat.getByLabel('Send table and column descriptions typed in DataLabs').isChecked(), false);
+        await chat.getByLabel('Model name').fill('synthetic-model');
+        await chat.getByLabel('Question').fill('List the tables in this model.');
+        await button('Preview').click(); await button('Send').waitFor();
+        assert.equal(fake.connections.length, 0, 'preview opens no provider connection');
+        return chat.getByLabel('Exact request').textContent();
+      };
+      const markerSet = bytes => [...new Set(bytes.toString().match(/ZZ_[A-Za-z0-9]+_ZZ/g))].sort();
+      const shared = [modelName, 'ZZ_Harbor_ZZ', 'ZZ_Dock_ZZ', 'ZZ_Relation_ZZ'];
+      const before = markerSet(await previewRequest());
+      assert.deepEqual(before, [...shared, retired].sort(), 'default preview before Compare');
+      await button('Cancel').click(); await button('Close').click();
 
       await command('compare'); await page.check('#cw-body input[value=file]');
       await stub(app, 'showOpenDialog', { canceled: false, filePaths: [source] });
@@ -40,29 +62,22 @@ module.exports = test => {
       await stub(app, 'showMessageBox', { response: 0 });
       await page.click('#cw-finish'); await page.locator('#cw').waitFor({ state: 'hidden' });
 
-      const input = await page.evaluate(([table, column, rel]) => {
+      const input = await page.evaluate(([table, column, rel, held, retired]) => {
         const model = aiView(M), e = model.e.find(e => e.n === table);
-        return { error: validate(model), markers: [model.zz_new, e?.zz_new, e?.a.find(a => a.n === column)?.zz_new, model.r.find(r => r.id === rel)?.zz_new] };
-      }, [table, column, rel]);
-      assert.deepEqual(input, { error: null, markers }, 'all four zz_new values survive in the validated post-Compare Assistant model input');
+        const a = e?.a.find(a => a.n === column);
+        return { error: validate(model), markers: [model.zz_new, e?.zz_new, a?.zz_new, model.r.find(r => r.id === rel)?.zz_new],
+          text: e?.d, code: a?.def, classification: model.e.find(e => e.n === held)?.sec.cls, retired: model.e.some(e => e.n === retired) };
+      }, [table, column, rel, held, retired]);
+      assert.deepEqual(input, { error: null, markers, text: privateText, code: `'${privateCode}'`, classification: 'restricted', retired: false },
+        'validated Compare input retains private values and the restricted table, but the retired table was deleted');
       console.log(`T-2 pre-filter: root, copied entity, copied attribute and relationship retained ${markers.join(', ')}.`);
 
-      await until(page, () => !!document.getElementById('ai-ask'));
-      await stub(app, 'showMessageBox', { response: 1 });
-      assert.deepEqual(await page.evaluate(() => api.ai.enable()), { ok: true });
-      assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
-      await page.keyboard.press('F1'); await page.click('#ai-ask');
-      const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
-      await chat.getByLabel('Model name').fill('synthetic-model');
-      await chat.getByLabel('Question').fill('List the tables in this model.');
-      await button('Preview').click(); await button('Send').waitFor();
-      const preview = await chat.getByLabel('Exact request').textContent();
+      const preview = await previewRequest(), expected = [...shared, table, column].sort();
       const check = (bytes, label) => {
-        assert.deepEqual(['zz_new', ...markers].filter(marker => bytes.includes(marker)), [], `${label} contains unknown keys or values`);
-        assert.ok(bytes.includes(table), `${label} contains the permitted table added by Compare`);
+        assert.deepEqual(markerSet(bytes), expected, `${label} contains exactly the current permitted S markers`);
+        assert.ok(!bytes.includes('zz_new'), `${label} contains no unknown keys`);
       };
       check(preview, 'preview');
-      assert.equal(fake.connections.length, 0, 'preview opens no provider connection');
       const reply = 'Synthetic model summary.';
       fake.script(answer(reply));
       await button('Send').click(); await chat.getByText(reply, { exact: true }).waitFor();
@@ -70,7 +85,9 @@ module.exports = test => {
       const wire = fake.requests[0].body;
       check(wire, 'provider body');
       assert.deepEqual(wire, Buffer.from(preview));
-      console.log(`T-2 preview and provider: all four markers and zz_new absent; ${table} present; ${wire.length} exact matching bytes in one request.`);
+      console.log(`T-2 preview and provider: all four markers and zz_new absent.`);
+      console.log(`T-1 before Compare: ${before.join(', ')}`);
+      console.log(`T-1 after Compare: ${expected.join(', ')}; preview opened zero connections; one approved request matched all ${wire.length} preview bytes.`);
     } finally {
       try { if (app) await app.close(); } finally { await fake.close(); }
     }
