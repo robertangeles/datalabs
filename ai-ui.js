@@ -54,16 +54,19 @@
   api.ai.onMcpChanged(paint);
   CMDS.mcpShared = () => { if (!shared.open) shared.showModal(); return paint(); };
   EMPTY_OK.add('mcpShared');
-  const showMcp = async reply => {
-    const on = (await api.optionsGet())['ai.on'];
+  document.documentElement.setAttribute('data-ai-chat-off', ''); // wait for the saved preference before showing chat entry points
+  const showAiControls = async reply => {
+    const saved = await api.optionsGet(), on = saved['ai.on'];
+    // Keep first-run discovery; a previously enabled Assistant that is now off leaves only setup.
+    document.documentElement.toggleAttribute('data-ai-chat-off', !on && !!(saved['ai.disclosure'] || saved['ai.unsaved']));
     settings.splice(0, settings.length, ...settings.filter(i => !items.includes(i)));
     if (on) { settings.splice(1, 0, ...items); options.after(...columns); } else { columns.forEach(c => c.remove()); shared.close(); }
     SH.update(); return reply;
   };
-  showMcp();
-  const ai = { ...api.ai, enable: () => api.ai.enable().then(showMcp), turnOff: () => api.ai.turnOff().then(reply => {
+  showAiControls();
+  const ai = { ...api.ai, enable: () => api.ai.enable().then(showAiControls), turnOff: () => api.ai.turnOff().then(reply => {
     if (closeAiChat() && reply.ok) reply.warning = [reply.warning, 'Your unsent question stays in the chat until you close DataLabs or open the chat on another model.'].filter(Boolean).join(' ');
-    return showMcp(reply);
+    return showAiControls(reply);
   }) };
   const setup = async host => {
     const saved = await api.optionsGet();
