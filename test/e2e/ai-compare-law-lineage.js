@@ -107,7 +107,7 @@ module.exports = test => {
         return wire.length;
       }
       const first = await checkTurn(0, firstQuestion, firstReply, owners);
-      await chat.locator('summary').click();
+      await chat.getByText('Table sharing', { exact: true }).click();
       await chat.getByRole('combobox', { name: 'Table sharing' }).selectOption('u2');
       await button('Exclude table').click();
       const second = await checkTurn(1, 'Which tables remain?', 'Remaining catalog received.', [
