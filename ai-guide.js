@@ -102,9 +102,9 @@ else (() => {
       el('h4', { textContent: 'Why' }), el('p', { textContent: s.why }),
       el('h4', { textContent: 'Where to click' }), el('ul', {}, ...s.click.map(([, text]) => el('li', {}, ...rich(text)))),
       el('h4', { textContent: 'Check' }), el('p', { textContent: s.ask }), said,
-      el('h4', { textContent: 'Help from the assistant' }), el('p', { textContent: 'Add your question or what the business needs. You see the exact request before you send it, and you review every change before it is made.' }),
-      el('p', {}, button('Ask about this step', () => help('ask', 'Look at my model and tell me what to do next.')), ' ',
-        button('Suggest changes', () => help('propose', 'Propose the changes this step needs, following any advice you already gave.'))),
+      el('div', { id: 'ai-guide-ask' }, el('h4', { textContent: 'Help from the assistant' }), el('p', { textContent: 'Add your question or what the business needs. You see the exact request before you send it, and you review every change before it is made.' }),
+        el('p', {}, button('Ask about this step', () => help('ask', 'Look at my model and tell me what to do next.')), ' ',
+          button('Suggest changes', () => help('propose', 'Propose the changes this step needs, following any advice you already gave.')))),
       el('p', {}, back, ' ', button('Next', next), ' ', button('Skip', () => go(at + 1)), ' ', button('Stop', closeHelp)));
   }
   CMDS.guideMe = show;

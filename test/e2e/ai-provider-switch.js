@@ -1,14 +1,15 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 const { createTlsProvider } = require('../ai-fakes/tls-provider');
 
 module.exports = test => {
-  test('ai history: E15 provider switch shows new terms and drops earlier turns on the wire', () => run(false));
-  test('ai compare E15: switching providers restarts chat and keeps earlier turns local', () => run(true));
-  test('ai compare E15: same-provider model change keeps earlier turns exactly once', () => run(true, 'synthetic-alternate'));
+  test('ai history: E15 provider switch shows new terms and drops earlier turns on the wire', () => run());
+  test('ai history: E15 L4 provider switch across documents shows new terms and drops earlier turns on the wire', () => run({ revisit: true }));
+  test('ai compare E15: switching providers restarts chat and keeps earlier turns local', () => run({ afterCompare: true }));
+  test('ai compare E15: same-provider model change keeps earlier turns exactly once', () => run({ afterCompare: true, newModel: 'synthetic-alternate' }));
 
-  async function run(afterCompare, newModel) {
+  async function run({ afterCompare, newModel, revisit } = {}) {
     const ud = tmp(), local = await createProvider();
     let hosted, app;
     try {
@@ -67,6 +68,23 @@ module.exports = test => {
       const nextQuestion = 'Which tables are in the model?';
       const nextAnswer = 'Here is the model summary from the second provider.';
       local.script(answer(firstAnswer)); hosted.script(answer(nextAnswer));
+      const tabs = page.locator('#doctabs').getByRole('tab');
+      const switchTo = async file => {
+        const tab = tabs.filter({ hasText: file });
+        await tab.locator('.dtl').click();
+        assert.equal(await tab.getAttribute('aria-selected'), 'true');
+      };
+      if (revisit) {
+        for (const name of ['first.erm', 'second.erm']) {
+          const file = path.join(ud, name);
+          fs.writeFileSync(file, JSON.stringify({ name, target: 'postgres', r: [],
+            e: [{ id: 't1', n: 'FixtureTable', x: 0, y: 0, a: [{ id: 'c1', n: 'FixtureKey', t: 'INT', pk: true }] }] }));
+          await stub(app, 'showOpenDialog', { canceled: false, filePaths: [file] });
+          await cmd(page, 'open'); await until(page, f => cur === f, file);
+        }
+        assert.equal(await tabs.count(), 2);
+        await switchTo('first.erm');
+      }
       await open('#ai-ask');
       assert.equal(await pick.inputValue(), 'local');
       assert.equal(await pick.locator('option[value=openai]').count(), 0, 'OpenAI is not eligible before terms');
@@ -107,12 +125,39 @@ module.exports = test => {
       assert.equal(await notice.count(), 0);
       await button(chat, 'Cancel').click(); await button(chat, 'Close').click();
 
-      await open('#ai-open');
-      await button(setup, 'Cloud').click();
-      await setup.getByLabel('Provider', { exact: true }).selectOption('openai');
       const terms = setup.getByText('OpenAI does not train on API inputs or outputs', { exact: false });
-      await terms.waitFor();
-      assert.match(await terms.textContent(), /Abuse monitoring logs are normally retained for up to 30 days/);
+      const reviewTerms = async () => {
+        await open('#ai-open');
+        await button(setup, 'Cloud').click();
+        await setup.getByLabel('Provider', { exact: true }).selectOption('openai');
+        await terms.waitFor();
+        assert.match(await terms.textContent(), /Abuse monitoring logs are normally retained for up to 30 days/);
+      };
+      const localTurns = revisit ? 2 : 1;
+      if (revisit) {
+        await switchTo('second.erm');
+        await open('#ai-ask');
+        const question = 'What does the Cedar Grove model represent?', reply = 'Willow Creek inventory.';
+        local.script(answer(reply));
+        const other = await preview(question);
+        assert.ok(other.includes(question));
+        await button(chat, 'Send').click();
+        await chat.getByText(reply, { exact: true }).waitFor();
+        assert.deepEqual(local.requests[1].body, Buffer.from(other));
+        await button(chat, 'Close').click();
+        await reviewTerms();
+        await button(setup, 'Cancel').click();
+        await setup.getByText('Cancelled. Nothing was changed.', { exact: true }).waitFor();
+        await button(setup, 'Close').click();
+        await switchTo('first.erm');
+        await open('#ai-ask');
+        await chat.getByText(firstAnswer, { exact: true }).waitFor();
+        assert.equal(await pick.locator('option[value=openai]').count(), 0, 'cancel must not enable OpenAI on revisit');
+        assert.deepEqual([local.count, hosted.count], [2, 0]);
+        await button(chat, 'Close').click();
+        console.log('E15 L4: cancelled OpenAI terms in second.erm; first.erm still excludes OpenAI; 2 local, 0 hosted requests');
+      }
+      await reviewTerms();
       assert.equal(hosted.count, 0);
       if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, 'e15-openai-terms.png') });
       await button(setup, 'Continue').click();
@@ -122,24 +167,33 @@ module.exports = test => {
       await setup.getByText('Key saved.', { exact: true }).waitFor();
       await button(setup, 'Close').click();
 
+      if (revisit) {
+        await switchTo('second.erm');
+        await open('#ai-ask');
+        await chat.getByText('Willow Creek inventory.', { exact: true }).waitFor();
+        await pick.selectOption('openai');
+        await button(chat, 'Close').click();
+        await switchTo('first.erm');
+      }
       await open('#ai-ask');
       await chat.getByText(firstAnswer, { exact: true }).waitFor();
-      await pick.selectOption('openai');
+      if (revisit) assert.equal(await pick.inputValue(), 'openai');
+      else await pick.selectOption('openai');
       const second = await preview(nextQuestion);
       await notice.waitFor();
-      assert.deepEqual([local.count, hosted.count], [1, 0], 'preview and consent send nothing');
+      assert.deepEqual([local.count, hosted.count], [localTurns, 0], 'preview and consent send nothing');
       if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, 'e15-history-dropped.png') });
       await button(chat, 'Send').click();
       await chat.getByText(nextAnswer, { exact: true }).waitFor();
-      assert.deepEqual([local.count, hosted.count], [1, 1]);
+      assert.deepEqual([local.count, hosted.count], [localTurns, 1]);
       const wire = hosted.requests[0].body;
       assert.equal(hosted.requests[0].url, '/v1/chat/completions');
       assert.deepEqual(wire, Buffer.from(second));
-      for (const marker of ['Spring Orchard', firstQuestion, firstAnswer]) assert.ok(!wire.includes(marker), `second provider must not receive: ${marker}`);
+      for (const marker of ['Spring Orchard', 'Cedar Grove', 'Willow Creek', firstQuestion, firstAnswer]) assert.ok(!wire.includes(marker), `second provider must not receive: ${marker}`);
       assert.ok(wire.includes(nextQuestion));
       assert.deepEqual(JSON.parse(wire).messages.map(m => m.role), ['system', 'user']);
       assert.deepEqual(audit().filter(r => r.event === 'history_dropped').map(r => r.reason), ['provider_changed']);
-      console.log('E15: OpenAI terms and restart notice shown; 1 request per fake; second wire equals preview with 0 earlier turns; audit: provider_changed');
+      console.log(`E15: OpenAI terms and restart notice shown; ${localTurns} local, 1 hosted; hosted wire equals preview with 0 earlier turns; audit: provider_changed`);
     } finally {
       try { await app?.close(); } finally { await Promise.all([local.close(), hosted?.close()]); }
     }
