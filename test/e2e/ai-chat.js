@@ -154,20 +154,34 @@ module.exports = test => {
       fake.script(answer('## Summary\n- **Orders**\n- <b id="bad">First</b> answer\n\n1. Check keys\n2. Check relationships'));
       await press('Preview'); await button('Send').waitFor();
       const shown = await body.textContent();
-      await press('Send'); await says('<b id="bad">First</b> answer');
+      fake.pause();
+      await button('Send').dblclick();
+      for (let i = 0; i < 160 && !fake.requests[0]?.body; i++) await page.waitForTimeout(50);
+      assert.strictEqual(fake.count, 1, 'rapid double Send starts only one request');
+      assert.deepStrictEqual(fake.requests[0].body, Buffer.from(shown));
+      assert.strictEqual(fake.requests[0].behaviour, null);
+      assert.ok(await button('Send').isDisabled());
+      assert.strictEqual(await dlg.locator('.ai-answer').count(), 0);
+      await shot('double-send');
+      fake.resume();
+      await says('<b id="bad">First</b> answer');
+      assert.strictEqual(await dlg.locator('.ai-answer').count(), 1);
       await dlg.getByRole('heading', { name: 'Summary' }).waitFor();
       assert.deepStrictEqual(await dlg.locator('ul li').allTextContents(), ['Orders', '<b id="bad">First</b> answer']);
       assert.deepStrictEqual(await dlg.locator('ol li').allTextContents(), ['Check keys', 'Check relationships']);
       assert.strictEqual(await dlg.locator('strong').textContent(), 'Orders');
       assert.strictEqual(await page.evaluate(() => snap()), beforeAnswer);
       await says('AI-generated, unverified · the local model · synthetic-model');
-      assert.deepStrictEqual(fake.requests[0].body, Buffer.from(shown));
       assert.strictEqual(await page.locator('#bad').count(), 0);
       await shot('answer');
+      await question.fill('How do keys work?');
+      assert.strictEqual(await question.inputValue(), 'How do keys work?');
+      assert.strictEqual(fake.count, 1, 'no duplicate after the reply');
+      console.log(`Rapid double Send at ${width}x${height}: one request, one answer, next question entered`);
 
       // Cancel while waiting
       fake.reset(); fake.script(hang());
-      await question.fill('How do keys work?'); await press('Preview'); await press('Send');
+      await press('Preview'); await press('Send');
       for (let i = 0; i < 160 && !fake.count; i++) await new Promise(r => setTimeout(r, 50));
       assert.strictEqual(fake.count, 1);
       await press('Cancel'); await says('may already have reached the provider');
