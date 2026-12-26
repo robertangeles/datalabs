@@ -67,7 +67,12 @@ module.exports = test => {
       await page.getByRole('button', { name: 'Next', exact: true }).click();
       await page.getByText('Add at least two entities.').waitFor();
 
-      await on(); await page.keyboard.press('Escape'); await page.keyboard.press('F1'); await page.click('#ai-ask');
+      await page.keyboard.press('F1'); await page.click('#ai-open');
+      await setup.getByRole('button', { name: 'Local', exact: true }).click();
+      await setup.getByRole('button', { name: 'Continue', exact: true }).click();
+      await setup.getByText('Data terms accepted for the local model. No connection was made.').waitFor();
+      await setup.getByRole('button', { name: 'Close', exact: true }).click();
+      await page.keyboard.press('F1'); await page.click('#ai-ask');
       assert.strictEqual(await question.inputValue(), typed);
       assert.strictEqual(await chat.getByRole('button', { name: 'Send', exact: true }).isVisible(), false);
       await question.fill(''); // nothing typed: nothing to report

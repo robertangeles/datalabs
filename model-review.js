@@ -36,10 +36,10 @@
     const said = opinions.get(curDoc);
     opinion.replaceChildren(...(said ? [el('h4', { textContent: 'AI opinion, not checked' }), el('p', {}, el('small', { textContent: said.source })),
       el('ol', {}, ...said.lines.map(line => el('li', {}, el('p', {}, el('b', { textContent: 'AI opinion: ' }), line),
-        el('button', { type: 'button', textContent: 'Fix this one', onclick: () => ai(`Make only the change that fixes this one problem, and nothing else: ${line}`, 'propose') }))))] : []));
+        el('button', { type: 'button', className: 'review-ask-ai', textContent: 'Fix this one', onclick: () => ai(`Make only the change that fixes this one problem, and nothing else: ${line}`, 'propose') }))))] : []));
   }
   const dlg = el('dialog', { id: 'review-dlg', className: 'wide', ariaLabel: 'Review My Model' }, el('h3', { textContent: 'Review My Model' }), head, body, opinion,
-    el('menu', {}, el('button', { type: 'button', textContent: 'Ask the AI', onclick: () => ai(ASK, 'ask', heard(curDoc)) }), el('button', { type: 'button', textContent: 'Close', onclick: () => dlg.close() })));
+    el('menu', {}, el('button', { type: 'button', className: 'review-ask-ai', textContent: 'Ask the AI', onclick: () => ai(ASK, 'ask', heard(curDoc)) }), el('button', { type: 'button', textContent: 'Close', onclick: () => dlg.close() })));
   document.body.append(dlg);
 
   CMDS.reviewModel = () => {
