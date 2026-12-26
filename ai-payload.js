@@ -511,6 +511,7 @@ function build(M, scope = null, switches = {}) {
   const objects = rows(M, 'e').length + rows(M, 'views').length, n_sent = e.length + views.length;
   const counts = { n_sent, n_excluded: objects - n_sent, n_unclassified: unclassified.count, n_overridden: overridden.size };
   const aliasMap = new Map([E, A, maps.R].flatMap(m => [...m].map(([id, alias]) => [alias, id])));
+  const sentText = new Set(), descriptionPaths = new WeakMap();
   // Walk original positions so excluded rows do not shift local field paths.
   function project(kind, data, path, view) {
     if (!object(data) || withheld.has(data)) return;
@@ -545,6 +546,7 @@ function build(M, scope = null, switches = {}) {
       }
       if (projected !== undefined) out[key] = projected;
     }
+    if ((kind === 'E' || kind === 'A') && own(data, 'd')) descriptionPaths.set(out, `${path}.d`);
     if (kind === 'S' && out.type === 'c' && withheldGroups.has(id(data))) out.type = 'i';
     return out;
   }
@@ -558,7 +560,10 @@ function build(M, scope = null, switches = {}) {
       if (typeof d !== 'string' || !d) return;
       if (own(source, 'dtyp') !== descMark(d)) descriptions.notTyped++;
       else if (redact(d) !== d || (denied && mentions(d, denied))) descriptions.omitted.push(escapedName(label));
-      else { out.d = d; descriptions.sent++; sentIds.add(`d:${alias}`); }
+      else {
+        out.d = d; descriptions.sent++; sentIds.add(`d:${alias}`);
+        sentText.add(descriptionPaths.get(out));
+      }
     };
     // data.e and its columns are the kept rows, in order.
     e.forEach((entity, i) => {
@@ -572,7 +577,7 @@ function build(M, scope = null, switches = {}) {
   const ready = sized(OPEN + json + CLOSE, own(switches, 'maxBytes'));
   if (deniedNames.size && turnMentions(ready.payload, nameMatcher(deniedNames))) refuseExcluded();
   for (const entry of unclassified.entities) if (typeof entry.name === 'string') entry.name = escapedName(entry.name);
-  return { ...ready, aliasMap, sentText: new Set(), unknown: unknown.map(n => escapedName(String(n))), unclassified, overridden, descriptions, withheldNames, deniedNames, sentIds, counts };
+  return { ...ready, aliasMap, sentText, unknown: unknown.map(n => escapedName(String(n))), unclassified, overridden, descriptions, withheldNames, deniedNames, sentIds, counts };
 }
 
 module.exports = { INSTRUCTIONS, GUIDES, instructionFor, build, checkRequestBody, excludedRefs, REGISTER };
