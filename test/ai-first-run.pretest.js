@@ -21,17 +21,17 @@ function rig({ answers = [], ai, cards = PROVIDER_TERMS, previous, on, off = asy
   return r;
 }
 
-test('a clean profile offers Local and Hosted, and choosing or cancelling asks main nothing', () => {
+test('a clean profile offers Local and Cloud, and choosing or cancelling asks main nothing', () => {
   const r = rig();
-  for (const choice of ['Local', 'Hosted']) { r.click(choice); r.click('Cancel'); }
+  for (const choice of ['Local', 'Cloud']) { r.click(choice); r.click('Cancel'); }
   assert.match(r.text(), /Cancelled\. Nothing was changed/);
   assert.deepEqual([r.calls, r.disk], [[], {}]);
 });
 
 test('F10 wording: every card is shown whole, warning first, with sources and date', () => {
   const r = rig();
-  r.click('Hosted');
-  for (const id of ['anthropic', 'openai', 'google', 'xai']) {
+  r.click('Cloud');
+  for (const id of ['anthropic', 'openai', 'google', 'xai', 'openrouter']) {
     const c = PROVIDER_TERMS[id];
     r.pick(id);
     for (const part of [c.text, c.sourceUrl, c.retentionSourceUrl || '', c.logsSourceUrl || '', `Checked ${c.checked}`]) assert.ok(r.text().includes(part), `${id}: ${part}`);
@@ -39,21 +39,21 @@ test('F10 wording: every card is shown whole, warning first, with sources and da
   r.pick('google');
   assert.match(all(r.root).find(e => e.textContent === PROVIDER_TERMS.google.text).textContent, /^Warning: Google may use/);
   const ids = all(r.root).filter(e => e.tag === 'option').map(e => e.value);
-  assert.deepEqual(ids, ['anthropic', 'openai', 'google', 'xai'], 'unverified routes and Meta are not offered');
+  assert.deepEqual(ids, ['anthropic', 'openai', 'google', 'xai', 'openrouter'], 'unverified routes and Meta are not offered');
   r.click('Cancel'); r.click('Local');
   assert.match(r.text(), /may log them or forward them elsewhere/);
 });
 
 test('cancelling the main dialog leaves the assistant off and nothing stored', async () => {
   const r = rig({ answers: [false] });
-  r.click('Hosted'); await r.click('Continue');
+  r.click('Cloud'); await r.click('Continue');
   assert.deepEqual([r.disk, r.done, r.asked.length], [{}, [], 1]);
   assert.match(r.text(), /was not turned on/);
 });
 
 test('declined terms are reported as on but not accepted', async () => {
   const r = rig({ answers: [true, false] });
-  r.click('Hosted'); await r.click('Continue');
+  r.click('Cloud'); await r.click('Continue');
   assert.deepEqual([r.disk['ai.on'], r.disk['ai.terms'], r.done], [true, {}, []]);
   assert.match(r.text(), /is on, but the data terms for Anthropic were not accepted/);
 });
@@ -65,7 +65,7 @@ test('declined terms, then Turn off: off on disk, no confirmation, and a later s
     send: async () => { dials.push(1); return { status: 200, bodyText: '{}' }; } });
   const sessions = createAiSessions({ admission, audit, app: '1.0.0' });
   r = rig({ answers: [true, false], off: sessions.off });
-  r.click('Hosted'); await r.click('Continue');
+  r.click('Cloud'); await r.click('Continue');
   const before = await sessions.preview('doc', { model: { name: 'Shop', e: [], r: [] }, provider: 'openai', modelName: 'synthetic-model', mode: 'ask', question: 'Hi' });
   assert.ok(before.previewId, before.error);
   await r.click('Turn off');
@@ -82,7 +82,7 @@ test('Turn off is offered when saved on, and after acceptance', async () => {
   assert.ok(rig({ on: true }).find('Turn off'));
   const r = rig({ answers: [true, true] });
   assert.equal(r.find('Turn off'), undefined);
-  r.click('Hosted'); await r.click('Continue');
+  r.click('Cloud'); await r.click('Continue');
   await r.click('Turn off');
   assert.equal(r.disk['ai.on'], false);
 });
@@ -90,14 +90,14 @@ test('Turn off is offered when saved on, and after acceptance', async () => {
 test('a failed save reports an error, still stops sends, and Turn off stays available', async () => {
   let stopped = 0;
   const r = rig({ answers: [true, false], off: async () => { stopped++; return { ok: true }; } });
-  r.click('Hosted'); await r.click('Continue');
+  r.click('Cloud'); await r.click('Continue');
   r.fail = true;
   await r.click('Turn off');
   assert.deepEqual([r.disk['ai.on'], stopped], [true, 1]);
   assert.match(r.text(), /could not be saved/);
   assert.doesNotMatch(r.text(), /is off\./);
   assert.ok(!r.find('Turn off').disabled);
-  r.click('Hosted'); r.click('Cancel');
+  r.click('Cloud'); r.click('Cancel');
   assert.ok(r.find('Turn off'), 'still offered after looking again');
 });
 
@@ -110,7 +110,7 @@ test('Local follows main: accepted only once its route is enabled', async () => 
 
 test('acceptance sends only a provider id and stores only versions and times', async () => {
   const r = rig({ answers: [true, true] });
-  r.click('Hosted'); r.pick('google'); await r.click('Continue');
+  r.click('Cloud'); r.pick('google'); await r.click('Continue');
   const ts = new Date(NOW).toISOString();
   assert.deepEqual(r.calls, [['enable'], ['acceptTerms', 'google']]);
   assert.deepEqual(r.disk, { ...OPTS.defaults(), 'ai.on': true, 'ai.disclosure': { version: OPTS.disclosureVersion, ts }, 'ai.terms': { google: { version: PROVIDER_TERMS.google.version, ts } } });
@@ -121,7 +121,7 @@ test('acceptance sends only a provider id and stores only versions and times', a
 test('restart notice: shown only when an accepted provider replaces another', async () => {
   for (const [previous, answers, shown] of [['openai', [true, true], true], ['anthropic', [true, true], false], ['openai', [true, false], false]]) {
     const r = rig({ previous, answers });
-    r.click('Hosted'); await r.click('Continue');
+    r.click('Cloud'); await r.click('Continue');
     assert.equal(r.text().includes(AI_RESTARTED), shown, `${previous} ${answers}`);
   }
 });
@@ -146,10 +146,11 @@ test('dormant: no page or main script loads it, and it has no generic write or s
   assert.doesNotMatch(src('ai-first-run.js'), /optionsSet|localStorage|sessionStorage|indexedDB|innerHTML/);
 });
 
-test('the key window opens on the provider in use', () => {
+test('the Cloud chooser starts on the provider in use', () => {
   const picked = using => {
     const root = doc.createElement('div');
     createAiFirstRun(root, { ai: {}, cards: PROVIDER_TERMS, on: true, using });
+    all(root).find(e => e.tag === 'button' && e.textContent === 'Cloud').onclick();
     return all(root).find(e => e.tag === 'select').value;
   };
   assert.deepEqual(['openai', 'xai', 'local', ''].map(picked), ['openai', 'xai', 'anthropic', 'anthropic']);

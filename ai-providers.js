@@ -1,5 +1,5 @@
 // The caller assembles the current user turn and owns transport and the active credential.
-const { redact } = require('./ai-redact');
+const { redact, redactQuestion } = require('./ai-redact');
 const { instructionFor } = require('./ai-payload');
 function checkedText(value) {
   if (typeof value !== 'string') throw new TypeError('Expected text in the user turn or history');
@@ -10,9 +10,13 @@ function jsonRequest(path, data, headers = {}) {
   return { path, body: JSON.stringify(data), headers: { 'content-type': 'application/json', ...headers } };
 }
 
-function requester(build) {
+const simpleModel = model => typeof model === 'string' && model.length > 0 && model.length <= 100 && !/[^\w.:-]/.test(model) && model !== '.' && !model.includes('..');
+const selectableModel = model => typeof model === 'string' && model.length <= 64 &&
+  (simpleModel(model) || /^[\w-][\w.-]*\/[\w-][\w.:-]*$/.test(model) && !model.includes('..') && !/[^\w.:/-]/.test(model)) && redactQuestion(model) === model;
+
+function requester(build, validModel = simpleModel) {
   return (payload, history, model, mode, question, target) => {
-    if (typeof model !== 'string' || !/^[\w.:-]{1,100}$/.test(model) || model.includes('..')) throw new TypeError('Invalid model name');
+    if (!validModel(model)) throw new TypeError('Invalid model name');
     if (mode !== 'ask' && mode !== 'propose') throw new TypeError('Invalid assistant mode');
     const instruction = instructionFor(mode, question, history, target);
     const messages = history.flatMap(({ question, answerText }) => [
@@ -73,6 +77,8 @@ function parser(read) {
   };
 }
 
+const completion = path => requester((model, instruction, messages) => jsonRequest(path,
+  { model, stream: false, messages: [{ role: 'system', content: instruction }, ...messages] }), selectableModel);
 const WIRES = {
   anthropic: {
     request: requester((model, system, messages) => jsonRequest('/v1/messages',
@@ -105,6 +111,10 @@ const WIRES = {
   },
 };
 
+for (const [id, path] of [['local', '/v1/chat/completions'], ['openrouter', '/api/v1/chat/completions']]) {
+  WIRES[id] = { request: completion(path), parse: WIRES.chat.parse };
+}
+
 const hostedTarget = (wire, host, path, auth) => Object.freeze({ wire, host, port: 443, path, auth, enabled: true });
 
 // K-NET-1: main must bind credentials to this exact provider/host pair before sending.
@@ -114,10 +124,11 @@ const TARGETS = Object.freeze({
   openai: hostedTarget('chat', 'api.openai.com', '/v1/chat/completions', 'bearer'),
   google: hostedTarget('gemini', 'generativelanguage.googleapis.com', '/v1beta/models/{model}:generateContent', 'x-goog-api-key'),
   xai: hostedTarget('chat', 'api.x.ai', '/v1/chat/completions', 'bearer'),
+  openrouter: hostedTarget('openrouter', 'openrouter.ai', '/api/v1/chat/completions', 'bearer'),
   // Off until the destination is verified: ai-transport.js refuses every Meta send.
   meta: Object.freeze({ ...hostedTarget('chat', 'api.meta.ai', '/v1/chat/completions', 'bearer'), enabled: false }),
   // The transport accepts only a literal loopback host and a user-configured port.
-  local: Object.freeze({ wire: 'chat', path: '/v1/chat/completions', enabled: true }),
+  local: Object.freeze({ wire: 'local', path: '/v1/chat/completions', enabled: true }),
 });
 
 const googleTerms = 'https://ai.google.dev/gemini-api/terms';
@@ -156,8 +167,11 @@ const PROVIDER_TERMS = Object.freeze({
     'Retention for this route is unverified.', 'https://openai.com/policies/sign-in-with-chatgpt-terms', { verified: false }),
   google: googleCard,
   'google-paid': googleCard,
-  xai: terms('xai', 'xAI does not train on API inputs or outputs without explicit permission.',
+  xai: terms('xai', 'xAI does not train on inputs or outputs without explicit permission.',
     'API data is retained for 30 days for abuse monitoring; zero data retention is available.', 'https://docs.x.ai/developers/faq/security'),
+  openrouter: terms('openrouter', 'OpenRouter routes requests to model providers. Their training and retention policies vary by endpoint.',
+    'OpenRouter may retain prompts if you opt in or for safety or legal reasons. Check OpenRouter’s privacy settings and the model provider’s terms before sending.',
+    'https://openrouter.ai/docs/guides/privacy/data-collection', { checked: '2026-12-26', retentionSourceUrl: 'https://openrouter.ai/privacy' }),
   'xai-oauth': terms('xai', 'Third-party subscription OAuth permission and training terms are unverified.',
     'Retention for this route is unverified.', 'https://x.ai/legal/terms-of-service', { verified: false }),
   meta: terms('meta', metaWarning,
@@ -186,4 +200,4 @@ function isTermsDateCurrent(checked, nowMs) {
   return age >= 0 && age <= 90;
 }
 
-module.exports = { WIRES, TARGETS, PROVIDER_TERMS, isProviderSelectable, isTermsDateCurrent };
+module.exports = { WIRES, TARGETS, PROVIDER_TERMS, isProviderSelectable, isTermsDateCurrent, selectableModel };

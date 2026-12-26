@@ -18,7 +18,11 @@ function rig({ send, appendOk = () => true, writer, confirmSend = async () => tr
   const admission = createAiAdmission({ app: '1.0.0', audit, binding: async provider => ({ provider, host: HOST, value: KEY }),
     send: send ?? (async (provider, wire) => { r.dials.push(wire.body); return { status: 200, bodyText: r.replies.shift() ?? answer('First answer') }; }) });
   r.api = createAiSessions({ admission, audit, app: '1.0.0', docPath: () => '/tmp/shop.dl', confirmSend });
-  r.turn = async extra => { const p = await r.api.preview('doc', ask(extra)); return { p, out: await r.api.send('doc', p.previewId) }; };
+  r.turn = async extra => {
+    const p = await r.api.preview('doc', ask(extra)), out = await r.api.send('doc', p.previewId);
+    if (typeof out.answer === 'string') await r.api.acknowledge('doc', p.previewId);
+    return { p, out };
+  };
   r.drops = () => r.rows.filter(x => x.event === 'history_dropped').map(x => x.reason);
   return r;
 }
@@ -113,6 +117,38 @@ test('DR-15: a new exclusion, another provider and switching off each drop histo
   assert.ok((await r.api.off()).warning, 'a failed log is reported');
   assert.doesNotMatch((await r.api.preview('doc', ask())).body, /First answer/);
   assert.deepEqual(r.drops(), ['switch_off']);
+});
+
+test('only an acknowledgment for the matching document, preview and revision commits an answer once', async () => {
+  const { api } = rig();
+  let revision = 1;
+  const state = async () => revision;
+  const first = await api.preview('doc', ask());
+  assert.equal((await api.send('doc', first.previewId, state)).answer, 'First answer');
+  assert.deepEqual(await api.acknowledge('other', first.previewId, state), { ok: false });
+  assert.deepEqual(await api.acknowledge('doc', 'wrong-preview', state), { ok: false });
+  revision++;
+  assert.deepEqual(await api.acknowledge('doc', first.previewId, state), { ok: false });
+
+  const next = await api.preview('doc', ask({ question: 'Second question' }));
+  assert.doesNotMatch(next.body, /First question|First answer/);
+  await api.send('doc', next.previewId, state);
+  assert.deepEqual(await api.acknowledge('doc', next.previewId, state), { ok: true });
+  assert.deepEqual(await api.acknowledge('doc', next.previewId, state), { ok: false });
+  assert.match((await api.preview('doc', ask())).body, /Second question.*First answer/);
+});
+
+test('an acknowledgment cannot revive a turn retired by preview, cancel, close or turn off', async () => {
+  for (const stop of ['preview', 'cancel', 'close', 'off']) {
+    const { api } = rig(), p = await api.preview('doc', ask());
+    await api.send('doc', p.previewId);
+    const state = Promise.withResolvers();
+    const ack = api.acknowledge('doc', p.previewId, () => state.promise);
+    await api[stop]('doc', ask({ question: 'Next question' }));
+    state.resolve(undefined);
+    assert.deepEqual(await ack, { ok: false }, stop);
+    assert.doesNotMatch((await api.preview('doc', ask({ question: 'Next question' }))).body, /First question|First answer/, stop);
+  }
 });
 
 test('one send at a time; cancel, close and off abort it and a late answer is forgotten', async () => {

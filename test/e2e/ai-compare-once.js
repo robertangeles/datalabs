@@ -3,7 +3,7 @@ const { launch, stub, tmp, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
-  test('ai compare E14: synthetic Accept changes nothing; a double click renames once without touching the restricted copy', async () => {
+  test('ai compare E14 and E9: Cancel drops late replies; synthetic Accept changes nothing; a double click renames once', async () => {
     const fake = await createProvider(), ud = tmp();
     let app;
     try {
@@ -28,12 +28,39 @@ module.exports = test => {
       const copy = expected.e.find(e => e.n === 'held_lab');
       assert.equal(copy?.aiUnknown, true, 'Compare must carry the restriction into the destination');
       const steps = await page.evaluate(() => hi);
-      fake.script(answer(JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'Sales' }])));
+      const rename = answer(JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'Sales' }]));
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), review = page.locator('#ai-review');
       const press = name => chat.getByRole('button', { name, exact: true }).click();
       await chat.getByLabel('Model name').fill('synthetic-model');
-      await chat.getByLabel('Question').fill('Rename Orders to Sales');
+      const change = 'Rename Orders to Sales';
+      for (const [question, reply] of [['What tables are in the model?', answer('Late answer')], [change, rename]]) {
+        fake.reset(); fake.pause(); fake.script(reply);
+        await chat.getByLabel('Question').fill(question);
+        await press('Preview');
+        // Wait for the actual Send handler to finish, not an arbitrary delay after Cancel.
+        const send = await chat.getByRole('button', { name: 'Send', exact: true }).elementHandle();
+        await send.evaluate(button => {
+          const run = button.onclick;
+          button.onclick = event => { button.onclick = run; button.pending = run(event); };
+        });
+        await press('Send');
+        for (let i = 0; i < 160 && !fake.requests[0]?.body; i++) await page.waitForTimeout(50);
+        assert.ok(fake.requests[0]?.body);
+        assert.equal(fake.requests[0].behaviour, null);
+        await press('Cancel');
+        fake.resume();
+        assert.equal(fake.requests[0].behaviour, 'answer');
+        await send.evaluate(button => button.pending.then(() => true));
+        assert.equal(await chat.locator('.ai-answer').count(), 0);
+        assert.equal(await review.isVisible(), false);
+        assert.ok(await chat.getByText('may already have reached the provider').isVisible());
+        assert.equal(await snapshot(), before);
+        assert.equal(await page.evaluate(() => hi), steps);
+        console.log(`E9 cancelled "${question}": no answer or review; ${Buffer.byteLength(before)} model bytes and undo position unchanged`);
+      }
+      fake.script(rename);
+      await chat.getByLabel('Question').fill(change);
       await press('Preview'); await press('Send');
       const accept = review.getByRole('button', { name: 'Accept all (one undo step)' });
       await accept.waitFor();

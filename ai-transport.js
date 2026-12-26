@@ -4,7 +4,7 @@ const https = require('node:https');
 const dns = require('node:dns/promises');
 const net = require('node:net');
 const { addAbortListener } = require('node:events');
-const { TARGETS } = require('./ai-providers');
+const { TARGETS, selectableModel } = require('./ai-providers');
 const failure = (kind, msg) => ({ error: { class: kind, msg } });
 const tlsFailed = () => failure('tls', 'Provider TLS verification failed');
 const CONNECT_MS = 10_000, TOTAL_MS = 120_000, LOCAL_TOTAL_MS = 600_000;
@@ -37,19 +37,19 @@ function validPath(target, path) {
   } catch { return false; }
 }
 
-async function send(targetId, wireRequest, binding, signal, localConfig) {
+async function send(targetId, wireRequest, binding, signal, localConfig, discovery = false) {
   // Main supplies the hosted credential binding OR current user options and its listener ports.
   // Never populate localConfig from a model, imported text or send IPC arguments.
   const local = targetId === 'local', protocol = local ? 'HTTP' : 'HTTPS';
   const refused = () => failure('refused', `${protocol} request refused`);
   const failed = () => failure('server', `${protocol} request failed`);
-  const timedOut = () => failure('timeout', `${protocol} request timed out`);
+  const timedOut = () => failure('timeout', `${protocol} request timed out. Preview and send again.`);
   let target, body, headers, path, host, port;
   try {
     path = wireRequest?.path; body = wireRequest?.body;
     target = typeof targetId === 'string' && TARGETS[targetId];
     if (!target?.enabled || (signal != null && !(signal instanceof AbortSignal))
-      || process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0' || !validPath(target, path)
+      || process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0' || !(discovery ? local && path === '/v1/models' : validPath(target, path))
       || typeof body !== 'string') return refused();
     let auth;
     if (local) {
@@ -67,7 +67,7 @@ async function send(targetId, wireRequest, binding, signal, localConfig) {
     }
     const bytes = Buffer.byteLength(body);
     if (bytes > REQUEST_MAX) return failure('toolarge', `Request is ${bytes} bytes (${Math.ceil(bytes / 3.5)} tokens [estimated]); limit is 600 KiB`);
-    headers = { 'content-type': 'application/json', 'content-length': bytes, ...auth,
+    headers = discovery ? { accept: 'application/json' } : { 'content-type': 'application/json', 'content-length': bytes, ...auth,
       ...(target.wire === 'anthropic' ? { 'anthropic-version': '2026-10-21' } : {}) };
   } catch { return refused(); }
   return new Promise(resolve => {
@@ -84,7 +84,7 @@ async function send(targetId, wireRequest, binding, signal, localConfig) {
     const timeout = () => finish(timedOut());
     const start = options => {
       if (done) return;
-      req = (local ? http : https).request({ hostname: host, port, method: 'POST', path, headers, ...options });
+      req = (local ? http : https).request({ hostname: host, port, method: discovery ? 'GET' : 'POST', path, headers, ...options });
       req.on('error', ({ code }) => {
         if (!local && /^(?:ERR_(?:TLS|SSL)_|CERT_|DEPTH_ZERO_|SELF_SIGNED_|UNABLE_TO_VERIFY_|UNABLE_TO_GET_)/.test(code || '')) return finish(tlsFailed());
         if (/^(?:ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ENETDOWN)$/.test(code || '')) return finish(failure('offline', 'Provider is unreachable'));
@@ -114,7 +114,8 @@ async function send(targetId, wireRequest, binding, signal, localConfig) {
         response.on('data', chunk => {
           if (done) return;
           size += chunk.length;
-          if (size > RESPONSE_MAX) return finish(failure('toolarge', 'Response exceeds 4 MiB. Ask for a shorter answer and preview again.'));
+          if (size > (discovery ? 256 * 1024 : RESPONSE_MAX)) return finish(failure('toolarge',
+            discovery ? 'Model list too large' : 'Response exceeds 4 MiB. Ask for a shorter answer and preview again.'));
           chunks.push(chunk);
         });
         response.on('end', () => finish({ status, bodyText: Buffer.concat(chunks).toString('utf8') }));
@@ -124,7 +125,7 @@ async function send(targetId, wireRequest, binding, signal, localConfig) {
     try {
       if (signal?.aborted) return cancel();
       if (signal) abortListener = addAbortListener(signal, cancel);
-      connectTimer = setTimeout(timeout, CONNECT_MS); totalTimer = setTimeout(timeout, local ? LOCAL_TOTAL_MS : TOTAL_MS);
+      connectTimer = setTimeout(timeout, CONNECT_MS); totalTimer = setTimeout(timeout, discovery ? 6500 : local ? LOCAL_TOTAL_MS : TOTAL_MS);
       if (local) {
         // A fresh direct connection. Node bypasses lookup for IP literals; fail closed if it ever asks.
         return start({ agent: false, lookup: (_host, _options, cb) => cb(new Error('Loopback DNS disabled')) });
@@ -142,4 +143,13 @@ async function send(targetId, wireRequest, binding, signal, localConfig) {
     } catch { finish(failed()); }
   });
 }
-module.exports = { send };
+async function localModels(config, signal) {
+  const result = await send('local', { path: '/v1/models', body: '' }, undefined, signal, config, true);
+  if (result.status !== 200) return { error: 'Could not read models from the configured local server.' };
+  try {
+    const { data } = JSON.parse(result.bodyText);
+    if (!Array.isArray(data)) throw new Error();
+    return { models: [...new Set(data.map(row => row?.id).filter(selectableModel))].slice(0, 100) };
+  } catch { return { error: 'The local server did not return an OpenAI-compatible model list.' }; }
+}
+module.exports = { send, localModels };
