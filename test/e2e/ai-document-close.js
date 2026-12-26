@@ -36,16 +36,33 @@ module.exports = test => {
       const snapshot = () => page.evaluate(() => ({ model: snap(), undo: hist, index: hi, dirty }));
       const oldPrompt = queued ? 'Rename FixtureOrders to FixtureRetired' : 'Describe the old fixture';
       const oldAnswer = 'Obsolete fixture answer', fresh = 'Fresh fixture answer';
-      fake.script(answer(queued ? JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'FixtureRetired' }]) : oldAnswer), answer(fresh));
+      const other = path.join(ud, 'maple.erm'), maple = 'Describe Maple tables', reply = 'Maple has one table';
+      if (!queued) {
+        fs.writeFileSync(other, original.replaceAll('FixtureOrders', 'MapleOrders'));
+        await stub(app, 'showOpenDialog', { canceled: false, filePaths: [other] });
+        await cmd(page, 'open'); await until(page, f => cur === f, other);
+        fake.script(answer(reply));
+        await openChat(); await preview(maple); await button('Send').click();
+        await chat.getByText(reply, { exact: true }).waitFor();
+        await button('Close').click();
+        await page.locator('#doctabs .dtl').filter({ hasText: 'reopen.erm' }).click();
+        await until(page, oldId => curDoc.id === oldId, id);
+        await stub(app, 'showOpenDialog', { canceled: false, filePaths: [file] });
+      }
+      const index = queued ? 0 : 1;
+      assert.equal(fake.count, index);
+      const mapleKeys = 'Maple has one key';
+      fake.script(answer(queued ? JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'FixtureRetired' }]) : oldAnswer), answer(queued ? fresh : mapleKeys));
       fake.pause();
       await openChat(); await preview(oldPrompt);
       const send = await button('Send').elementHandle();
       await send.evaluate(el => { const run = el.onclick; el.onclick = event => { el.onclick = run; el.pending = run(event); }; });
       await button('Send').click();
-      for (let i = 0; i < 160 && !fake.requests[0]?.body; i++) await page.waitForTimeout(50);
-      assert.equal(fake.count, 1);
-      assert.ok(fake.requests[0]?.body?.includes(oldPrompt), 'provider received the original request');
-      assert.equal(fake.requests[0].behaviour, null, 'provider reply paused');
+      for (let i = 0; i < 160 && !fake.requests[index]?.body; i++) await page.waitForTimeout(50);
+      assert.equal(fake.count, index + 1);
+      const pending = fake.requests[index];
+      assert.ok(pending.body?.includes(oldPrompt), 'provider received the original request');
+      assert.equal(pending.behaviour, null, 'provider reply paused');
       if (queued) {
         fake.resume();
         const held = () => app.evaluate((_, ch) => process.__ipcHeld[ch], channel);
@@ -62,11 +79,34 @@ module.exports = test => {
         assert.equal(await app.evaluate((_, ch) => process.__ipcRelease(ch), channel), 1);
         await app.evaluate((_, ch) => process.__ipcGate(ch, false), channel);
       } else fake.resume();
-      assert.equal(fake.requests[0].behaviour, 'answer');
+      assert.equal(pending.behaviour, 'answer');
       await send.evaluate(el => el.pending.then(() => true));
       assert.equal(await answers.count(), 0, 'no late answer while closed');
       assert.equal(await review.isVisible(), false, 'no late proposal while closed');
       await button('Close').click();
+      if (!queued) {
+        assert.equal(await page.evaluate(() => cur), other);
+        await openChat();
+        const checkMaple = text => {
+          for (const own of [maple, reply]) assert.ok(text.includes(own), `missing ${own}`);
+          for (const foreign of [oldPrompt, oldAnswer]) assert.ok(!text.includes(foreign), `unexpected ${foreign}`);
+        };
+        await chat.getByText(reply, { exact: true }).waitFor();
+        checkMaple(await chat.innerText());
+        const followUp = 'List Maple keys';
+        await preview(followUp);
+        const exact = await chat.getByLabel('Exact request').textContent();
+        await button('Send').click();
+        await chat.getByText(mapleKeys, { exact: true }).waitFor();
+        assert.equal(fake.count, 3);
+        const wire = fake.requests[2].body.toString();
+        assert.equal(wire, exact);
+        assert.ok(wire.includes(followUp));
+        checkMaple(wire);
+        console.log('L4 paused close: Maple retained its turn on screen and in the exact follow-up request; neither contained the closed question or late answer');
+        await button('Close').click();
+        fake.script(answer(fresh));
+      }
       await openFile();
       assert.notEqual(await page.evaluate(() => curDoc.id), id, 'same file opened as a new document');
       const before = await snapshot();
@@ -83,8 +123,8 @@ module.exports = test => {
       await answers.getByText(fresh, { exact: true }).waitFor();
       assert.equal(await answers.count(), 1);
       assert.equal(await review.isVisible(), false);
-      assert.equal(fake.count, 2);
-      assert.doesNotMatch(fake.requests[1].body.toString(), /Describe the old fixture|Obsolete fixture answer|FixtureRetired/);
+      assert.equal(fake.count, queued ? 2 : 4);
+      assert.doesNotMatch(fake.requests.at(-1).body.toString(), /Describe the old fixture|Obsolete fixture answer|FixtureRetired|Maple/);
       assert.deepEqual(await snapshot(), before);
       assert.equal(fs.readFileSync(file, 'utf8'), original);
       assert.deepEqual(errors, []);
