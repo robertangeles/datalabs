@@ -119,7 +119,9 @@ test('a reply with extra text says to ask again', async () => {
 
 test('only the logical model can be changed, and a proposal is not remembered as a turn', async () => {
   const r = rig();
-  for (const namespace of [undefined, 'physical']) assert.match((await r.preview({ namespace })).error, /logical/);
+  for (const namespace of [undefined, 'physical']) {
+    assert.deepEqual(await r.preview({ namespace }), { error: 'Changes can be proposed only for the logical model.' });
+  }
   await r.propose();
   assert.doesNotMatch((await r.preview({ mode: 'ask', question: 'Next' })).body, /Renamed|Rename it/);
 });
