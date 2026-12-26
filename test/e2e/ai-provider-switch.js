@@ -4,7 +4,10 @@ const { createProvider, answer } = require('../ai-fakes/provider');
 const { createTlsProvider } = require('../ai-fakes/tls-provider');
 
 module.exports = test => {
-  test('ai history: E15 provider switch shows new terms and drops earlier turns on the wire', async () => {
+  test('ai history: E15 provider switch shows new terms and drops earlier turns on the wire', () => run(false));
+  test('ai compare E15: switching providers restarts chat and keeps earlier turns local', () => run(true));
+
+  async function run(afterCompare) {
     const ud = tmp(), local = await createProvider();
     let hosted, app;
     try {
@@ -30,6 +33,20 @@ module.exports = test => {
         };
       }, { port: hosted.port, ca: String(hosted.ca) });
       await until(page, () => !!document.getElementById('ai-ask'));
+      if (afterCompare) {
+        await page.evaluate(() => {
+          const table = n => ({ id: n, n, x: 0, y: 0, a: [{ id: n + '_key', n: n + '_id', t: 'INT', pk: true }] });
+          M.e.push(table('Harvest'));
+          const source = { target: 'postgres', e: [{ ...table('HeldCrop'), sec: { cls: 'restricted' } }], r: [] };
+          const schema = m => physicalSchema(m, null, 'postgres', undefined, true);
+          const { rows } = CMP.compareModels(schema(M), schema(source), 'postgres');
+          const add = rows.find(row => row.b?.ops.some(o => o.op === 'createTable'));
+          CMP.setResolution(rows, add.id, 'toCurrent');
+          CMP.applyToModel(M, CMP.chosen(rows).current, 'postgres'); commit();
+        });
+        assert.equal(await page.evaluate(() => M.e.find(e => e.n === 'HeldCrop')?.aiUnknown), true,
+          'Compare must add the restricted table before the first turn');
+      }
       assert.deepEqual(await page.evaluate(() => api.ai.enable()), { ok: true });
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
       const open = async id => { await page.keyboard.press('F1'); await page.click(id); };
@@ -90,7 +107,7 @@ module.exports = test => {
       const wire = hosted.requests[0].body;
       assert.equal(hosted.requests[0].url, '/v1/chat/completions');
       assert.deepEqual(wire, Buffer.from(second));
-      for (const turn of [firstQuestion, firstAnswer]) assert.ok(!wire.includes(turn), `second provider must not receive: ${turn}`);
+      for (const marker of ['Spring Orchard', firstQuestion, firstAnswer]) assert.ok(!wire.includes(marker), `second provider must not receive: ${marker}`);
       assert.ok(wire.includes(nextQuestion));
       assert.deepEqual(JSON.parse(wire).messages.map(m => m.role), ['system', 'user']);
       const rows = fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
@@ -99,5 +116,5 @@ module.exports = test => {
     } finally {
       try { await app?.close(); } finally { await Promise.all([local.close(), hosted?.close()]); }
     }
-  });
+  }
 };
