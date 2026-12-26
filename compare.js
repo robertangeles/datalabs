@@ -9,7 +9,7 @@ const CMP = (() => {
   const PL = node ? require('./platforms.js') : PLAT; // the platform version's flags (a script written for Db2 z/OS has its own layout: modLayout)
   const R = node ? require('./reverse.js') : { tableToEntity, linkForeignKey, columnToAttr, toLogical, setPn, setPhys };
   const LABEL = { mysql: 'MySQL', oracle: 'Oracle', db2: 'Db2' };
-  const MD = node ? require('./model.js') : { linkOf, fkNul, termText, uid, delEntity, delAttr, delRel, detachRel, CONTROL, fragmentProblem, viewProblem, balanced, addRel, setRelType, syncFks, relType, relCardText, typeSrc, tableNameFor, aiUntrace };
+  const MD = node ? require('./model.js') : { linkOf, fkNul, termText, uid, delEntity, delAttr, delRel, detachRel, CONTROL, fragmentProblem, viewProblem, balanced, addRel, setRelType, syncFks, relType, relCardText, typeSrc, tableNameFor, aiUntrace, aiCopyHoldback };
   const DICT = node ? require('./dictionary.js') : DDO;
   const lc = s => String(s).toLowerCase();
   const CG = { comments: true, colComments: true, inlineComment: true, tableCheck: true, owner: true }; // a comparison script carries everything it compared: comments and checks too
@@ -751,9 +751,11 @@ const CMP = (() => {
         case 'renameColumn': { const a = A(e, o.from) || A(e, o.to); a ? R.setPhys(a, o.to, d) : need('column'); break; }
         case 'createTable': {
           const r = R.tableToEntity({ ...o.table, indexes: [] }, d); // indexes arrive as their own items
+          if (o.table.aiHeld) r.e.aiUnknown = true;
+          r.e.a.forEach((a, i) => { if (o.table.columns[i].aiHeld) a.aiHide = true; });
           Object.assign(r.e, free()); M.e.push(r.e); MD.aiUntrace(M); warnings.push(...r.warnings); break;
         }
-        case 'addColumn': if (e) { const a = R.columnToAttr(o.col, d), c = carry.get(o); if (c && !a.gt) { a.gt = c.gt; if (c.gi) a.gi = c.gi; } e.a.push(a); MD.aiUntrace(M); } else need('table'); break;
+        case 'addColumn': if (e) { const a = R.columnToAttr(o.col, d), c = carry.get(o); if (c && !a.gt) { a.gt = c.gt; if (c.gi) a.gi = c.gi; } if (o.col.aiHeld) a.aiHide = true; e.a.push(a); MD.aiUntrace(M); } else need('table'); break;
         case 'alterColumn': {
           const a = A(e, o.to.name); if (!a) { need('column'); break; }
           const c = o.to, ch = o.changes;
@@ -866,6 +868,11 @@ const CMP = (() => {
     const ci = !!opts.ignoreCase, nm = s => (ci ? lc(s) : String(s)), on = id => opts.props.has(id), ref = o => ({ key: o.id, name: o.n }), ents = new Map(), forced = opts.forced || [], forcedA = opts.forcedA || [];
     const Ev = (M, sel) => M.e.filter(e => !sel || sel.has(e.n)).map(e => ({ key: e.id, name: e.n, e }));
     const attrsOf = e => e.a.filter(a => !isFk(a)).map(a => ({ key: a.id, name: a.n, a }));
+    const copies = M => {
+      const held = MD.aiCopyHoldback(M), attr = a => ({ ...clone(a), ...(held.columns.has(a.id) ? { aiHide: true } : {}) });
+      return { attr, entity: e => ({ ...clone(e), a: e.a.map(attr), ...(held.tables.has(e.id) ? { aiUnknown: true } : {}) }) };
+    };
+    const from = copies(cur), to = copies(tgt);
     const row = r => ({ res: 'ignore', ...r });
     // a one-sided attribute or relationship also lists EVERY property as a child row that follows its Resolution; the other side shows the property names without values. A property we do not model is a blank row.
     const info = (head, pairs, side) => pairs.map(([lab, v], i) => row({ id: `I|${head.id}|${i}`, cls: 'prop', lbl: head.lbl, kind: 'info', grp: head.grp, lvl: head.lvl + 1, parent: head.id, info: true, side, label: lab, cur: `${lab}: ${side === 'cur' ? v : ''}`, tgt: `${lab}: ${side === 'tgt' ? v : ''}`, a: { ops: [] }, b: { ops: [] } }));
@@ -884,16 +891,16 @@ const CMP = (() => {
     const oneSided = (head, e, M, side) => [...info(head, [['Entity Name', e.n], ['Table Name', MD.tableNameFor(e)], ['Owner Name', e.sc || ''], ['Definition', e.d || ''], ['Note', e.note || ''], ['Logical Only', yn(e.lo)], ['Freeze Names', yn(e.frz)]], side),
       ...['Attributes', 'Primary Key'].flatMap(g => attrsOf(e).filter(z => g === 'Attributes' || z.a.pk).map(z => row({ id: `G|${head.id}|${g}|${nm(z.name)}`, cls: 'attr', lbl: 'Attribute', kind: 'info', grp: g, lvl: 3, parent: head.id, side, cur: side === 'cur' ? z.name : '', tgt: side === 'tgt' ? z.name : '', label: `Attribute ${e.n}.${z.name}`, a: { ops: [] }, b: { ops: [] } })))];
     for (const x of EN.onlyFrom) { const id = `E|${nm(x.name)}`; ents.set(id, { name: x.name, cs: nm(x.name), kids: [], head: row({ id, cls: 'entity', lbl: 'Entity', kind: 'add-entity', lvl: 1, side: 'cur', cur: x.name, tgt: '', label: `Entity ${x.name}`,
-      a: { ops: [{ op: 'lAddEntity', phase: PH.addEnt, ent: clone(x.e) }] }, b: { ops: [{ op: 'lDelEntity', phase: PH.delEnt, ref: ref(x.e) }] } }) }); ents.get(id).kids.push(...oneSided(ents.get(id).head, x.e, cur, 'cur')); }
+      a: { ops: [{ op: 'lAddEntity', phase: PH.addEnt, ent: from.entity(x.e) }] }, b: { ops: [{ op: 'lDelEntity', phase: PH.delEnt, ref: ref(x.e) }] } }) }); ents.get(id).kids.push(...oneSided(ents.get(id).head, x.e, cur, 'cur')); }
     for (const y of EN.onlyTo) { const id = `E|${nm(y.name)}`; ents.set(id, { name: y.name, ts: nm(y.name), kids: [], head: row({ id, cls: 'entity', lbl: 'Entity', kind: 'drop-entity', lvl: 1, side: 'tgt', cur: '', tgt: y.name, label: `Entity ${y.name}`, destructive: true,
-      a: { ops: [{ op: 'lDelEntity', phase: PH.delEnt, ref: ref(y.e) }] }, b: { ops: [{ op: 'lAddEntity', phase: PH.addEnt, ent: clone(y.e) }] } }) }); ents.get(id).kids.push(...oneSided(ents.get(id).head, y.e, tgt, 'tgt')); }
+      a: { ops: [{ op: 'lDelEntity', phase: PH.delEnt, ref: ref(y.e) }] }, b: { ops: [{ op: 'lAddEntity', phase: PH.addEnt, ent: to.entity(y.e) }] } }) }); ents.get(id).kids.push(...oneSided(ents.get(id).head, y.e, tgt, 'tgt')); }
     for (const [x, y] of EN.pairs) {
       const id = `E|${nm(x.name)}`, kids = propRows('entity', id, 2, x.e, y.e, o => ({ ref: ref(o) }), 'Entity');
       const fa = new Map(forcedA.filter(f => nm(f[0]) === nm(x.name)).map(f => [nm(f[2]), nm(f[1])])), AT = colOn ? pair(attrsOf(x.e), attrsOf(y.e), z => z.name, ci, fa) : { pairs: [], onlyFrom: [], onlyTo: [] };
       for (const z of AT.onlyFrom) { const h = row({ id: `A|${id}|${nm(z.name)}`, cls: 'attr', lbl: 'Attribute', kind: 'add-attr', grp: 'Attributes', lvl: 3, parent: id, side: 'cur', cur: z.name, tgt: '', label: `Attribute ${x.name}.${z.name}`,
-        a: { ops: [{ op: 'lAddAttr', phase: PH.addAttr, ent: ref(y.e), attr: clone(z.a) }] }, b: { ops: [{ op: 'lDelAttr', phase: PH.delAttr, ent: ref(x.e), ref: ref(z.a) }] } }); kids.push(h, ...info(h, attrInfo(z.a, x.e, cur), 'cur')); }
+        a: { ops: [{ op: 'lAddAttr', phase: PH.addAttr, ent: ref(y.e), attr: from.attr(z.a) }] }, b: { ops: [{ op: 'lDelAttr', phase: PH.delAttr, ent: ref(x.e), ref: ref(z.a) }] } }); kids.push(h, ...info(h, attrInfo(z.a, x.e, cur), 'cur')); }
       for (const w of AT.onlyTo) { const h = row({ id: `A|${id}|${nm(w.name)}`, cls: 'attr', lbl: 'Attribute', kind: 'drop-attr', grp: 'Attributes', lvl: 3, parent: id, side: 'tgt', cur: '', tgt: w.name, label: `Attribute ${y.name}.${w.name}`, destructive: true,
-        a: { ops: [{ op: 'lDelAttr', phase: PH.delAttr, ent: ref(y.e), ref: ref(w.a) }] }, b: { ops: [{ op: 'lAddAttr', phase: PH.addAttr, ent: ref(x.e), attr: clone(w.a) }] } }); kids.push(h, ...info(h, attrInfo(w.a, y.e, tgt), 'tgt')); }
+        a: { ops: [{ op: 'lDelAttr', phase: PH.delAttr, ent: ref(y.e), ref: ref(w.a) }] }, b: { ops: [{ op: 'lAddAttr', phase: PH.addAttr, ent: ref(x.e), attr: to.attr(w.a) }] } }); kids.push(h, ...info(h, attrInfo(w.a, y.e, tgt), 'tgt')); }
       for (const [z, w] of AT.pairs) {
         const aid = `A|${id}|${nm(z.name)}`, pr = propRows('attr', aid, 4, z.a, w.a, o => ({ ent: ref(o === z.a ? x.e : y.e), ref: ref(o) }), 'Attribute', x.e, y.e).map(r => ({ ...r, grp: 'Attributes' }));
         if (!pr.length && opts.all) kids.push(row({ id: aid, cls: 'attr', lbl: 'Attribute', kind: 'attr', grp: 'Attributes', lvl: 3, parent: id, side: 'both', cur: z.name, tgt: w.name, label: `Attribute ${x.name}.${z.name}`, a: { ops: [] }, b: { ops: [] }, same: true })); // listed without differences (Show only differences off)

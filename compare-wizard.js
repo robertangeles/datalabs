@@ -311,7 +311,7 @@ async function cwLoadTarget() { // false = stay on the page
   const t = cw.target, k = t.kind; let r;
   cw.isModel = k === 'thisfile' || k === 'file'; cw.noCurrent = k === 'thisfile' && !cwLogicalOK(); cw.dialect = tgt(); cw.models = null; cw.modelPick = undefined; cw.file = null; cw.otherModel = null; cw.liveNotes = []; // (noCurrent: another physical model shares the logical entities, so changing the current one would change both; an independent current model is its own)
   if (k === 'thisfile') {
-    cw.models = [...(cwLogicalOK() ? [{ n: 'Logical > Main Model', logical: true, view: cwLogicalView }] : []), ...pmList().filter(p => p.id !== M.pm).map(p => ({ n: p.n, view: () => physicalView(rootOf(M), p.id) }))]; cw.label = 'this model'; // (an independent current model's file: its own lists are the current side, the others derive)
+    cw.models = [...(cwLogicalOK() ? [{ n: 'Logical > Main Model', logical: true, view: cwLogicalView }] : []), ...pmList().filter(p => p.id !== M.pm).map(p => ({ n: p.n, id: p.id, view: () => physicalView(rootOf(M), p.id) }))]; cw.label = 'this model'; // (an independent current model's file: its own lists are the current side, the others derive)
     if (!cw.models.length) { cwErr('This file has no other physical model.'); return false; }
     return true;
   }
@@ -344,7 +344,7 @@ function cwCheckLogical() { // the target is a logical model: the entities of a 
 function cwCheckOther() {
   const bad = CMP.checkSchema(cw.other); // the other side is untrusted input: refuse it if anything in it could become live SQL
   if (bad) { cwErr('Cannot compare: ' + bad + '.'); return false; }
-  try { cw.mine = CMP.addModelFacts(activeView(M), physicalSchema(M, null, cw.dialect)); } catch (e) { cwErr(e.message); return false; }
+  try { cw.mine = CMP.addModelFacts(activeView(M), physicalSchema(M, null, cw.dialect, undefined, true)); } catch (e) { cwErr(e.message); return false; }
   if (cw.isModel && cw.otherModel) (cwIsLogical() ? CMP.addLogicalFacts : CMP.addModelFacts)(cw.otherModel, cw.other);
   if (cwIsLogical()) cw.mine = CMP.withoutPhysicalOnly(cw.mine); // a Physical Only table is not offered against the logical model
   cw.curSel = new Set(cw.mine.tables.map(t => t.name)); cw.tgtSel = new Set(cw.other.tables.map(t => t.name)); cw.viewCur = new Set(cw.mine.views.map(v => v.name)); cw.viewTgt = new Set(cw.other.views.map(v => v.name));
@@ -358,7 +358,10 @@ async function cwNext() {
     if (cw.level === 'logical') cwCheckLogical();
     else if (cw.target.kind === 'thisfile' && (v = m.view()) && tgt() !== (v.target || 'postgres')) return cwErr(`${m.n} is for another database (${v.target}); only models for the same database can be compared.`);
     else {
-      try { cw.otherModel = m.view(); cw.other = physicalSchema(cw.otherModel, null, cw.dialect); } catch (e) { return cwErr(e.message); }
+      try {
+        cw.otherModel = m.view();
+        cw.other = physicalSchema(m.id ? cw.file?.model || rootOf(M) : cw.otherModel, m.id, cw.dialect, undefined, true);
+      } catch (e) { return cwErr(e.message); }
       if (!cwCheckOther()) return;
     }
   } else if (p === 'objects') cwCompare();

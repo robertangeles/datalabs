@@ -1027,15 +1027,15 @@ function mountOwned(root) { // null when the active physical model is not indepe
 }
 // What AI Assistant reads. An independent table has no marking of its own to edit: it takes the marking of the logical table it, or one of its columns, was made from.
 const aiMarked = s => !!s && (['confidential', 'restricted'].includes(s.cls) || s.pii === true || (s.law || []).length > 0);
-function aiView(M) {
+function aiView(M, holdLegacy = false) {
   const m = MOUNTS.get(M); if (!m) return M;
   const sec = new Map(m.root.e.filter(e => aiMarked(e.sec)).flatMap(e => [e, ...e.a].map(o => [o.id, e.sec])));
   const cols = new Map(m.root.e.flatMap(e => e.a.map(a => [a.id, a])));
   const origins = o => [o.sourceId, o.aiFrom].filter(Boolean);
   // A plain column that was a foreign key to a marked key is held back by itself, as the foreign key was: recorded (aiKey), or still a foreign key in the logical model.
   const keys = a => [].concat(a.aiKey || [], ...origins(a).map(x => (cols.has(x) ? [...fkKeys(cols, cols.get(x), k => [k.id])] : [])));
-  // A physical model made independent before origins were recorded (no aiOrigins) may hold copies of marked columns that name no source: while any table is marked, such a table is held back.
-  const old = sec.size && !(m.root.physical.find(p => p.id === m.id) || {}).aiOrigins;
+  // Old independent tables without proven origins stay in when the file has marks, or when Compare will copy them beyond this lineage.
+  const old = (holdLegacy || sec.size) && !(m.root.physical.find(p => p.id === m.id) || {}).aiOrigins;
   const unknown = e => old && (e.a.length ? !e.a.every(a => origins(a).some(x => cols.has(x))) : !origins(e).some(x => m.root.e.some(l => l.id === x)));
   // The key of a table held back as unknown stays in with it: a plain copy of that key is hidden as a marked one is.
   const held = aiHeldCols(M.e.map(e => (unknown(e) ? { ...e, aiUnknown: true } : e)));
@@ -1047,6 +1047,22 @@ function aiView(M) {
     physical: M.physical.map(({ owned, ...q }) => q) }; // a plain copy that still holds the owned lists does not validate, so MCP would refuse it
   delete Y.udm;
   return Y;
+}
+// Compare copies across lineages. Resolve holdback before source IDs and FK links are lost.
+function aiCopyHoldback(M) {
+  const V = aiView(M, true), tables = new Set(), columns = new Set(), dependents = new Map();
+  for (const e of V.e) {
+    if (e.aiUnknown || aiMarked(e.sec)) tables.add(e.id);
+    for (const a of e.a) {
+      if (tables.has(e.id) || a.aiHide) columns.add(a.id);
+      for (const id of [...(a.aiKey || []), ...fkLinks(a).map(l => l.ref)]) {
+        if (!dependents.has(id)) dependents.set(id, []);
+        dependents.get(id).push(a.id);
+      }
+    }
+  }
+  for (const id of columns) for (const child of dependents.get(id) || []) columns.add(child);
+  return { tables, columns };
 }
 const isMounted = M => MOUNTS.has(M);
 const mountedId = M => (MOUNTS.get(M) || {}).id; // the physical model a working model holds
@@ -1844,4 +1860,4 @@ function cleanMacroView(v) {
   return o;
 }
 
-if (typeof module !== 'undefined') module.exports = { aiUntrace, aiHeldCols, descMark, markTyped, submodelScope, identRing, ORA_STORE_NUMS, ORA_STORE_FLAGS, ORA_PART_TYPES, armDup, armRel, dupAsks, keepCounters, burnRelNo, colNameFor, setFkCol, tableNameFor, tableNameProblem, placeFk, attrOrder, keysFirst, setAttrOrder, cleanMacroView, propSets, propsProblem, copyYear, PP_NH, setPlatform, platProblem, migratePlatforms, DRAW_ARROWS, DRAW_LINES, DRAW_SHAPES, drawProblem, dropDraw, pruneDraw, CX_ENT_LIST, CX_ATTR_LIST, COLOR_ROLES, COLOR_INHERIT, ENT_CATS, colorsProblem, FONT_ROLES, fontsProblem, fkNul, parentKey, newEntNo, entNameProblem, entNameMax, ENT_NAME_LEN, fkLinks, fkKeys, linkOf, fkCols, setLinks, syncFks, numberObjects, fkPlan, termText, copyEntities, pasteEntities, PROC_KINDS, PRIVS, SEC_CLASSES, ATT_TYPES, entityExtraProblem, syncPhysical, activatePhysical, ensurePhysical, addPhysical, delPhysical, physicalView, withOwned, activeView, isOwned, ownedProblem, mountOwned, aiView, rootOf, isMounted, mountedId, ownedSources, OWN_PARTS, OWN_LOGICAL, relatedOf, createSubmodel, setSubmodelMembers, submodelKids, submodelTree, delSubmodel, conOf, crelOf, syncConcepts, addConcept, addCrel, delCrel, delConcept, genConcepts, realize, realizeConcept, realizeRel, pruneFlows, pruneLineage, migrateLineage, ruleValueProblem, SRC_TYPES, RULE_TYPES, RULE_TEXT_TYPES, CONN_KEYS, LINEAGE_LIMITS, delSystem, separatorLine, CLIENTWORD, joinClientLines, TARGETS, CONTROL, fragmentProblem, viewProblem, balanced, rawProblems, uid, ent, attr, root, domainOf, udtOf, typeSrc, type, ATT_VT, addRel, setRelType, setRole, deleteRel, relType, relOpt, relChildOpt, relCard, relCardN, relIsOneToOne, relCardText, relFkPairs, setRelCard, migrateRels, REL_NAME, resolveNM, delAttr, delRel, detachRel, delEntity, delView, delDomain, delDomainFolder, setIdent, setSub, CAP_PER, PRINCIPAL, validate, SUB_DEFAULT_MEM, SUB_TYPE_TEXT, SUB_MEM_TEXT, SUB_OWN_KEY_WARNING, clusterOf, clusterRels, subtypeLink, clusterText, subtypeProblem, addSubtypes, addToCluster, removeFromCluster, delCluster, setCluster, dissolveSubtype, pruneClusters, migrateSubtypes, demoteOwnKeys, viewById, viewCycle, isStructured, viewAlias, newViewName, addViewTable, addView, addViewRel, delViewRel, dropViewSource, syncViewRels, viewReads, udmProblem, pruneUdm, udmIds, UDM_MAX };
+if (typeof module !== 'undefined') module.exports = { aiCopyHoldback, aiUntrace, aiHeldCols, descMark, markTyped, submodelScope, identRing, ORA_STORE_NUMS, ORA_STORE_FLAGS, ORA_PART_TYPES, armDup, armRel, dupAsks, keepCounters, burnRelNo, colNameFor, setFkCol, tableNameFor, tableNameProblem, placeFk, attrOrder, keysFirst, setAttrOrder, cleanMacroView, propSets, propsProblem, copyYear, PP_NH, setPlatform, platProblem, migratePlatforms, DRAW_ARROWS, DRAW_LINES, DRAW_SHAPES, drawProblem, dropDraw, pruneDraw, CX_ENT_LIST, CX_ATTR_LIST, COLOR_ROLES, COLOR_INHERIT, ENT_CATS, colorsProblem, FONT_ROLES, fontsProblem, fkNul, parentKey, newEntNo, entNameProblem, entNameMax, ENT_NAME_LEN, fkLinks, fkKeys, linkOf, fkCols, setLinks, syncFks, numberObjects, fkPlan, termText, copyEntities, pasteEntities, PROC_KINDS, PRIVS, SEC_CLASSES, ATT_TYPES, entityExtraProblem, syncPhysical, activatePhysical, ensurePhysical, addPhysical, delPhysical, physicalView, withOwned, activeView, isOwned, ownedProblem, mountOwned, aiView, rootOf, isMounted, mountedId, ownedSources, OWN_PARTS, OWN_LOGICAL, relatedOf, createSubmodel, setSubmodelMembers, submodelKids, submodelTree, delSubmodel, conOf, crelOf, syncConcepts, addConcept, addCrel, delCrel, delConcept, genConcepts, realize, realizeConcept, realizeRel, pruneFlows, pruneLineage, migrateLineage, ruleValueProblem, SRC_TYPES, RULE_TYPES, RULE_TEXT_TYPES, CONN_KEYS, LINEAGE_LIMITS, delSystem, separatorLine, CLIENTWORD, joinClientLines, TARGETS, CONTROL, fragmentProblem, viewProblem, balanced, rawProblems, uid, ent, attr, root, domainOf, udtOf, typeSrc, type, ATT_VT, addRel, setRelType, setRole, deleteRel, relType, relOpt, relChildOpt, relCard, relCardN, relIsOneToOne, relCardText, relFkPairs, setRelCard, migrateRels, REL_NAME, resolveNM, delAttr, delRel, detachRel, delEntity, delView, delDomain, delDomainFolder, setIdent, setSub, CAP_PER, PRINCIPAL, validate, SUB_DEFAULT_MEM, SUB_TYPE_TEXT, SUB_MEM_TEXT, SUB_OWN_KEY_WARNING, clusterOf, clusterRels, subtypeLink, clusterText, subtypeProblem, addSubtypes, addToCluster, removeFromCluster, delCluster, setCluster, dissolveSubtype, pruneClusters, migrateSubtypes, demoteOwnKeys, viewById, viewCycle, isStructured, viewAlias, newViewName, addViewTable, addView, addViewRel, delViewRel, dropViewSource, syncViewRels, viewReads, udmProblem, pruneUdm, udmIds, UDM_MAX };

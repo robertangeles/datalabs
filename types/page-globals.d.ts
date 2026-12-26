@@ -29,6 +29,7 @@ declare const physName: PageDdl['physName'];
 declare const activatePhysical: PageModel['activatePhysical'];
 declare const activeView: PageModel['activeView'];
 declare const addPhysical: PageModel['addPhysical'];
+declare const aiCopyHoldback: PageModel['aiCopyHoldback'];
 declare const attr: PageModel['attr'];
 declare const colNameFor: PageModel['colNameFor'];
 declare const CONTROL: PageModel['CONTROL'];
