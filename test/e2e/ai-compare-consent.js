@@ -4,7 +4,7 @@ const { createProvider, answer } = require('../ai-fakes/provider');
 const { markTyped, descMark } = require('../../model');
 
 module.exports = test => {
-  test('ai consent E6: reopening a compared model resets description sharing; DR-15 switch off clears history', async () => {
+  test('ai consent E6: reopening a compared model resets description sharing; DR-15 switch off clears history; DR-17 protects unsent descriptions', async () => {
     const ud = tmp(), dest = path.join(ud, 'dest.erm'), source = path.join(ud, 'source.erm');
     const allowed = 'Orchard harvest schedule', denied = 'Hidden seed schedule', imported = 'Imported crop schedule';
     const entity = (id, cls, d) => {
@@ -59,14 +59,14 @@ module.exports = test => {
       };
       const audit = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
       let sends = 0;
-      const ask = async (optIn, question, reply) => {
+      const ask = async (optIn, question, reply, outcome = chat.getByText(reply, { exact: true })) => {
         await share.setChecked(optIn);
         await chat.getByLabel('Question').fill(question);
         await button('Preview').click(); await button('Send').waitFor();
         const preview = await chat.getByLabel('Exact request').textContent();
         assert.equal(fake.count, sends, 'preview sends nothing');
         fake.script(answer(reply));
-        await button('Send').click(); await chat.getByText(reply, { exact: true }).waitFor();
+        await button('Send').click(); await outcome.waitFor();
         sends++;
         assert.equal(fake.count, sends);
         const wire = fake.requests.at(-1).body;
@@ -114,6 +114,24 @@ module.exports = test => {
       await open();
       await openChat();
       await ask(false, 'List the tables.', 'Reopened summary.');
+      // DR-17: propose the same replacement twice on the copied public table.
+      const state = () => page.evaluate(() => ({ bytes: snap(), hi, hist }));
+      const before = await state(), review = page.locator('#ai-review');
+      const question = `Update the description of ${orchard.n}.`, replacement = 'Seasonal picking calendar';
+      const proposal = JSON.stringify([{ op: 'setEntityDesc', e: 'E2', d: replacement }]);
+      await ask(false, question, proposal, chat.getByText('tried to replace a description that was not sent'));
+      assert.equal(await review.isVisible(), false);
+      assert.deepEqual(await state(), before);
+      console.log('DR-17 off: original absent from request; replacement refused without review, model and history unchanged');
+
+      await ask(true, question, proposal, review.getByRole('button', { name: 'Descriptions (1)', exact: true }));
+      const cells = review.locator('tr.lvl3 td:visible');
+      assert.deepEqual(await cells.allTextContents(), [allowed, replacement]);
+      assert.deepEqual(await state(), before);
+      await review.getByRole('button', { name: 'Reject' }).click();
+      await chat.getByText('Rejected. Your model has not changed.').waitFor();
+      assert.deepEqual(await state(), before);
+      console.log(`DR-17 on: original sent; review showed ${allowed} -> ${replacement}; model and history unchanged through Reject`);
       await button('Close').click();
     } finally {
       try { if (app) await app.close(); } finally { await fake.close(); }
