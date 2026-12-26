@@ -148,8 +148,8 @@ test('dormant: no page or main script loads it, and it has no generic write or s
 
 test('Cloud credential entry is locked until a successful availability check', async () => {
   for (const [reply, expected, enabled] of [
-    [{ configured: false, unavailable: true }, /Unlock your OS keyring/, false],
-    [{ configured: false, cloudUnavailable: true }, /Choose Local/, false],
+    [{ configured: false, unavailable: true }, /^Secure storage is unavailable\. Unlock your OS keyring and reopen Options, or press Back and choose Local\. Connection not tested\.$/m, false],
+    [{ configured: false, cloudUnavailable: true }, /^Cloud is unavailable: DataLabs has no network access\. Choose Local \(press Back\), or reopen DataLabs with network access\. Connection not tested\.$/m, false],
     [{ error: 'AI key operation failed' }, /Could not check/, false],
     [{ configured: false }, /No saved API key/, true],
   ]) {

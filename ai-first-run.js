@@ -99,8 +99,8 @@ function createAiFirstRun(root, { ai, cards, previous = '', using = '', localMod
     storage.setAttribute('role', 'status');
     const refresh = async () => {
       const r = await call(() => ai.status(id));
-      const message = r.cloudUnavailable ? 'Cloud is unavailable: this session has no external network interface. Choose Local, or open DataLabs in a network-enabled session.'
-        : r.unavailable ? 'Secure storage is unavailable. Unlock your OS keyring or open DataLabs in a session with secure storage. You can also choose Local.'
+      const message = r.cloudUnavailable ? 'Cloud is unavailable: DataLabs has no network access. Choose Local (press Back), or reopen DataLabs with network access.'
+        : r.unavailable ? 'Secure storage is unavailable. Unlock your OS keyring and reopen Options, or press Back and choose Local.'
           : r.configured === true ? 'API key saved.' : r.configured === false ? 'No saved API key.' : 'Could not check secure storage. Reopen Options to try again, or choose Local.';
       storage.textContent = `${message} Connection not tested.`;
       key.disabled = saveButton.disabled = typeof r.configured !== 'boolean' || !!(r.unavailable || r.cloudUnavailable || r.error);
