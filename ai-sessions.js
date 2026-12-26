@@ -112,7 +112,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         return { previewId, body, bytes, estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
       } catch (e) { return { error: SHOWN.has(e?.code) ? e.message : 'The request could not be prepared.' }; }
     },
-    async send(docId, previewId) {
+    async send(docId, previewId, editorState) {
       const s = sessions.get(docId);
       if (s?.inflight) return { error: 'busy' };
       const turn = s?.pending;
@@ -120,12 +120,15 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
       s.pending = null;
       const flight = s.inflight = new AbortController();
       try {
+        const before = await editorState?.();
         if (await noKey(turn.provider)) return { error: 'Not sent. No API key is saved for this provider. Save one in AI Assistant setup.' };
         // The page can call preview and send by itself, so a hosted send also needs the user's click in main.
         if (turn.provider !== 'local' && !await confirmed(turn)) return { error: 'Not sent. Nothing left this computer.' };
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // cancelled, closed or turned off while asking
         const reply = await admission.send(docId, previewId, flight.signal);
+        const stale = !flight.signal.aborted && typeof reply.answer === 'string' && editorState && (before === null || before !== await editorState());
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // a late answer is not shown or remembered
+        if (stale) return { error: 'The model changed. Preview again.' };
         // A proposal is not remembered as a turn: its aliases belong to this preview only.
         if (turn.job && typeof reply.answer === 'string') {
           const reviewed = await review(s, turn, reply.answer, flight.signal);

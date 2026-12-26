@@ -114,12 +114,16 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
 
   async function send() {
     const mine = ++step, id = previewId, asked = question.value;
+    const sentDoc = doc, sentView = VIEW, sentModel = snap();
     const source = `AI-generated, unverified · ${provider.selectedOptions[0].textContent} · ${model.value.trim()}`;
     show('busy', 'Sent. Waiting for the answer…');
     stop.focus();
     const r = await call(() => api.ai.send(doc.id, id));
     if (mine !== step) return;
     previewId = '';
+    if ((r.proposalId || typeof r.answer === 'string') && (curDoc !== sentDoc || VIEW !== sentView || snap() !== sentModel)) {
+      return show('idle', 'The model changed. Preview again.');
+    }
     if (r.proposalId) return propose(r);
     if (typeof r.answer !== 'string') return show('idle', [r.error, r.warning].filter(Boolean).join(' '));
     chats.get(doc).append(el('p', {}, el('b', { textContent: 'You: ' }), asked), formatAnswer(r.answer), el('p', {}, el('small', { textContent: source })));
