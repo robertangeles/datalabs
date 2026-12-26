@@ -17,12 +17,17 @@ const AMV = (() => {
     return `${n}_${i}`;
   }
   // An inherited (foreign key) attribute stays where it is: what is copied is a plain attribute with the parent key's type (no message).
-  function plainCopy(M, a, key) {
+  function plainCopy(M, source, a, key) {
     const c = JSON.parse(JSON.stringify(a)); c.id = MD.uid(); if (c.sourceId) c.aiFrom = c.aiFrom || c.sourceId; delete c.sourceId; // (a copy made in an independent physical model exists only there; aiFrom keeps AI Assistant's marking)
+    const mounted = MD.isMounted(M);
     const cols = new Map(M.e.flatMap(e => e.a.map(x => [x.id, x]))), held = MD.aiHeldCols(MD.aiView(M).e);
     if ([a.id, ...MD.fkKeys(cols, a, k => [k.id])].some(x => held.has(x))) c.aiHide = true; // a column of a held table, or a key copied from one, stays held
+    if (!mounted || a.fk) {
+      const origins = new Set(a.aiKey);
+      if (!mounted) origins.add(source.id);
+      c.aiKey = [...MD.fkKeys(cols, a, k => [k.id, k.sourceId, k.aiFrom, ...(k.aiKey || [])], origins)];
+    }
     if (a.fk) {
-      if (MD.isMounted(M)) c.aiKey = [...MD.fkKeys(cols, a, k => [k.id, k.sourceId, k.aiFrom, ...(k.aiKey || [])], new Set(a.aiKey))]; // AI Assistant holds this plain copy back as it held the foreign key
       c.t = MD.type(M, a); const pt = MD.typeSrc(M, a).pt; if (pt) c.pt = { ...pt }; else delete c.pt; delete c.fk; delete c.ov;
       const over = MD.fkNul(a), mand = MD.fkLinks(a).some(l => { const r = M.r.find(x => x.id === l.rel); return r && !MD.relOpt(r); });
       if (over !== undefined ? !over : mand) c.nn = true; else delete c.nn; // what NULL meant for the foreign key stays
@@ -45,7 +50,7 @@ const AMV = (() => {
       const rest = te.a.filter(x => x !== a); if (o.after === a.id) return { id: a.id }; // dropped on itself
       a.pk = key; if (!key) delete a.ai; place(rest, a); te.a = rest; return { id: a.id };
     }
-    const c = plainCopy(M, a, key); c.n = clash(te, a.n);
+    const c = plainCopy(M, se, a, key); c.n = clash(te, a.n);
     place(te.a, c);
     if (!o.copy && !a.fk) MD.delAttr(M, a.id); // moving: out of the source, and the foreign keys of its children go with it
     return { id: c.id };
