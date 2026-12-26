@@ -350,7 +350,7 @@ module.exports = test => {
 
       // Cancel before the limit: nothing about a timeout once the limit has passed
       fake.reset(); fake.script(hang());
-      await question.fill('Slow question'); await press('Preview'); await press('Send'); await arrived();
+      await question.fill('What keys does the model use?'); await press('Preview'); await press('Send'); await arrived();
       await press('Cancel'); await dlg.getByText('may already have reached the provider').waitFor();
       await page.waitForTimeout(limit + 1000);
       assert.strictEqual(await timedOut.count(), 0);
