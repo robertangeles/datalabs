@@ -109,7 +109,7 @@ const DN = (() => {
     for (const r of X.r) if (r.p === P.id && !ids.has(r.c) && nm(r)) r.p = first.id; // the other children of the parent hang from the (first) child
     for (const C of kids) {
       const rids = new Set(relsBetween(X, P.id, C.id).map(r => r.id)), arrived = C.a.filter(a => MD.fkLinks(a).some(l => rids.has(l.rel))), arrivedSet = new Set(arrived), fresh = namer(C), used = idsOf(X);
-      rids.forEach(id => MD.detachRel(X, id)); // the parent's key arrives as ordinary columns (still key columns when the relationship identified)
+      rids.forEach(id => MD.detachRel(X, id, { preserveAiKeys: false })); // mapping provenance is tracked separately in keysOf
       const own = C.a.filter(a => !arrivedSet.has(a)), added = P.a.filter(a => !a.pk && !linked(a)).map(a => copied({ ...clone(a), id: freshId(used, gid(a.id, 'd' + C.id)), n: fresh(a.n) }, a));
       C.a = [...own.filter(a => a.pk), ...arrived.filter(a => a.pk), ...arrived.filter(a => !a.pk), ...added, ...own.filter(a => !a.pk)]; // order: C11 Id (PK), P11 Id, c11_val
       for (const q of up) {
