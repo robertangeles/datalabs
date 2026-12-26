@@ -45,6 +45,15 @@ async function createProvider({ tls } = {}) {
       case 'hang': return;                                     // never answer; close() destroys the socket
       case 'malformed': return json(res, 200, '{"content":[{"type":"text","text":"cut off', 'application/json');
       case 'badType': return json(res, 200, shape(rec.wire, 'wrong type'), b.type);
+      case 'split': {
+        const body = JSON.stringify(shape(rec.wire, b.first + b.last));
+        const text = JSON.stringify(b.first + b.last);
+        const cut = body.indexOf(text) + JSON.stringify(b.first).length - 1;
+        res.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) });
+        return res.write(body.slice(0, cut), err => {
+          if (!err) b.paused(() => res.end(body.slice(cut)));
+        });
+      }
       case 'drop': {
         // The received bytes alone are a valid answer, but the advertised HTTP body never completes.
         const body = Buffer.from(JSON.stringify(shape(rec.wire, b.text ?? 'partial answer')));
