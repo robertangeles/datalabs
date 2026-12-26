@@ -11,8 +11,9 @@ function createAiFirstRun(root, { ai, cards, previous = '', using = '', localMod
   const group = (title, ...items) => { const box = node('fieldset', '', { className: 'ai-setup-group' }); box.append(node('legend', title), ...items); return box; };
   const pickProvider = id => {
     const pick = node('select', '', { ariaLabel: 'Provider' });
-    pick.append(...Object.entries(AI_HOSTED).map(([value, name]) => node('option', name, { value })));
-    pick.value = id;
+    const eligible = Object.keys(AI_HOSTED).filter(value => cards[value]?.verified === true);
+    pick.append(...eligible.map(value => node('option', AI_HOSTED[value], { value })));
+    pick.value = eligible.includes(id) ? id : eligible[0] || '';
     return pick;
   };
   const enter = act => e => { if (e.key === 'Enter') { e.preventDefault(); act(); } };
@@ -114,7 +115,7 @@ function createAiFirstRun(root, { ai, cards, previous = '', using = '', localMod
       const c = cards[local ? first : pick.value];
       card.textContent = c ? c.text : 'The data terms for this provider are not available.';
       source.textContent = c ? [c.sourceUrl, c.retentionSourceUrl, c.logsSourceUrl, `Checked ${c.checked}`].filter(Boolean).join('\n') : '';
-      next.disabled = !c; status.textContent = '';
+      next.disabled = c?.verified !== true; status.textContent = '';
     };
     card.style.whiteSpace = source.style.whiteSpace = 'pre-line';
     pick.onchange = show;
