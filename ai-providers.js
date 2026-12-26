@@ -38,7 +38,7 @@ function parser(read) {
     if (hasText(bodyText) && (ok || Buffer.byteLength(bodyText) <= 2048)) {
       try { data = JSON.parse(bodyText); }
       catch {
-        if (ok) return failure('server', 'Provider returned malformed JSON');
+        if (ok) return failure('server', 'Provider returned malformed JSON. Preview and send again.');
       }
     }
     if (ok) {
