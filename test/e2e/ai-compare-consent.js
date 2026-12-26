@@ -2,9 +2,11 @@ const assert = require('node:assert/strict'), fs = require('node:fs'), path = re
 const { launch, stub, tmp, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 const { markTyped, descMark } = require('../../model');
+const { build } = require('../../ai-payload');
+const { redactQuestion } = require('../../ai-redact');
 
 module.exports = test => {
-  test('ai consent E6: reopening a compared model resets description sharing; DR-15 switch off clears history; DR-17 protects unsent descriptions', async () => {
+  test('ai consent E6: DR-4 private metadata stays local; reopening a compared model resets description sharing; DR-15 switch off clears history; DR-17 protects unsent descriptions', async () => {
     const ud = tmp(), dest = path.join(ud, 'dest.erm'), source = path.join(ud, 'source.erm');
     const allowed = 'Orchard harvest schedule', denied = 'Hidden seed schedule', imported = 'Imported crop schedule';
     const entity = (id, cls, d) => {
@@ -15,7 +17,12 @@ module.exports = test => {
     const base = entity('Harbor', 'public', '');
     const orchard = entity('Orchard', 'public', allowed), vault = entity('Vault', 'restricted', denied);
     orchard.a[0].d = imported;
-    const write = (file, e) => fs.writeFileSync(file, JSON.stringify({ name: 'Consent fixture', target: 'postgres', e, r: [] }));
+    const write = (file, e) => fs.writeFileSync(file, JSON.stringify({ name: 'Consent fixture', target: 'postgres', e, r: [],
+      au: 'P_author', co: 'P_company', cr: 'P_creator', systems: [{ id: 'sys', n: 'Fixture', kind: 'database', conn: { host: 'X_host' } }] }));
+    const privateMarkers = ['P_author', 'P_company', 'P_creator', 'P_owner', '2042-07-23', 'P_table', 'P_column', 'P_grantee', 'G_reference', 'X_host'];
+    Object.assign(orchard, { steward: 'P_table', ref: 'G_reference', cmt: [{ t: 'Fixture', u: 'P_owner', d: '2042-07-23' }],
+      gr: [{ id: 'grant', to: 'P_grantee', priv: ['SELECT'] }] });
+    orchard.a[0].steward = 'P_column';
     write(dest, [base]); write(source, [base, orchard, vault]);
     const fake = await createProvider();
     let app;
@@ -89,7 +96,16 @@ module.exports = test => {
       };
       await openChat();
       const first = ['Describe this model.', 'First summary.'];
-      await ask(true, ...first);
+      const model = await page.evaluate(() => M);
+      const copied = model.e.find(e => e.n === orchard.n);
+      assert.deepEqual([model.au, model.co, model.cr, copied.cmt[0].u, copied.cmt[0].d, copied.steward,
+        copied.a[0].steward, copied.gr[0].to, copied.ref, model.systems[0].conn.host], privateMarkers);
+      // T-4's extra switches are fixture-only. Compare the full projection with the actual offline send.
+      const { payload } = build(model, null, { freeText: true, item10: true, descriptions: true, redact: redactQuestion });
+      const wire = await ask(true, ...first);
+      assert.equal(JSON.parse(wire).messages.at(-1).content, `${payload}\n\n${first[0]}`);
+      for (const marker of privateMarkers) assert.ok(!wire.includes(marker), `sent: ${marker}`);
+      console.log(`DR-4: ${privateMarkers.length} markers present after Compare, zero P/G/X hits in ${wire.length} bytes; ${orchard.n} and typed description present`);
 
       // DR-15: only change the switch, without closing the panel or changing the document.
       const notice = chat.getByRole('status').filter({ hasText: 'Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.' });
