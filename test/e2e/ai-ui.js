@@ -30,7 +30,7 @@ module.exports = test => {
 
     // accept "Turn on", decline the terms, then turn it off
     await app.evaluate(({ dialog }) => { let n = 0; dialog.showMessageBox = async () => ({ response: n++ ? 0 : 1 }); });
-    await press('Hosted'); await dlg.getByRole('combobox').selectOption('openai');
+    await press('Cloud'); await dlg.getByRole('combobox').selectOption('openai');
     await press('Help'); // Help opens over the setup, which keeps the choice
     assert.match(await page.locator('#hc-dialog[open] #hc-body h3').textContent(), /set up a provider/);
     await page.click('#hc-close');
@@ -43,13 +43,14 @@ module.exports = test => {
     await press('Local'); await press('Continue');
     await says('Data terms accepted for the local model. No connection was made.');
     await dlg.getByRole('button', { name: 'Turn off', exact: true }).waitFor();
+    assert.strictEqual(await dlg.getByRole('button', { name: 'Save key', exact: true }).count(), 0, 'Local setup must not show Cloud keys');
     await press('Close'); await page.keyboard.press('Escape');
 
     // Help > Options lists AI Assistant first and opens on it; Local warns that its server may forward data
     await cmd(page, 'options');
     const opt = page.locator('#opt');
     assert.strictEqual(await opt.locator('#opt-nav button').first().textContent(), 'AI Assistant');
-    await opt.getByRole('button', { name: 'Hosted', exact: true }).waitFor();
+    await opt.getByRole('button', { name: 'Cloud', exact: true }).waitFor();
     await opt.getByRole('button', { name: 'Local', exact: true }).click();
     await opt.getByText('may log them or forward them elsewhere').waitFor();
     await opt.getByRole('button', { name: 'Continue', exact: true }).scrollIntoViewIfNeeded();

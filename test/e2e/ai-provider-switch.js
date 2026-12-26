@@ -63,7 +63,7 @@ module.exports = test => {
       await button(chat, 'Cancel').click(); await button(chat, 'Close').click();
 
       await open('#ai-open');
-      await button(setup, 'Hosted').click();
+      await button(setup, 'Cloud').click();
       await setup.getByLabel('Provider', { exact: true }).selectOption('openai');
       const terms = setup.getByText('OpenAI does not train on API inputs or outputs', { exact: false });
       await terms.waitFor();

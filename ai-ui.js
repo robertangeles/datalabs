@@ -69,7 +69,7 @@
     const saved = await api.optionsGet();
     // The chat's provider, or before the chat has one, the first accepted: the one the chat will start on.
     const using = $('ai-chat')?.querySelector('[aria-label=Provider]').value || Object.keys(AI_HOSTED).find(id => saved['ai.terms']?.[id]);
-    createAiFirstRun(host, { ai, using, cards: window.AI_CARDS, on: saved['ai.on'], unsaved: saved['ai.unsaved'] });
+    createAiFirstRun(host, { ai, using, cards: window.AI_CARDS, localModel: saved['ai.localModel'], on: saved['ai.on'], unsaved: saved['ai.unsaved'] });
   };
   // Rebuilt on each opening, so Turn off follows the saved setting.
   const open = async () => {
@@ -78,7 +78,6 @@
     await setup(root);
     dlg.showModal();
   };
-  // Help > Options: AI Assistant is the first page, with the same Local or Hosted setup.
   PAGES.unshift({ id: 'ai', title: 'AI Assistant', groups: [] });
   optPage = 'ai';
   const render = optRender;
