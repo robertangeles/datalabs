@@ -43,7 +43,7 @@ module.exports = test => {
         waiting = false;
         return () => { observer.disconnect(); return seen || leaked(); };
       }, markers);
-      assert.match(await chat.innerText(), /Waiting for the answer/);
+      assert.match(await chat.innerText(), /Waiting for synthetic-model…/);
       console.log('L4 paused: stream=false, waiting, no answer or prefix');
       if (cancel) {
         await button('Cancel').click();
@@ -54,6 +54,7 @@ module.exports = test => {
         await chat.getByLabel('Question').fill(next);
         await button('Preview').click();
         const request = chat.getByLabel('Exact request');
+        await chat.getByText('Details', { exact: true }).click();
         await request.waitFor();
         const preview = await request.textContent();
         for (const text of [...markers, question]) assert.ok(!preview.includes(text), `preview retained ${text}`);

@@ -43,7 +43,7 @@ module.exports = test => {
         const group = chat.locator('#ai-unclassified');
         await group.waitFor();
         const warning = await group.innerText();
-        assert.equal(warning, `${expected.length} tables have no classification and will be sent: ${expected.join(', ')}`);
+        assert.equal(warning, `Included without classification (${expected.length} tables): ${expected.join(', ')}`);
         assert.equal(fake.count, 0);
         const body = await chat.getByLabel('Exact request').textContent();
         assert.ok(!body.includes(held.n));
