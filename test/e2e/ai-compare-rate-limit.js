@@ -5,6 +5,7 @@ const { createProvider, status, huge, answer } = require('../ai-fakes/provider')
 module.exports = test => {
   test('ai compare: E8 provider 429 shows bounded recovery advice and preserves unsaved edits', () => run('rate'));
   test('ai compare: E8 oversized reply preserves unsaved edits and allows retry', () => run('oversize'));
+  test('ai compare: E8 provider 500 preserves unsaved edits and allows retry', () => run('server'));
 
   async function run(scenario) {
     const ud = tmp(), source = path.join(ud, 'source.erm'), dest = path.join(ud, 'destination.erm');
@@ -21,6 +22,7 @@ module.exports = test => {
     try {
       const limit = 4 * 1024 * 1024, retry = 'Both tables have a primary key.';
       if (scenario === 'oversize') fake.script(huge(limit + 1), answer(retry));
+      else if (scenario === 'server') fake.script(status(500, { error: { message: `${'busy '.repeat(80)}${marker}` } }), answer(retry));
       else fake.script(status(429, response));
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
@@ -56,21 +58,29 @@ module.exports = test => {
       assert.ok(preview.includes(copied.n), 'preview includes the Compare copy');
       assert.equal(fake.count, 0, 'preview does not transmit');
       await button('Send').click();
-      if (scenario === 'oversize') {
-        const message = chat.getByRole('status').filter({ hasText: /^Response exceeds/ });
+      if (scenario !== 'rate') {
+        const server = scenario === 'server';
+        const message = chat.getByRole('status').filter({ hasText: server ? /^HTTP 500/ : /^Response exceeds/ });
         await message.waitFor();
         const displayed = await message.textContent();
-        assert.equal(displayed, 'Response exceeds 4 MiB. Ask for a shorter answer and preview again.');
+        if (server) {
+          assert.match(displayed, /^HTTP 500: Server error\. Wait a moment and preview again\./);
+          assert.ok(displayed.length <= 300);
+          assert.ok(!(await chat.textContent()).includes(marker));
+        } else {
+          assert.equal(displayed, 'Response exceeds 4 MiB. Ask for a shorter answer and preview again.');
+          assert.ok(fake.requests[0].bytesSent > limit);
+        }
         assert.equal(fake.count, 1);
-        assert.ok(fake.requests[0].bytesSent > limit);
         assert.deepEqual(fake.requests[0].body, Buffer.from(preview));
         assert.deepEqual(await modelState(), before);
         assert.deepEqual(fs.readFileSync(dest), diskBefore);
-        if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, 'e8-oversize.png') });
+        if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, `e8-${scenario}.png`) });
 
-        await chat.getByLabel('Question').fill('Describe the compared model in one sentence');
+        if (!server) await chat.getByLabel('Question').fill('Describe the compared model in one sentence');
         await button('Preview').click(); await button('Send').waitFor();
         const second = await chat.getByLabel('Exact request').textContent();
+        if (server) assert.equal(second, preview);
         assert.equal(fake.count, 1);
         await button('Send').click();
         await chat.getByText(retry, { exact: true }).waitFor();
@@ -81,8 +91,9 @@ module.exports = test => {
         assert.deepEqual(fs.readFileSync(dest), diskBefore);
         const rows = fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(row => row.req);
         assert.deepEqual(rows.map(row => row.event), ['send', 'error', 'send', 'answer']);
-        assert.equal(rows[1].error, 'toolarge');
-        console.log(`E8: ${fake.requests[0].bytesSent} padding bytes; audit error=toolarge; ${displayed.length} characters: ${displayed} Retry displayed: ${retry} Closed chat; unsaved snapshot and file unchanged throughout.`);
+        assert.equal(rows[1].error, server ? 'server' : 'toolarge');
+        if (server) assert.equal(rows[1].http, 500);
+        console.log(`E8: ${server ? 'HTTP 500' : fake.requests[0].bytesSent + ' padding bytes'}; audit error=${rows[1].error}; ${displayed.length} characters: ${displayed} Retry displayed: ${retry} Closed chat; unsaved snapshot and file unchanged throughout.`);
         return;
       }
       const message = chat.getByRole('status').filter({ hasText: /^HTTP 429:/ });
