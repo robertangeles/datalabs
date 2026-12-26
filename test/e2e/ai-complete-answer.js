@@ -1,11 +1,15 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const { launch, stub, tmp, until } = require('../helpers');
-const { createProvider } = require('../ai-fakes/provider');
+const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
-  test('ai chat: L4 complete answer appears once after the final bytes', async () => {
+  test('ai chat: L4 complete answer appears once after the final bytes', () => splitReply(false));
+  test('ai chat: E9 cancelled partial answer stays out of follow-ups', () => splitReply(true));
+
+  async function splitReply(cancel) {
     const ud = tmp(), fake = await createProvider();
-    const first = 'Orchid has a key', last = ' named GardenId.';
+    const first = 'Orchid has a key', key = 'GardenId', last = ` named ${key}.`;
+    const question = 'What are the primary keys?';
     let app, finish;
     try {
       fake.script({ kind: 'split', first, last, paused: resume => { finish = resume; } });
@@ -20,23 +24,53 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), answers = chat.locator('.ai-answer');
       const button = name => chat.getByRole('button', { name, exact: true });
-      await chat.getByLabel('Question').fill('What are the primary keys?');
+      await chat.getByLabel('Question').fill(question);
       await button('Preview').click(); await button('Send').click();
       for (let i = 0; i < 160 && !finish; i++) await new Promise(r => setTimeout(r, 50));
       assert.ok(finish, 'provider flushed the answer prefix');
       assert.equal(JSON.parse(fake.requests[0].body).stream, false);
       // Keep the body open across paints; catch a transient prefix even if later replaced.
-      await chat.evaluate(async (panel, prefix) => {
-        const partial = () => panel.textContent.includes(prefix) || panel.querySelector('.ai-answer');
-        let seen = !!partial();
-        const observer = new MutationObserver(() => { if (partial()) seen = true; });
+      const markers = [first, key];
+      const watch = await chat.evaluateHandle(async (panel, discarded) => {
+        const leaked = () => discarded.some(text => panel.textContent.includes(text));
+        let seen = leaked(), waiting = true;
+        const observer = new MutationObserver(() => {
+          if (leaked() || (waiting && panel.querySelector('.ai-answer'))) seen = true;
+        });
         observer.observe(panel, { childList: true, subtree: true, characterData: true });
         await new Promise(resolve => setTimeout(resolve, 300));
-        observer.disconnect();
-        if (seen) throw new Error('Assistant displayed an unfinished answer');
-      }, first);
+        if (seen || panel.querySelector('.ai-answer')) throw new Error('Assistant displayed an unfinished answer');
+        waiting = false;
+        return () => { observer.disconnect(); return seen || leaked(); };
+      }, markers);
       assert.match(await chat.innerText(), /Waiting for the answer/);
       console.log('L4 paused: stream=false, waiting, no answer or prefix');
+      if (cancel) {
+        await button('Cancel').click();
+        await chat.getByText(/Cancelled\. The request may already have reached the provider/).waitFor();
+        finish();
+        assert.equal(await answers.count(), 0);
+        const next = 'What tables have foreign keys?';
+        await chat.getByLabel('Question').fill(next);
+        await button('Preview').click();
+        const request = chat.getByLabel('Exact request');
+        await request.waitFor();
+        const preview = await request.textContent();
+        for (const text of [...markers, question]) assert.ok(!preview.includes(text), `preview retained ${text}`);
+        const { messages } = JSON.parse(preview);
+        assert.deepEqual(messages.map(m => m.role), ['system', 'user']);
+        assert.equal(messages[1].content.split(next).length - 1, 1);
+        fake.script(answer('Fresh reply only.'));
+        await button('Send').click();
+        await answers.getByText('Fresh reply only.', { exact: true }).waitFor();
+        assert.equal(fake.count, 2);
+        assert.deepEqual(fake.requests[1].body, Buffer.from(preview));
+        assert.equal(await watch.evaluate(stop => stop()), false, 'discarded text appeared in chat');
+        assert.deepEqual(await answers.locator('p').allTextContents(), ['Fresh reply only.']);
+        console.log('E9 cancelled before final bytes: no discarded text in chat; preview = request, one fresh question, one fresh answer');
+        return;
+      }
+      assert.equal(await watch.evaluate(stop => stop()), false);
       if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, 'l4-paused.png') });
       finish();
       await answers.getByText(first + last, { exact: true }).waitFor();
@@ -48,5 +82,5 @@ module.exports = test => {
     } finally {
       try { if (app) await app.close(); } finally { await fake.close(); }
     }
-  });
+  }
 };
