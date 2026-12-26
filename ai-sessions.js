@@ -107,8 +107,8 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
           if (flight.signal.aborted) return { error: 'Cancelled.' };
         }
         // The selection is applied first; the size limit then measures only what would be sent.
-        const { payload, deniedNames, sentIds, counts, aliasMap, sentText, unclassified, descriptions, unknown, overridden } = build(model, scope, {
-          excludedIds, descriptions: share === true, redact: redactQuestion, ...(shareOnce && { overrideIds: new Set([shareOnce]) }),
+        const { payload, deniedNames, sentIds, counts, aliasMap, sentText, unclassified, descriptions, unknown, overridden, mentionsExcluded } = build(model, scope, {
+          excludedIds, descriptions: share === true, redact: redactQuestion, typedQuestion: typed, ...(shareOnce && { overrideIds: new Set([shareOnce]) }),
         });
         if (descriptions.blocked !== undefined) return { error: `Not sent. Remove credential-like text from the description of ${descriptions.blocked} and preview again.` };
         if (shareOnce && !overridden.has(shareOnce)) return { error: 'This table cannot be included for this request.' };
@@ -125,7 +125,8 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
           shown: { bytes, objects: counts.n_sent, descriptions: descriptions.sent, turns: s.history.length, ...(localEndpoint && { localEndpoint }), ...(shareOnce && { exception }) },
           ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question } }) };
         const ok = await logged;
-        const warning = [question !== typed && MASK_WARNING, !ok && AUDIT_WARNING].filter(Boolean).join(' ');
+        const warning = [mentionsExcluded && 'Your question mentions a name used by an excluded object. Check the preview before sending.',
+          question !== typed && MASK_WARNING, !ok && AUDIT_WARNING].filter(Boolean).join(' ');
         return { previewId, body, bytes, estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(shareOnce && { exception }), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
       } catch (e) { return { error: SHOWN.has(e?.code) ? e.message : 'The request could not be prepared.' }; }
     },
