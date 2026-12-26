@@ -3,7 +3,13 @@ const { launch, stub, tmp, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
-  test('ai compare large deletions: six permitted deletions need a second confirmation; Cancel preserves exact model bytes', async () => {
+  test('ai compare large deletions: five shown in review; one Accept removes all five', run(5));
+  test('ai compare large deletions: six permitted deletions need a second confirmation; Cancel preserves exact model bytes', run(6));
+  test('ai compare large deletions: mixed review shows deletions and renames before additions', run(1, true));
+};
+
+function run(count, mixed = false) {
+  return async () => {
     const ud = tmp(), source = path.join(ud, 'source.erm');
     const columns = Array.from({ length: 6 }, (_, i) => `legacy_${i + 1}`);
     const fake = await createProvider();
@@ -43,28 +49,52 @@ module.exports = test => {
       const history = () => page.evaluate(() => JSON.stringify({ hist, hi }));
       const beforeHistory = await history();
 
-      fake.script(answer(JSON.stringify(columns.map((_, i) => ({ op: 'delAttr', a: `E1.${i + 2}` })))));
+      const deleted = columns.slice(0, count);
+      const drops = deleted.map((_, i) => ({ op: 'delAttr', a: `E1.${i + 2}` }));
+      // Send the mixed proposal in the opposite order to the expected review.
+      const ops = mixed ? [
+        { op: 'addAttr', e: 'E1', ref: 'new_column', n: 'new_column', t: 'INT' },
+        { op: 'renameAttr', a: 'E1.3', n: 'renamed_column' },
+        ...drops,
+      ] : drops;
+      fake.script(answer(JSON.stringify(ops)));
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), review = page.locator('#ai-review');
       await chat.getByLabel('Model name').fill('synthetic-model');
-      await chat.getByLabel('Question').fill(`Delete these Orders columns: ${columns.join(', ')}.`);
+      const request = `Delete these Orders columns: ${deleted.join(', ')}.`;
+      await chat.getByLabel('Question').fill(mixed ? `${request} Rename legacy_2 to renamed_column and add new_column INT.` : request);
       for (const name of ['Preview', 'Send']) await chat.getByRole('button', { name, exact: true }).click();
       const accept = review.getByRole('button', { name: 'Accept all (one undo step)', exact: true });
       await accept.waitFor();
-      assert.deepEqual(await review.locator('tr.destructive th[scope=row]').allTextContents(), columns.map(n => `⚠Drop attribute ${n}`));
+      const deletionLabel = `${count} deletion${count === 1 ? '' : 's'}`;
+      assert.equal((await review.locator('#ai-review-counts').innerText()).split(' · ')[0], deletionLabel);
+      assert.deepEqual(await review.locator('tr.destructive th[scope=row]').allTextContents(), deleted.map(n => `⚠Drop attribute ${n}`));
+      assert.equal(fake.count, 1);
+      if (mixed) {
+        assert.deepEqual(await review.getByRole('heading', { level: 4 }).allTextContents(), [
+          'Deletions (1)', 'Renames (1)', 'Additions (1)',
+        ]);
+        return;
+      }
       assert.equal(await accept.isEnabled(), false, 'review acknowledgement is required');
-      await review.getByRole('checkbox', { name: 'I have reviewed the 6 deletions' }).check();
+      await review.getByRole('checkbox', { name: `I have reviewed the ${deletionLabel}`, exact: true }).check();
       await accept.click();
-      assert.equal(await snapshot(), before, 'first Accept must not change the post-Compare model');
+      if (count === 5) {
+        await review.waitFor({ state: 'detached' });
+        await until(page, saved => snap() !== saved, before);
+        assert.deepEqual(JSON.parse(await snapshot()).e[0].a.map(a => a.n), ['order_id', ...columns.slice(count)]);
+        return;
+      }
       const confirm = review.getByRole('dialog', { name: 'Confirm all changes' });
       await confirm.getByRole('button', { name: 'Confirm and accept all' }).waitFor();
       assert.match(await confirm.textContent(), /6 changes including 6 deletions/);
+      assert.equal(await snapshot(), before, 'first Accept must not change the post-Compare model');
+      assert.equal(await history(), beforeHistory, 'waiting for confirmation does not add an undo step');
       await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
       await confirm.waitFor({ state: 'detached' });
       assert.ok(await accept.isVisible(), 'Cancel returns to the proposal review');
       assert.equal(await snapshot(), before, 'Cancel leaves the post-Compare snapshot byte-identical');
       assert.equal(await history(), beforeHistory, 'Cancel does not add an undo step');
-      assert.equal(fake.count, 1);
     } finally { try { if (app) await app.close(); } finally { await fake.close(); } }
-  });
-};
+  };
+}
