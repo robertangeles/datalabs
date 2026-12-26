@@ -9,6 +9,8 @@ module.exports = test => {
   test('ai compare E15: switching providers restarts chat and keeps earlier turns local', () => run({ afterCompare: true }));
   test('ai compare E15: same-provider model change keeps earlier turns exactly once', () => run({ afterCompare: true, newModel: 'synthetic-alternate' }));
 
+  test('ai history: E15 L4 same-provider model change isolates alternating documents', () => run({ revisit: true, newModel: 'synthetic-alternate' }));
+
   async function run({ afterCompare, newModel, revisit } = {}) {
     const ud = tmp(), local = await createProvider();
     let hosted, app;
@@ -95,29 +97,55 @@ module.exports = test => {
       assert.deepEqual(local.requests.map(r => r.body), [Buffer.from(first)]);
       assert.ok(local.requests[0].body.includes(firstQuestion));
       if (newModel) {
-        const reply = 'Here is the summary from the alternate local model.';
+        const cedarQuestion = 'What does the Cedar Grove model represent?', cedarAnswer = 'Cedar Grove tracks timber.';
+        const visit = async file => {
+          await button(chat, 'Close').click();
+          await switchTo(file);
+          await open('#ai-ask');
+        };
         assert.equal(JSON.parse(local.requests[0].body).model, 'synthetic-model');
+        if (revisit) {
+          assert.ok(!first.includes('Cedar Grove'));
+          await visit('second.erm');
+          local.script(answer(cedarAnswer));
+          const cedar = await preview(cedarQuestion);
+          assert.equal(local.count, 1);
+          await button(chat, 'Send').click();
+          await chat.getByText(cedarAnswer, { exact: true }).waitFor();
+          assert.deepEqual(local.requests[1].body, Buffer.from(cedar));
+          assert.equal(JSON.parse(cedar).model, 'synthetic-model');
+          assert.ok(cedar.includes(cedarQuestion) && !cedar.includes('Spring Orchard'));
+          await visit('first.erm');
+        }
         await chat.getByLabel('Model name').fill(newModel);
-        assert.equal(await pick.inputValue(), 'local');
-        const second = await preview(nextQuestion);
-        assert.equal(await notice.count(), 0, 'changing only the model must not show a restart in preview');
-        assert.deepEqual([local.count, hosted.count], [1, 0], 'preview sends nothing');
-        local.script(answer(reply));
-        await button(chat, 'Send').click();
-        await chat.getByText(reply, { exact: true }).waitFor();
-        assert.deepEqual([local.count, hosted.count], [2, 0]);
-        const { body: wire, url } = local.requests[1];
-        assert.equal(url, '/v1/chat/completions');
-        assert.deepEqual(wire, Buffer.from(second));
-        const { model, messages } = JSON.parse(wire);
-        assert.equal(model, newModel, 'follow-up wire must target the alternate model');
-        assert.deepEqual(messages.map(m => m.role), ['system', 'user', 'assistant', 'user'], 'one prior turn must precede the follow-up');
-        assert.deepEqual(messages.slice(1, 3).map(m => m.content), [firstQuestion, firstAnswer]);
-        assert.ok(messages[3].content.endsWith(nextQuestion));
-        for (const turn of [firstQuestion, firstAnswer]) assert.equal(wire.toString().split(turn).length - 1, 1, `one occurrence: ${turn}`);
-        assert.equal(await notice.count(), 0, 'no restart notice after the alternate model replies');
-        assert.deepEqual(audit().map(r => r.event), ['send', 'answer', 'send', 'answer'], 'no history_dropped audit entry');
-        console.log(`DR-15: Local synthetic-model → ${model}; exact preview on wire; prior question and answer once each; no restart notice or history_dropped audit; 2 loopback requests`);
+        const followUp = async (index, question, reply, prior, foreign) => {
+          assert.equal(await pick.inputValue(), 'local');
+          const exact = await preview(question);
+          assert.equal(await notice.count(), 0, 'changing only the model must not show a restart in preview');
+          assert.deepEqual([local.count, hosted.count], [index, 0], 'preview sends nothing');
+          local.script(answer(reply));
+          await button(chat, 'Send').click();
+          await chat.getByText(reply, { exact: true }).waitFor();
+          assert.deepEqual([local.count, hosted.count], [index + 1, 0]);
+          const { body: wire, url } = local.requests[index];
+          assert.equal(url, '/v1/chat/completions');
+          assert.deepEqual(wire, Buffer.from(exact));
+          const { model, messages } = JSON.parse(wire);
+          assert.equal(model, newModel, 'follow-up wire must target the alternate model');
+          assert.deepEqual(messages.map(m => m.role), ['system', 'user', 'assistant', 'user']);
+          assert.deepEqual(messages.slice(1, 3).map(m => m.content), prior);
+          assert.ok(messages[3].content.endsWith(question));
+          for (const turn of prior) assert.equal(exact.split(turn).length - 1, 1, `one occurrence: ${turn}`);
+          assert.ok(!wire.includes(foreign), `unexpected marker: ${foreign}`);
+          assert.equal(await notice.count(), 0, 'no restart notice after the alternate model replies');
+          console.log(`DR-15: ${model}; ${question} wire matches preview; prior question and answer once each; no ${foreign}`);
+        };
+        await followUp(revisit ? 2 : 1, 'Which tables are in Spring Orchard?', 'Spring Orchard summary.', [firstQuestion, firstAnswer], 'Cedar Grove');
+        if (revisit) {
+          await visit('second.erm');
+          await followUp(3, 'Which tables are in Cedar Grove?', 'Cedar Grove summary.', [cedarQuestion, cedarAnswer], 'Spring Orchard');
+        }
+        assert.deepEqual(audit().map(r => r.event), local.requests.flatMap(() => ['send', 'answer']), 'no history_dropped audit entry');
         return;
       }
       const replay = await preview(nextQuestion);
