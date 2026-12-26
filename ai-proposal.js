@@ -23,6 +23,12 @@ const schemas = {
 };
 // ai-payload's numbered aliases also distinguish kinds, even if real IDs overlap across kinds.
 const aliasKind = { e: /^E[1-9]\d*$/, a: /^E[1-9]\d*\.[1-9]\d*$/, r: /^R[1-9]\d*$/ };
+// DR-16: only fixed schema labels may leave the worker in a field-specific refusal.
+const forbiddenFields = new Map(Object.entries({
+  sec: 'e.sec', steward: 'steward', gr: 'gr', cmt: 'cmt', att: 'att', tags: 'tags', dng: 'dng',
+  def: 'a.def', ck: 'e.ck', sql: 'v.sql', procs: 'M.procs', pre: 'e.pre', systems: 'M.systems', au: 'M.au',
+}));
+const forbiddenField = key => forbiddenFields.get(key);
 
 function readOp(raw, index) {
   const bad = message => { throw new Error(`Invalid proposal op ${index + 1}: ${message}`); };
@@ -39,7 +45,8 @@ function readOp(raw, index) {
     if (misnamed && Object.hasOwn(fields, 'a') || fields[key].value === null && Object.hasOwn(optional, key)) continue;
     if (misnamed) { op.a = fields.e.value; if (!schemas.delAttr[0].a(op.a)) bad('invalid a'); continue; }
     const check = Object.hasOwn(required, key) ? required[key] : Object.hasOwn(optional, key) ? optional[key] : null;
-    if (!check) bad(name === 'addRel' && key === 'd' ? 'link description not allowed' : 'unexpected field');
+    if (!check) bad(name === 'addRel' && key === 'd' ? 'link description not allowed'
+      : forbiddenField(key) ? `unexpected field: ${key}` : 'unexpected field');
     const { value } = fields[key];
     if (typeof value === 'string' && Buffer.byteLength(value) > (maxStringBytes[key] ?? 128)) bad(`${key} exceeds size limit`);
     if (!Object.hasOwn(fields[key], 'value') || !check(value)) bad(`invalid ${key}`);
@@ -154,4 +161,4 @@ function applyOps({ model, ops, aliases, uid, record = () => {} }) {
   return after;
 }
 
-module.exports = { applyOps };
+module.exports = { applyOps, forbiddenField };
