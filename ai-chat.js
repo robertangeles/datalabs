@@ -73,7 +73,9 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     for (const c of [provider, model, mode, question, share]) c.disabled = state !== 'idle';
     ask.hidden = state !== 'idle'; ask.disabled = !provider.value;
     review.hidden = !previewId;
-    sendIt.hidden = state !== 'review'; stop.hidden = state === 'idle';
+    // Keep Send in place while waiting so a second click cannot land on Help.
+    sendIt.hidden = !previewId; sendIt.disabled = state !== 'review';
+    stop.hidden = state === 'idle';
     collapse.disabled = state !== 'idle';
     said.textContent = message;
   }
@@ -177,7 +179,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   });
 
   function cancel() {
-    const sent = previewId && sendIt.hidden;
+    const sent = previewId && sendIt.disabled;
     step++; previewId = '';
     call(() => api.ai.cancel(doc.id));
     show('idle', sent ? 'Cancelled. The request may already have reached the provider.' : 'Cancelled. Nothing was sent.');
