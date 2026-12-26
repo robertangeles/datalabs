@@ -3,6 +3,45 @@ const assert = require('assert'), fs = require('fs'), http = require('node:http'
 const { launch, tmp, until, cmd } = require('../helpers');
 
 module.exports = test => {
+  test('ai settings DR-26: Local log disclosure is replaced by Cloud terms', async () => {
+    const ud = tmp();
+    const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
+    try {
+      await cmd(page, 'options');
+      const opt = page.locator('#opt');
+      const press = name => opt.locator('#opt-page').getByRole('button', { name, exact: true }).click();
+      const chooseCloud = async () => {
+        await press('Cloud');
+        await opt.getByLabel('Provider').selectOption('openrouter');
+        const disclosure = opt.getByRole('group', { name: 'Cloud data terms' })
+          .getByText(/^OpenRouter routes requests to model providers\./);
+        await disclosure.waitFor();
+        return (await disclosure.innerText()).split('\n')[0];
+      };
+      const shot = name => process.env.AI_SHOTS && page.screenshot({ path: path.join(process.env.AI_SHOTS, `dr26-${name}.png`) });
+      await chooseCloud();
+      await press('Cancel');
+      await press('Local');
+      const local = opt.getByRole('group', { name: 'Local data terms' });
+      await local.waitFor();
+      const text = await local.innerText();
+      const staysLocal = /DataLabs sends requests only to the server on this computer\./;
+      const serverLogs = /That local server may log them or forward them elsewhere\. Check its settings\./;
+      assert.match(text, staysLocal, 'Local must explain where DataLabs sends requests');
+      assert.match(text, serverLogs, 'Local must tell users to check their server settings for logging and forwarding');
+      await shot('local');
+      console.log(`DR-26 Cloud → Local: ${text.match(staysLocal)[0]} ${text.match(serverLogs)[0]}`);
+
+      await press('Cancel');
+      const hosted = await chooseCloud();
+      const cloud = await opt.innerText();
+      assert.doesNotMatch(cloud, staysLocal, 'Cloud must not retain the Local-only assurance');
+      assert.doesNotMatch(cloud, serverLogs, 'Cloud must not retain the Local server log guidance');
+      await shot('cloud');
+      console.log(`DR-26 Local → Cloud: ${hosted} Local assurance and log guidance absent.`);
+    } finally { await app.close(); }
+  });
+
   for (const [width, height] of [[1280, 800], [800, 600]]) test(`ai settings: key, port and Clear log at ${width}x${height}`, async () => {
     process.env.ARCHOS_AI_PREVIEW = '1';
     const ud = tmp(), file = path.join(ud, 'secrets.json');
