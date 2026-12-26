@@ -130,7 +130,7 @@ module.exports = test => {
         await tabTo(button('Send'), 'Tab'); await press('Enter');
       } else await send();
       const followUpReply = chat.getByText(reply, { exact: true });
-      await chat.getByText('Sent. Waiting for the answer…', { exact: true }).waitFor();
+      await chat.getByText('Waiting for synthetic-model…', { exact: true }).waitFor();
       for (let i = 0; i < 100 && !fake.requests[index]?.body; i++) await page.waitForTimeout(50);
       const request = fake.requests[index];
       assert.ok(request?.body?.includes(followUp), 'the provider received the follow-up');
