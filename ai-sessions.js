@@ -78,7 +78,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
   function cancel(docId) {
     admission.invalidate(docId);
     const s = sessions.get(docId);
-    if (s) { s.pending = s.proposal = null; s.inflight?.abort(); }
+    if (s) { s.pending = s.proposal = s.unacknowledged = null; s.inflight?.abort(); }
   }
 
   return {
@@ -86,7 +86,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
     async preview(docId, { model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed, descriptions: share }) {
       const s = session(docId);
       if (s.inflight) return { error: 'busy' };
-      s.pending = s.proposal = null;
+      s.pending = s.proposal = s.unacknowledged = null;
       admission.invalidate(docId);
       try {
         if (typeof typed !== 'string' || !typed.trim()) return { error: 'Type a question first.' };
@@ -112,7 +112,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         return { previewId, body, bytes, estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
       } catch (e) { return { error: SHOWN.has(e?.code) ? e.message : 'The request could not be prepared.' }; }
     },
-    async send(docId, previewId) {
+    async send(docId, previewId, editorState) {
       const s = sessions.get(docId);
       if (s?.inflight) return { error: 'busy' };
       const turn = s?.pending;
@@ -120,26 +120,41 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
       s.pending = null;
       const flight = s.inflight = new AbortController();
       try {
+        const before = await editorState?.();
         if (await noKey(turn.provider)) return { error: 'Not sent. No API key is saved for this provider. Save one in AI Assistant setup.' };
         // The page can call preview and send by itself, so a hosted send also needs the user's click in main.
         if (turn.provider !== 'local' && !await confirmed(turn)) return { error: 'Not sent. Nothing left this computer.' };
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // cancelled, closed or turned off while asking
         const reply = await admission.send(docId, previewId, flight.signal);
+        const stale = !flight.signal.aborted && typeof reply.answer === 'string' && editorState && (before === null || before !== await editorState());
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // a late answer is not shown or remembered
+        if (stale) return { error: 'The model changed. Preview again.' };
         // A proposal is not remembered as a turn: its aliases belong to this preview only.
         if (turn.job && typeof reply.answer === 'string') {
           const reviewed = await review(s, turn, reply.answer, flight.signal);
           return reply.warning && !reviewed.error ? { ...reviewed, warning: reply.warning } : reviewed;
         }
         if (typeof reply.answer === 'string') {
-          s.history.push({ question: turn.question, answerText: reply.answer });
-          s.provider = turn.provider;
-          // Earlier turns stay in the history, so keep everything any of them sent.
-          s.sentIds = s.history.length > 1 ? s.sentIds.union(turn.sentIds) : turn.sentIds;
-          s.dropped = undefined;
+          s.unacknowledged = { previewId, before, answerText: reply.answer, question: turn.question, provider: turn.provider, sentIds: turn.sentIds };
         }
         return reply;
       } finally { s.inflight = null; }
+    },
+    // A reply can finish in main and still be discarded before the renderer sees it.
+    async acknowledge(docId, previewId, editorState) {
+      const s = sessions.get(docId), pending = s?.unacknowledged;
+      if (!pending || pending.previewId !== previewId) return { ok: false };
+      const current = await editorState?.();
+      if (s.unacknowledged !== pending) return { ok: false }; // cancel, close, off, or a new preview won the race
+      s.unacknowledged = null;
+      if (current === null || current !== pending.before) return { ok: false };
+      const { question, answerText, provider, sentIds } = pending;
+      s.history.push({ question, answerText });
+      s.provider = provider;
+      // Earlier turns stay in the history, so keep everything any of them sent.
+      s.sentIds = s.history.length > 1 ? s.sentIds.union(sentIds) : sentIds;
+      s.dropped = undefined;
+      return { ok: true };
     },
     // An MCP client's operations, checked like a provider's reply. base is the page's exact snap() string, and claim gets the same string.
     // live() turns false once the user stops allowing proposals. Returns the review, or nothing; the reason never leaves main.

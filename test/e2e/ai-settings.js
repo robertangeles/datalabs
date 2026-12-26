@@ -1,11 +1,14 @@
 // AI Assistant setup controls: key, Local port and Clear log, by mouse and keyboard, in a preview launch only. Synthetic keys.
-const assert = require('assert'), http = require('node:http');
+const assert = require('assert'), fs = require('fs'), http = require('node:http'), path = require('path');
 const { launch, tmp, until, cmd } = require('../helpers');
 
 module.exports = test => {
   for (const [width, height] of [[1280, 800], [800, 600]]) test(`ai settings: key, port and Clear log at ${width}x${height}`, async () => {
     process.env.ARCHOS_AI_PREVIEW = '1';
-    const { app, page } = await launch(tmp()).finally(() => delete process.env.ARCHOS_AI_PREVIEW);
+    const ud = tmp(), file = path.join(ud, 'secrets.json');
+    const unrelated = { 'ai:openai': 'fixture-other', 'db:fixture': 'fixture-db' };
+    fs.writeFileSync(file, JSON.stringify(unrelated), { mode: 0o600 });
+    const { app, page } = await launch(ud).finally(() => delete process.env.ARCHOS_AI_PREVIEW);
     // Every main dialog is accepted and recorded; the keyring is a stand-in, as CI has none.
     await app.evaluate(({ BrowserWindow, dialog, safeStorage }, [w, h]) => {
       const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setMinimumSize(w, h); win.setContentSize(w, h);
@@ -37,6 +40,7 @@ module.exports = test => {
       await says('API key saved. Connection not tested.');
       await press('Remove key'); await says('Key removed.');
       assert.strictEqual((await status()).configured, false);
+      assert.deepStrictEqual(JSON.parse(fs.readFileSync(file, 'utf8')), unrelated);
       await press('Back'); await press('Local'); await press('Continue');
       await port.fill(by === 'mouse' ? '8080' : '8081'); await press('Save port'); await says('Local port saved.');
       await press('Clear log'); await says('Log cleared.');
