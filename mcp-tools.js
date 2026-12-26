@@ -16,6 +16,7 @@ const tools = Object.entries({
   ...(name === 'get_entity_structure' ? { properties: { entity: { type: 'string', pattern: entity.source } }, required: ['entity'] } : { properties: {} }) } }));
 const names = new Set(tools.map(t => t.name));
 const PROPOSE = 'propose_changes', PROPOSE_EVERY = 60_000;
+const REFUSALS_MAX = 16; // per connection, so a client cannot push the rows of what was shared out of the capped log
 const proposeTool = { name: PROPOSE, inputSchema: { type: 'object', additionalProperties: false, required: ['ops'],
   properties: { ops: { type: 'array', maxItems: 500, items: { type: 'object' } } } },
   description: 'Propose model changes for the user to review in DataLabs. Nothing changes unless the user accepts. One proposal a minute, under 16 KB. Read the aliases again first.\n'
@@ -43,15 +44,20 @@ function select(tool, data, args) {
 // canPropose() is the user's separate switch. offer(opsText, signal) checks the proposal and shows its review, after the client has its receipt.
 function createMcpTools({ readModel, audit, canPropose = () => false, offer }) {
   let pending = false, nextProposal = 0;
+  const refusals = new WeakMap(); // one signal per connection
   async function call(params, signal) {
     const tool = names.has(params?.name) || (params?.name === PROPOSE && canPropose()) ? params.name : 'unknown';
-    const record = async (outcome, bytes_out = 0) => {
-      try { return await audit({ tool, bytes_out, outcome }) === true; } catch { return false; }
+    const record = async (outcome, bytes_out = 0, why) => {
+      try { return await audit({ tool, bytes_out, outcome, ...why }) === true; } catch { return false; }
     };
     const refuse = async (code = -32001, message = 'MCP read unavailable') => {
-      await record('refused');
-      return { error: { code, message } };
+      const n = (refusals.get(signal) ?? 0) + 1;
+      refusals.set(signal, n);
+      // Counted before the log write, so calls already queued behind the last one add no rows.
+      if (n <= REFUSALS_MAX) await record('refused', 0, n === REFUSALS_MAX ? { reason: 'refusal_limit' } : undefined);
+      return { error: { code, message }, ...(n >= REFUSALS_MAX && { cut: true }) };
     };
+    if (refusals.get(signal) >= REFUSALS_MAX) return refuse();
     const args = params?.arguments === undefined ? {} : params.arguments;
     if (!plain(params) || Object.keys(params).some(k => k !== 'name' && k !== 'arguments' && k !== '_meta') || tool === 'unknown' || !plain(args) ||
       (tool === PROPOSE ? Object.keys(args).length !== 1 || !Array.isArray(args.ops) : tool === 'get_entity_structure' ? Object.keys(args).length !== 1 || typeof args.entity !== 'string' || !entity.test(args.entity)

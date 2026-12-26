@@ -55,7 +55,8 @@ function serve(socket, approve, tools, onReady, onShared) {
       if (!Object.hasOwn(msg, 'id')) return;
       if (!validId(id)) return socket.destroy();
       if (method === 'tools/list') reply(id, { result: { tools: tools?.tools ?? [] } });
-      else if (method === 'tools/call' && tools) void tools.call(params, abort.signal).then(out => {
+      else if (method === 'tools/call' && tools) void tools.call(params, abort.signal).then(({ cut, ...out }) => {
+        if (cut) { if (!socket.destroyed) socket.end(wire(id, out), () => socket.destroy()); return; }
         // Kept only once handed to the socket, so the view never lists a refused or unsent result.
         if (!socket.destroyed && reply(id, out) && out.result) onShared(params.name, JSON.stringify(out.result));
       }).catch(() => socket.destroy());
