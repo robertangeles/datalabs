@@ -545,7 +545,7 @@ test('descriptions: off sends none; on sends only ones typed in DataLabs and all
   assert.equal(override.n, 'Staff');
   assert.equal(override.d, undefined); // DR-7a: an overridden table sends structure only
   assert.doesNotMatch(on.payload, /salary|staff text|hunter2|Joins to|dtyp/);
-  assert.deepEqual(on.descriptions, { sent: 2, notTyped: 2, omitted: ['Customer.leaky', 'Customer.ref'] });
+  assert.deepEqual(on.descriptions, { sent: 2, notTyped: 2, blocked: 'Customer.leaky', omitted: ['Customer.ref'] });
   assert.doesNotMatch(build(M, null, { descriptions: true }).payload, /A buyer/);
 });
 

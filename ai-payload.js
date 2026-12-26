@@ -557,7 +557,8 @@ function build(M, scope = null, switches = {}) {
       const d = own(source, 'd');
       if (typeof d !== 'string' || !d) return;
       if (own(source, 'dtyp') !== descMark(d)) descriptions.notTyped++;
-      else if (redact(d) !== d || (denied && mentions(d, denied))) descriptions.omitted.push(escapedName(label));
+      else if (redact(d) !== d) descriptions.blocked ??= escapedName(label);
+      else if (denied && mentions(d, denied)) descriptions.omitted.push(escapedName(label));
       else { out.d = d; descriptions.sent++; sentIds.add(`d:${alias}`); }
     };
     // data.e and its columns are the kept rows, in order.
