@@ -62,7 +62,6 @@ module.exports = test => {
         await page.locator('#doctabs [role=tab]').filter({ hasText: `${doc}.erm` }).locator('.dtl').click();
         await page.evaluate(() => CMDS.askAssistant());
         await chat.getByLabel('Model name').fill('synthetic-model');
-        await chat.getByLabel('Mode', { exact: true }).selectOption('ask');
       };
       const send = async (question, reply) => {
         const index = fake.count;
@@ -140,7 +139,6 @@ module.exports = test => {
         await page.locator('#doctabs [role=tab]').filter({ hasText: `${doc}.erm` }).locator('.dtl').click();
         await page.evaluate(() => CMDS.askAssistant());
         await chat.getByLabel('Model name').fill('synthetic-model');
-        await chat.getByLabel('Mode', { exact: true }).selectOption('ask');
         if (i === 2) {
           await chat.locator('summary').click();
           await chat.getByLabel('Table sharing').selectOption('t1');
@@ -186,7 +184,6 @@ module.exports = test => {
         await page.locator('#doctabs [role=tab]').filter({ hasText: `${doc}.erm` }).locator('.dtl').click();
         await page.evaluate(() => CMDS.askAssistant());
         await chat.getByLabel('Model name').fill('synthetic-model');
-        await chat.getByLabel('Mode', { exact: true }).selectOption('ask');
         await chat.getByLabel('Question').fill(`List the tables for turn ${i + 1}.`);
         if (i === 0) {
           await chat.locator('summary').click();
