@@ -68,6 +68,17 @@ module.exports = test => {
         assert.ok(wire.includes(question) && wire.includes(orchard.n) && wire.includes(orchard.a[0].n));
         assert.equal(wire.includes(allowed), optIn, 'typed public description follows consent');
         for (const marker of [vault.n, denied, imported]) assert.ok(!wire.includes(marker), `unexpected ${marker}`);
+        if (optIn) {
+          // K-NET-7 / K-UI-6: replay the actual Send before closing chat or changing documents.
+          const audit = fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8');
+          const { req } = audit.trim().split('\n').map(JSON.parse).find(row => row.event === 'send');
+          assert.ok(req);
+          const replay = await page.evaluate(id => api.ai.send(curDoc.id, id), req);
+          assert.deepEqual(replay, { error: 'Not sent. Preview the request again.' });
+          assert.equal(fake.count, 1);
+          assert.equal(fake.connections.length, 1);
+          console.log(`Compare: ${wire.length} bytes matched preview; replay refused; ${fake.count} request, ${fake.connections.length} connection`);
+        }
         assert.equal(await share.isChecked(), optIn);
         await button('Close').click();
       };
