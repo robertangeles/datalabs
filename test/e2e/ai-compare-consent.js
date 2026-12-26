@@ -1,0 +1,83 @@
+const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
+const { launch, stub, tmp, until } = require('../helpers');
+const { createProvider, answer } = require('../ai-fakes/provider');
+const { markTyped, descMark } = require('../../model');
+
+module.exports = test => {
+  test('ai consent E6: reopening a compared model resets description sharing', async () => {
+    const ud = tmp(), dest = path.join(ud, 'dest.erm'), source = path.join(ud, 'source.erm');
+    const allowed = 'Orchard harvest schedule', denied = 'Hidden seed schedule', imported = 'Imported crop schedule';
+    const entity = (id, cls, d) => {
+      const n = `Fixture${id}`, key = `${id}_key`;
+      const e = { id, n, pn: n, x: 0, y: 0, sec: { cls }, d, a: [{ id: key, n: key, pn: key, pk: true, t: 'INT' }] };
+      markTyped(e); return e;
+    };
+    const base = entity('Harbor', 'public', '');
+    const orchard = entity('Orchard', 'public', allowed), vault = entity('Vault', 'restricted', denied);
+    orchard.a[0].d = imported;
+    const write = (file, e) => fs.writeFileSync(file, JSON.stringify({ name: 'Consent fixture', target: 'postgres', e, r: [] }));
+    write(dest, [base]); write(source, [base, orchard, vault]);
+    const fake = await createProvider();
+    let app;
+    try {
+      fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
+      const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
+      app = started.app; const { page } = started;
+      const command = id => page.evaluate(i => CMDS[i](), id);
+      const open = async () => {
+        await stub(app, 'showOpenDialog', { canceled: false, filePaths: [dest] });
+        await command('open'); await until(page, f => cur === f, dest);
+        await page.selectOption('#viewmode', 'logical'); await until(page, () => VIEW === 'logical');
+      };
+      await open();
+      assert.deepEqual(await page.evaluate(() => M.e.map(e => e.n)), [base.n]);
+      await command('compare'); await page.check('#cw-body input[value=file]');
+      await stub(app, 'showOpenDialog', { canceled: false, filePaths: [source] });
+      const next = () => page.click('#cw-next');
+      await next(); await page.locator('#cw-body input[name=cw-model]').first().check();
+      await next(); await next(); await next(); await until(page, () => cw.page === 'results');
+      await page.selectOption('#cw-setall', 'toCurrent');
+      await stub(app, 'showMessageBox', { response: 0 });
+      await page.click('#cw-finish'); await page.locator('#cw').waitFor({ state: 'hidden' });
+      await until(page, () => !!document.getElementById('ai-ask'));
+      await stub(app, 'showMessageBox', { response: 1 });
+      assert.deepEqual(await page.evaluate(() => api.ai.enable()), { ok: true });
+      assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
+      const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
+      const share = chat.getByLabel('Send table and column descriptions typed in DataLabs');
+      const ask = async (optIn, question, reply) => {
+        const entities = await page.evaluate(() => M.e);
+        for (const expected of [orchard, vault]) {
+          const e = entities.find(item => item.n === expected.n);
+          assert.equal(e.sec.cls, expected.sec.cls);
+          assert.equal(e.d, expected.d); assert.equal(e.dtyp, descMark(e.d));
+        }
+        assert.equal(entities.find(e => e.n === orchard.n).a[0].d, imported);
+        await page.keyboard.press('F1'); await page.click('#ai-ask');
+        assert.equal(await share.isChecked(), false, 'sharing starts off on each document open');
+        if (optIn) await share.check();
+        await chat.getByLabel('Model name').fill('synthetic-model');
+        await chat.getByLabel('Question').fill(question);
+        await button('Preview').click(); await button('Send').waitFor();
+        const preview = await chat.getByLabel('Exact request').textContent();
+        fake.script(answer(reply));
+        await button('Send').click(); await chat.getByText(reply, { exact: true }).waitFor();
+        assert.equal(fake.count, optIn ? 1 : 2);
+        const wire = fake.requests.at(-1).body;
+        assert.deepEqual(wire, Buffer.from(preview));
+        assert.ok(wire.includes(question) && wire.includes(orchard.n) && wire.includes(orchard.a[0].n));
+        assert.equal(wire.includes(allowed), optIn, 'typed public description follows consent');
+        for (const marker of [vault.n, denied, imported]) assert.ok(!wire.includes(marker), `unexpected ${marker}`);
+        assert.equal(await share.isChecked(), optIn);
+        await button('Close').click();
+      };
+      await ask(true, 'Describe this model.', 'First summary.');
+      await page.keyboard.press('Control+s'); await until(page, () => !document.title.includes('*'));
+      await command('closeModel'); await until(page, f => !docs.some(d => d.path === f), dest);
+      await open();
+      await ask(false, 'List the tables.', 'Second summary.');
+    } finally {
+      try { if (app) await app.close(); } finally { await fake.close(); }
+    }
+  });
+};
