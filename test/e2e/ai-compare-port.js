@@ -44,7 +44,8 @@ module.exports = test => {
       await chat.getByLabel('Question').fill('Describe the compared model');
       const preview = async port => {
         await button('Preview').click(); await button('Send').waitFor();
-        await chat.getByText(`Destination: the local model · synthetic-model · 127.0.0.1:${port}`, { exact: true }).waitFor();
+        await chat.getByText('Details', { exact: true }).click();
+        await chat.getByText(`127.0.0.1:${port} · `).waitFor();
         assert.ok((await chat.getByLabel('Exact request').textContent()).includes(copied.n));
       };
       const offline = () => assert.deepEqual([first.connections.length, second.connections.length, second.count], [0, 0, 0]);

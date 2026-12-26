@@ -43,7 +43,7 @@ module.exports = test => {
         waiting = false;
         return () => { observer.disconnect(); return seen || leaked(); };
       }, markers);
-      assert.match(await chat.innerText(), /Waiting for the answer/);
+      assert.match(await chat.innerText(), /Waiting for synthetic-model…/);
       console.log('L4 paused: stream=false, waiting, no answer or prefix');
       if (cancel) {
         await button('Cancel').click();

@@ -99,7 +99,7 @@ module.exports = test => {
       });
       await send('List Orchid tables.');
       const finish = await paused.promise;
-      await chat.getByText(/Waiting for the answer/).waitFor();
+      await chat.getByText('Waiting for synthetic-model…', { exact: true }).waitFor();
       await click('Cancel');
       await chat.getByText(/Cancelled\. The request may already have reached the provider/).waitFor();
       assert.doesNotMatch(await chat.innerText(), /Orchid prefix|GardenId|Maple/);
@@ -265,7 +265,7 @@ module.exports = test => {
       await until(page, () => document.querySelector('#ai-chat pre').textContent.includes('Table_t1'));
       assert.doesNotMatch(await request.textContent(), /Table_t2|col_t2/);
       const endpoint = `127.0.0.1:${fake.port}`;
-      assert.ok((await chat.locator('#ai-chat-destination').textContent()).endsWith(` · ${endpoint}`));
+      assert.ok((await chat.getByText(/bytes, about .* tokens/).textContent()).startsWith(`${endpoint} · `));
       if (process.env.AI_SHARE_ONCE_SCREENSHOT) await page.screenshot({ path: process.env.AI_SHARE_ONCE_SCREENSHOT });
       await s.app.evaluate(({ dialog }) => {
         dialog.showMessageBox = async (_win, opts) => { globalThis.shareOnceDialog = opts; return { response: opts.cancelId }; };

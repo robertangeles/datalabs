@@ -206,7 +206,7 @@ module.exports = test => {
         const chat = page.locator('#ai-chat');
         const checkLabels = !phy && toTarget; // Leave the current-model E17 turn-off case independent.
         const source = 'AI-generated, unverified · the local model · synthetic-model';
-        const destination = /^Destination: the local model · synthetic-model(?: · |$)/;
+        const destination = /^To: synthetic-model, on this computer$/;
         const addressedSend = chat.getByRole('button', { name: 'Send', exact: true,
           description: destination });
         const identifiesDestination = async turn => {

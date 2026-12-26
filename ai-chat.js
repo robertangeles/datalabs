@@ -139,11 +139,11 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     previewId = r.previewId;
     notice.textContent = r.historyDropped ? AI_RESTARTED : '';
     if (r.historyDropped) chats.get(doc).replaceChildren();
-    destination.textContent = `Destination: ${provider.selectedOptions[0].textContent} · ${modelName}${r.localEndpoint ? ` · ${r.localEndpoint}` : ''}`;
-    intent.textContent = `Intent: ${change ? 'Propose model changes (review required)' : 'Answer a question (no model changes)'}`;
-    heading.textContent = 'Review before sending';
+    destination.textContent = `To: ${modelName}, ${id === 'local' ? 'on this computer' : `${provider.selectedOptions[0].textContent} (external service)`}`;
+    intent.textContent = change ? 'You are asking for changes. You review them before anything changes.' : 'You are asking a question. Your model will not change.';
+    heading.textContent = 'Check before sending';
     details.open = false;
-    size.textContent = `${r.bytes} bytes, about ${r.estimatedTokens} tokens.`;
+    size.textContent = `${r.localEndpoint ? `${r.localEndpoint} · ` : ''}${r.bytes} bytes, about ${r.estimatedTokens} tokens.`;
     exception.hidden = !r.exception;
     exception.textContent = r.exception ? `Included for this request only: ${r.exception} (structure only).` : '';
     body.textContent = r.body;
@@ -169,7 +169,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const source = `AI-generated, unverified · ${provider.selectedOptions[0].textContent} · ${model.value.trim()}`;
     // Main can still require confirmation or refuse the request before transmission.
     heading.textContent = 'Request summary';
-    show('busy', 'Send requested. Waiting for the answer…');
+    show('busy', `Waiting for ${model.value.trim()}…`);
     stop.focus();
     const r = await call(() => api.ai.send(doc.id, id));
     if (mine !== step) return;
