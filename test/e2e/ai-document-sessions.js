@@ -4,7 +4,7 @@ const { createProvider, answer } = require('../ai-fakes/provider');
 const { createAudit } = require('../../ai-audit');
 
 module.exports = test => {
-  test('ai history: L4 separate document sessions isolate history and E17 Turn off stops both', async () => {
+  test('ai history: L4 separate document sessions isolate history and E17 Turn off stops both (double Send)', async () => {
     const ud = tmp(), files = ['first.erm', 'second.erm'];
     const projects = ['T27_Orchid_Project', 'T27_Maple_Project'];
     const models = ['synthetic-orchid', 'synthetic-maple'];
@@ -32,7 +32,7 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       const openChat = async () => { await page.keyboard.press('F1'); await page.click('#ai-ask'); };
-      const send = async (question, reply, model, shot) => {
+      const send = async (question, reply, model, { shot, doubleSend = false } = {}) => {
         const connections = fake.connections.length, count = fake.count;
         await chat.getByLabel('Mode', { exact: true }).selectOption('ask');
         await chat.getByLabel('Model name').fill(model);
@@ -47,8 +47,24 @@ module.exports = test => {
         assert.equal(fake.connections.length, connections, 'preview opens no provider connection');
         assert.equal(fake.count, count, 'preview sends nothing to the provider');
         if (shot && process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, shot) });
-        await button('Send').click();
-        await chat.getByText(reply, { exact: true }).waitFor();
+        const replyText = chat.getByText(reply, { exact: true });
+        if (doubleSend) {
+          fake.pause();
+          await button('Send').dblclick();
+          for (let i = 0; i < 160 && !fake.requests[count]?.body; i++) await page.waitForTimeout(50);
+          assert.equal(fake.count, count + 1, 'double Send makes one request while the provider is paused');
+          assert.deepEqual(fake.requests[count].body, Buffer.from(preview));
+          assert.equal(fake.requests[count].behaviour, null, 'provider has not started its reply');
+          assert.equal(await replyText.count(), 0, 'no new answer while the reply is held');
+          assert.equal(await button('Send').and(chat.locator('button:disabled')).count(), 1, 'Send stays visible and disabled while waiting');
+          fake.resume();
+        } else await button('Send').click();
+        await replyText.waitFor();
+        await button('Preview').waitFor();
+        if (doubleSend) {
+          assert.equal(await chat.getByText(`You: ${question}`, { exact: true }).count(), 1, 'A renders one question');
+          assert.equal(await replyText.count(), 1, 'A renders one answer');
+        }
         assert.equal(fake.count, count + 1);
         assert.deepEqual(fake.requests[count].body, Buffer.from(preview));
         assert.equal(JSON.parse(fake.requests[count].body).model, model);
@@ -86,7 +102,7 @@ module.exports = test => {
         assert.equal(await page.evaluate(() => M.name), projects[i]);
         assert.deepEqual(await page.evaluate(() => [M.e[0].id, M.e[0].a[0].id, M.e[0].n]), ['t1', 'c1', names[i]]);
         await openChat();
-        const wire = await send(questions[i], answers[i], models[i], i === 1 ? 't21-second-document-preview.png' : null);
+        const wire = await send(questions[i], answers[i], models[i], { shot: i === 1 ? 't21-second-document-preview.png' : null });
         initial.push(catalog(wire));
         assert.ok(initial[i].includes(names[i]) && !wire.includes(names[1 - i]));
         await button('Close').click();
@@ -112,7 +128,7 @@ module.exports = test => {
       await openFile(files[0]);
       assert.notEqual(await page.evaluate(() => curDoc.id), oldId, 'same file reopened as a new document');
       await openChat();
-      const reopened = await send(fresh, freshAnswer, models[0], 'l4-reopened-preview.png');
+      const reopened = await send(fresh, freshAnswer, models[0], { shot: 'l4-reopened-preview.png' });
       for (const old of [...questions, ...answers]) assert.ok(!reopened.includes(old), `reopened A must not send ${old}`);
       console.log('L4 reopened first.erm: first request matches preview and excludes both completed turns');
       assert.equal(catalog(reopened), initial[0]);
@@ -126,18 +142,22 @@ module.exports = test => {
       await page.locator('#ee').waitFor({ state: 'hidden' });
       assert.deepEqual(await page.evaluate(() => [M.e[0].id, M.e[0].n]), ['t1', renamed]);
       await openChat();
-      const edited = await send(editedQuestion, editedAnswer, models[0], 't14-edited-document-preview.png');
+      const edited = await send(editedQuestion, editedAnswer, models[0], { shot: 't14-edited-document-preview.png', doubleSend: true });
       assert.ok(catalog(edited).includes(renamed), 'A follow-up catalog contains the committed name');
       for (const marker of [names[0], names[1], questions[1], answers[1]]) {
         assert.ok(!edited.includes(marker), `A follow-up must not send ${marker}`);
       }
       for (const marker of [fresh, freshAnswer]) assert.ok(edited.includes(marker), `A follow-up retains ${marker}`);
+      console.log('L4 double Send A: one exact request with the fake paused, one question and one answer after release, no B context');
       console.log(`T-14/L4 A: wire matches preview; ${renamed} replaces ${names[0]}; no B markers`);
       await stage(files[0]);
       await button('Close').click();
 
       await switchTo(files[1]);
       await openChat();
+      const shown = await chat.innerText();
+      for (const marker of [questions[1], answers[1]]) assert.ok(shown.includes(marker), `B still displays ${marker}`);
+      for (const marker of [editedQuestion, editedAnswer]) assert.ok(!shown.includes(marker), `B must not display ${marker}`);
       // Current UI requires the full preview again; DD2's optional placement is not implemented.
       const wire = await send(followUp, followUpAnswer, models[1]);
       assert.equal(fake.count, 5);
@@ -147,6 +167,7 @@ module.exports = test => {
         assert.ok(!wire.includes(other), `B follow-up must not send ${other}`);
       }
       console.log('T-14/L4 B: wire matches preview; catalog unchanged byte-for-byte; Maple turn retained with no A markers');
+      console.log('L4 double Send B: follow-up rendered in B and sent its own previous turn, with neither A question nor A answer');
 
       await stage(files[1]);
       assert.notEqual(pending.get(files[0]).request.docId, pending.get(files[1]).request.docId);
