@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const { spawn } = require('node:child_process'), readline = require('node:readline');
 const { launch, stub, tmp, until } = require('../helpers');
-const { createProvider } = require('../ai-fakes/provider');
+const { createProvider, answer } = require('../ai-fakes/provider');
 const { addRel, syncFks } = require('../../model');
 const { materialize } = require('../../ddl');
 
@@ -118,8 +118,12 @@ module.exports = test => {
         await chat.getByLabel('Model name').fill('synthetic-model'); await chat.getByLabel('Question').fill('Describe the model');
         await chat.getByRole('button', { name: 'Preview', exact: true }).click();
         const send = chat.getByRole('button', { name: 'Send', exact: true }); await send.waitFor();
-        const preview = await chat.getByLabel('Exact request').textContent(); await send.click();
-        for (let i = 0; i < 100 && !fake.requests[0]?.body; i++) await new Promise(r => setTimeout(r, 30));
+        const preview = await chat.getByLabel('Exact request').textContent();
+        assert.equal(fake.connections.length, 0, 'first preview has not reached the provider');
+        fake.script(answer('The compared model describes a ward.'));
+        await send.click();
+        await chat.locator('.ai-answer').getByText('The compared model describes a ward.', { exact: true }).waitFor();
+        await chat.getByText('AI-generated, unverified · the local model · synthetic-model', { exact: true }).waitFor();
         assert.equal(fake.count, 1); assert.deepEqual(fake.requests[0].body, Buffer.from(preview));
         for (const output of [preview, mcp]) {
           assert.match(output, /room_id/);
