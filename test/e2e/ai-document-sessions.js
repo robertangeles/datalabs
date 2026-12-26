@@ -1,21 +1,27 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const { cmd, launch, stub, tmp, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
+const { createAudit } = require('../../ai-audit');
 
 module.exports = test => {
   test('ai history: L4 separate document sessions isolate history and E17 Turn off stops both', async () => {
     const ud = tmp(), files = ['first.erm', 'second.erm'];
-    const questions = ['What tables are in the model? Orchid question.', 'What columns are in the model? Maple question.'];
+    const projects = ['T27_Orchid_Project', 'T27_Maple_Project'];
+    const models = ['synthetic-orchid', 'synthetic-maple'];
+    const markers = ['T27_ORCHID_QUESTION', 'T27_MAPLE_QUESTION'];
+    const questions = [`What tables are in the model? ${markers[0]}`, `What columns are in the model? ${markers[1]}`];
     const answers = ['Orchid reply from the local fixture.', 'Maple reply from the local fixture.'];
     const followUp = 'What are the primary keys? Maple follow-up.', followUpAnswer = 'Maple follow-up reply.';
-    // Matching schema and IDs keep the history policy unchanged: document identity alone must isolate the turns.
-    for (const file of files) fs.writeFileSync(path.join(ud, file), JSON.stringify({ name: file, target: 'postgres', r: [],
-      e: [{ id: 't1', n: 'FixtureTable', x: 0, y: 0, a: [{ id: 'c1', n: 'FixtureKey', t: 'INT', pk: true }] }] }));
+    const names = ['FixtureOrchard', 'FixtureHarbor'], renamed = 'FixtureMeadow';
+    const editedQuestion = 'Describe the edited model. Cedar follow-up.', editedAnswer = 'Cedar follow-up reply.';
+    // Same IDs and sharing policy; distinct names reveal a catalog from the wrong tab.
+    for (const [i, file] of files.entries()) fs.writeFileSync(path.join(ud, file), JSON.stringify({ name: projects[i], target: 'postgres', r: [],
+      e: [{ id: 't1', n: names[i], x: 0, y: 0, a: [{ id: 'c1', n: 'FixtureKey', t: 'INT', pk: true }] }] }));
     const fake = await createProvider();
     let app;
     try {
       const fresh = 'What tables are in the reopened model? Cedar question.', freshAnswer = 'Cedar reply.';
-      fake.script(...answers.map(answer), answer(freshAnswer), answer(followUpAnswer));
+      fake.script(...[...answers, freshAnswer, editedAnswer, followUpAnswer].map(answer));
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port, 'ai.localModel': 'synthetic-model' }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
@@ -26,9 +32,10 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       const openChat = async () => { await page.keyboard.press('F1'); await page.click('#ai-ask'); };
-      const send = async (question, reply, shot) => {
+      const send = async (question, reply, model, shot) => {
         const connections = fake.connections.length, count = fake.count;
         await chat.getByLabel('Mode', { exact: true }).selectOption('ask');
+        await chat.getByLabel('Model name').fill(model);
         await chat.getByLabel('Question').fill(question);
         assert.equal(await button('Send').isVisible(), false, 'no Send before the full preview');
         await button('Preview').click();
@@ -36,7 +43,7 @@ module.exports = test => {
         await exact.waitFor();
         await button('Send').waitFor();
         const preview = await exact.textContent();
-        assert.ok(preview.includes(question) && preview.includes('FixtureTable'), 'full request includes the question and model');
+        assert.ok(preview.includes(question), 'full request includes the question');
         assert.equal(fake.connections.length, connections, 'preview opens no provider connection');
         assert.equal(fake.count, count, 'preview sends nothing to the provider');
         if (shot && process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, shot) });
@@ -44,7 +51,13 @@ module.exports = test => {
         await chat.getByText(reply, { exact: true }).waitFor();
         assert.equal(fake.count, count + 1);
         assert.deepEqual(fake.requests[count].body, Buffer.from(preview));
-        return preview;
+        assert.equal(JSON.parse(fake.requests[count].body).model, model);
+        return fake.requests[count].body.toString('utf8');
+      };
+      const catalog = wire => {
+        const text = JSON.parse(wire).messages.at(-1).content.match(/<untrusted_data>\n(.*)\n<\/untrusted_data>/)?.[1];
+        assert.ok(text, 'current user message includes a model catalog');
+        return text;
       };
       const tabs = page.locator('#doctabs').getByRole('tab');
       const switchTo = async file => {
@@ -67,10 +80,15 @@ module.exports = test => {
       };
       for (const file of files) await openFile(file);
       assert.equal(await tabs.count(), 2);
+      const initial = [];
       for (const [i, file] of files.entries()) {
         await switchTo(file);
+        assert.equal(await page.evaluate(() => M.name), projects[i]);
+        assert.deepEqual(await page.evaluate(() => [M.e[0].id, M.e[0].a[0].id, M.e[0].n]), ['t1', 'c1', names[i]]);
         await openChat();
-        await send(questions[i], answers[i], i === 1 ? 't21-second-document-preview.png' : null);
+        const wire = await send(questions[i], answers[i], models[i], i === 1 ? 't21-second-document-preview.png' : null);
+        initial.push(catalog(wire));
+        assert.ok(initial[i].includes(names[i]) && !wire.includes(names[1 - i]));
         await button('Close').click();
       }
       console.log('T-21: both documents open; after A sent, B showed the full preview with no new connection, then sent the exact bytes on confirmation');
@@ -94,20 +112,41 @@ module.exports = test => {
       await openFile(files[0]);
       assert.notEqual(await page.evaluate(() => curDoc.id), oldId, 'same file reopened as a new document');
       await openChat();
-      const reopened = await send(fresh, freshAnswer, 'l4-reopened-preview.png');
+      const reopened = await send(fresh, freshAnswer, models[0], 'l4-reopened-preview.png');
       for (const old of [...questions, ...answers]) assert.ok(!reopened.includes(old), `reopened A must not send ${old}`);
       console.log('L4 reopened first.erm: first request matches preview and excludes both completed turns');
+      assert.equal(catalog(reopened), initial[0]);
+      await button('Close').click();
+
+      await page.selectOption('#viewmode', 'logical');
+      await until(page, () => VIEW === 'logical');
+      await page.evaluate(() => openEe('t1'));
+      await page.fill('#ee [data-p=n]', renamed);
+      await page.click('#ee-ok');
+      await page.locator('#ee').waitFor({ state: 'hidden' });
+      assert.deepEqual(await page.evaluate(() => [M.e[0].id, M.e[0].n]), ['t1', renamed]);
+      await openChat();
+      const edited = await send(editedQuestion, editedAnswer, models[0], 't14-edited-document-preview.png');
+      assert.ok(catalog(edited).includes(renamed), 'A follow-up catalog contains the committed name');
+      for (const marker of [names[0], names[1], questions[1], answers[1]]) {
+        assert.ok(!edited.includes(marker), `A follow-up must not send ${marker}`);
+      }
+      for (const marker of [fresh, freshAnswer]) assert.ok(edited.includes(marker), `A follow-up retains ${marker}`);
+      console.log(`T-14/L4 A: wire matches preview; ${renamed} replaces ${names[0]}; no B markers`);
       await stage(files[0]);
       await button('Close').click();
 
       await switchTo(files[1]);
       await openChat();
       // Current UI requires the full preview again; DD2's optional placement is not implemented.
-      const wire = await send(followUp, followUpAnswer);
-      assert.equal(fake.count, 4);
+      const wire = await send(followUp, followUpAnswer, models[1]);
+      assert.equal(fake.count, 5);
+      assert.equal(catalog(wire), initial[1], 'B catalog is byte-identical after the edit in A');
       for (const own of [questions[1], answers[1], followUp]) assert.ok(wire.includes(own), `second document wire retains ${own}`);
-      for (const other of [questions[0], answers[0], fresh, freshAnswer]) assert.ok(!wire.includes(other), `second document wire must not send ${other}`);
-      console.log('L4 second.erm follow-up: provider bytes match preview, retain the Maple turn, and exclude Orchid and Cedar turns');
+      for (const other of [names[0], renamed, questions[0], answers[0], fresh, freshAnswer, editedQuestion, editedAnswer]) {
+        assert.ok(!wire.includes(other), `B follow-up must not send ${other}`);
+      }
+      console.log('T-14/L4 B: wire matches preview; catalog unchanged byte-for-byte; Maple turn retained with no A markers');
 
       await stage(files[1]);
       assert.notEqual(pending.get(files[0]).request.docId, pending.get(files[1]).request.docId);
@@ -139,6 +178,25 @@ module.exports = test => {
       assert.equal(await button('Send').isVisible(), false);
       assert.deepEqual(traffic(), beforeOff, 'the refused chat command sends nothing');
       console.log(`E17/L4: Turn off in B; B → A → B → A restored no chat or Send. Both documents refused Preview and Send; ${beforeOff[0]} connections/${beforeOff[1]} successful requests before off, 0 additional connections/requests while off.`);
+
+      const name = 'ai-audit.jsonl', audit = fs.readFileSync(path.join(ud, name), 'utf8');
+      const rows = audit.trimEnd().split('\n').map(JSON.parse);
+      const requests = rows.filter(row => row.event === 'send');
+      assert.deepEqual(requests.map(row => row.model), [...models, models[0], ...models]);
+      assert.notEqual(requests[0].doc, requests[1].doc, 'first two sends must be attributed to different documents');
+      assert.equal(new Set(requests.map(row => row.req)).size, fake.count);
+      for (const { req, model } of requests) {
+        assert.deepEqual(rows.filter(row => row.req === req).map(row => [row.event, row.provider, row.model]),
+          [['send', 'local', model], ['answer', 'local', model]]);
+      }
+      for (const marker of [...projects, ...markers]) assert.ok(!audit.includes(marker), `whole audit must omit ${marker}`);
+
+      // Prune revalidates every stored row. A fresh copy must survive byte for byte.
+      const copyDir = tmp(), copy = path.join(copyDir, name);
+      fs.writeFileSync(copy, audit, { mode: 0o600 });
+      assert.deepEqual(createAudit({ userData: copyDir, salt: Buffer.alloc(32) }).prune(), { ok: true });
+      assert.ok(fs.readFileSync(copy, 'utf8') === audit, 'every audit line must survive DR-27 validation');
+      console.log(`T-27a/b L4: one fake provider; audit send/answer models ${requests.map(row => row.model).join(' → ')}; all ${rows.length} lines validated; zero project-name or question-marker matches.`);
     } finally {
       try { if (app) await app.close(); } finally { await fake.close(); }
     }
