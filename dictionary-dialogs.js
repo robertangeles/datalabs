@@ -74,7 +74,7 @@ cmDlg.addEventListener('close', () => { if (!cmDlg.open) ddCm = null; }); // (Ca
 // Picking something else clears the dictionary row: a click on the diagram or on a model row of the explorer (the keyboard way is the ddSelSel check below)
 document.addEventListener('pointerdown', ev => { if (!ddSel || !ev.target.closest) return; if (ev.target.closest('#cv')) { ddPick(''); SH.exRender(); } else if (ev.target.closest('#explorer [data-sel]')) ddPick(''); }, true);
 document.addEventListener('keydown', ev => { // Alt+C with a dictionary object selected in the explorer (shell.js handles it for a diagram selection)
-  if (!ev.altKey || ev.ctrlKey || ev.shiftKey || ev.key.toLowerCase() !== 'c' || document.querySelector('dialog[open]')) return;
+  if (!ev.altKey || ev.ctrlKey || ev.shiftKey || ev.key.toLowerCase() !== 'c' || document.querySelector('dialog[open]:not(#ai-chat)')) return;
   const r = $('explorer').querySelector('.ex-row.dd.on[data-dd]'); if (!r || ddSelSel !== sel) return; /* a dictionary row picked before the diagram selection changed is stale: Alt+C then belongs to the diagram object (shell.js) */ const [k, id] = r.dataset.dd.split(/:(.*)/s);
   if (ddCommentKinds.includes(k)) { ev.preventDefault(); ev.stopPropagation(); ddComments(k, id); }
 }, true);

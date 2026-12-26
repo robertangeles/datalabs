@@ -946,10 +946,10 @@ const SH = (() => {
   const home = () => { const b = DG.bounds(ctx()); V.tx = -Math.min(0, b ? b.x0 : 0) * V.s; V.ty = -Math.min(0, b ? b.y0 : 0) * V.s; applyView(); update(); }; // "the upper left hand page of the model" read as the model's top left corner
   const onDiagram = ev => ev.target === document.body || cv.contains(ev.target); // the key was pressed on the diagram, not in a menu, the explorer or a field (ev.target: an in-place editor that closes on this very key is already gone from activeElement)
   addEventListener('keydown', ev => {
-    const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName), k = ev.key, free = !document.querySelector('dialog[open]'); // the keys below belong to the diagram window, not to a dialog
+    const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName), k = ev.key, free = !document.querySelector('dialog[open]:not(#ai-chat)'); // the keys below belong to the diagram window, not to a modal
     if (ev.ctrlKey && !ev.altKey && !ev.shiftKey && k === 'F1') { ev.preventDefault(); CMDS.toggleRibbon(); }
     else if (k === 'F1') { ev.preventDefault(); CMDS.help(); }
-    else if (k === 'F6' && !ev.ctrlKey && !ev.altKey && !document.querySelector('dialog[open]')) { ev.preventDefault(); cyclePanes(ev.shiftKey); }
+    else if (k === 'F6' && !ev.ctrlKey && !ev.altKey && free) { ev.preventDefault(); cyclePanes(ev.shiftKey); }
     else if (free && ev.ctrlKey && !ev.altKey && !ev.shiftKey && k.toLowerCase() === 'k') { ev.preventDefault(); openPalette(); } // also in focus mode, where it is the way to every command
     else if (k === 'F11' && !ev.ctrlKey && !ev.altKey && !ev.shiftKey) { ev.preventDefault(); setFocus(!focus); } // also inside a dialog: focus mode can always be left
     else if (k === 'Escape' && peeking('bar') && !stack.length && !document.querySelector('#bar .rg.open')) peek('bar', false);

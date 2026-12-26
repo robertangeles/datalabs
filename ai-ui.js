@@ -65,7 +65,7 @@
   };
   showAiControls();
   const ai = { ...api.ai, enable: () => api.ai.enable().then(showAiControls), turnOff: () => api.ai.turnOff().then(reply => {
-    if (closeAiChat() && reply.ok) reply.warning = [reply.warning, 'Your unsent question stays in the chat until you close DataLabs or open the chat on another model.'].filter(Boolean).join(' ');
+    if (closeAiChat() && reply.ok) reply.warning = [reply.warning, 'Your unsent question stays in the chat for this open model.'].filter(Boolean).join(' ');
     return showAiControls(reply);
   }) };
   const setup = async host => {
