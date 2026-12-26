@@ -10,6 +10,7 @@ const gate = require('./gate');
 const spec = require('./coverage.json');
 const contract = require('./contract');
 const { REPO, EXE, PROFILE, OUT, BASELINES, SEED_DEFECT } = process.env;
+const sqlTimeoutProbe = process.env.VR_SQL_TIMEOUT_PROBE;
 for (const [k, v] of Object.entries({ REPO, EXE, PROFILE, OUT, BASELINES })) assert.ok(v, `${k} is required`);
 assert.ok(['main', 'preview'].includes(PROFILE), 'PROFILE must be main or preview');
 const { chromium } = require(path.resolve(REPO, 'node_modules/playwright-core'));
@@ -188,6 +189,46 @@ async function runSize(W, H, outRoot) {
 
   try {
     await start();
+    if (sqlTimeoutProbe) {
+      await scenario('paste-sql-timeout', async () => {
+        const { SLOW_SQL } = require('./sql-timeout-fixture');
+        const marker = path.join(profile, 'sql-parse-started');
+        await readSql(SQL); await review().waitFor(); await acceptImport();
+        assert.deepEqual(await names(), ['customer', 'orders']);
+        const before = await snap();
+        assert.ok(Buffer.byteLength(SLOW_SQL) < 5_000_000);
+        const idle = await opts(); // Warm the real renderer-to-main IPC before measuring it.
+        const submitted = performance.now();
+        await readSql(SLOW_SQL);
+        const startedWaiting = performance.now();
+        while (!fs.existsSync(marker) && performance.now() - startedWaiting < 4000) await delay(10);
+        assert.ok(fs.existsSync(marker), 'slow SQL did not enter the instrumented parser');
+        const { thread, at } = JSON.parse(fs.readFileSync(marker, 'utf8'));
+        const start = performance.now();
+        const reply = await opts();
+        const ms = performance.now() - start;
+        assert.ok(ms < 250, `main-process ping took ${ms.toFixed(1)} ms (limit 250 ms)`);
+        assert.ok(thread > 0, 'the parse began on the main thread');
+        // The real watchdog is 1s parser budget + 5s grace; stay comfortably inside it.
+        assert.ok(Date.now() - at < 4000, 'ping did not complete during the slow parse');
+        assert.deepEqual(reply, idle);
+        console.log(tag, `options:get ping ${ms.toFixed(1)} ms during ${Buffer.byteLength(SLOW_SQL)}-byte parse on worker ${thread}`);
+
+        const message = 'The SQL text is too large or too complex to read within the time limit.';
+        await pasteDialog().getByText(message, { exact: true }).waitFor();
+        const elapsed = performance.now() - submitted;
+        assert.ok(elapsed >= 5000, 'timeout arrived before the watchdog grace period');
+        assert.equal(await review().count(), 0, 'timed-out input opened a review');
+        assert.deepEqual(await snap(), before, 'timeout changed the model or its undo position');
+        console.log(tag, `Watchdog after ${Math.round(elapsed)} ms: ${message} Two-table model and undo position unchanged.`);
+
+        await readSql('CREATE TABLE public.retry_table (id integer PRIMARY KEY);'); // Same dialog and instance.
+        await review().getByRole('rowheader', { name: 'public.retry_table', exact: true }).waitFor();
+        assert.deepEqual(await snap(), before, 'retry changed the model before Accept');
+        console.log(tag, 'Valid retry opened public.retry_table review in the same instance; model unchanged.');
+      });
+      return ran;
+    }
     await scenario('launch', async () => {
       assert.equal(await page.evaluate(() => M.e.length), 0);
       assert.deepEqual(await page.evaluate(() => [innerWidth, innerHeight]), [W, H]);
@@ -668,6 +709,15 @@ async function runSize(W, H, outRoot) {
 }
 
 (async () => {
+  if (sqlTimeoutProbe) {
+    assert.equal(PROFILE, 'preview');
+    for (const [w, h] of SIZES) {
+      const ran = await runSize(w, h, OUT);
+      if (ran['paste-sql-timeout'].status !== 'PASS') process.exitCode = 1;
+    }
+    console.log('Paste SQL timeout probe:', process.exitCode ? 'FAIL' : 'PASS', '(not a visual baseline verdict)');
+    return;
+  }
   const osr = fs.readFileSync('/etc/os-release', 'utf8');
   const environment = {
     os: ['ID', 'VERSION_ID', 'BUILD_ID'].map(k => osr.match(new RegExp(`^${k}=(.*)$`, 'm'))?.[1] ?? '').join(' '),
