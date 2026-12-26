@@ -3,11 +3,12 @@ const { cmd, launch, stub, tmp, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
-  test('ai compare T-18: refuse an FK to an excluded table; accept an unclassified new table', async () => {
+  test('ai compare T-18: refuse excluded IDs and names; review permitted references', async () => {
     const ud = tmp(), source = path.join(ud, 'source.erm'), dest = path.join(ud, 'destination.erm');
     const table = (id, n, cls) => ({ id, n, pn: n, x: 0, y: 0, sec: { cls }, a: [{ id: `${id}_key`, n: 'fixture_key', t: 'INT', pk: true }] });
     const orders = table('fixture_orders', 'FixtureOrders', 'public');
     const held = table('fixture_held', 'FixtureRestricted', 'restricted');
+    held.a[0].n = 'fixture_restricted_key';
     const model = e => JSON.stringify({ name: 'T-18 fixture', target: 'postgres', e, r: [] });
     fs.writeFileSync(dest, model([orders]));
     fs.writeFileSync(source, model([orders, held]));
@@ -36,6 +37,11 @@ module.exports = test => {
       const copy = compared.e[1];
       assert.ok(copy.id && copy.a.some(a => a.pk), 'the Compare copy is a real FK target with a primary key');
       assert.equal(copy.aiUnknown, true, 'Compare preserved the restriction on the copy');
+      const [column] = copy.a;
+      assert.equal(column.n, held.a[0].n);
+      assert.ok(!compared.e[0].a.some(a => a.n === column.n), 'the copied column name is exclusive');
+      assert.notEqual(copy.n, copy.id);
+      assert.notEqual(column.n, column.id);
       assert.deepEqual(compared.r, []);
       await stub(app, 'showMessageBox', { response: 1 });
       assert.deepEqual(await page.evaluate(() => api.ai.enable()), { ok: true });
@@ -44,29 +50,52 @@ module.exports = test => {
       const chat = page.locator('#ai-chat'), review = page.locator('#ai-review');
       const press = name => chat.getByRole('button', { name, exact: true }).click();
       await chat.getByLabel('Model name').fill('synthetic-model');
-      const send = async (question, ops) => {
+      const send = async (question, ops, outcome) => {
+        const count = fake.count;
         fake.script(answer(JSON.stringify(ops)));
         await chat.getByLabel('Question').fill(question);
         await press('Preview'); await press('Send');
+        await outcome.waitFor();
+        assert.equal(fake.count, count + 1, 'each proposal must come from a fresh provider response');
         const wire = fake.requests.at(-1).body.toString();
         assert.match(wire, /FixtureOrders/);
-        assert.ok(!wire.includes(copy.n) && !wire.includes(copy.id), 'the excluded table name and ID stay off the wire');
+        for (const token of [copy.n, copy.id, column.n, column.id]) {
+          assert.ok(!wire.includes(token), `excluded token ${token} stays off the wire`);
+        }
       };
 
-      await send('Add a foreign key to FixtureOrders.', [{ op: 'addRel', p: copy.id, c: 'E1' }]);
-      const refusal = 'The proposed change was refused. Your model has not changed.';
-      await chat.getByRole('status').getByText(refusal, { exact: true }).waitFor();
-      assert.equal(await review.count(), 0, 'the refused link cannot be accepted');
-      assert.deepEqual(await state(), before, 'refusal preserves every model byte and the undo history');
+      const refusal = chat.getByRole('status').getByText('The proposed change was refused. Your model has not changed.', { exact: true });
+      const accept = review.getByRole('button', { name: 'Accept all (one undo step)', exact: true });
+      const rename = { op: 'renameEntity', e: 'E1', n: 'FixtureSales' };
+      const renameKey = { op: 'renameAttr', a: 'E1.1', n: 'sales_key' };
+      const question = 'Rename FixtureOrders to FixtureSales and rename fixture_key to sales_key.';
+      for (const [label, op] of [
+        ['FK endpoint ID', { op: 'addRel', p: copy.id, c: 'E1' }],
+        ['table name as target', { ...rename, e: copy.n, n: 'RenamedRestricted' }],
+        ['column name as target', { ...renameKey, a: column.n }],
+        ['table name reused as column name', { ...renameKey, n: copy.n }],
+        ['exclusive column name reused', { ...renameKey, n: column.n }],
+      ]) {
+        await send(question, [rename, op], refusal.or(accept));
+        assert.ok(await refusal.isVisible(), `${label}: expected whole-proposal refusal`);
+        assert.equal(await review.count(), 0, `${label}: no partial proposal to accept`);
+        assert.deepEqual(await state(), before, `${label}: model bytes and undo history unchanged`);
+        console.log(`T-18 ${label}: refused the whole proposal; model bytes and undo history unchanged.`);
+      }
       if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, 't18-refused.png') });
-      console.log(`T-18 FK: ${refusal} No review; ${Buffer.byteLength(before.bytes)} model bytes and undo history unchanged.`);
+
+      await send(question, [rename, renameKey], accept);
+      assert.match(await review.textContent(), /FixtureSales[\s\S]*sales_key/);
+      assert.deepEqual(await state(), before, 'permitted aliases reach review without edits');
+      await review.getByRole('button', { name: 'Reject', exact: true }).click();
+      await chat.getByText('Rejected. Your model has not changed.', { exact: true }).waitFor();
+      assert.deepEqual(await state(), before);
+      console.log('T-18 permitted table and column aliases: both changes reached review; Reject left model and undo history unchanged.');
 
       await send('Create a new FixtureLabels table with an integer primary key.', [
         { op: 'addEntity', ref: 'labels', n: 'FixtureLabels' },
         { op: 'addAttr', e: 'labels', ref: 'label_key', n: 'label_id', t: 'INT', pk: true },
-      ]);
-      const accept = review.getByRole('button', { name: 'Accept all (one undo step)', exact: true });
-      await accept.waitFor();
+      ], accept);
       assert.match(await review.textContent(), /FixtureLabels/);
       assert.deepEqual(await state(), before, 'review does not apply the new table');
       await accept.click();
@@ -82,7 +111,6 @@ module.exports = test => {
       assert.equal(JSON.stringify(accepted), JSON.stringify(compared), 'only the new table and its sequence number changed');
       assert.equal(after.hi, before.hi + 1);
       assert.deepEqual(after.hist, [...before.hist, after.bytes]);
-      assert.equal(fake.count, 2);
       return 'T-18 Accept: added FixtureLabels with no sec field; every pre-existing model byte preserved; one undo step.';
     } finally { try { await app?.close(); } finally { await fake.close(); } }
   });
