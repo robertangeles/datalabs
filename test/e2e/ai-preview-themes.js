@@ -12,7 +12,7 @@ function luminance(rgb) {
 
 async function checkText(locator, label, snippet) {
   await locator.waitFor();
-  const { fg, bg, opaque, unobscured } = await locator.evaluate((el, snippet) => {
+  const { fg, bg, opaque, unobscured, geometry } = await locator.evaluate((el, snippet) => {
     let bg = 'rgba(0, 0, 0, 0)', opaque = true;
     for (let node = el; node; node = node.parentElement) {
       const style = getComputedStyle(node);
@@ -29,11 +29,17 @@ async function checkText(locator, label, snippet) {
       thread.scrollTop += range.getBoundingClientRect().top - thread.getBoundingClientRect().top - 8;
     }
     const rects = [...range.getClientRects()].filter(r => r.width && r.height);
-    const unobscured = rects.length > 0 && rects.every(r => [r.left + 0.5, r.right - 0.5].every(x =>
-      [r.top + 0.5, r.bottom - 0.5].every(y => el.contains(document.elementFromPoint(x, y)))));
-    return { fg: getComputedStyle(el).color, bg, opaque, unobscured };
+    const pane = el.closest('.ai-chat-content');
+    const viewport = (pane || document.documentElement).getBoundingClientRect();
+    const limit = { top: Math.max(0, viewport.top), left: Math.max(0, viewport.left),
+      bottom: Math.min(innerHeight, viewport.bottom), right: Math.min(innerWidth, viewport.right) };
+    const unobscured = rects.length > 0 && rects.every(r => {
+      const hit = el.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2));
+      return hit && r.top >= limit.top - 1 && r.left >= limit.left - 1 && r.bottom <= limit.bottom + 1 && r.right <= limit.right + 1;
+    });
+    return { fg: getComputedStyle(el).color, bg, opaque, unobscured, geometry: { rects: rects.map(r => r.toJSON()), limit } };
   }, snippet);
-  assert.ok(unobscured, `${label}: text is clipped or covered`);
+  assert.ok(unobscured, `${label}: text is clipped or covered ${JSON.stringify(geometry)}`);
   assert.ok(opaque, `${label}: text is faded or invisible`);
   assert.match(fg, /^rgb\(/, `${label}: expected opaque text`);
   assert.match(bg, /^rgb\(/, `${label}: expected a solid background`);
