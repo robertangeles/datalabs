@@ -46,7 +46,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   }
   const chats = new WeakMap(); // document -> its answered turns, for this run only
   let doc, base = null, starter = '', previewId = '', step = 0, answered = null, handed = null; // handed: a panel's unsent question and the draft it covered. answered: who else gets the next answer. step: a reply from an earlier step (closed, cancelled) is ignored
-  let guideDone, localDefault = '';
+  let guideDone, localDefault = '', acceptedTerms = {};
 
   const notice = el('p', { role: 'status' }), said = el('p', { role: 'status' }), turns = el('div', {});
   const provider = el('select', { ariaLabel: 'Provider' }), model = el('input', { ariaLabel: 'Model name', placeholder: 'Model name' });
@@ -89,9 +89,16 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (!requestMode) return show('idle', 'Could you clarify? Ask a specific question or name the model change you want. You can also choose Ask or Change model.');
     const change = requestMode === 'propose';
     if (change && !OPTS.cur['undo.max']) return show('idle', 'Turn Undo on in Options first.');
+    const id = provider.value, version = window.AI_CARDS[id]?.version;
     show('busy', 'Preparing the preview…');
+    if (version !== undefined && acceptedTerms[id]?.version !== version) {
+      const consent = await call(() => api.ai.acceptTerms(id));
+      if (mine !== step || !dlg.open) return;
+      if (!consent.ok) return show('idle', consent.error);
+      acceptedTerms[id] = { version };
+    }
     base = change ? snap() : null; // the model the proposal is made against
-    const r = await call(() => api.ai.preview({ docId: doc.id, model: change ? JSON.parse(base) : aiView(M), provider: provider.value, modelName, mode: requestMode,
+    const r = await call(() => api.ai.preview({ docId: doc.id, model: change ? JSON.parse(base) : aiView(M), provider: id, modelName, mode: requestMode,
       ...(change && { namespace: VIEW }), question: question.value, descriptions: share.checked }));
     if (mine !== step) return;
     if (!r.previewId) return show('idle', r.error);
@@ -223,7 +230,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
 
   // start: Guide me's { mode, question, done }. It fills the form and never sends; done runs when the chat closes.
   async function open(start) {
-    const saved = await api.optionsGet(), terms = saved['ai.on'] ? saved['ai.terms'] || {} : {}, was = provider.value;
+    const saved = await api.optionsGet(), was = provider.value;
     closeHelp();
     if (dlg.open && !stop.hidden) return; // back from the chat's own Help: keep the review or the request in flight
     reopen.hidden = true;
@@ -236,8 +243,9 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (!chats.has(doc)) chats.set(doc, el('div', {}));
     turns.replaceChildren(chats.get(doc));
     share.checked = shared.has(M.e);
-    provider.replaceChildren(...Object.entries({ local: 'the local model', ...AI_HOSTED }).filter(([id]) => terms[id]).map(([value, textContent]) => el('option', { value, textContent })));
-    if (terms[was]) provider.value = was;
+    acceptedTerms = { ...(saved['ai.on'] && saved['ai.terms']) };
+    provider.replaceChildren(...Object.entries({ local: 'the local model', ...AI_HOSTED }).filter(([id]) => acceptedTerms[id]).map(([value, textContent]) => el('option', { value, textContent })));
+    if (acceptedTerms[was]) provider.value = was;
     const nextLocal = saved['ai.localModel'] || '';
     if (provider.value !== was || (provider.value === 'local' && localDefault !== nextLocal)) {
       model.value = provider.value === 'local' ? nextLocal : '';
