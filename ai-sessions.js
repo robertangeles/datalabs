@@ -83,7 +83,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
 
   return {
     // Only these fields are read. In particular overrideIds and excludeLaw are never taken from the request.
-    async preview(docId, { model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed, descriptions: share }) {
+    async preview(docId, { model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed, descriptions: share, shareOnce, readLive }) {
       const s = session(docId);
       if (s.inflight) return { error: 'busy' };
       s.pending = s.proposal = s.unacknowledged = null;
@@ -95,8 +95,20 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         if (!wire) return { error: 'Choose a provider first.' };
         const proposing = mode === 'propose';
         if (proposing && namespace !== 'logical') return { error: 'Changes can be proposed only for the logical model.' };
+        if (shareOnce !== undefined && (mode !== 'ask' || typeof shareOnce !== 'string' || !excludedIds?.has(shareOnce) || !readLive)) return { error: 'Choose an eligible excluded table to ask about once.' };
+        let expectedState;
+        if (readLive) {
+          const flight = s.inflight = new AbortController();
+          try { ({ model, expectedState } = await readLive()); }
+          finally { s.inflight = null; }
+          if (flight.signal.aborted) return { error: 'Cancelled.' };
+        }
         // The selection is applied first; the size limit then measures only what would be sent.
-        const { payload, deniedNames, sentIds, counts, aliasMap, sentText, unclassified, descriptions, unknown } = build(model, scope, { excludedIds, descriptions: share === true, redact: redactQuestion });
+        const { payload, deniedNames, sentIds, counts, aliasMap, sentText, unclassified, descriptions, unknown, overridden } = build(model, scope, {
+          excludedIds, descriptions: share === true, redact: redactQuestion, ...(shareOnce && { overrideIds: new Set([shareOnce]) }),
+        });
+        if (shareOnce && !overridden.has(shareOnce)) return { error: 'This table cannot be included for this request.' };
+        const exception = shareOnce && model.e.find(e => e.id === shareOnce).n;
         const reason = dropReason(s, provider, sentIds, scope, share === true);
         const logged = reason ? dropHistory(s, reason) : true;
         const request = wire.request(`${payload}\n\n${question}`, s.history, modelName, mode, question, model.target);
@@ -105,11 +117,11 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         const { previewId, localEndpoint, error } = admission.preview(docId, { provider, model: modelName, path: request.path, body, parse: (status, bodyText, key) => wire.parse(status, bodyText, key, mode),
           meta: { ...(doc && { doc }), ...counts, turns: s.history.length, sw: { ...SW, text: descriptions.sent > 0 } } });
         if (!previewId) return { error };
-        s.pending = { previewId, provider, sentIds, question, modelName, shown: { bytes, objects: counts.n_sent, descriptions: descriptions.sent, turns: s.history.length },
+        s.pending = { previewId, provider, sentIds, question, modelName, expectedState, shown: { bytes, objects: counts.n_sent, descriptions: descriptions.sent, turns: s.history.length, ...(shareOnce && { exception }) },
           ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question } }) };
         const ok = await logged;
         const warning = [question !== typed && MASK_WARNING, !ok && AUDIT_WARNING].filter(Boolean).join(' ');
-        return { previewId, body, bytes, estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
+        return { previewId, body, bytes, estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(shareOnce && { exception }), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
       } catch (e) { return { error: SHOWN.has(e?.code) ? e.message : 'The request could not be prepared.' }; }
     },
     async send(docId, previewId, editorState) {
@@ -122,8 +134,9 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
       try {
         const before = await editorState?.();
         if (await noKey(turn.provider)) return { error: 'Not sent. No API key is saved for this provider. Save one in AI Assistant setup.' };
-        // The page can call preview and send by itself, so a hosted send also needs the user's click in main.
-        if (turn.provider !== 'local' && !await confirmed(turn)) return { error: 'Not sent. Nothing left this computer.' };
+        // Hosted requests and one-time exceptions need explicit confirmation in main.
+        if ((turn.provider !== 'local' || Object.hasOwn(turn.shown, 'exception')) && !await confirmed(turn)) return { error: 'Not sent. Nothing left this computer.' };
+        if (turn.expectedState && turn.expectedState !== await editorState?.()) return { error: 'The model changed. Preview again.' };
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // cancelled, closed or turned off while asking
         const reply = await admission.send(docId, previewId, flight.signal);
         const stale = !flight.signal.aborted && typeof reply.answer === 'string' && editorState && (before === null || before !== await editorState());

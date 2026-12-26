@@ -55,11 +55,41 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const question = el('textarea', { ariaLabel: 'Question', placeholder: 'Ask about the model or describe a change', rows: 6 });
   const body = el('pre', { tabIndex: 0, ariaLabel: 'Exact request' }), size = el('p', {}), destination = el('p', { id: 'ai-chat-destination' }), intent = el('p', {});
   const unsorted = el('p', { id: 'ai-unclassified' }), held = el('p', { id: 'ai-held' }), described = el('p', { id: 'ai-descriptions' });
-  const review = el('div', {}, el('h4', { textContent: 'Data sent' }), destination, intent, size, held, unsorted, described, body);
+  const exception = el('p', {});
+  const review = el('div', {}, el('h4', { textContent: 'Data sent' }), destination, intent, size, exception, held, unsorted, described, body);
   // Off by default, kept per open model: a replaced model is a new M.e, so it starts off again.
   const shared = new WeakSet(), share = el('input', { type: 'checkbox', onchange: () => { shared[share.checked ? 'add' : 'delete'](M.e); } });
   const shareRow = el('label', { className: 'chk' }, share, ' Send table and column descriptions typed in DataLabs');
-  const ask = button('Preview', preview), sendIt = button('Send', send), stop = button('Cancel', cancel);
+  const table = el('select', { ariaLabel: 'Table sharing' });
+  let excluded = new Set();
+  const exclude = button('Exclude table', async e => {
+    if (!e.isTrusted || !table.value) return;
+    const mine = ++step, target = doc;
+    show('busy');
+    const r = await call(() => api.ai.exclusions(target.id, table.value));
+    if (mine !== step || target !== curDoc || !dlg.open) return;
+    if (!r.ids) return show('idle', r.error);
+    refreshTables(r.ids);
+    show('idle', 'Table excluded from Assistant requests until you close this model.');
+  });
+  const once = button('Preview with this table once', e => { if (e.isTrusted) void preview(table.value); });
+  const sharing = el('details', {}, el('summary', { textContent: 'Table sharing' }), table, exclude, once);
+  function tableButtons() {
+    exclude.hidden = !table.value || excluded.has(table.value);
+    once.hidden = !excluded.has(table.value);
+  }
+  table.onchange = tableButtons;
+  function refreshTables(ids) {
+    const value = table.value;
+    excluded = new Set(ids);
+    const eligible = aiView(M).e.filter(e => !e.aiUnknown && !aiMarked(e.sec));
+    table.replaceChildren(el('option', { value: '', textContent: 'Choose a table' }), ...eligible.map(e =>
+      el('option', { value: e.id, textContent: `${e.n}${excluded.has(e.id) ? ' (excluded)' : ''}` })));
+    table.value = eligible.some(e => e.id === value) ? value : '';
+    sharing.hidden = !eligible.length;
+    tableButtons();
+  }
+  const ask = button('Preview', () => preview()), sendIt = button('Send', send), stop = button('Cancel', cancel);
   sendIt.setAttribute('aria-describedby', destination.id);
   const reopen = button('Reopen AI Assistant', () => doc === curDoc ? open() : toast('Return to the original model to reopen its Assistant draft.'));
   reopen.id = 'ai-chat-reopen'; reopen.hidden = true;
@@ -70,7 +100,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
 
   // idle: edit and preview. review: the form is locked, so what is shown is what Send sends. busy: waiting for main.
   function show(state, message = '') {
-    for (const c of [provider, model, mode, question, share]) c.disabled = state !== 'idle';
+    for (const c of [provider, model, mode, question, share, table, exclude, once]) c.disabled = state !== 'idle';
     ask.hidden = state !== 'idle'; ask.disabled = !provider.value;
     review.hidden = !previewId;
     // Keep Send in place while waiting so a second click cannot land on Help.
@@ -81,13 +111,14 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   }
   const call = async run => { try { return await run() || {}; } catch { return { error: 'The request failed.' }; } };
 
-  async function preview() {
+  async function preview(shareOnce) {
     const mine = ++step, modelName = model.value.trim();
     if (!modelName) return show('idle', 'Type the model name first.');
     if (!question.value.trim()) return show('idle', 'Type a question first.');
     const requestMode = mode.value === 'auto' ? inferIntent(question.value) : mode.value;
     if (!requestMode) return show('idle', 'Could you clarify? Ask a specific question or name the model change you want. You can also choose Ask or Change model.');
     const change = requestMode === 'propose';
+    if (shareOnce && change) return show('idle', 'Choose Ask to include a table for one request.');
     if (change && !OPTS.cur['undo.max']) return show('idle', 'Turn Undo on in Options first.');
     const id = provider.value, version = window.AI_CARDS[id]?.version;
     show('busy', 'Preparing the preview…');
@@ -99,14 +130,17 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     base = change ? snap() : null; // the model the proposal is made against
     const r = await call(() => api.ai.preview({ docId: doc.id, model: change ? JSON.parse(base) : aiView(M), provider: id, modelName, mode: requestMode,
-      ...(change && { namespace: VIEW }), question: question.value, descriptions: share.checked }));
+      ...(change && { namespace: VIEW }), question: question.value, descriptions: share.checked, ...(shareOnce && { shareOnce }) }));
     if (mine !== step) return;
     if (!r.previewId) return show('idle', r.error);
     previewId = r.previewId;
     notice.textContent = r.historyDropped ? AI_RESTARTED : '';
+    if (r.historyDropped) chats.get(doc).replaceChildren();
     destination.textContent = `Destination: ${provider.selectedOptions[0].textContent} · ${modelName}${r.localEndpoint ? ` · ${r.localEndpoint}` : ''}`;
     intent.textContent = `Intent: ${change ? 'Propose model changes (review required)' : 'Answer a question (no model changes)'}`;
     size.textContent = `${r.bytes} bytes, about ${r.estimatedTokens} tokens. Nothing is sent until you choose Send.`;
+    exception.hidden = !r.exception;
+    exception.textContent = r.exception ? `Included for this request only: ${r.exception} (structure only).` : '';
     body.textContent = r.body;
     const n = r.unclassified.length;
     unsorted.hidden = !n;
@@ -200,7 +234,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const done = guideDone; guideDone = null; done?.();
   }
   const dlg = el('dialog', { id: 'ai-chat', className: 'wide', ariaLabel: 'AI Assistant', onclose: () => { if (reopen.hidden) finishClose(); } },
-    el('h3', { textContent: 'AI Assistant' }), el('div', { className: 'ai-chat-content' }, notice, turns, provider, model, mode, question, shareRow, review), said,
+    el('h3', { textContent: 'AI Assistant' }), el('div', { className: 'ai-chat-content' }, notice, turns, provider, model, mode, question, shareRow, sharing, review), said,
     el('menu', {}, button('Help', () => openDialogHelp('ai-chat')), ask, sendIt, stop, collapse, button('Close', () => dlg.close())));
   document.body.append(dlg, reopen);
   document.head.append(el('link', { rel: 'stylesheet', href: 'ai-review-dialog.css' }));
@@ -230,11 +264,15 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
 
   // start: Guide me's { mode, question, done }. It fills the form and never sends; done runs when the chat closes.
   async function open(start) {
-    const saved = await api.optionsGet(), was = provider.value;
+    const target = curDoc;
+    const [saved, holds] = await Promise.all([api.optionsGet(), call(() => api.ai.exclusions(target.id))]);
+    if (target !== curDoc) return;
+    const was = provider.value;
     closeHelp();
     if (dlg.open && !stop.hidden) return; // back from the chat's own Help: keep the review or the request in flight
     reopen.hidden = true;
-    if (doc !== curDoc) { question.value = notice.textContent = ''; mode.value = 'auto'; guideDone = answered = handed = null; doc = curDoc; }
+    if (doc !== curDoc) { question.value = notice.textContent = table.value = ''; sharing.open = false; mode.value = 'auto'; guideDone = answered = handed = null; doc = curDoc; }
+    refreshTables(holds.ids || []);
     if (start) { // swap Guide me's last starter text for the new one, and keep what the user typed
       const typed = typedText();
       mode.value = start.mode; starter = start.question; question.value = starter + typed;

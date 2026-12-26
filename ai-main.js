@@ -43,9 +43,9 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
   const confirm = async ({ message, detail, button, signal }) => (await dialog.showMessageBox(window(), {
     type: 'question', buttons: ['Cancel', button], defaultId: 0, cancelId: 0, noLink: true, message, detail, signal,
   })).response === 1;
-  // Every word comes from main: its own host table and counts, never a string from the page.
-  const confirmSend = ({ provider, bytes, objects, descriptions, turns }) => confirm({ message: `Send this request to ${TARGETS[provider].host}?`,
-    detail: `${bytes} bytes leave this computer: your question, names and structure of ${objects} model objects, ${descriptions ? `${descriptions} ${descriptions === 1 ? 'description' : 'descriptions'}, ` : ''}and ${turns} earlier turns.`, button: 'Send' });
+  // Main supplies the destination, counts and the checked table name, not the request's labels.
+  const confirmSend = ({ provider, bytes, objects, descriptions, turns, exception }) => confirm({ message: `Send this request to ${TARGETS[provider].host}?`,
+    detail: `${bytes} bytes leave this computer: your question, names and structure of ${objects} model objects, ${descriptions ? `${descriptions} ${descriptions === 1 ? 'description' : 'descriptions'}, ` : ''}and ${turns} earlier turns.${exception ? `\n\nInclude the excluded table “${exception}” for this request only (structure only).` : ''}`, button: 'Send' });
   const sessions = createAiSessions({ confirmSend, noKey: credentials.noKey, admission: createAiAdmission({ binding: credentials.binding, localServer, audit, send, app: version }), audit, app: version,
     docPath: id => openDocs.get(id)?.path ?? openDocs.get(id)?.dir ?? undefined });
   const mcp = createAiMcp({ on: () => current()['ai.on'], confirm, window, openDocs, propose: sessions.offer,
@@ -64,12 +64,30 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     try { return await window().webContents.mainFrame.executeJavaScript('JSON.stringify([curDoc.id, VIEW, editorRevision, snap()])'); }
     catch { return null; }
   };
+  const exclusions = new Map(); // voluntary exclusions live only as long as this open document
+  const liveModel = async (docId, proposing) => {
+    const data = JSON.parse(await window().webContents.mainFrame.executeJavaScript('JSON.stringify([curDoc.id, VIEW, editorRevision, snap(), aiView(M)])'));
+    if (data[0] !== docId || (proposing && data[1] !== 'logical')) throw new Error('Not the active model');
+    return { expectedState: JSON.stringify(data.slice(0, 4)), model: proposing ? JSON.parse(data[3]) : data[4] };
+  };
 
   const handlers = {
     ...credentials.handlers,
-    // Only these fields are read: exclusions, overrides, host and port are main's. scope can only narrow what is sent.
-    'ai:preview': forDoc((docId, { model, scope, provider, modelName, mode, namespace, question, descriptions }) =>
-      sessions.preview(docId, { model, scope: Array.isArray(scope) ? new Set(scope) : scope, provider, modelName, mode, namespace, question, descriptions })),
+    'ai:exclusions': forDoc(async (docId, { exclude }) => {
+      if (exclude !== undefined) {
+        const live = await liveModel(docId, false).catch(() => null);
+        if (!current()['ai.on'] || !openDocs.has(docId) || !live?.model.e.some(e => e.id === exclude)) return { error: 'Choose a table in the open model.' };
+        const ids = exclusions.get(docId) || new Set();
+        ids.add(exclude); exclusions.set(docId, ids); sessions.cancel(docId);
+      }
+      return { ids: [...(exclusions.get(docId) || [])] };
+    }),
+    // Raw overrideIds and policy switches remain ignored. A one-request candidate is checked against the live model.
+    'ai:preview': forDoc((docId, { model, scope, provider, modelName, mode, namespace, question, descriptions, shareOnce }) => {
+      const excludedIds = exclusions.get(docId);
+      return sessions.preview(docId, { model, scope: Array.isArray(scope) ? new Set(scope) : scope, provider, modelName, mode, namespace, question, descriptions,
+        excludedIds, shareOnce, readLive: excludedIds && (() => liveModel(docId, mode === 'propose')) });
+    }),
     'ai:send': forDoc((docId, { previewId }) => sessions.send(docId, previewId, editorState)),
     'ai:acknowledge': forDoc((docId, { previewId }) => sessions.acknowledge(docId, previewId, editorState)),
     'ai:claim': forDoc((docId, { proposalId, model }) => sessions.claim(docId, { proposalId, model })),
@@ -115,7 +133,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     'ai:mcpShared': async () => mcp.shared(),
     'ai:clearLog': () => audit.confirmClear(dialog, window()),
   };
-  return { handlers, closeDoc: sessions.close };
+  return { handlers, closeDoc: id => { exclusions.delete(id); return sessions.close(id); } };
 }
 
 module.exports = { createAiHandlers };
