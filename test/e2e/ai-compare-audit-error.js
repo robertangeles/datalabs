@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const { cmd, launch, stub, tmp, until } = require('../helpers');
 const { createProvider, status, answer } = require('../ai-fakes/provider');
+const { createAudit } = require('../../ai-audit');
 
 const questionMarker = 'AUDIT_SYNTHETIC_QUESTION';
 const prompt = `Summarize the compared tables ${questionMarker}`;
@@ -54,7 +55,7 @@ module.exports = test => {
     }
   }
 
-  test('ai compare: T-27b audits the selected AI model without project or chat content', () => {
+  test('ai compare: T-27a validates every audit line; T-27b audits the selected AI model without project or chat content', () => {
     const project = 'T27B_Synthetic_Project', reply = 'T27B_SYNTHETIC_ANSWER';
     return afterCompare(async ({ page, fake, chat, button, preview, log, copied }) => {
       assert.equal(await page.evaluate(() => M.name), project, 'the compared document retains the project canary');
@@ -71,6 +72,12 @@ module.exports = test => {
 
       const audit = fs.readFileSync(log, 'utf8');
       const rows = audit.trim().split('\n').map(JSON.parse);
+      // Prune revalidates every stored line and drops invalid ones. Use a copy, not the app's log.
+      const userData = tmp(), copy = path.join(userData, path.basename(log));
+      fs.writeFileSync(copy, audit, { mode: 0o600 });
+      assert.deepEqual(createAudit({ userData, salt: Buffer.alloc(32) }).prune(), { ok: true });
+      assert.ok(fs.readFileSync(copy, 'utf8') === audit, 'every Compare audit line must survive schema validation');
+      console.log(`T-27a: all ${rows.length} records validated unchanged: ${rows.map(row => row.event).join(' → ')}.`);
       const request = rows.filter(row => row.req);
       assert.deepEqual(request.map(row => row.event), ['send', 'answer']);
       const [send, outcome] = request;
