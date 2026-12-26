@@ -95,17 +95,33 @@ function createAiFirstRun(root, { ai, cards, previous = '', using = '', localMod
 
   function cloudSettings(id) {
     const key = node('input', '', { type: 'password', ariaLabel: 'API key', placeholder: 'API key', autocomplete: 'off' });
-    const connection = node('p', 'Checking saved credentials…');
-    connection.setAttribute('role', 'status');
+    const storage = node('p', 'Checking whether API keys can be saved…');
+    storage.setAttribute('role', 'status');
     const refresh = async () => {
       const r = await call(() => ai.status(id));
-      connection.textContent = r.configured ? 'API key saved. Connection not tested.' : r.unavailable ? 'OS keyring unavailable. Connection not tested.' : 'No saved API key. Connection not tested.';
+      const message = r.cloudUnavailable ? 'Cloud is unavailable: this session has no external network interface. Choose Local, or open DataLabs in a network-enabled session.'
+        : r.unavailable ? 'Secure storage is unavailable. Unlock your OS keyring or open DataLabs in a session with secure storage. You can also choose Local.'
+          : r.configured === true ? 'API key saved.' : r.configured === false ? 'No saved API key.' : 'Could not check secure storage. Reopen Options to try again, or choose Local.';
+      storage.textContent = `${message} Connection not tested.`;
+      key.disabled = saveButton.disabled = typeof r.configured !== 'boolean' || !!(r.unavailable || r.cloudUnavailable || r.error);
+      remove.disabled = false;
     };
-    const save = async () => { const value = key.value; key.value = ''; await say(() => ai.setKey(id, value), 'Key saved.', 'The key was not saved.'); await refresh(); };
+    const lock = () => { key.disabled = saveButton.disabled = remove.disabled = true; };
+    const save = async () => {
+      if (saveButton.disabled) return;
+      const value = key.value; key.value = ''; lock();
+      await say(() => ai.setKey(id, value), 'Key saved.', 'The key was not saved. Reopen Options and try again.');
+      await refresh();
+    };
+    const saveButton = button('Save key', save);
+    const remove = button('Remove key', async () => {
+      if (remove.disabled) return;
+      lock(); await say(() => ai.revokeKey(id), 'Key removed.', 'The key was not removed.'); await refresh();
+    });
+    lock();
     key.onkeydown = enter(save);
     void refresh();
-    return group(`Cloud · ${AI_HOSTED[id]}`, connection, key, button('Save key', save),
-      button('Remove key', async () => { await say(() => ai.revokeKey(id), 'Key removed.', 'The key was not removed.'); await refresh(); }));
+    return group(`Cloud · ${AI_HOSTED[id]}`, storage, key, saveButton, remove);
   }
 
   function review(first) {

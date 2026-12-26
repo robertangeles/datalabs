@@ -2,6 +2,7 @@
 // unpackaged preview launch, so users have no ai:* handler.
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 const { randomBytes } = require('node:crypto');
 const { createAiSetup } = require('./ai-setup.js');
 const { createAiCredentials } = require('./ai-credentials.js');
@@ -38,7 +39,9 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
   audit.prune(); // Retention (90 days, 10 MB). Never throws; an unusable log already refuses every send.
   // No AI listener runs in this app yet, so there is no own port to refuse.
   const localServer = () => ({ host: '127.0.0.1', port: current()['ai.localPort'], listenerPorts: [] });
-  const credentials = createAiCredentials({ read: current, keyring, getSecret, setSecret, revokeSecret, localServer });
+  // A loopback-only launch cannot reach Cloud. An interface is not a connection test.
+  const cloudAvailable = () => Object.values(os.networkInterfaces()).flat().some(address => !address.internal);
+  const credentials = createAiCredentials({ read: current, cloudAvailable, keyring, getSecret, setSecret, revokeSecret, localServer });
   const version = app.getVersion();
   const confirm = async ({ message, detail, button, signal }) => (await dialog.showMessageBox(window(), {
     type: 'question', buttons: ['Cancel', button], defaultId: 0, cancelId: 0, noLink: true, message, detail, signal,

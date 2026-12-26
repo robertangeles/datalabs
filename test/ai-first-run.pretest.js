@@ -5,7 +5,7 @@ const { createAiAdmission } = require('../ai-admission.js'), { createAiSessions 
 const { PROVIDER_TERMS, isProviderSelectable } = require('../ai-providers.js'), OPTS = require('../options-store.js');
 const src = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), NOW = Date.parse('2026-12-25T00:00:00Z');
 
-const doc = { createElement: tag => ({ tag, style: {}, kids: [], get children() { return this.kids; }, ownerDocument: doc, setAttribute() {}, append(...k) { this.kids.push(...k); }, replaceChildren(...k) { this.kids = k; } }) };
+const doc = { createElement: tag => ({ tag, style: {}, kids: [], get firstChild() { return this.kids[0]; }, get children() { return this.kids; }, ownerDocument: doc, setAttribute() {}, append(...k) { this.kids.push(...k); }, replaceChildren(...k) { this.kids = k; } }) };
 const all = el => [el, ...el.kids.flatMap(all)];
 
 function rig({ answers = [], ai, cards = PROVIDER_TERMS, previous, on, off = async () => ({ ok: true }), fail } = {}) {
@@ -144,6 +144,31 @@ test('missing handlers, malformed replies and a missing card fail closed; contro
 test('dormant: no page or main script loads it, and it has no generic write or storage', () => {
   for (const f of ['index.html', 'main.js', 'preload.js', 'options-dialog.js', 'shell.js', 'app.js']) assert.doesNotMatch(src(f), /ai-first-run|createAiFirstRun/, f);
   assert.doesNotMatch(src('ai-first-run.js'), /optionsSet|localStorage|sessionStorage|indexedDB|innerHTML/);
+});
+
+test('Cloud credential entry is locked until a successful availability check', async () => {
+  for (const [reply, expected, enabled] of [
+    [{ configured: false, unavailable: true }, /Unlock your OS keyring/, false],
+    [{ configured: false, cloudUnavailable: true }, /Choose Local/, false],
+    [{ error: 'AI key operation failed' }, /Could not check/, false],
+    [{ configured: false }, /No saved API key/, true],
+  ]) {
+    let finish, writes = 0;
+    const r = rig({ ai: { enable: async () => ({ ok: true }), acceptTerms: async () => ({ ok: true }),
+      status: () => new Promise(resolve => { finish = resolve; }), setKey: () => { writes++; } } });
+    r.click('Cloud'); r.pick('openrouter'); await r.click('Continue');
+    const key = all(r.root).find(el => el.type === 'password'), save = r.find('Save key');
+    assert.ok(key.disabled && save.disabled, 'disabled before the asynchronous check completes');
+    finish(reply); await new Promise(setImmediate);
+    assert.match(r.text(), expected);
+    assert.match(r.text(), /Connection not tested/);
+    assert.equal(key.disabled, !enabled);
+    assert.equal(save.disabled, key.disabled);
+    if (!enabled) {
+      await save.onclick(); key.onkeydown({ key: 'Enter', preventDefault() {} });
+      assert.equal(writes, 0);
+    }
+  }
 });
 
 test('the Cloud chooser starts on the provider in use', () => {

@@ -12,7 +12,7 @@ const argOK = (v, fields) => !!v && Object.getPrototypeOf(v) === Object.prototyp
 
 // read() returns cleaned main-owned options. keyring() is true only for a real OS keyring (never basic_text).
 // localServer() returns main's own { host, port, listenerPorts } for the Local provider, never values from a request.
-function createAiCredentials({ read, keyring, getSecret, setSecret, revokeSecret, localServer, now = Date.now, table = PROVIDER_TERMS }) {
+function createAiCredentials({ read, keyring, getSecret, setSecret, revokeSecret, localServer, cloudAvailable = () => true, now = Date.now, table = PROVIDER_TERMS }) {
   const on = () => read()['ai.on'] === true;
   const consented = provider => {
     const o = read();
@@ -33,6 +33,7 @@ function createAiCredentials({ read, keyring, getSecret, setSecret, revokeSecret
     // Renderer-safe: no reply carries the key, only its last four characters.
     handlers: {
       'ai:status': handler(['provider'], async ({ provider }) => {
+        if (!cloudAvailable()) return { configured: false, cloudUnavailable: true };
         if (!await keyring()) return { configured: false, unavailable: true };
         if (!on()) return { error: 'off' };
         const key = await getSecret(slot(provider));
@@ -42,9 +43,10 @@ function createAiCredentials({ read, keyring, getSecret, setSecret, revokeSecret
       'ai:setKey': handler(['provider', 'key'], async ({ provider, key }) => {
         if (!isProviderSelectable(provider)) return { error: 'This provider is not available.' };
         if (!keyOK(key)) return { error: 'Invalid AI request' };
+        if (!cloudAvailable()) return { error: 'Key not saved: Cloud is unavailable. Choose Local.' };
         if (!await keyring()) return { error: NO_KEYRING };
         if (!on()) return { error: 'off' };
-        return (await setSecret(slot(provider), key))?.ok === true ? { ok: true } : { error: 'AI key operation failed' };
+        return (await setSecret(slot(provider), key))?.ok === true ? { ok: true } : { error: 'The key was not saved. Check your OS keyring and try again.' };
       }),
       'ai:revokeKey': handler(['provider'], async ({ provider }) =>
         (await revokeSecret(slot(provider)))?.ok === true ? { ok: true } : { error: 'AI key operation failed' }),
@@ -62,7 +64,7 @@ function createAiCredentials({ read, keyring, getSecret, setSecret, revokeSecret
           const { host, port, listenerPorts } = localServer();
           return { provider, host, port, listenerPorts };
         }
-        if (!consented(provider) || !await keyring() || !consented(provider)) return null;
+        if (!consented(provider) || !cloudAvailable() || !await keyring() || !consented(provider)) return null;
         const value = await getSecret(slot(provider));
         return keyOK(value) && consented(provider) ? { provider, host: TARGETS[provider].host, value } : null;
       } catch { return null; }

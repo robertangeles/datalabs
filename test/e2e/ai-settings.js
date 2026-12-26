@@ -69,6 +69,15 @@ module.exports = test => {
     await cloud();
     assert.strictEqual(await port.count(), 0, 'Cloud does not show Local controls');
     await says('No saved API key. Connection not tested.');
+    await app.evaluate(({ safeStorage }) => {
+      globalThis.testEncrypt = safeStorage.encryptStringAsync;
+      safeStorage.encryptStringAsync = async () => { throw new Error('Synthetic keyring lock'); };
+    });
+    await key.fill('synthetic-locked-ring'); await button('Save key').click();
+    await says('The key was not saved. Check your OS keyring and try again.');
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(file, 'utf8')), unrelated);
+    assert.equal(await key.inputValue(), '');
+    await app.evaluate(({ safeStorage }) => { safeStorage.encryptStringAsync = globalThis.testEncrypt; });
 
     for (const by of ['mouse', 'keyboard']) {
       const press = async name => { if (by === 'mouse') await button(name).click(); else { await button(name).focus(); await page.keyboard.press('Enter'); } };
@@ -86,6 +95,7 @@ module.exports = test => {
       await press('Back'); await cloud();
     }
     await key.fill('synthetic-key-enter'); await key.press('Enter'); await says('Key saved.');
+    await says('API key saved. Connection not tested.');
     await key.press('Enter'); await says('Invalid AI request'); // empty field
     assert.strictEqual((await page.evaluate(() => api.optionsGet()))['ai.localPort'], 8081);
     assert.strictEqual((await app.evaluate(() => globalThis.asked)).filter(m => m === 'Clear the AI log?').length, 2);
