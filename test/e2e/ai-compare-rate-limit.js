@@ -5,6 +5,7 @@ const { createProvider, status, huge, hang, answer } = require('../ai-fakes/prov
 module.exports = test => {
   test('ai compare: E8 provider 429 shows bounded recovery advice and preserves unsaved edits', () => run('rate'));
   test('ai compare: E8 oversized reply preserves unsaved edits and allows retry', () => run('oversize'));
+  test('ai compare: E8 provider 500 preserves unsaved edits and allows retry', () => run('server'));
   test('ai compare: E8 silent provider timeout allows retry without changing the model', () => run('timeout'));
 
   async function run(scenario) {
@@ -20,9 +21,11 @@ module.exports = test => {
     const fake = await createProvider();
     let app;
     try {
-      const limit = 4 * 1024 * 1024, retry = 'Both tables have a primary key.', silent = scenario === 'timeout';
+      const limit = 4 * 1024 * 1024, retry = 'Both tables have a primary key.';
+      const silent = scenario === 'timeout', server = scenario === 'server';
       if (silent) fake.script(hang(), answer(retry));
       else if (scenario === 'oversize') fake.script(huge(limit + 1), answer(retry));
+      else if (server) fake.script(status(500, { error: { message: `${'busy '.repeat(80)}${marker}` } }), answer(retry));
       else fake.script(status(429, response));
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
@@ -63,44 +66,52 @@ module.exports = test => {
       assert.ok(preview.includes(copied.n), 'preview includes the Compare copy');
       assert.equal(fake.count, 0, 'preview does not transmit');
       await button('Send').click();
-      if (silent || scenario === 'oversize') {
+      if (scenario !== 'rate') {
         if (silent) await button('Cancel').waitFor();
-        const message = chat.getByRole('status').filter({ hasText: silent ? /^HTTP request timed out/ : /^Response exceeds/ });
+        const message = chat.getByRole('status').filter({ hasText: silent ? /^HTTP request timed out/ : server ? /^HTTP 500/ : /^Response exceeds/ });
         await message.waitFor();
         const displayed = await message.textContent();
-        assert.equal(displayed, silent ? 'HTTP request timed out. Preview and send again.'
-          : 'Response exceeds 4 MiB. Ask for a shorter answer and preview again.');
+        if (silent) {
+          assert.equal(displayed, 'HTTP request timed out. Preview and send again.');
+          assert.equal(fake.requests[0].behaviour, 'hang');
+        } else if (server) {
+          assert.match(displayed, /^HTTP 500: Server error\. Wait a moment and preview again\./);
+          assert.ok(displayed.length <= 300);
+          assert.ok(!(await chat.textContent()).includes(marker));
+        } else {
+          assert.equal(displayed, 'Response exceeds 4 MiB. Ask for a shorter answer and preview again.');
+          assert.ok(fake.requests[0].bytesSent > limit);
+        }
         assert.equal(fake.count, 1);
-        if (silent) assert.equal(fake.requests[0].behaviour, 'hang');
-        else assert.ok(fake.requests[0].bytesSent > limit);
         assert.deepEqual(fake.requests[0].body, Buffer.from(preview));
         assert.deepEqual(await modelState(), before);
         assert.deepEqual(fs.readFileSync(dest), diskBefore);
         if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, `e8-${scenario}.png`) });
 
-        const question = chat.getByLabel('Question');
-        if (silent) assert.equal(await question.inputValue(), 'Describe the compared model');
-        else await question.fill('Describe the compared model in one sentence');
+        if (silent) assert.equal(await chat.getByLabel('Question').inputValue(), 'Describe the compared model');
+        else if (!server) await chat.getByLabel('Question').fill('Describe the compared model in one sentence');
         await button('Preview').click(); await button('Send').waitFor();
         const second = await chat.getByLabel('Exact request').textContent();
+        if (silent || server) assert.equal(second, preview);
         assert.equal(fake.count, 1);
         await button('Send').click();
         await chat.getByText(retry, { exact: true }).waitFor();
         assert.deepEqual(fake.requests[1].body, Buffer.from(second));
-        if (silent) assert.equal(second, preview, 'retry sends the same approved Compare context and question');
         await button('Close').click(); await chat.waitFor({ state: 'hidden' });
-        await page.click('#rtabs [data-tab=design]');
-        await page.locator('#bar .rp.on[data-tab=design]').waitFor();
+        const design = page.locator('#bar .rp.on[data-tab=design]');
+        assert.equal(await design.count(), 0, 'Design ribbon is not the active ribbon yet');
+        await page.click('#rtabs [data-tab=design]'); await design.waitFor();
         assert.equal(fake.count, 2);
         assert.deepEqual(await modelState(), before);
         assert.deepEqual(fs.readFileSync(dest), diskBefore);
         const rows = fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(row => row.req);
         assert.deepEqual(rows.map(row => row.event), ['send', 'error', 'send', 'answer']);
-        assert.equal(rows[1].error, silent ? 'timeout' : 'toolarge');
+        assert.equal(rows[1].error, silent ? 'timeout' : server ? 'server' : 'toolarge');
         assert.equal(rows[1].req, rows[0].req);
         assert.equal(rows[3].req, rows[2].req);
         assert.notEqual(rows[0].req, rows[2].req);
-        console.log(`E8: ${silent ? 'silent loopback provider' : `${fake.requests[0].bytesSent} padding bytes`}; correlated audit error=${rows[1].error}; ${displayed.length} characters: ${displayed} Retry displayed: ${retry} Design ribbon responded; unsaved snapshot and file unchanged throughout.`);
+        if (server) assert.equal(rows[1].http, 500);
+        console.log(`E8: ${silent ? 'silent loopback provider' : server ? 'HTTP 500' : fake.requests[0].bytesSent + ' padding bytes'}; correlated audit error=${rows[1].error}; ${displayed.length} characters: ${displayed} Retry displayed: ${retry} Design ribbon responded; unsaved snapshot and file unchanged throughout.`);
         return;
       }
       const message = chat.getByRole('status').filter({ hasText: /^HTTP 429:/ });
