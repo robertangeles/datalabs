@@ -25,6 +25,8 @@ async function checkText(locator, label, snippet) {
       const start = el.textContent.indexOf(snippet);
       range.setStart(el.firstChild, start);
       range.setEnd(el.firstChild, start + snippet.length);
+      const thread = el.closest('.ai-chat-content');
+      thread.scrollTop += range.getBoundingClientRect().top - thread.getBoundingClientRect().top - 8;
     }
     const rects = [...range.getClientRects()].filter(r => r.width && r.height);
     const unobscured = rects.length > 0 && rects.every(r => [r.left + 0.5, r.right - 0.5].every(x =>
@@ -83,9 +85,7 @@ module.exports = test => {
       const inspect = async (label, locator, snippet) => { await locator.evaluate(el => el.scrollIntoView({ block: 'start' })); ratios.push(`${label} ${(await checkText(locator, `${theme} ${label}`, snippet)).toFixed(2)}:1`); };
       for (const [label, locator] of checks) await inspect(label, locator);
       await inspect('exact request start', body, 'synthetic-model');
-      await body.press('Control+End');
-      await until(page, () => { const thread = document.querySelector('#ai-chat .ai-chat-content'); return thread.scrollHeight - thread.clientHeight - thread.scrollTop <= 1; });
-      ratios.push(`exact request question ${(await checkText(body, 'exact request question', cancelledQuestion)).toFixed(2)}:1`);
+      await inspect('exact request question', body, cancelledQuestion);
       if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, `preview-${theme}.png`) });
       assert.equal(fake.connections.length, 0, 'opening preview must not connect');
       await button('Cancel').click();
