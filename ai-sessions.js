@@ -78,7 +78,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
   function cancel(docId) {
     admission.invalidate(docId);
     const s = sessions.get(docId);
-    if (s) { s.pending = s.proposal = null; s.inflight?.abort(); }
+    if (s) { s.pending = s.proposal = s.unacknowledged = null; s.inflight?.abort(); }
   }
 
   return {
@@ -86,7 +86,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
     async preview(docId, { model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed, descriptions: share }) {
       const s = session(docId);
       if (s.inflight) return { error: 'busy' };
-      s.pending = s.proposal = null;
+      s.pending = s.proposal = s.unacknowledged = null;
       admission.invalidate(docId);
       try {
         if (typeof typed !== 'string' || !typed.trim()) return { error: 'Type a question first.' };
@@ -135,14 +135,26 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
           return reply.warning && !reviewed.error ? { ...reviewed, warning: reply.warning } : reviewed;
         }
         if (typeof reply.answer === 'string') {
-          s.history.push({ question: turn.question, answerText: reply.answer });
-          s.provider = turn.provider;
-          // Earlier turns stay in the history, so keep everything any of them sent.
-          s.sentIds = s.history.length > 1 ? s.sentIds.union(turn.sentIds) : turn.sentIds;
-          s.dropped = undefined;
+          s.unacknowledged = { previewId, before, answerText: reply.answer, question: turn.question, provider: turn.provider, sentIds: turn.sentIds };
         }
         return reply;
       } finally { s.inflight = null; }
+    },
+    // A reply can finish in main and still be discarded before the renderer sees it.
+    async acknowledge(docId, previewId, editorState) {
+      const s = sessions.get(docId), pending = s?.unacknowledged;
+      if (!pending || pending.previewId !== previewId) return { ok: false };
+      const current = await editorState?.();
+      if (s.unacknowledged !== pending) return { ok: false }; // cancel, close, off, or a new preview won the race
+      s.unacknowledged = null;
+      if (current === null || current !== pending.before) return { ok: false };
+      const { question, answerText, provider, sentIds } = pending;
+      s.history.push({ question, answerText });
+      s.provider = provider;
+      // Earlier turns stay in the history, so keep everything any of them sent.
+      s.sentIds = s.history.length > 1 ? s.sentIds.union(sentIds) : sentIds;
+      s.dropped = undefined;
+      return { ok: true };
     },
     // An MCP client's operations, checked like a provider's reply. base is the page's exact snap() string, and claim gets the same string.
     // live() turns false once the user stops allowing proposals. Returns the review, or nothing; the reason never leaves main.

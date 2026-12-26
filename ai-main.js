@@ -61,7 +61,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
   };
   // Use the live editor, not the preview payload, so a late turn never enters history after an edit.
   const editorState = async () => {
-    try { return await window().webContents.mainFrame.executeJavaScript('JSON.stringify([curDoc.id, VIEW, snap()])'); }
+    try { return await window().webContents.mainFrame.executeJavaScript('JSON.stringify([curDoc.id, VIEW, editorRevision, snap()])'); }
     catch { return null; }
   };
 
@@ -71,6 +71,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     'ai:preview': forDoc((docId, { model, scope, provider, modelName, mode, namespace, question, descriptions }) =>
       sessions.preview(docId, { model, scope: Array.isArray(scope) ? new Set(scope) : scope, provider, modelName, mode, namespace, question, descriptions })),
     'ai:send': forDoc((docId, { previewId }) => sessions.send(docId, previewId, editorState)),
+    'ai:acknowledge': forDoc((docId, { previewId }) => sessions.acknowledge(docId, previewId, editorState)),
     'ai:claim': forDoc((docId, { proposalId, model }) => sessions.claim(docId, { proposalId, model })),
     'ai:reject': forDoc((docId, { proposalId }) => sessions.reject(docId, { proposalId })),
     'ai:cancel': forDoc(docId => { sessions.cancel(docId); return { ok: true }; }),

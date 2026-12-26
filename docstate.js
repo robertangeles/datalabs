@@ -4,7 +4,7 @@
 // checks that every top-level `let` of app.js is either listed here or named as shared there, so a new per-document variable cannot be forgotten silently.
 const DOCST = (() => {
   const NAMES = [
-    'M', 'cur', 'sel', 'mode', 'pend', 'pendSc', 'drag', 'pan', 'recTimer', 'repo', 'dirty', 'hist', 'hi', 'saved', 'lastKey', 'lastT', 'notes', // the model and its history
+    'M', 'cur', 'sel', 'mode', 'pend', 'pendSc', 'drag', 'pan', 'recTimer', 'repo', 'dirty', 'hist', 'hi', 'saved', 'lastKey', 'lastT', 'notes', 'editorRevision', // the model and its history
     'VIEW', 'V', 'active', 'paneLayout', 'PANES', 'curDg', 'multi', // what is on screen: level, zoom/pan, the two diagram windows, the sub model, the selection
     'verTab', 'versions', 'picked2', 'verDiffScript', 'conflictList', 'branchList', 'chosen', // the repository dialog
     'openSections', 'warned', // the model panel
