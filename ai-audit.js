@@ -4,6 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createHmac, createSecretKey } = require('node:crypto');
 const { types } = require('node:util');
+const { redactQuestion } = require('./ai-redact');
 
 const { O_APPEND, O_CREAT, O_DIRECTORY, O_EXCL, O_NOFOLLOW, O_NONBLOCK, O_RDONLY, O_RDWR } = fs.constants;
 const FILE = 'ai-audit.jsonl';
@@ -14,7 +15,7 @@ const matches = re => value => typeof value === 'string' && re.test(value);
 const count = value => Number.isSafeInteger(value) && value >= 0;
 const bool = value => typeof value === 'boolean';
 const idSyntax = matches(/^[\w.:/-]{1,64}$/);
-const modelId = value => idSyntax(value) && !/^(?:\/|[a-z]:\/)|:\/\//i.test(value);
+const modelId = value => idSyntax(value) && !/^(?:\/|[a-z]:\/)|:\/\//i.test(value) && redactQuestion(value) === value;
 const utc = value => matches(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/)(value) &&
   Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 19) === value.slice(0, 19);
 
@@ -42,7 +43,7 @@ const rules = {
   v: v => v === 1, ts: utc, app: matches(/^\d{1,10}\.\d{1,10}\.\d{1,10}(?:-[\w.-]{1,32})?(?:\+[\w.-]{1,32})?$/),
   event: oneOf('enabled disabled consent send answer proposal accepted rejected refused_stale cancelled error history_dropped send_blocked mcp_call'),
   req: matches(/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i), doc: matches(/^[\da-f]{16}$/),
-  route: oneOf('api_key local siwc mcp'), provider: oneOf('anthropic openai google xai meta local'), model: modelId,
+  route: oneOf('api_key local siwc mcp'), provider: oneOf('anthropic openai google xai openrouter meta local'), model: modelId,
   bytes_out: count, bytes_in: count, sha256_out: matches(/^[\da-f]{64}$/i),
   n_sent: count, n_excluded: count, n_unclassified: count, n_overridden: count,
   turns: count, reason: oneOf('provider_changed excluded_changed switch_off selection_narrowed credential_pattern oversize stale refusal_limit'),

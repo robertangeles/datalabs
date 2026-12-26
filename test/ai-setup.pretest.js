@@ -19,7 +19,7 @@ test('enable asks with main-owned text and stores only version and time', async 
   assert.deepEqual(await r.api.enable({ version: 99 }), { ok: true });
   assert.equal(r.asked[0].detail, DISCLOSURE);
   assert.match(DISCLOSURE, /Tables you have not classified are sent\. Classify or exclude anything sensitive first\./);
-  assert.deepEqual(OPTS.aiPart(OPTS.clean(r.disk)), { ...enabled, 'ai.terms': {}, 'ai.localPort': 0 });
+  assert.deepEqual(OPTS.aiPart(OPTS.clean(r.disk)), { ...enabled, 'ai.terms': {}, 'ai.localPort': 0, 'ai.localModel': '' });
 });
 
 test('cancel, dialog failure, truthy non-true answer and failed save write nothing', async () => {
@@ -57,10 +57,10 @@ test('terms: once per provider and version; a new version asks again', async () 
 });
 
 test('terms: every accept dialog fits a 400 px high screen (1280x800 at 2x)', async () => {
-  const r = rig();
+  const r = rig({ now: () => Date.parse('2026-12-26T00:00:00Z') });
   r.disk = enabled;
-  for (const p of ['anthropic', 'openai', 'google', 'xai', 'local']) await r.api.acceptTerms(p);
-  assert.equal(r.asked.length, 5);
+  for (const p of ['anthropic', 'openai', 'google', 'xai', 'openrouter', 'local']) await r.api.acceptTerms(p);
+  assert.equal(r.asked.length, 6);
   for (const { message, detail } of r.asked) {
     // Measured on Linux: at least 62 characters and 19 px a line, plus 99 px for the title and buttons.
     const lines = detail.split('\n').flatMap(p => p.split(' ').reduce((out, w) => (out.at(-1) + ' ' + w).length > 62 ? [...out, w] : [...out.slice(0, -1), (out.at(-1) + ' ' + w).trim()], ['']));

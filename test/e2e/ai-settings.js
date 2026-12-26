@@ -1,5 +1,5 @@
 // AI Assistant setup controls: key, Local port and Clear log, by mouse and keyboard, in a preview launch only. Synthetic keys.
-const assert = require('assert'), fs = require('fs'), path = require('path');
+const assert = require('assert'), fs = require('fs'), http = require('node:http'), path = require('path');
 const { launch, tmp, until, cmd } = require('../helpers');
 
 module.exports = test => {
@@ -24,10 +24,12 @@ module.exports = test => {
     const dlg = page.locator('#ai-dlg'), button = name => dlg.getByRole('button', { name, exact: true });
     const says = text => dlg.getByText(text, { exact: true }).waitFor();
     const key = dlg.getByLabel('API key'), port = dlg.getByLabel('Local port');
-    const status = () => page.evaluate(() => api.ai.status('anthropic'));
-    
-
-    await button('Local').click(); await button('Continue').click();
+    const status = () => page.evaluate(() => api.ai.status('openrouter'));
+    const cloud = async () => { await button('Cloud').click(); await dlg.getByLabel('Provider').selectOption('openrouter'); await button('Continue').click(); };
+    const shot = name => process.env.AI_SHOTS && page.screenshot({ path: `${process.env.AI_SHOTS}/ai-${name}-${width}.png` });
+    await cloud();
+    assert.strictEqual(await port.count(), 0, 'Cloud does not show Local controls');
+    await says('No saved API key. Connection not tested.');
 
     for (const by of ['mouse', 'keyboard']) {
       const press = async name => { if (by === 'mouse') await button(name).click(); else { await button(name).focus(); await page.keyboard.press('Enter'); } };
@@ -35,14 +37,16 @@ module.exports = test => {
       assert.strictEqual(await key.inputValue(), '');
       assert.strictEqual((await status()).configured, true);
       assert.ok(!(await page.content()).includes('synthetic-key'));
+      await says('API key saved. Connection not tested.');
       await press('Remove key'); await says('Key removed.');
       assert.strictEqual((await status()).configured, false);
       assert.deepStrictEqual(JSON.parse(fs.readFileSync(file, 'utf8')), unrelated);
+      await press('Back'); await press('Local'); await press('Continue');
       await port.fill(by === 'mouse' ? '8080' : '8081'); await press('Save port'); await says('Local port saved.');
       await press('Clear log'); await says('Log cleared.');
+      await press('Back'); await cloud();
     }
     await key.fill('synthetic-key-enter'); await key.press('Enter'); await says('Key saved.');
-    await port.fill('70000'); await port.press('Enter'); await says('Enter a port from 1 to 65535.');
     await key.press('Enter'); await says('Invalid AI request'); // empty field
     assert.strictEqual((await page.evaluate(() => api.optionsGet()))['ai.localPort'], 8081);
     assert.strictEqual((await app.evaluate(() => globalThis.asked)).filter(m => m === 'Clear the AI log?').length, 2);
@@ -50,15 +54,42 @@ module.exports = test => {
     for (const close of [() => button('Close').click(), () => page.keyboard.press('Escape')]) {
       await key.fill('synthetic-key-unsaved'); await close();
       await until(page, () => !document.querySelector('#ai-dlg').open && document.querySelector('#ai-dlg input[type=password]').value === '');
-      await page.keyboard.press('F1'); await page.click('#ai-open');
+      await page.keyboard.press('F1'); await page.click('#ai-open'); await cloud();
     }
+    await button('Back').click(); await button('Local').click(); await button('Continue').click();
     await until(page, () => document.querySelector('#ai-dlg [aria-label="Local port"]')?.value === '8081');
-    // The same setup inside Help > Options.
+    await port.fill('70000'); await port.press('Enter'); await says('Enter a port from 1 to 65535.');
+    // The same setup inside Help > Options. Discovery connects only to the saved loopback port.
     await button('Close').click(); await cmd(page, 'options');
+    const opt = page.locator('#opt'), press = name => opt.getByRole('button', { name, exact: true }).click();
+    await opt.getByRole('button', { name: 'Local', exact: true }).waitFor(); await shot('paths');
+    await press('Cloud'); await opt.getByLabel('Provider').selectOption('openrouter'); await press('Continue'); await shot('cloud');
     await page.locator('#opt input[type=password]').fill('synthetic-key-options'); await page.click('#opt-cancel');
     await until(page, () => !document.querySelector('#opt').open && document.querySelector('#opt input[type=password]').value === '');
-    await page.keyboard.press('F1'); await page.click('#ai-open');
-    if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-settings-${width}.png` });
+    const requests = [];
+    const server = http.createServer((req, res) => {
+      requests.push([req.method, req.url, req.headers.authorization]);
+      if (requests.length > 1) return res.writeHead(302, { location: '/not-followed' }).end();
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: [{ id: 'demo/model' }, { id: 'demo/model' }, { id: '/bad' }] }));
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      await cmd(page, 'options'); await press('Local'); await press('Continue');
+      const localPort = opt.getByLabel('Local port'), localModel = opt.getByLabel('Local model name');
+      await localPort.fill(String(server.address().port)); await press('Find models');
+      await opt.getByText('Save the local port before checking.').waitFor();
+      await press('Save port'); await opt.getByText('Local port saved.').waitFor();
+      await press('Find models'); await opt.getByText('Connected. Choose a model or enter its name.').waitFor();
+      const pick = opt.getByLabel('Discovered local models');
+      assert.deepStrictEqual(await pick.locator('option').allTextContents(), ['Choose a discovered model…', 'demo/model']);
+      await pick.selectOption('demo/model'); await press('Save model'); await opt.getByText('Local model saved.').waitFor(); await shot('local');
+      await press('Find models'); await opt.getByText('Could not read models from the configured local server.').waitFor();
+      await localModel.fill('fallback-model'); await localModel.press('Enter'); await opt.getByText('Local model saved.').waitFor();
+      assert.ok((await page.evaluate(value => api.ai.localModel(value), `fixture/sk-${'a'.repeat(24)}`)).error);
+      assert.deepStrictEqual(requests, [['GET', '/v1/models', undefined], ['GET', '/v1/models', undefined]]);
+      await page.click('#opt-cancel'); await page.keyboard.press('F1'); await page.click('#ai-ask');
+      assert.strictEqual(await page.locator('#ai-chat').getByLabel('Model name').inputValue(), 'fallback-model');
+    } finally { await new Promise(resolve => server.close(resolve)); }
     await app.close();
   });
 };
