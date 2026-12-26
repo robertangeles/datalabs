@@ -37,22 +37,73 @@ const round = (test, name, make, run) => test('ai send: ' + name, async () => {
   try { await run(fake); } finally { await fake.close(); }
 });
 
+async function openPair({ page, app, log }, excludeFirstTable = false) {
+  page.setDefaultTimeout(8000);
+  for (const doc of ['A', 'B']) {
+    const file = path.join(path.dirname(log), `${doc}.erm`), fixture = model();
+    for (const e of fixture.e) {
+      Object.assign(e, { x: 0, y: 0, n: `${doc}_${e.n}` });
+      Object.assign(e.a[0], { t: 'INT', n: `${doc}_${e.a[0].n}` });
+    }
+    fs.writeFileSync(file, JSON.stringify({ ...fixture, name: doc, target: 'postgres' }));
+    await stub(app, 'showOpenDialog', { canceled: false, filePaths: [file] });
+    await page.evaluate(() => CMDS.open()); await until(page, f => cur === f, file);
+    if (excludeFirstTable) assert.deepStrictEqual(await page.evaluate(() => api.ai.exclusions(curDoc.id, 't1')), { ids: ['t1'] });
+  }
+}
+
 module.exports = test => {
+  round(test, 'excluding a table drops only its document history (E5/L4)', createProvider, async fake => {
+    const s = await start(fake), { page } = s;
+    try {
+      await openPair(s);
+      const chat = page.locator('#ai-chat'), click = name => chat.getByRole('button', { name, exact: true }).click();
+      const questions = ['List the Orchid tables.', 'List the Maple tables.', 'List remaining Cedar tables.', 'List Birch keys.'];
+      const replies = ['Orchid includes A_Table_t1.', 'Maple includes B_Table_t1.', 'Cedar reply.', 'Birch reply.'];
+      fake.script(...replies.map(answer));
+      for (const [i, doc] of ['A', 'B', 'A', 'B'].entries()) {
+        await page.locator('#doctabs [role=tab]').filter({ hasText: `${doc}.erm` }).locator('.dtl').click();
+        await page.evaluate(() => CMDS.askAssistant());
+        await chat.getByLabel('Model name').fill('synthetic-model');
+        await chat.getByLabel('Mode', { exact: true }).selectOption('ask');
+        if (i === 2) {
+          await chat.locator('summary').click();
+          await chat.getByLabel('Table sharing').selectOption('t1');
+          await click('Exclude table');
+        }
+        await chat.getByLabel('Question').fill(questions[i]);
+        await click('Preview');
+        const request = chat.getByLabel('Exact request');
+        await request.waitFor();
+        const preview = await request.textContent();
+        assert.ok(preview.includes(questions[i]) && preview.includes(`${doc}_Table_t2`));
+        if (i < 2) assert.ok(preview.includes(`${doc}_Table_t1`));
+        if (i === 2) {
+          await chat.getByRole('status').filter({ hasText: 'Conversation restarted: what may be sent changed.' }).waitFor();
+          assert.doesNotMatch(preview, /A_Table_t1|A_col_t1|Orchid|Maple|B_Table_|B_col_/);
+          assert.deepStrictEqual(JSON.parse(preview).messages.map(m => m.role), ['system', 'user']);
+        }
+        if (i === 3) {
+          assert.doesNotMatch(preview, /Orchid|Cedar|A_Table_|A_col_/);
+          assert.deepStrictEqual(JSON.parse(preview).messages.slice(1, -1), [
+            { role: 'user', content: questions[1] }, { role: 'assistant', content: replies[1] },
+          ]);
+        }
+        assert.equal(fake.count, i);
+        await click('Send'); await chat.getByText(replies[i], { exact: true }).waitFor();
+        assert.equal(fake.count, i + 1);
+        assert.deepStrictEqual(fake.requests[i].body, Buffer.from(preview));
+        await click('Close');
+      }
+      assert.deepStrictEqual(s.rows().filter(r => r.event === 'history_dropped').map(r => r.reason), ['excluded_changed']);
+      console.log('E5/L4: A reported restart, omitted t1 and both old turns; B retained only Maple. All four requests matched preview bytes.');
+    } finally { await s.app.close(); }
+  });
+
   round(test, 'share once stays in its document across matching IDs (T-7a)', createProvider, async fake => {
     const s = await start(fake), { page } = s;
     try {
-      page.setDefaultTimeout(8000);
-      for (const doc of ['A', 'B']) {
-        const file = path.join(path.dirname(s.log), `${doc}.erm`), fixture = model();
-        for (const e of fixture.e) {
-          Object.assign(e, { x: 0, y: 0, n: `${doc}_${e.n}` });
-          Object.assign(e.a[0], { t: 'INT', n: `${doc}_${e.a[0].n}` });
-        }
-        fs.writeFileSync(file, JSON.stringify({ ...fixture, name: doc, target: 'postgres' }));
-        await stub(s.app, 'showOpenDialog', { canceled: false, filePaths: [file] });
-        await page.evaluate(() => CMDS.open()); await until(page, f => cur === f, file);
-        assert.deepStrictEqual(await page.evaluate(() => api.ai.exclusions(curDoc.id, 't1')), { ids: ['t1'] });
-      }
+      await openPair(s, true);
       const chat = page.locator('#ai-chat'), click = name => chat.getByRole('button', { name, exact: true }).click();
       const replies = ['Shared A_Table_t1 and A_col_t1.', 'Second reply.', 'Follow-up reply.'];
       fake.script(...replies.map(answer));
