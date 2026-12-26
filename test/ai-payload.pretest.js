@@ -160,23 +160,18 @@ test('T-6 / K-NET-8: classified fixture sends no excluded names or reference art
 
 test('T-7/7a: unclassified group and one-request override are local metadata', () => {
   const M = open('classified.model'), before = JSON.stringify(M);
-  const first = build(M, null, { overrideIds: new Set(['xc', 'u1']) });
-  assert.deepEqual(first.unclassified, { count: 3, entities: M.e.slice(4, 7).map(({ id, n: name }) => ({ id, name })) });
-  assert.deepEqual([...first.overridden], ['xc']);
-  assert.match(first.payload, /ZZ_X_CONFIDENTIAL/);
-  assert.match(first.payload, /conf_id/);
-  assert.match(first.payload, /ZZ_X_VIEW/);
-  assert.equal(catalog(first.payload).unclassified, undefined);
-  const law = build(M, null, { overrideIds: new Set(['xl']) });
-  assert.deepEqual([...law.overridden], ['xl']);
-  assert.deepEqual(law.unclassified, first.unclassified);
-  assert.match(law.payload, /ZZ_X_LAW/);
-  for (const result of [first, law]) for (const key of ['unclassified', 'overridden']) assert.equal(catalog(result.payload)[key], undefined);
+  const excludedIds = new Set(['u1', 'xc', 'xr', 'xp', 'xl']);
+  const first = build(M, null, { excludedIds, overrideIds: new Set([...excludedIds, 'u2', 'absent']) });
+  assert.deepEqual(first.unclassified, { count: 2, entities: M.e.slice(5, 7).map(({ id, n: name }) => ({ id, name })) });
+  assert.deepEqual([...first.overridden], ['u1']);
+  assert.match(first.payload, /ZZ_I_COL_1/);
+  assert.doesNotMatch(first.payload, /ZZ_X_|conf_id/);
+  for (const key of ['unclassified', 'overridden']) assert.equal(catalog(first.payload)[key], undefined);
   assert.ok(build(M, null, { excludeLaw: false }).unclassified.entities.some(e => e.id === 'xl'));
-  const second = build(M);
+  const second = build(M, null, { excludedIds });
   assert.deepEqual(second.unclassified, first.unclassified);
   assert.deepEqual([...second.overridden], []);
-  assert.doesNotMatch(second.payload, /ZZ_X_CONFIDENTIAL|conf_id|ZZ_X_VIEW|ZZ_X_LAW/);
+  assert.doesNotMatch(second.payload, /ZZ_X_|conf_id|ZZ_I_COL_1/);
   assert.equal(JSON.stringify(M), before);
 });
 
@@ -535,10 +530,10 @@ test('descriptions: off sends none; on sends only ones typed in DataLabs and all
       { id: 'c3', n: 'changed', d: 'new text', dtyp: descMark('old text') },
       { id: 'c4', n: 'leaky', d: 'password=hunter2secret', dtyp: descMark('password=hunter2secret') },
       { id: 'c5', n: 'ref', d: 'Joins to Payroll', dtyp: descMark('Joins to Payroll') }] }),
-    typed('Staff', 'staff text', { sec: { cls: 'restricted' } })] };
+    typed('Staff', 'staff text')] };
   const staff = new Set(['Staff']);
   for (const off of [undefined, {}, { descriptions: 'yes' }]) assert.doesNotMatch(build(M, null, off).payload, /"d":|A buyer|Short code/);
-  const on = build(M, null, { descriptions: true, overrideIds: staff, redact: redactQuestion });
+  const on = build(M, null, { descriptions: true, excludedIds: staff, overrideIds: staff, redact: redactQuestion });
   const [customer, override] = catalog(on.payload).e;
   assert.equal(customer.d, 'A buyer');
   assert.deepEqual(customer.a.map(a => a.d), ['Short code', undefined, undefined, undefined, undefined]);
