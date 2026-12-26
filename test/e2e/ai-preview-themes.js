@@ -1,0 +1,115 @@
+const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
+const { launch, stub, tmp, until } = require('../helpers');
+const { createProvider, answer } = require('../ai-fakes/provider');
+
+// These preview surfaces have solid colours. Check the first opaque background
+// behind transparent text containers and buttons, not the page behind the modal.
+function luminance(rgb) {
+  const channels = rgb.match(/\d+/g).map(n => Number(n) / 255);
+  return channels.slice(0, 3).reduce((sum, n, i) => sum + [0.2126, 0.7152, 0.0722][i] *
+    (n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4), 0);
+}
+
+async function checkText(locator, label, snippet) {
+  await locator.waitFor();
+  const { fg, bg, opaque, unobscured } = await locator.evaluate((el, snippet) => {
+    let bg = 'rgba(0, 0, 0, 0)', opaque = true;
+    for (let node = el; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (bg === 'rgba(0, 0, 0, 0)') bg = style.backgroundColor;
+      opaque &&= style.opacity === '1';
+    }
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    if (snippet) {
+      const start = el.textContent.indexOf(snippet);
+      range.setStart(el.firstChild, start);
+      range.setEnd(el.firstChild, start + snippet.length);
+    }
+    const rects = [...range.getClientRects()].filter(r => r.width && r.height);
+    const unobscured = rects.length > 0 && rects.every(r => [r.left + 0.5, r.right - 0.5].every(x =>
+      [r.top + 0.5, r.bottom - 0.5].every(y => el.contains(document.elementFromPoint(x, y)))));
+    return { fg: getComputedStyle(el).color, bg, opaque, unobscured };
+  }, snippet);
+  assert.ok(unobscured, `${label}: text is clipped or covered`);
+  assert.ok(opaque, `${label}: text is faded or invisible`);
+  assert.match(fg, /^rgb\(/, `${label}: expected opaque text`);
+  assert.match(bg, /^rgb\(/, `${label}: expected a solid background`);
+  const a = luminance(fg), b = luminance(bg), ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  assert.ok(ratio >= 4.5, `${label}: ${ratio.toFixed(2)}:1 contrast`);
+  return ratio;
+}
+
+module.exports = test => {
+  for (const theme of ['light', 'dark']) test(`ai preview themes: ${theme} review and Cancel`, async () => {
+    const ud = tmp(), fake = await createProvider();
+    let app;
+    try {
+      fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
+      const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud }, args: ['--force-device-scale-factor=1'] });
+      app = started.app;
+      const { page } = started;
+      page.setDefaultTimeout(8000);
+      await app.evaluate(({ BrowserWindow }) => {
+        const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setContentSize(1280, 800);
+      });
+      await page.emulateMedia({ colorScheme: theme });
+      assert.ok(await page.evaluate(scheme => matchMedia(`(prefers-color-scheme: ${scheme})`).matches, theme));
+      await stub(app, 'showMessageBox', { response: 1 });
+      await until(page, () => !!document.getElementById('ai-ask'));
+      assert.deepEqual(await page.evaluate(() => api.ai.enable()), { ok: true });
+      assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
+      await page.evaluate(() => { M.e.push({ id: 't1', n: 'ThemeInventory', x: 0, y: 0, a: [] }); });
+      await page.keyboard.press('F1'); await page.click('#ai-ask');
+      const chat = page.getByRole('dialog', { name: 'AI Assistant' });
+      const exact = text => chat.getByText(text, { exact: true });
+      const button = name => chat.getByRole('button', { name, exact: true });
+      const question = chat.getByLabel('Question'), body = chat.getByLabel('Exact request');
+      const cancelledQuestion = 'What is in the synthetic inventory?';
+      await chat.getByLabel('Model name').fill('synthetic-model');
+      await question.fill(cancelledQuestion);
+      await button('Preview').click();
+      await button('Send').waitFor();
+      await page.mouse.move(0, 0);
+      const surface = await chat.evaluate(el => getComputedStyle(el).backgroundColor);
+      assert.equal(luminance(surface) < 0.5, theme === 'dark', `${theme}: preview surface must match theme (${surface})`);
+      const destination = `Destination: the local model · synthetic-model · 127.0.0.1:${fake.port}`;
+      assert.match(await body.textContent(), /ThemeInventory/);
+      assert.ok((await body.textContent()).includes(cancelledQuestion));
+      const checks = [['destination', exact(destination)], ['sharing heading', exact('Data sent')],
+        ['sharing disclosure', exact('1 table has no classification and will be sent: ThemeInventory')],
+        ['Send', button('Send')], ['Cancel', button('Cancel')]];
+      const ratios = [];
+      const inspect = async (label, locator, snippet) => ratios.push(`${label} ${(await checkText(locator, `${theme} ${label}`, snippet)).toFixed(2)}:1`);
+      for (const [label, locator] of checks) await inspect(label, locator);
+      await inspect('exact request start', body, 'synthetic-model');
+      await body.press('Control+End');
+      await until(page, () => { const pre = document.querySelector('#ai-chat pre'); return pre.scrollHeight - pre.clientHeight - pre.scrollTop <= 1; });
+      await inspect('exact request question', body, cancelledQuestion);
+      if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, `preview-${theme}.png`) });
+      assert.equal(fake.connections.length, 0, 'opening preview must not connect');
+      await button('Cancel').click();
+      await exact('Cancelled. Nothing was sent.').waitFor();
+      assert.equal(await button('Send').count(), 0);
+      assert.equal(await body.isVisible(), false);
+      assert.equal(fake.connections.length, 0, 'Cancel must not connect');
+      assert.equal(fake.count, 0, 'Cancel must not send');
+
+      // Positive control: this same provider must see a subsequent explicit Send,
+      // and receive only the new preview, not a delayed/cancelled request.
+      fake.script(answer('Synthetic control reply.'));
+      await question.fill('Which tables should I review?');
+      await button('Preview').click();
+      await button('Send').waitFor();
+      const shown = await body.textContent();
+      await button('Send').click();
+      await exact('Synthetic control reply.').waitFor();
+      assert.equal(fake.count, 1, 'only the explicitly sent control reached the provider');
+      assert.deepEqual(fake.requests[0].body, Buffer.from(shown));
+      assert.ok(!fake.requests[0].body.includes(cancelledQuestion));
+      console.log(`L4 ${theme}: review text unobscured (${ratios.join(', ')}); Cancel 0 connections/0 requests; Send control 1 exact request`);
+    } finally {
+      try { await app?.close(); } finally { await fake.close(); }
+    }
+  });
+};
