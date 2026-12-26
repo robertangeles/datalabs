@@ -141,6 +141,7 @@ function excludedRefs(M, scope = null, switches = {}) {
   const v = rows(M, 'views'), diagrams = rows(M, 'diagrams'), concepts = rows(M, 'concepts');
   const E = byId(e), A = byId(a), R = byId(r), S = byId(sc), objects = byId([...e, ...v, ...concepts]);
   const attrs = new Map(e.map(o => [id(o), new Set(rows(o, 'a').map(id))]));
+  const owners = new Map(e.flatMap(o => rows(o, 'a').map(col => [id(col), o])));
   const viewCols = new Map(v.map(o => [id(o), byId(rows(o, 'vc'))]));
   const diagramsById = byId(diagrams);
   const domains = rows(M, 'domains'), domainsById = byId(domains);
@@ -160,16 +161,22 @@ function excludedRefs(M, scope = null, switches = {}) {
   function component(parent, child) { needs(parent, child); needs(child, parent); }
   const optional = (o, key, index) => { const val = own(o, key); if (val !== undefined) needs(o, index.get(val)); };
   const outside = o => scope != null && !scope.has(id(o));
-  for (const o of e) {
-    const sec = own(o, 'sec'), marked = ['confidential', 'restricted'].includes(own(sec, 'cls')) || own(sec, 'pii') === true
+  const marked = o => {
+    const sec = own(o, 'sec');
+    return ['confidential', 'restricted'].includes(own(sec, 'cls')) || own(sec, 'pii') === true
       || (own(switches, 'excludeLaw') !== false && list(own(sec, 'law')).length > 0) || excludedIds?.has(id(o));
+  };
+  for (const o of e) {
     if (outside(o)) omit(o);
     else if (own(o, 'aiUnknown') === true) { unknown.push(own(o, 'n')); omit(o); } // aiView: origin unknown, no override
-    else if (marked && overrideIds?.has(id(o))) overridden.add(id(o));
-    else if (marked) omit(o);
+    else if (marked(o)) { if (overrideIds?.has(id(o))) overridden.add(id(o)); else omit(o); }
     for (const col of rows(o, 'a')) {
       needs(col, o);
       if (own(col, 'aiHide') === true) omit(col); // aiView: a plain copy of a marked table's key
+      for (const ref of list(own(col, 'aiKey'))) {
+        const origin = owners.get(ref) || E.get(ref);
+        if (origin && marked(origin)) needs(col, origin);
+      }
       const fk = own(col, 'fk');
       if (fk !== undefined) for (const link of [fk, ...list(own(fk, 'also'))]) {
         needs(col, R.get(own(link, 'rel')));
