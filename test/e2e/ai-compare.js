@@ -73,16 +73,17 @@ async function checkKeyringRefusal({ app, page, ud, fake }) {
   const storage = () => page.evaluate(() => [Object.entries(localStorage), Object.entries(sessionStorage)]);
   const priorStorage = await storage();
   const marker = 'synthetic-refused-key-e3';
-  for (const mode of ['win32', 'unavailable', 'basic_text']) {
+  for (const mode of ['win32', 'darwin', 'unavailable', 'basic_text']) {
     const priorOptions = fs.readFileSync(options);
-    // Simulate Windows in the disposable Electron main process, not native DPAPI.
-    await app.evaluate(({ safeStorage }, kind) => {
-      if (kind === 'win32') Object.defineProperty(process, 'platform', { value: 'win32' });
+    const simulated = { win32: 'Windows', darwin: 'macOS' }[mode];
+    // Simulate the platform in the disposable Linux Electron process, not native storage.
+    await app.evaluate(({ safeStorage }, { kind, simulated }) => {
+      if (simulated) Object.defineProperty(process, 'platform', { value: kind });
       safeStorage.isAsyncEncryptionAvailable = async () => kind === 'basic_text';
-      safeStorage.getSelectedStorageBackend = kind === 'win32' ? undefined : () => kind;
+      safeStorage.getSelectedStorageBackend = simulated ? undefined : () => kind;
       globalThis.e3EncryptCalls = 0;
       safeStorage.encryptStringAsync = async () => { globalThis.e3EncryptCalls++; throw new Error('Unexpected encryption'); };
-    }, mode);
+    }, { kind: mode, simulated });
     await key.fill(marker); await press('Save key');
     await setup.getByText('API key not saved: no OS keyring available', { exact: true }).waitFor({ timeout: 5000 });
     assert.equal(await key.inputValue(), '');
@@ -93,10 +94,11 @@ async function checkKeyringRefusal({ app, page, ud, fake }) {
     assert.deepEqual(fs.readFileSync(options), priorOptions, 'options bytes unchanged during refusal');
     assert.deepEqual(await storage(), priorStorage, 'browser storage unchanged during refusal');
     assert.equal(fake.connections.length, 0, 'no loopback connection during refusal');
-    if (mode === 'win32') {
+    if (simulated) {
       const visible = await setup.innerText();
-      assert.ok(!visible.includes(marker) && !/linux|gnome|kwallet|libsecret|secret service/i.test(visible));
-      if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, 'e3-win32-refusal.png') });
+      assert.equal(visible.includes(marker), false, `${simulated} refusal must not echo the key`);
+      assert.equal(/linux|gnome|kwallet|libsecret|secret service/i.test(visible), false, `${simulated} refusal must not give Linux guidance`);
+      if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, `e3-${mode}-refusal.png`) });
       await press('Close');
       // Restore storage availability so an unavailable backend cannot mask a saved key.
       await app.evaluate(({ safeStorage }) => { safeStorage.isAsyncEncryptionAvailable = async () => true; });
@@ -105,7 +107,7 @@ async function checkKeyringRefusal({ app, page, ud, fake }) {
       assert.deepEqual(await page.evaluate(() => api.ai.status('anthropic')), { configured: false });
       assert.equal(await key.inputValue(), '');
       await app.evaluate(() => { Object.defineProperty(process, 'platform', { value: 'linux' }); });
-      console.log('E3 simulated Windows: no echo or Linux guidance; reopened with storage available, no saved key.');
+      console.log(`E3 simulated ${simulated}: API key not saved: no OS keyring available; no echo or Linux guidance; reopened with storage available, no saved key.`);
     }
     console.log(`E3 ${mode}: visible refusal, empty input, no encryption, secrets/options/browser storage unchanged, no key in environment, zero loopback connections.`);
   }
