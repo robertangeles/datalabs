@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('api', {
     status: provider => ipcRenderer.invoke('ai:status', { provider }), setKey: (provider, key) => ipcRenderer.invoke('ai:setKey', { provider, key }),
     revokeKey: provider => ipcRenderer.invoke('ai:revokeKey', { provider }), clearLog: () => ipcRenderer.invoke('ai:clearLog'),
     port: port => ipcRenderer.invoke('ai:port', { port }), mcp: () => ipcRenderer.invoke('ai:mcp'),
+    localModels: () => ipcRenderer.invoke('ai:localModels'), localModel: call('ai:localModel'),
     mcpShared: () => ipcRenderer.invoke('ai:mcpShared'), onMcpChanged: cb => { ipcRenderer.on('ai:mcpChanged', () => cb()); },
     mcpPropose: () => ipcRenderer.invoke('ai:mcpPropose'), onMcpProposal: cb => { ipcRenderer.on('ai:mcpProposal', (_event, review) => cb(review)); },
     preview: request => ipcRenderer.invoke('ai:preview', request), send: (docId, previewId) => ipcRenderer.invoke('ai:send', { docId, previewId }),

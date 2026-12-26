@@ -47,7 +47,7 @@ test('writes exactly the 23 DR-27 fields; selected ID, HMAC and owner-only mode'
 
 test('normalises invalid model ID strings only; other invalid values do not append', stored, t => {
   const { audit, file } = setup(t);
-  for (const model of ['https://host.example/path?SECRET_QUERY_CANARY=yes', 'https://host.example/PATH_CANARY', '/PRIVATE_PATH_CANARY', 'with space', '', 'x'.repeat(65), 'id\n']) {
+  for (const model of ['https://host.example/path?SECRET_QUERY_CANARY=yes', 'https://host.example/PATH_CANARY', '/PRIVATE_PATH_CANARY', 'with space', '', 'x'.repeat(65), 'id\n', `fixture/sk-${'a'.repeat(24)}`]) {
     assert.deepEqual(audit.append(record({ model })), ok);
   }
   assert.ok(lines(jsonl(file)).every(row => row.model === 'other'));

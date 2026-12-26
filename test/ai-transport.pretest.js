@@ -8,6 +8,20 @@ const { send } = require('../ai-transport');
 const request = WIRES.chat.request('synthetic question', [], 'synthetic-model', 'ask');
 const key = { provider: 'openai', host: 'api.openai.com', value: 'synthetic-fixture' };
 
+test('OpenRouter sends a namespaced ID to its fixed OpenAI-compatible endpoint with bound auth', async t => {
+  const f = fake(t), model = 'qwen/qwen3:free';
+  const target = TARGETS.openrouter;
+  const wire = WIRES[target.wire].request('synthetic question', [], model, 'ask');
+  assert.equal(JSON.parse(wire.body).model, model);
+  assert.throws(() => WIRES[target.wire].request('q', [], `fixture/sk-${'a'.repeat(24)}`, 'ask'), /Invalid model name/);
+  const binding = { ...key, provider: 'openrouter', host: 'openrouter.ai' };
+  assert.equal((await send('openrouter', wire, key)).error.class, 'refused');
+  assert.equal((await send('openrouter', wire, binding)).status, 200);
+  assert.equal(f.req.options.path, '/api/v1/chat/completions');
+  assert.equal(f.req.options.headers.authorization, `Bearer ${key.value}`);
+  assert.equal(f.call.mock.callCount(), 1);
+});
+
 test('unknown endpoints and mismatched credential bindings never reach DNS or HTTPS', async t => {
   const lookup = t.mock.method(dns, 'lookup', () => assert.fail('unexpected DNS lookup'));
   const connect = t.mock.method(https, 'request', () => assert.fail('unexpected HTTPS request'));
