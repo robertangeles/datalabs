@@ -1,0 +1,93 @@
+const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
+const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { createProvider, status, answer } = require('../ai-fakes/provider');
+
+module.exports = test => {
+  test('ai compare: E8 error audit preserves distinct failure and retry records', async () => {
+    const ud = tmp(), source = path.join(ud, 'source.erm'), dest = path.join(ud, 'destination.erm');
+    const table = n => ({ id: n, n, pn: n, x: 0, y: 0, sec: { cls: 'public' }, a: [{ id: `${n}_key`, n: 'fixture_key', t: 'INT', pk: true }] });
+    const control = table('AuditHarbor'), copied = table('AuditOrchard');
+    const model = e => JSON.stringify({ name: 'Compare audit fixture', target: 'postgres', e, r: [] });
+    fs.writeFileSync(dest, model([control])); fs.writeFileSync(source, model([control, copied]));
+    const prompt = 'Summarize the compared tables AUDIT_SYNTHETIC_QUESTION';
+    const diagnostic = 'AUDIT_SYNTHETIC_500_BODY', reply = 'AUDIT_SYNTHETIC_RETRY_ANSWER';
+    const body = { error: { message: diagnostic } };
+    const fake = await createProvider();
+    let app;
+    try {
+      fake.script(status(500, body), answer(reply));
+      fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
+      const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
+      app = started.app; const { page } = started;
+      page.setDefaultTimeout(8000);
+      await stub(app, 'showOpenDialog', { canceled: false, filePaths: [dest] });
+      await cmd(page, 'open'); await until(page, file => cur === file, dest);
+      await page.selectOption('#viewmode', 'logical'); await until(page, () => VIEW === 'logical');
+      assert.deepEqual(await page.evaluate(() => M.e.map(e => e.n)), [control.n]);
+      await cmd(page, 'compare'); await page.check('#cw-body input[value=file]');
+      await stub(app, 'showOpenDialog', { canceled: false, filePaths: [source] });
+      const next = () => page.click('#cw-next');
+      await next(); await page.locator('#cw-body input[name=cw-model]').first().check();
+      await next(); await next(); await next(); await until(page, () => cw.page === 'results');
+      await page.selectOption('#cw-setall', 'toCurrent');
+      await stub(app, 'showMessageBox', { response: 0 });
+      await page.click('#cw-finish'); await page.locator('#cw').waitFor({ state: 'hidden' });
+      assert.deepEqual(await page.evaluate(() => M.e.map(e => e.n)), [control.n, copied.n]);
+
+      await until(page, () => !!document.getElementById('ai-ask'));
+      await stub(app, 'showMessageBox', { response: 1 });
+      assert.deepEqual(await page.evaluate(() => api.ai.enable()), { ok: true });
+      assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
+      await page.keyboard.press('F1'); await page.click('#ai-ask');
+      const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
+      const preview = async () => {
+        await button('Preview').click(); await button('Send').waitFor();
+        return chat.getByLabel('Exact request').textContent();
+      };
+      const readAudit = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8');
+      const requestRows = audit => audit.trim().split('\n').map(JSON.parse).filter(row => row.req);
+      const assertNoContent = audit => {
+        for (const marker of [prompt, 'AUDIT_SYNTHETIC_QUESTION', copied.n, diagnostic, reply]) {
+          assert.ok(!audit.includes(marker), 'synthetic prompt, model and response markers must not be in the audit');
+        }
+      };
+      await chat.getByLabel('Model name').fill('synthetic-model');
+      await chat.getByLabel('Question').fill(prompt);
+      const reviewed = await preview();
+      assert.ok(reviewed.includes(prompt) && reviewed.includes(copied.n));
+      assert.equal(fake.count, 0, 'Preview did not transmit');
+      await button('Send').click();
+      await chat.getByRole('status').filter({ hasText: /^HTTP 500/ }).waitFor();
+      assert.equal(fake.count, 1, 'failure did not retry automatically');
+      assert.equal(fake.requests[0].behaviour, 'status');
+      assert.equal(fake.requests[0].body.toString(), reviewed);
+      const failedAudit = readAudit();
+      assertNoContent(failedAudit);
+      const failed = requestRows(failedAudit);
+      assert.deepEqual(failed.map(row => row.event), ['send', 'error']);
+      const { v, ts, app: version, event, req, provider, model: modelName, ...detail } = failed[1];
+      assert.equal(req, failed[0].req);
+      assert.deepEqual(detail, { error: 'server', http: 500, bytes_in: Buffer.byteLength(JSON.stringify(body)) });
+      console.log(`E8 audit before retry: send → error; class=${detail.error}, HTTP=${detail.http}, bytes_in=${detail.bytes_in}; no content markers.`);
+
+      assert.equal(await preview(), reviewed, 'retry preview contains the same model and prompt');
+      assert.equal(fake.count, 1, 'retry Preview did not transmit');
+      await button('Send').click();
+      await chat.getByText(reply, { exact: true }).waitFor();
+      assert.equal(fake.count, 2);
+      assert.equal(fake.requests[1].body.toString(), reviewed);
+      const finalAudit = readAudit();
+      assertNoContent(finalAudit);
+      assert.ok(finalAudit.startsWith(failedAudit), 'retry leaves original audit bytes intact');
+      const rows = requestRows(finalAudit);
+      assert.deepEqual(rows.map(row => row.event), ['send', 'error', 'send', 'answer']);
+      assert.notEqual(rows[2].req, req);
+      assert.equal(rows[3].req, rows[2].req);
+      assert.equal(rows[3].http, 200);
+      assert.equal(Object.hasOwn(rows[3], 'error'), false);
+      console.log(`E8 audit after retry: ${rows.map(row => row.event).join(' → ')}; HTTP=${rows[3].http} on a distinct request; original rows intact; no content markers.`);
+    } finally {
+      try { await app?.close(); } finally { await fake.close(); }
+    }
+  });
+};
