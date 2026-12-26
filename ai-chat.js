@@ -7,7 +7,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const inline = text => text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__)/).map((s, i) => i % 2
     ? s.startsWith('`') ? el('code', { textContent: s.slice(1, -1) }) : el('strong', { textContent: s.slice(2, -2) }) : s);
   // shortcut: render basic answer markup only; unsupported Markdown stays literal.
-  function formatAnswer(text) {
+  function formatAnswer(text, source) {
     const blocks = [];
     let list, kind, code;
     for (const line of text.split(/\r?\n/)) {
@@ -30,7 +30,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       if (line.trim()) blocks.push(el(heading ? 'h4' : 'p', {}, ...inline(heading ? heading[1] : line)));
     }
     if (code) blocks.push(el('pre', { textContent: code.join('\n') }));
-    return el('div', { className: 'ai-answer' }, el('b', { textContent: 'Assistant:' }), ...blocks);
+    return el('article', { className: 'ai-answer' },
+      el('header', {}, el('b', { textContent: 'Assistant:' }), ' ', el('small', { textContent: source })), ...blocks);
   }
   // shortcut: recognize clear English requests locally; ask rather than guessing at the rest.
   function inferIntent(text) {
@@ -51,13 +52,14 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const provider = el('select', { ariaLabel: 'Provider' }), model = el('input', { ariaLabel: 'Model name', placeholder: 'Model name' });
   const mode = el('select', { ariaLabel: 'Mode' }, el('option', { value: 'auto', textContent: 'Detect intent' }), el('option', { value: 'ask', textContent: 'Ask' }), el('option', { value: 'propose', textContent: 'Change model' }));
   const question = el('textarea', { ariaLabel: 'Question', placeholder: 'Ask about the model or describe a change', rows: 6 });
-  const body = el('pre', { tabIndex: 0, ariaLabel: 'Exact request' }), size = el('p', {}), destination = el('p', {}), intent = el('p', {});
+  const body = el('pre', { tabIndex: 0, ariaLabel: 'Exact request' }), size = el('p', {}), destination = el('p', { id: 'ai-chat-destination' }), intent = el('p', {});
   const unsorted = el('p', { id: 'ai-unclassified' }), held = el('p', { id: 'ai-held' }), described = el('p', { id: 'ai-descriptions' });
   const review = el('div', {}, el('h4', { textContent: 'Data sent' }), destination, intent, size, held, unsorted, described, body);
   // Off by default, kept per open model: a replaced model is a new M.e, so it starts off again.
   const shared = new WeakSet(), share = el('input', { type: 'checkbox', onchange: () => { shared[share.checked ? 'add' : 'delete'](M.e); } });
   const shareRow = el('label', { className: 'chk' }, share, ' Send table and column descriptions typed in DataLabs');
   const ask = button('Preview', preview), sendIt = button('Send', send), stop = button('Cancel', cancel);
+  sendIt.setAttribute('aria-describedby', destination.id);
   const reopen = button('Reopen AI Assistant', () => doc === curDoc ? open() : toast('Return to the original model to reopen its Assistant draft.'));
   reopen.id = 'ai-chat-reopen'; reopen.hidden = true;
   const collapse = button('Collapse', () => { reopen.hidden = false; dlg.close(); reopen.focus(); });
@@ -127,7 +129,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     if (r.proposalId) return propose(r);
     if (typeof r.answer !== 'string') return show('idle', [r.error, r.warning].filter(Boolean).join(' '));
-    chats.get(doc).append(el('p', {}, el('b', { textContent: 'You: ' }), asked), formatAnswer(r.answer), el('p', {}, el('small', { textContent: source })));
+    chats.get(doc).append(el('p', {}, el('b', { textContent: 'You: ' }), asked), formatAnswer(r.answer, source));
     question.value = ''; mode.value = 'auto';
     await call(() => api.ai.acknowledge(sentDoc.id, id));
     if (mine !== step) return;
