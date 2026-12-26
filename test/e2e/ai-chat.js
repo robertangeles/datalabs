@@ -27,6 +27,15 @@ module.exports = test => {
       await dlg.getByRole('button', { name: 'Preview', exact: true }).click(); await dlg.getByRole('button', { name: 'Send', exact: true }).waitFor();
       const sent = await dlg.getByLabel('Exact request').textContent();
       assert.match(sent, /Room/); assert.doesNotMatch(sent, /HealthRecord/);
+      // Made independent by an older build, with a column that names no source: the table is held back and the dialog says so.
+      await page.keyboard.press('Escape');
+      await page.evaluate(() => { delete rootOf(M).physical.find(p => p.id === M.pm).aiOrigins; M.e.find(e => e.n === 'Room').a.push({ id: 'c1', n: 'HealthCopy', t: 'INT', sourceId: null }); });
+      await page.keyboard.press('F1'); await page.click('#ai-ask');
+      await dlg.getByLabel('Model name').fill('synthetic-model'); await dlg.getByLabel('Question').fill('Describe the model');
+      await dlg.getByRole('button', { name: 'Preview', exact: true }).click(); await dlg.getByRole('button', { name: 'Send', exact: true }).waitFor();
+      assert.doesNotMatch(await dlg.getByLabel('Exact request').textContent(), /Room|HealthCopy/);
+      assert.match(await dlg.locator('#ai-held').textContent(), /^1 table is held back, not sent: .*: Room$/);
+      if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-held.png` });
     } finally { await app.close(); }
   });
 
@@ -95,11 +104,24 @@ module.exports = test => {
       await press('Preview'); await says('Type the model name first.');
       await dlg.getByLabel('Model name').fill('synthetic-model');
       await press('Preview'); await says('Type a question first.');
+      assert.strictEqual(await question.getAttribute('rows'), '6');
+      for (const text of ['fix it', 'asdf qwer ???', 'Rename Orders', 'Change it please', 'Rename it to Sales', 'Add asdf ???']) {
+        await question.fill(text); await press('Preview'); await dlg.getByText('Could you clarify').waitFor({ timeout: 3000 });
+        assert.strictEqual(await button('Send').count(), 0);
+      }
+      await question.fill('What tables are in the model?');
+      await press('Collapse'); await dlg.waitFor({ state: 'hidden' });
+      await page.getByRole('button', { name: 'Reopen AI Assistant' }).click();
+      assert.strictEqual(await question.inputValue(), 'What tables are in the model?');
 
       // Preview shows the request and sends nothing, even on Enter; Cancel and closing drop it
-      await question.fill('First question');
       await press('Preview'); await button('Send').waitFor();
-      assert.match(await body.textContent(), /Orders.*First question/); assert.match(await body.textContent(), /You are a senior data modeller/);
+      assert.match(await body.textContent(), /Orders.*What tables are in the model/); assert.match(await body.textContent(), /You are a senior data modeller/);
+      await dlg.getByRole('heading', { name: 'Data sent' }).waitFor();
+      await says('Destination: the local model · synthetic-model');
+      await says('Intent: Answer a question (no model changes)');
+      const sendBox = await button('Send').boundingBox();
+      assert.ok(sendBox.y >= 0 && sendBox.y + sendBox.height <= height, 'Send stays in view during preview');
       assert.ok(await question.isDisabled());
       assert.strictEqual(await dlg.locator('#ai-unclassified').textContent(), '3 tables have no classification and will be sent: Orders, Customers, <i id="bad">Items</i>');
       await page.keyboard.press('Enter'); await shot('preview');
@@ -127,11 +149,17 @@ module.exports = test => {
       await press('Cancel'); await share.uncheck();
       assert.strictEqual(fake.connections.length, 0);
 
-      // Send: the bytes shown are the bytes received; the answer is plain text
-      fake.script(answer('<b id="bad">First</b> answer'));
+      // Send: exact bytes, formatted answer, literal HTML and no model change
+      const beforeAnswer = await page.evaluate(() => snap());
+      fake.script(answer('## Summary\n- **Orders**\n- <b id="bad">First</b> answer\n\n1. Check keys\n2. Check relationships'));
       await press('Preview'); await button('Send').waitFor();
       const shown = await body.textContent();
       await press('Send'); await says('<b id="bad">First</b> answer');
+      await dlg.getByRole('heading', { name: 'Summary' }).waitFor();
+      assert.deepStrictEqual(await dlg.locator('ul li').allTextContents(), ['Orders', '<b id="bad">First</b> answer']);
+      assert.deepStrictEqual(await dlg.locator('ol li').allTextContents(), ['Check keys', 'Check relationships']);
+      assert.strictEqual(await dlg.locator('strong').textContent(), 'Orders');
+      assert.strictEqual(await page.evaluate(() => snap()), beforeAnswer);
       await says('AI-generated, unverified · the local model · synthetic-model');
       assert.deepStrictEqual(fake.requests[0].body, Buffer.from(shown));
       assert.strictEqual(await page.locator('#bad').count(), 0);
@@ -139,7 +167,7 @@ module.exports = test => {
 
       // Cancel while waiting
       fake.reset(); fake.script(hang());
-      await question.fill('Slow question'); await press('Preview'); await press('Send');
+      await question.fill('How do keys work?'); await press('Preview'); await press('Send');
       for (let i = 0; i < 160 && !fake.count; i++) await new Promise(r => setTimeout(r, 50));
       assert.strictEqual(fake.count, 1);
       await press('Cancel'); await says('may already have reached the provider');
@@ -163,14 +191,49 @@ module.exports = test => {
 
       // Another provider: the page says the conversation restarted; with no key main refuses the send
       await dlg.getByLabel('Provider').selectOption('openai');
-      await question.fill('Third question'); await press('Preview');
+      await question.fill('Explain the relationships'); await press('Preview');
       await says('Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.');
-      assert.doesNotMatch(await body.textContent(), /First question|<\/b> answer/);
+      assert.doesNotMatch(await body.textContent(), /What tables are in the model|<\/b> answer/);
       await shot('restart');
       await press('Send'); await says('Not sent. No API key is saved for this provider.');
-      assert.strictEqual(await question.inputValue(), 'Third question');
+      assert.strictEqual(await question.inputValue(), 'Explain the relationships');
       assert.strictEqual(fake.count, 1);
     } finally { await app.close(); await fake.close(); }
+  });
+
+  test('ai chat: Local endpoint change requires a fresh preview', async () => {
+    const first = await createProvider(), second = await createProvider(), ud = tmp();
+    try {
+      fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': first.port }));
+      const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1' } });
+      try {
+        await stub(app, 'showMessageBox', { response: 1 });
+        await until(page, () => !!document.getElementById('ai-ask'));
+        await page.evaluate(async () => { await api.ai.enable(); await api.ai.acceptTerms('local'); });
+        await page.keyboard.press('F1'); await page.click('#ai-ask');
+        const dlg = page.locator('#ai-chat'), button = name => dlg.getByRole('button', { name, exact: true });
+        await dlg.getByLabel('Model name').fill('synthetic-model');
+        await dlg.getByLabel('Question').fill('How do keys work?');
+        await button('Preview').click(); await button('Send').waitFor();
+        const firstLabel = await dlg.getByText('Destination:', { exact: false }).textContent();
+        second.script(answer('Answer from the second server'));
+        assert.strictEqual((await page.evaluate(port => api.ai.port(port), second.port)).ok, true);
+        await button('Send').click();
+        await button('Preview').waitFor();
+        assert.deepStrictEqual([first.connections.length, second.connections.length], [0, 0], 'the stale preview must not dial either server');
+        assert.match(await dlg.textContent(), /Not sent\. Preview the request again\./);
+        assert.ok(firstLabel.includes(`127.0.0.1:${first.port}`));
+
+        await button('Preview').click(); await button('Send').waitFor();
+        assert.strictEqual(await dlg.getByText('Destination:', { exact: false }).textContent(),
+          `Destination: the local model · synthetic-model · 127.0.0.1:${second.port}`);
+        const body = await dlg.getByLabel('Exact request').textContent();
+        assert.deepStrictEqual([first.connections.length, second.connections.length], [0, 0]);
+        await button('Send').click(); await dlg.getByText('Answer from the second server', { exact: true }).waitFor();
+        assert.deepStrictEqual(second.requests.map(r => r.body), [Buffer.from(body)]);
+        assert.strictEqual(first.connections.length, 0);
+      } finally { await app.close(); }
+    } finally { await Promise.all([first.close(), second.close()]); }
   });
 
   for (const [width, height] of [[1280, 800], [800, 600]]) test(`ai chat: change model review, accept, undo and refusals at ${width}x${height}`, async () => {
@@ -194,11 +257,22 @@ module.exports = test => {
       const before = await page.evaluate(() => snap());
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       await dlg.getByLabel('Model name').fill('synthetic-model');
-      await dlg.getByLabel('Mode', { exact: true }).selectOption('propose');
+      const advice = 'Can you change a primary key without breaking foreign keys?';
+      const rename = JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'Sales' }]);
+      await dlg.getByLabel('Question').fill(advice);
+      await press('Preview'); await dlg.getByRole('button', { name: 'Send', exact: true }).waitFor();
+      assert.match(await dlg.textContent(), /Intent: Answer a question/);
+      fake.script(answer(rename)); // even valid proposal JSON is only answer text in Ask
+      await press('Send'); await says(rename);
+      assert.strictEqual(await review.isVisible(), false);
+      assert.strictEqual(await page.evaluate(() => snap()), before);
       const propose = async () => {
-        fake.script(answer(JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'Sales' }])));
+        fake.script(answer(rename));
         await dlg.getByLabel('Question').fill('Rename Orders to Sales');
-        await press('Preview'); await press('Send'); await accept.waitFor();
+        const unchanged = await page.evaluate(() => snap());
+        await press('Preview'); await says('Intent: Propose model changes (review required)');
+        await press('Send'); await accept.waitFor();
+        assert.strictEqual(await page.evaluate(() => snap()), unchanged);
       };
 
       // Reject and a page-made click install nothing

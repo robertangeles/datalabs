@@ -141,13 +141,14 @@ function excludedRefs(M, scope = null, switches = {}) {
   const v = rows(M, 'views'), diagrams = rows(M, 'diagrams'), concepts = rows(M, 'concepts');
   const E = byId(e), A = byId(a), R = byId(r), S = byId(sc), objects = byId([...e, ...v, ...concepts]);
   const attrs = new Map(e.map(o => [id(o), new Set(rows(o, 'a').map(id))]));
+  const owners = new Map(e.flatMap(o => rows(o, 'a').map(col => [id(col), o])));
   const viewCols = new Map(v.map(o => [id(o), byId(rows(o, 'vc'))]));
   const diagramsById = byId(diagrams);
   const domains = rows(M, 'domains'), domainsById = byId(domains);
 
   // A reverse dependency queue visits each affected artifact once. Missing
   // required targets are unsafe too. Nodes are objects, not untyped raw IDs.
-  const withheld = new Set(), queue = [], dependents = new Map(), overridden = new Set();
+  const withheld = new Set(), queue = [], dependents = new Map(), overridden = new Set(), unknown = [];
   function omit(o) {
     if (o && !withheld.has(o)) { withheld.add(o); queue.push(o); }
   }
@@ -160,15 +161,22 @@ function excludedRefs(M, scope = null, switches = {}) {
   function component(parent, child) { needs(parent, child); needs(child, parent); }
   const optional = (o, key, index) => { const val = own(o, key); if (val !== undefined) needs(o, index.get(val)); };
   const outside = o => scope != null && !scope.has(id(o));
-  for (const o of e) {
-    const sec = own(o, 'sec'), marked = ['confidential', 'restricted'].includes(own(sec, 'cls')) || own(sec, 'pii') === true
+  const marked = o => {
+    const sec = own(o, 'sec');
+    return ['confidential', 'restricted'].includes(own(sec, 'cls')) || own(sec, 'pii') === true
       || (own(switches, 'excludeLaw') !== false && list(own(sec, 'law')).length > 0) || excludedIds?.has(id(o));
+  };
+  for (const o of e) {
     if (outside(o)) omit(o);
-    else if (marked && overrideIds?.has(id(o))) overridden.add(id(o));
-    else if (marked) omit(o);
+    else if (own(o, 'aiUnknown') === true) { unknown.push(own(o, 'n')); omit(o); } // aiView: origin unknown, no override
+    else if (marked(o)) { if (overrideIds?.has(id(o))) overridden.add(id(o)); else omit(o); }
     for (const col of rows(o, 'a')) {
       needs(col, o);
       if (own(col, 'aiHide') === true) omit(col); // aiView: a plain copy of a marked table's key
+      for (const ref of list(own(col, 'aiKey'))) {
+        const origin = owners.get(ref) || E.get(ref);
+        if (origin && marked(origin)) needs(col, origin);
+      }
       const fk = own(col, 'fk');
       if (fk !== undefined) for (const link of [fk, ...list(own(fk, 'also'))]) {
         needs(col, R.get(own(link, 'rel')));
@@ -288,7 +296,7 @@ function excludedRefs(M, scope = null, switches = {}) {
     .map(o => ({ id: id(o), name: own(o, 'n') }));
   const ids = objects => new Set(objects.filter(o => withheld.has(o)).map(id));
   return { withheld, entities: ids(e), attributes: ids(a), relationships: ids(r), names: deniedNames(withheld, { e, a, v, domains, schemas }),
-    withheldGroups, overridden, unclassified: { count: unclassified.length, entities: unclassified } };
+    withheldGroups, overridden, unknown, unclassified: { count: unclassified.length, entities: unclassified } };
 }
 
 const OPEN = '<untrusted_data>\n', CLOSE = '\n</untrusted_data>';
@@ -350,7 +358,8 @@ Never replace or widen the primary key of an existing entity. When a fix offers 
 You see an existing description only where an entity or column has field d. A missing d does not prove that no description exists: do not set a description on an existing object unless the user asks for that.`;
 const BRIEF = `You are a senior data modeller helping someone work on the model below in DataLabs. Answer the question asked, for this model, not in general.
 How to answer:
-- Give the answer or recommendation first, then the reason, then the main trade-off. Stay under 200 words unless a design is asked for. Mention at most one unrelated problem, in one line. Plain text only: the app does not render Markdown or tables.
+- Give the answer or recommendation first, then the reason, then the main trade-off. Stay under 200 words unless a design is asked for. Mention at most one unrelated problem, in one line. Unless a specific answer format was requested, use short paragraphs, simple headings, bold and lists when helpful. Do not use HTML, links or tables.
+- If the question is unclear or garbled, ask one specific clarifying question rather than guessing. For requests for advice, explain possible changes without claiming to have made them.
 - Name real tables and columns by their names, not by aliases or field codes such as E1, R1 or opt. Never invent an object: if it is not in the catalog, say so.
 - Before you state a column's type or nullability, read it in that column's own entry: t is its type, or comes from its domain (dom). It is NOT NULL if it has pk, nn or ai (identity) true, if its domain has nn true, or if it has fk to a relationship with opt false; otherwise it is nullable. A user-defined type or a foreign key Allow Nulls setting can override this, and you are not shown either.
 - Separate three things: what the catalog shows, what you infer from names, and what you recommend.
@@ -484,7 +493,7 @@ function checkRequestBody(body, deniedNames, maxBytes) {
 // DataLabs (the mark matches), not an overridden table, no excluded name and no credential-like text.
 // Other text awaits the data rules decisions and the pre-egress controls (DR-8–13).
 function build(M, scope = null, switches = {}) {
-  const { withheld, withheldGroups, unclassified, overridden, names: deniedNames } = excludedRefs(M, scope, switches);
+  const { withheld, withheldGroups, unclassified, overridden, unknown, names: deniedNames } = excludedRefs(M, scope, switches);
   const withheldNames = [];
   const kept = (o, key) => rows(o, key).filter(row => !withheld.has(row));
   const e = kept(M, 'e'), r = kept(M, 'r'), sc = kept(M, 'sc'), domains = kept(M, 'domains'), views = kept(M, 'views');
@@ -563,7 +572,7 @@ function build(M, scope = null, switches = {}) {
   const ready = sized(OPEN + json + CLOSE, own(switches, 'maxBytes'));
   if (deniedNames.size && turnMentions(ready.payload, nameMatcher(deniedNames))) refuseExcluded();
   for (const entry of unclassified.entities) if (typeof entry.name === 'string') entry.name = escapedName(entry.name);
-  return { ...ready, aliasMap, sentText: new Set(), unclassified, overridden, descriptions, withheldNames, deniedNames, sentIds, counts };
+  return { ...ready, aliasMap, sentText: new Set(), unknown: unknown.map(n => escapedName(String(n))), unclassified, overridden, descriptions, withheldNames, deniedNames, sentIds, counts };
 }
 
 module.exports = { INSTRUCTIONS, GUIDES, instructionFor, build, checkRequestBody, excludedRefs, REGISTER };

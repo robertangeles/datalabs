@@ -36,9 +36,9 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
 
   const audit = createAudit({ userData, salt: salt(userData) });
   audit.prune(); // Retention (90 days, 10 MB). Never throws; an unusable log already refuses every send.
-  const credentials = createAiCredentials({ read: current, keyring, getSecret, setSecret, revokeSecret,
-    // No AI listener runs in this app yet, so there is no own port to refuse.
-    localServer: () => ({ host: '127.0.0.1', port: current()['ai.localPort'], listenerPorts: [] }) });
+  // No AI listener runs in this app yet, so there is no own port to refuse.
+  const localServer = () => ({ host: '127.0.0.1', port: current()['ai.localPort'], listenerPorts: [] });
+  const credentials = createAiCredentials({ read: current, keyring, getSecret, setSecret, revokeSecret, localServer });
   const version = app.getVersion();
   const confirm = async ({ message, detail, button, signal }) => (await dialog.showMessageBox(window(), {
     type: 'question', buttons: ['Cancel', button], defaultId: 0, cancelId: 0, noLink: true, message, detail, signal,
@@ -46,7 +46,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
   // Every word comes from main: its own host table and counts, never a string from the page.
   const confirmSend = ({ provider, bytes, objects, descriptions, turns }) => confirm({ message: `Send this request to ${TARGETS[provider].host}?`,
     detail: `${bytes} bytes leave this computer: your question, names and structure of ${objects} model objects, ${descriptions ? `${descriptions} ${descriptions === 1 ? 'description' : 'descriptions'}, ` : ''}and ${turns} earlier turns.`, button: 'Send' });
-  const sessions = createAiSessions({ confirmSend, noKey: credentials.noKey, admission: createAiAdmission({ binding: credentials.binding, audit, send, app: version }), audit, app: version,
+  const sessions = createAiSessions({ confirmSend, noKey: credentials.noKey, admission: createAiAdmission({ binding: credentials.binding, localServer, audit, send, app: version }), audit, app: version,
     docPath: id => openDocs.get(id)?.path ?? openDocs.get(id)?.dir ?? undefined });
   const mcp = createAiMcp({ on: () => current()['ai.on'], confirm, window, openDocs, propose: sessions.offer,
     audit: async row => (await audit.append({ v: 1, ts: new Date().toISOString(), app: version, event: 'mcp_call', ...row }))?.ok === true });

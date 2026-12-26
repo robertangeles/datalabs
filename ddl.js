@@ -671,6 +671,8 @@ function materialize(M, p) {
   const cand = { ...M, physical: M.physical.map(x => (x === entry ? { ...x, owned } : x)) };
   const bad = MD.ownedProblem(cand); if (bad) throw new Error('Cannot make the physical model independent: ' + bad);
   entry.owned = owned; delete entry.dn; // the mappings are baked in
+  entry.aiOrigins = true; // every copied column names its source, so AI Assistant may trust a column without one to be new (model.js aiView)
+  // shortcut: an older DataLabs that pastes into this model records no source, warn on file version if that ever matters
   if (entry.id === M.pm) delete M.dn; // (the working settings of the active model are a second copy of the entry's)
   return entry;
 }

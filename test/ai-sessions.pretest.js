@@ -168,10 +168,11 @@ async function localRig(t, { change = () => {}, appendOk = true, provider = 'loc
   const ts = '2026-12-21T00:00:00.000Z', ack = version => ({ version, ts }), rows = [];
   const l = { fake, rows, server: { host: '127.0.0.1', port: fake.port, listenerPorts: [] },
     options: { 'ai.on': true, 'ai.disclosure': ack(OPTS.disclosureVersion), 'ai.terms': { [provider]: ack(PROVIDER_TERMS[provider].version) } } };
+  const localServer = () => l.server;
   const { binding } = createAiCredentials({ read: () => l.options, keyring, getSecret: async () => null, setSecret: keyring, revokeSecret: keyring,
-    localServer: () => l.server, now: () => Date.parse(ts) });
+    localServer, now: () => Date.parse(ts) });
   const audit = { append: async row => { rows.push(row); if (row.event === 'send') change(l); return { ok: appendOk }; } };
-  const api = createAiSessions({ audit, app: '1.0.0', admission: createAiAdmission({ app: '1.0.0', audit, binding, send: transport.send }) });
+  const api = createAiSessions({ audit, app: '1.0.0', admission: createAiAdmission({ app: '1.0.0', audit, binding, localServer, send: transport.send }) });
   l.preview = extra => api.preview('doc', ask({ provider, ...extra }));
   l.send = p => api.send('doc', p.previewId);
   return l;
@@ -180,6 +181,7 @@ async function localRig(t, { change = () => {}, appendOk = true, provider = 'loc
 test('Local: the loopback server gets exactly the previewed bytes once, without a key or the keyring', async t => {
   // A host or port in the request is ignored: only main's settings choose the server.
   const l = await localRig(t), p = await l.preview({ question: 'Größe — 表 \u{1F600}', host: '127.0.0.2', port: 9, listenerPorts: [] });
+  assert.equal(p.localEndpoint, `127.0.0.1:${l.fake.port}`);
   assert.equal((await l.send(p)).answer, 'ok');
   assert.ok((await l.send(p)).error);
   assert.equal(l.fake.connections.length, 1); assert.equal(l.fake.requests.length, 1);

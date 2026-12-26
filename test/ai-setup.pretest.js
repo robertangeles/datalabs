@@ -56,6 +56,18 @@ test('terms: once per provider and version; a new version asks again', async () 
   assert.equal(r.disk['ai.terms'].anthropic.version, 3);
 });
 
+test('terms: every accept dialog fits a 400 px high screen (1280x800 at 2x)', async () => {
+  const r = rig();
+  r.disk = enabled;
+  for (const p of ['anthropic', 'openai', 'google', 'xai', 'local']) await r.api.acceptTerms(p);
+  assert.equal(r.asked.length, 5);
+  for (const { message, detail } of r.asked) {
+    // Measured on Linux: at least 62 characters and 19 px a line, plus 99 px for the title and buttons.
+    const lines = detail.split('\n').flatMap(p => p.split(' ').reduce((out, w) => (out.at(-1) + ' ' + w).length > 62 ? [...out, w] : [...out.slice(0, -1), (out.at(-1) + ' ' + w).trim()], ['']));
+    assert.ok(99 + 19 * lines.length <= 400, `${message} ${lines.length} lines`);
+  }
+});
+
 test('terms: off, stale, disabled or unknown routes are refused without a dialog', async () => {
   const off = rig();
   assert.ok((await off.api.acceptTerms('openai')).error);

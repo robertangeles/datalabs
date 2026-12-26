@@ -40,8 +40,8 @@ function createAiSetup({ read, write, confirm, off, now = Date.now, table = PROV
       const shown = card(provider);
       if (!shown || !read()['ai.on']) return { error: 'This provider is not available.' };
       if (read()['ai.terms'][provider]?.version === shown.version) return { ok: true };
-      const sources = [shown.sourceUrl, shown.retentionSourceUrl, shown.logsSourceUrl].filter(Boolean).join('\n');
-      if (!await ask({ message: `Accept the data terms for ${provider}?`, detail: `${shown.text}\n\n${sources}\nChecked ${shown.checked}`, button: 'Accept' })) return cancelled();
+      // One link only: a taller native dialog loses its buttons on a small screen. The setup card lists every link.
+      if (!await ask({ message: `Accept the data terms for ${provider}?`, detail: `${shown.text}\nChecked ${shown.checked}: ${shown.sourceUrl}`, button: 'Accept' })) return cancelled();
       const current = read();
       if (!current['ai.on'] || card(provider)?.version !== shown.version) return { error: 'The assistant or the terms changed. Try again.' };
       return save({ ...current, 'ai.terms': { ...current['ai.terms'], [provider]: stamp(shown.version) } });
