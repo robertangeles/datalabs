@@ -1,7 +1,10 @@
-// AI Assistant in the page. index.html never names this file: ai-main.js injects it in an unpackaged preview launch only.
+// AI Assistant in the page. index.html never names this file: ai-main.js injects it, and sets AI_MCP where the MCP server exists.
 (() => {
   HELP.CATS.push(['ai', 'AI Assistant']);
-  for (const a of AI_HELP) { HELP.A.push(a); HELP.byId[a.id] = a; }
+  for (const a of AI_HELP) {
+    if (!window.AI_MCP) a.body = a.body.filter(([, text]) => !String(text).startsWith('**MCP server'));
+    HELP.A.push(a); HELP.byId[a.id] = a;
+  }
   const el = (tag, props) => Object.assign(document.createElement(tag), props);
   const dlg = el('dialog', { id: 'ai-dlg', ariaLabel: 'AI Assistant setup' }), root = el('div'), menu = el('menu', {});
   menu.append(el('button', { type: 'button', textContent: 'Help', onclick: () => openDialogHelp('ai-setup') }),
@@ -12,7 +15,7 @@
   const wipe = box => box.querySelectorAll('input[type=password]').forEach(i => { i.value = ''; });
   dlg.onclose = () => wipe(root);
   // These two sit after Options on the ribbon, and so in Ctrl+K, only while the assistant is on.
-  const items = [{ cmd: 'mcp', icon: 'props', label: 'MCP Server', tip: 'Start or stop the local MCP server for this run', big: 1 },
+  const items = !window.AI_MCP ? [] : [{ cmd: 'mcp', icon: 'props', label: 'MCP Server', tip: 'Start or stop the local MCP server for this run', big: 1 },
     { cmd: 'mcpShared', icon: 'props', label: 'Shared with your AI client', tip: 'See exactly what DataLabs returned to the connected AI client', big: 1 }];
   const settings = SH.RIBBON.find(([id]) => id === 'help')[2].find(([id]) => id === 'help.options')[2];
   const options = $('bar').querySelector('[data-cmd=options]').closest('.rcol');

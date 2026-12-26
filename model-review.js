@@ -1,4 +1,4 @@
-// Review My Model (preview only: ai-main.js injects this file). DataLabs' own checks, worst first, each with a reason and a fix.
+// Review My Model (ai-main.js injects this file). DataLabs' own checks, worst first, each with a reason and a fix.
 // Every finding in the first list is a checked fact from validate, lint and lintNaming. The AI opinion below it goes through
 // the AI Assistant: the user previews and sends each request, and each fix gets its own review, accept and undo.
 (() => {

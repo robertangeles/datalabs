@@ -1,5 +1,5 @@
-// Main-process wiring for AI Assistant: consent, API keys, preview, send, claim, cancel, Turn off and Clear log. main.js loads it only for an
-// unpackaged preview launch, so users have no ai:* handler.
+// Main-process wiring for AI Assistant: consent, API keys, preview, send, claim, cancel, Turn off and Clear log. main.js decides which launches
+// load it, and whether the MCP server comes with it.
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomBytes } = require('node:crypto');
@@ -13,8 +13,9 @@ const { send, localModels } = require('./ai-transport.js');
 const { PROVIDER_TERMS, TARGETS, selectableModel } = require('./ai-providers.js');
 
 // Adds the setup dialog and Help articles to the first window (the app's own).
-const loadPage = app => app.once('browser-window-created', (_event, win) => win.webContents.on('did-finish-load', () => win.webContents.executeJavaScript(`
+const loadPage = (app, mcp) => app.once('browser-window-created', (_event, win) => win.webContents.on('did-finish-load', () => win.webContents.executeJavaScript(`
   window.AI_CARDS = ${JSON.stringify({ ...PROVIDER_TERMS })};
+  window.AI_MCP = ${mcp};
   for (const src of ['ai-first-run.js', 'ai-help.js', 'ai-ui.js', 'ai-guide.js', 'ai-review-dialog.js', 'ai-chat.js', 'model-review.js']) document.body.append(Object.assign(document.createElement('script'), { src, async: false }));
 `)));
 
@@ -26,8 +27,8 @@ function salt(userData) {
 }
 
 // openDocs is main's own map of the window's open documents: docId -> { path, dir }.
-function createAiHandlers({ app, dialog, window, safeStorage, userData, read, write, getSecret, setSecret, revokeSecret, openDocs }) {
-  loadPage(app);
+function createAiHandlers({ app, dialog, window, safeStorage, userData, read, write, getSecret, setSecret, revokeSecret, openDocs, mcp: withMcp = false }) {
+  loadPage(app, withMcp === true);
   // A Turn off that could not be saved still counts as off until a later save works.
   let latched = false, finding;
   const current = () => latched ? { ...read(), 'ai.on': false } : read();
@@ -49,10 +50,10 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     detail: `${bytes} bytes ${provider === 'local' ? 'go to the local server on this computer' : 'leave this computer'}: your question, names and structure of ${objects} model objects, ${descriptions ? `${descriptions} ${descriptions === 1 ? 'description' : 'descriptions'}, ` : ''}and ${turns} earlier turns.${exception ? `\n\nInclude the excluded table “${exception}” for this request only (structure only).` : ''}`, button: 'Send' });
   const sessions = createAiSessions({ confirmSend, noKey: credentials.noKey, admission: createAiAdmission({ binding: credentials.binding, localServer, audit, send, app: version }), audit, app: version,
     docPath: id => openDocs.get(id)?.path ?? openDocs.get(id)?.dir ?? undefined });
-  const mcp = createAiMcp({ on: () => current()['ai.on'], confirm, window, openDocs, propose: sessions.offer,
+  const mcp = !withMcp ? null : createAiMcp({ on: () => current()['ai.on'], confirm, window, openDocs, propose: sessions.offer,
     audit: async row => (await audit.append({ v: 1, ts: new Date().toISOString(), app: version, event: 'mcp_call', ...row }))?.ok === true });
-  for (const event of ['will-quit', 'render-process-gone']) app.on(event, () => { void mcp.stop(); }); // closing removes the socket before stop returns
-  const setup = createAiSetup({ read: current, write: save, confirm, off: () => { void mcp.stop(); return sessions.off(); } });
+  for (const event of ['will-quit', 'render-process-gone']) app.on(event, () => { void mcp?.stop(); }); // closing removes the socket before stop returns
+  const setup = createAiSetup({ read: current, write: save, confirm, off: () => { void mcp?.stop(); return sessions.off(); } });
 
   // Every document request: the assistant is on and main knows the document as open.
   const forDoc = run => async request => {
@@ -129,9 +130,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
       if (!endpoint?.port || !selectableModel(model)) return { error: 'Save the local port and enter a valid model name.' };
       try { save({ ...current(), 'ai.localModel': model }); return { ok: true }; } catch { return { error: 'Cannot save the options.' }; }
     },
-    'ai:mcp': () => mcp.configure(),
-    'ai:mcpPropose': () => mcp.allowProposals(),
-    'ai:mcpShared': async () => mcp.shared(),
+    ...(mcp && { 'ai:mcp': () => mcp.configure(), 'ai:mcpPropose': () => mcp.allowProposals(), 'ai:mcpShared': async () => mcp.shared() }),
     'ai:clearLog': () => audit.confirmClear(dialog, window()),
   };
   return { handlers, closeDoc: id => { exclusions.delete(id); return sessions.close(id); } };

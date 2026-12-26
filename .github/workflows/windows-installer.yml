@@ -64,7 +64,7 @@ jobs:
             $lnk = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Filter 'Archos DataLabs*.lnk' -Recurse
             if (-not $lnk) { throw 'no shortcut' }; $lnk[0].FullName
           }
-          Step "first launch shows Version $version and no AI Assistant" {
+          Step "first launch shows Version $version with the AI Assistant off" {
             $env:ARCHOS_AI_PREVIEW = '1' # a packaged app must ignore it
             $app = Start-Process "$dir\Archos DataLabs.exe" -ArgumentList '--remote-debugging-port=9333', '--disable-gpu' -PassThru
             try {
@@ -74,10 +74,13 @@ jobs:
               $out = node test/win/launch-probe.js
               if ($LASTEXITCODE -ne 0) { throw "probe failed: $out" }
               if ($out -notmatch "Version $([regex]::Escape($version))") { throw "unexpected: $out" }
+              $ids = (Get-Process 'Archos DataLabs').Id
+              $remote = @(Get-NetTCPConnection -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess -and $_.RemoteAddress -notin '127.0.0.1', '::1', '0.0.0.0', '::' })
+              if ($remote.Count) { throw "connections while off: $($remote.RemoteAddress -join ', ')" }
               "$($ver.Browser); $out"
             } finally { Remove-Item Env:ARCHOS_AI_PREVIEW; Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue; Get-Process 'Archos DataLabs' -ErrorAction SilentlyContinue | Stop-Process -Force }
           }
-          Step "portable exe runs without installing and shows Version $version and no AI Assistant" {
+          Step "portable exe runs without installing and shows Version $version with the AI Assistant off" {
             $portable = (Get-Item 'dist/Archos-DataLabs-*_windows-portable.exe' | Select-Object -First 1).FullName
             $env:ARCHOS_AI_PREVIEW = '1' # a packaged app must ignore it
             $app = Start-Process $portable -ArgumentList '--remote-debugging-port=9333', '--disable-gpu' -PassThru
@@ -88,6 +91,9 @@ jobs:
               $out = node test/win/launch-probe.js
               if ($LASTEXITCODE -ne 0) { throw "probe failed: $out" }
               if ($out -notmatch "Version $([regex]::Escape($version))") { throw "unexpected: $out" }
+              $ids = (Get-Process 'Archos DataLabs').Id
+              $remote = @(Get-NetTCPConnection -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess -and $_.RemoteAddress -notin '127.0.0.1', '::1', '0.0.0.0', '::' })
+              if ($remote.Count) { throw "connections while off: $($remote.RemoteAddress -join ', ')" }
               "$((Get-Item $portable).Length) bytes; $out"
             } finally { Remove-Item Env:ARCHOS_AI_PREVIEW; Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue; Get-Process 'Archos DataLabs' -ErrorAction SilentlyContinue | Stop-Process -Force }
           }
