@@ -58,6 +58,10 @@ module.exports = test => {
       const review = page.locator('#review-dlg'), chat = page.locator('#ai-chat'), press = (where, name) => where.getByRole('button', { name, exact: true }).click();
       const names = () => page.evaluate(() => M.e.map(e => e.n));
       await press(review, 'Ask the AI');
+      const question = chat.getByLabel('Question'), draft = await question.inputValue();
+      await press(chat, 'Collapse'); await chat.waitFor({ state: 'hidden' });
+      await page.getByRole('button', { name: 'Reopen AI Assistant' }).click();
+      assert.strictEqual(await question.inputValue(), draft);
       await chat.getByLabel('Model name').fill('synthetic-model');
       await press(chat, 'Preview');
       await chat.getByRole('button', { name: 'Send', exact: true }).waitFor();

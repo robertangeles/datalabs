@@ -4,18 +4,62 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
 (() => {
   const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
   const button = (textContent, onclick) => el('button', { type: 'button', textContent, onclick });
+  const inline = text => text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__)/).map((s, i) => i % 2
+    ? s.startsWith('`') ? el('code', { textContent: s.slice(1, -1) }) : el('strong', { textContent: s.slice(2, -2) }) : s);
+  // shortcut: render basic answer markup only; unsupported Markdown stays literal.
+  function formatAnswer(text) {
+    const blocks = [];
+    let list, kind, code;
+    for (const line of text.split(/\r?\n/)) {
+      if (/^\s*```/.test(line)) {
+        list = null; kind = '';
+        if (code) { blocks.push(el('pre', { textContent: code.join('\n') })); code = null; }
+        else code = [];
+        continue;
+      }
+      if (code) { code.push(line); continue; }
+      const item = /^\s*(?:([-+*])|\d+[.)])\s+(.+)$/.exec(line);
+      if (item) {
+        const tag = item[1] ? 'ul' : 'ol';
+        if (kind !== tag) { list = el(tag, {}); blocks.push(list); kind = tag; }
+        list.append(el('li', {}, ...inline(item[2])));
+        continue;
+      }
+      list = null; kind = '';
+      const heading = /^\s*#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
+      if (line.trim()) blocks.push(el(heading ? 'h4' : 'p', {}, ...inline(heading ? heading[1] : line)));
+    }
+    if (code) blocks.push(el('pre', { textContent: code.join('\n') }));
+    return el('div', { className: 'ai-answer' }, el('b', { textContent: 'Assistant:' }), ...blocks);
+  }
+  // shortcut: recognize clear English requests locally; ask rather than guessing at the rest.
+  function inferIntent(text) {
+    const words = text.trim().replace(/^(?:please\s+)?(?:(?:can|could|would|will) you\s+)?(?:please\s+)?/i, '');
+    if (/^(?:add|create|rename|remove|delete|drop|move|split|merge|replace|change|convert|update|propose)\s+\p{L}/iu.test(words)) {
+      if (/\bor\b/i.test(words) || /^\S+\s+(?:it|this|that|something|(?:the |a )?(?:model|table|column|key|relationship))[.!?\s]*$/i.test(words)) return '';
+      if (/^rename\b/i.test(words) && !/^rename\s+.+\s+to\s+\S/i.test(words)) return '';
+      return 'propose';
+    }
+    return /^(?:(?:what|why|how|which|where|when|who|is|are|do|does|did|should|can|could|would|will|explain|describe|list|show|review|compare|summari[sz]e|tell|suggest|recommend)\s+\p{L}|make sense of\s+\p{L})/iu.test(words) ? 'ask' : '';
+  }
   const chats = new WeakMap(); // document -> its answered turns, for this run only
   let doc, base = null, starter = '', previewId = '', step = 0, answered = null, handed = null; // handed: a panel's unsent question and the draft it covered. answered: who else gets the next answer. step: a reply from an earlier step (closed, cancelled) is ignored
+  let guideDone;
 
   const notice = el('p', { role: 'status' }), said = el('p', { role: 'status' }), turns = el('div', {});
   const provider = el('select', { ariaLabel: 'Provider' }), model = el('input', { ariaLabel: 'Model name', placeholder: 'Model name' });
-  const mode = el('select', { ariaLabel: 'Mode' }, el('option', { value: 'ask', textContent: 'Ask' }), el('option', { value: 'propose', textContent: 'Change model' }));
-  const question = el('textarea', { ariaLabel: 'Question', placeholder: 'Ask about the open model', rows: 3 });
-  const body = el('pre', { tabIndex: 0, ariaLabel: 'Exact request' }), size = el('p', {}), unsorted = el('p', { id: 'ai-unclassified' }), held = el('p', { id: 'ai-held' }), described = el('p', { id: 'ai-descriptions' }), review = el('div', {}, size, held, unsorted, described, body);
+  const mode = el('select', { ariaLabel: 'Mode' }, el('option', { value: 'auto', textContent: 'Detect intent' }), el('option', { value: 'ask', textContent: 'Ask' }), el('option', { value: 'propose', textContent: 'Change model' }));
+  const question = el('textarea', { ariaLabel: 'Question', placeholder: 'Ask about the model or describe a change', rows: 6 });
+  const body = el('pre', { tabIndex: 0, ariaLabel: 'Exact request' }), size = el('p', {}), destination = el('p', {}), intent = el('p', {});
+  const unsorted = el('p', { id: 'ai-unclassified' }), held = el('p', { id: 'ai-held' }), described = el('p', { id: 'ai-descriptions' });
+  const review = el('div', {}, el('h4', { textContent: 'Data sent' }), destination, intent, size, held, unsorted, described, body);
   // Off by default, kept per open model: a replaced model is a new M.e, so it starts off again.
   const shared = new WeakSet(), share = el('input', { type: 'checkbox', onchange: () => { shared[share.checked ? 'add' : 'delete'](M.e); } });
   const shareRow = el('label', { className: 'chk' }, share, ' Send table and column descriptions typed in DataLabs');
   const ask = button('Preview', preview), sendIt = button('Send', send), stop = button('Cancel', cancel);
+  const reopen = button('Reopen AI Assistant', () => doc === curDoc ? open() : toast('Return to the original model to reopen its Assistant draft.'));
+  reopen.id = 'ai-chat-reopen'; reopen.hidden = true;
+  const collapse = button('Collapse', () => { reopen.hidden = false; dlg.close(); reopen.focus(); });
   question.style.cssText = 'width:100%;box-sizing:border-box;margin-top:6px';
   body.style.cssText = turns.style.cssText = 'max-height:28vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text';
   unsorted.style.cssText = 'max-height:10vh;overflow:auto;overflow-wrap:anywhere;user-select:text';
@@ -26,6 +70,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     ask.hidden = state !== 'idle'; ask.disabled = !provider.value;
     review.hidden = !previewId;
     sendIt.hidden = state !== 'review'; stop.hidden = state === 'idle';
+    collapse.disabled = state !== 'idle';
     said.textContent = message;
   }
   const call = async run => { try { return await run() || {}; } catch { return { error: 'The request failed.' }; } };
@@ -33,17 +78,22 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   async function preview() {
     const mine = ++step, modelName = model.value.trim();
     if (!modelName) return show('idle', 'Type the model name first.');
-    const change = mode.value === 'propose';
+    if (!question.value.trim()) return show('idle', 'Type a question first.');
+    const requestMode = mode.value === 'auto' ? inferIntent(question.value) : mode.value;
+    if (!requestMode) return show('idle', 'Could you clarify? Ask a specific question or name the model change you want. You can also choose Ask or Change model.');
+    const change = requestMode === 'propose';
     if (change && !OPTS.cur['undo.max']) return show('idle', 'Turn Undo on in Options first.');
     show('busy', 'Preparing the preview…');
     base = change ? snap() : null; // the model the proposal is made against
-    const r = await call(() => api.ai.preview({ docId: doc.id, model: change ? JSON.parse(base) : aiView(M), provider: provider.value, modelName, mode: mode.value,
+    const r = await call(() => api.ai.preview({ docId: doc.id, model: change ? JSON.parse(base) : aiView(M), provider: provider.value, modelName, mode: requestMode,
       ...(change && { namespace: VIEW }), question: question.value, descriptions: share.checked }));
     if (mine !== step) return;
     if (!r.previewId) return show('idle', r.error);
     previewId = r.previewId;
     notice.textContent = r.historyDropped ? AI_RESTARTED : '';
-    size.textContent = `Exactly this goes to ${provider.selectedOptions[0].textContent}: ${r.bytes} bytes, about ${r.estimatedTokens} tokens. Nothing is sent until you choose Send.`;
+    destination.textContent = `Destination: ${provider.selectedOptions[0].textContent} · ${modelName}`;
+    intent.textContent = `Intent: ${change ? 'Propose model changes (review required)' : 'Answer a question (no model changes)'}`;
+    size.textContent = `${r.bytes} bytes, about ${r.estimatedTokens} tokens. Nothing is sent until you choose Send.`;
     body.textContent = r.body;
     const n = r.unclassified.length;
     unsorted.hidden = !n;
@@ -56,7 +106,9 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       ds.notTyped && `${ds.notTyped} not sent: not typed in DataLabs (edit one to send it).`,
       ds.omitted.length && `${ds.omitted.length} not sent: excluded name or credential-like text in ${ds.omitted.join(', ')}.`].filter(Boolean).join(' ');
     show('review', r.warning);
-    body.scrollTop = 0; body.focus(); // not Send: a second Enter must not send
+    body.scrollTop = 0;
+    review.scrollIntoView({ block: 'start' });
+    body.focus({ preventScroll: true }); // not Send: a second Enter must not send
   }
 
   async function send() {
@@ -69,8 +121,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     previewId = '';
     if (r.proposalId) return propose(r);
     if (typeof r.answer !== 'string') return show('idle', [r.error, r.warning].filter(Boolean).join(' '));
-    chats.get(doc).append(el('p', {}, el('b', { textContent: 'You: ' }), asked), el('p', {}, el('b', { textContent: 'Assistant: ' }), r.answer), el('p', {}, el('small', { textContent: source })));
-    question.value = '';
+    chats.get(doc).append(el('p', {}, el('b', { textContent: 'You: ' }), asked), formatAnswer(r.answer), el('p', {}, el('small', { textContent: source })));
+    question.value = ''; mode.value = 'auto';
     show('idle', r.warning);
     if (answered) { const to = answered; answered = null; dlg.close(); return to(r.answer, source); }
     turns.scrollTop = turns.scrollHeight; question.focus();
@@ -82,7 +134,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (!groups.some(g => g.rows.length)) return show('idle', 'The assistant proposed no changes. Treat that fix as advice only.');
     const before = base;
     openReview({ target: doc, before, model: () => JSON.parse(before), proposalId, groups, provider: provider.selectedOptions[0].textContent },
-      (text, ok) => { if (ok) question.value = ''; show('idle', text); });
+      (text, ok) => { if (ok) { question.value = ''; mode.value = 'auto'; } show('idle', text); });
   }
   // say(text, ok) reports the outcome; model() is what main compares with the model it checked.
   function openReview({ target, before, model, proposalId, groups, provider }, say) {
@@ -121,21 +173,27 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     question.focus();
   }
 
-  const dlg = el('dialog', { id: 'ai-chat', className: 'wide', ariaLabel: 'AI Assistant', onclose: () => {
+  function finishClose() {
     if (!stop.hidden) cancel();
-    if (handed && question.value === handed.text) question.value = handed.draft; // not sent or edited: the user's draft comes back
+    if (handed && question.value === handed.text) { question.value = handed.draft; mode.value = handed.mode; }
     answered = handed = null;
-  } },
-    el('h3', { textContent: 'AI Assistant' }), notice, turns, provider, model, mode, question, shareRow, review, said,
-    el('menu', {}, button('Help', () => openDialogHelp('ai-chat')), ask, sendIt, stop, button('Close', () => dlg.close())));
-  document.body.append(dlg);
+    const done = guideDone; guideDone = null; done?.();
+  }
+  const dlg = el('dialog', { id: 'ai-chat', className: 'wide', ariaLabel: 'AI Assistant', onclose: () => { if (reopen.hidden) finishClose(); } },
+    el('h3', { textContent: 'AI Assistant' }), el('div', { className: 'ai-chat-content' }, notice, turns, provider, model, mode, question, shareRow, review), said,
+    el('menu', {}, button('Help', () => openDialogHelp('ai-chat')), ask, sendIt, stop, collapse, button('Close', () => dlg.close())));
+  document.body.append(dlg, reopen);
   document.head.append(el('link', { rel: 'stylesheet', href: 'ai-review-dialog.css' }));
 
   // Other panels fill in the question; the user still previews and sends it here.
-  openAiChat = async (text, how, to) => { await open(); if (stop.hidden) { handed = { text, draft: question.value }; question.value = text; mode.value = how; answered = to; } };
+  openAiChat = async (text, how, to) => { await open(); if (stop.hidden) { handed = { text, draft: question.value, mode: mode.value }; question.value = text; mode.value = how; answered = to; } };
 
   // Turn off closes the chat. The question stays in it; true says there is one, so the user can be told.
-  closeAiChat = () => { const kept = handed && question.value === handed.text ? handed.draft : question.value; dlg.close(); return !!kept.trim(); };
+  closeAiChat = () => {
+    const kept = handed && question.value === handed.text ? handed.draft : question.value;
+    if (!reopen.hidden) { reopen.hidden = true; finishClose(); } else dlg.close();
+    return !!kept.trim();
+  };
 
   // Which characters are Guide me's starter (s) and which the user's (u), kept per edit: comparing texts cannot tell equal words apart.
   let seen = '', own = '', from = 0;
@@ -155,7 +213,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const saved = await api.optionsGet(), terms = saved['ai.on'] ? saved['ai.terms'] || {} : {}, was = provider.value;
     closeHelp();
     if (dlg.open && !stop.hidden) return; // back from the chat's own Help: keep the review or the request in flight
-    if (doc !== curDoc) { question.value = notice.textContent = ''; doc = curDoc; }
+    reopen.hidden = true;
+    if (doc !== curDoc) { question.value = notice.textContent = ''; mode.value = 'auto'; guideDone = answered = handed = null; doc = curDoc; }
     if (start) { // swap Guide me's last starter text for the new one, and keep what the user typed
       const typed = typedText();
       mode.value = start.mode; starter = start.question; question.value = starter + typed;
@@ -168,7 +227,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (terms[was]) provider.value = was;
     show('idle', provider.value ? '' : 'Set up a provider first: Help, then AI Assistant setup.');
     dlg.showModal();
-    if (start) { dlg.addEventListener('close', start.done, { once: true }); question.focus(); }
+    if (start) { guideDone = start.done; question.focus(); }
   }
   CMDS.askAssistant = open;
   $('ai-open').after(Object.assign(button('Ask AI Assistant', () => open()), { id: 'ai-ask' }));

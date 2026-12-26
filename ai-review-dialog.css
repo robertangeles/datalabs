@@ -5,3 +5,12 @@
 #ai-review .cw-sub th{background:var(--head,#f4f6fa)}
 #ai-review .lvl3 th{padding-left:20px;font-weight:normal}
 #ai-review .tag.bad{color:#a11;margin-right:6px}
+#ai-chat[open]{display:flex;flex-direction:column;box-sizing:border-box;width:min(1140px,96vw);min-width:0;max-height:96vh}
+#ai-chat .ai-chat-content{overflow:auto;min-height:0}
+#ai-chat menu{flex-wrap:wrap;flex-shrink:0}
+#ai-chat > [role=status]{margin:4px 0 0}
+#ai-chat > [role=status]:empty{display:none}
+#ai-chat .ai-answer :is(p,h4,pre,ul,ol){margin:4px 0}
+#ai-chat .ai-answer :is(ul,ol){padding-inline-start:1.5em}
+#ai-chat .ai-answer pre{white-space:pre-wrap}
+#ai-chat-reopen{position:fixed;right:1rem;bottom:2.5rem;z-index:20}
