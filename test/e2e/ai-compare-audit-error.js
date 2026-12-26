@@ -2,20 +2,19 @@ const assert = require('node:assert/strict'), fs = require('node:fs'), path = re
 const { cmd, launch, stub, tmp, until } = require('../helpers');
 const { createProvider, status, answer } = require('../ai-fakes/provider');
 
+const prompt = 'Summarize the compared tables AUDIT_SYNTHETIC_QUESTION';
+const requestRows = audit => audit.toString().trim().split('\n').map(JSON.parse).filter(row => row.req);
+
 module.exports = test => {
-  test('ai compare: E8 error audit preserves distinct failure and retry records', async () => {
+  async function afterCompare(run) {
     const ud = tmp(), source = path.join(ud, 'source.erm'), dest = path.join(ud, 'destination.erm');
     const table = n => ({ id: n, n, pn: n, x: 0, y: 0, sec: { cls: 'public' }, a: [{ id: `${n}_key`, n: 'fixture_key', t: 'INT', pk: true }] });
     const control = table('AuditHarbor'), copied = table('AuditOrchard');
     const model = e => JSON.stringify({ name: 'Compare audit fixture', target: 'postgres', e, r: [] });
     fs.writeFileSync(dest, model([control])); fs.writeFileSync(source, model([control, copied]));
-    const prompt = 'Summarize the compared tables AUDIT_SYNTHETIC_QUESTION';
-    const diagnostic = 'AUDIT_SYNTHETIC_500_BODY', reply = 'AUDIT_SYNTHETIC_RETRY_ANSWER';
-    const body = { error: { message: diagnostic } };
     const fake = await createProvider();
     let app;
     try {
-      fake.script(status(500, body), answer(reply));
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
@@ -44,17 +43,28 @@ module.exports = test => {
         await button('Preview').click(); await button('Send').waitFor();
         return chat.getByLabel('Exact request').textContent();
       };
-      const readAudit = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8');
-      const requestRows = audit => audit.trim().split('\n').map(JSON.parse).filter(row => row.req);
+      await chat.getByLabel('Model name').fill('synthetic-model');
+      await chat.getByLabel('Question').fill(prompt);
+      const log = path.join(ud, 'ai-audit.jsonl');
+      await run({ page, fake, chat, button, preview, log, copied: copied.n });
+    } finally {
+      try { await app?.close(); } finally { await fake.close(); }
+    }
+  }
+
+  test('ai compare: E8 error audit preserves distinct failure and retry records', () =>
+    afterCompare(async ({ fake, chat, button, preview, log, copied }) => {
+      const diagnostic = 'AUDIT_SYNTHETIC_500_BODY', reply = 'AUDIT_SYNTHETIC_RETRY_ANSWER';
+      const body = { error: { message: diagnostic } };
+      fake.script(status(500, body), answer(reply));
+      const readAudit = () => fs.readFileSync(log, 'utf8');
       const assertNoContent = audit => {
-        for (const marker of [prompt, 'AUDIT_SYNTHETIC_QUESTION', copied.n, diagnostic, reply]) {
+        for (const marker of [prompt, 'AUDIT_SYNTHETIC_QUESTION', copied, diagnostic, reply]) {
           assert.ok(!audit.includes(marker), 'synthetic prompt, model and response markers must not be in the audit');
         }
       };
-      await chat.getByLabel('Model name').fill('synthetic-model');
-      await chat.getByLabel('Question').fill(prompt);
       const reviewed = await preview();
-      assert.ok(reviewed.includes(prompt) && reviewed.includes(copied.n));
+      assert.ok(reviewed.includes(prompt) && reviewed.includes(copied));
       assert.equal(fake.count, 0, 'Preview did not transmit');
       await button('Send').click();
       await chat.getByRole('status').filter({ hasText: /^HTTP 500/ }).waitFor();
@@ -86,8 +96,53 @@ module.exports = test => {
       assert.equal(rows[3].http, 200);
       assert.equal(Object.hasOwn(rows[3], 'error'), false);
       console.log(`E8 audit after retry: ${rows.map(row => row.event).join(' → ')}; HTTP=${rows[3].http} on a distinct request; original rows intact; no content markers.`);
-    } finally {
-      try { await app?.close(); } finally { await fake.close(); }
+    }));
+
+  test('ai compare: T-29 read-only audit warns without losing the answer', async () => {
+    let originalRequest;
+    for (const readOnly of [true, false]) {
+      await afterCompare(async ({ page, fake, chat, button, preview, log, copied }) => {
+        const reply = 'AUDIT_SYNTHETIC_SUCCESS_ANSWER';
+        fake.script(answer(reply)); fake.pause();
+        const reviewed = await preview();
+        assert.ok(reviewed.includes(prompt) && reviewed.includes(copied));
+        await button('Send').click();
+        for (let i = 0; i < 160 && !fake.requests[0]?.body; i++) await page.waitForTimeout(50);
+        assert.equal(fake.count, 1);
+        assert.equal(fake.requests[0].behaviour, null, 'the answer has not been released');
+        const wire = fake.requests[0].body;
+        assert.deepEqual(wire, Buffer.from(reviewed));
+        if (readOnly) originalRequest = wire;
+        else assert.deepEqual(wire, originalRequest, 'both runs sent the same request bytes');
+
+        const before = fs.readFileSync(log);
+        const pending = requestRows(before);
+        assert.deepEqual(pending.map(row => row.event), ['send']);
+        // Initial audit failure would prevent transmission; fail only the answer append.
+        if (readOnly) fs.chmodSync(log, 0o400);
+        try {
+          fake.resume();
+          await chat.getByText(reply, { exact: true }).waitFor();
+          await button('Preview').waitFor(); // Send has finished updating its status.
+          const warning = chat.getByRole('status').filter({ hasText: /log could not be updated/i });
+          const after = fs.readFileSync(log);
+          if (readOnly) {
+            assert.equal(await warning.isVisible(), true, 'the logging warning must be visible');
+            assert.deepEqual(after, before, 'read-only log bytes must be unchanged');
+            console.log(`T-29 read-only: answer and warning visible; ${after.length} audit bytes unchanged.`);
+          } else {
+            assert.equal(await warning.count(), 0);
+            assert.deepEqual(after.subarray(0, before.length), before);
+            const rows = requestRows(after);
+            assert.deepEqual(rows.map(row => row.event), ['send', 'answer']);
+            assert.equal(rows[1].req, pending[0].req);
+            assert.equal(rows[1].http, 200);
+            console.log(`T-29 writable: same ${wire.length} request bytes; answer visible; HTTP 200 answer row appended; no warning.`);
+          }
+        } finally {
+          if (readOnly) fs.chmodSync(log, 0o600);
+        }
+      });
     }
   });
 };
