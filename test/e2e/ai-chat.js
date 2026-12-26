@@ -105,8 +105,8 @@ module.exports = test => {
       await dlg.getByLabel('Model name').fill('synthetic-model');
       await press('Preview'); await says('Type a question first.');
       assert.strictEqual(await question.getAttribute('rows'), '6');
-      for (const text of ['fix it', 'asdf qwer ???', 'Rename Orders']) {
-        await question.fill(text); await press('Preview'); await says('Could you clarify');
+      for (const text of ['fix it', 'asdf qwer ???', 'Rename Orders', 'Change it please', 'Rename it to Sales', 'Add asdf ???']) {
+        await question.fill(text); await press('Preview'); await dlg.getByText('Could you clarify').waitFor({ timeout: 3000 });
         assert.strictEqual(await button('Send').count(), 0);
       }
       await question.fill('What tables are in the model?');
@@ -201,6 +201,41 @@ module.exports = test => {
     } finally { await app.close(); await fake.close(); }
   });
 
+  test('ai chat: Local endpoint change requires a fresh preview', async () => {
+    const first = await createProvider(), second = await createProvider(), ud = tmp();
+    try {
+      fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': first.port }));
+      const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1' } });
+      try {
+        await stub(app, 'showMessageBox', { response: 1 });
+        await until(page, () => !!document.getElementById('ai-ask'));
+        await page.evaluate(async () => { await api.ai.enable(); await api.ai.acceptTerms('local'); });
+        await page.keyboard.press('F1'); await page.click('#ai-ask');
+        const dlg = page.locator('#ai-chat'), button = name => dlg.getByRole('button', { name, exact: true });
+        await dlg.getByLabel('Model name').fill('synthetic-model');
+        await dlg.getByLabel('Question').fill('How do keys work?');
+        await button('Preview').click(); await button('Send').waitFor();
+        const firstLabel = await dlg.getByText('Destination:', { exact: false }).textContent();
+        second.script(answer('Answer from the second server'));
+        assert.strictEqual((await page.evaluate(port => api.ai.port(port), second.port)).ok, true);
+        await button('Send').click();
+        await button('Preview').waitFor();
+        assert.deepStrictEqual([first.connections.length, second.connections.length], [0, 0], 'the stale preview must not dial either server');
+        assert.match(await dlg.textContent(), /Not sent\. Preview the request again\./);
+        assert.ok(firstLabel.includes(`127.0.0.1:${first.port}`));
+
+        await button('Preview').click(); await button('Send').waitFor();
+        assert.strictEqual(await dlg.getByText('Destination:', { exact: false }).textContent(),
+          `Destination: the local model · synthetic-model · 127.0.0.1:${second.port}`);
+        const body = await dlg.getByLabel('Exact request').textContent();
+        assert.deepStrictEqual([first.connections.length, second.connections.length], [0, 0]);
+        await button('Send').click(); await dlg.getByText('Answer from the second server', { exact: true }).waitFor();
+        assert.deepStrictEqual(second.requests.map(r => r.body), [Buffer.from(body)]);
+        assert.strictEqual(first.connections.length, 0);
+      } finally { await app.close(); }
+    } finally { await Promise.all([first.close(), second.close()]); }
+  });
+
   for (const [width, height] of [[1280, 800], [800, 600]]) test(`ai chat: change model review, accept, undo and refusals at ${width}x${height}`, async () => {
     const fake = await createProvider(), ud = tmp();
     fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
@@ -222,8 +257,17 @@ module.exports = test => {
       const before = await page.evaluate(() => snap());
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       await dlg.getByLabel('Model name').fill('synthetic-model');
+      const advice = 'Can you change a primary key without breaking foreign keys?';
+      const rename = JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'Sales' }]);
+      await dlg.getByLabel('Question').fill(advice);
+      await press('Preview'); await dlg.getByRole('button', { name: 'Send', exact: true }).waitFor();
+      assert.match(await dlg.textContent(), /Intent: Answer a question/);
+      fake.script(answer(rename)); // even valid proposal JSON is only answer text in Ask
+      await press('Send'); await says(rename);
+      assert.strictEqual(await review.isVisible(), false);
+      assert.strictEqual(await page.evaluate(() => snap()), before);
       const propose = async () => {
-        fake.script(answer(JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'Sales' }])));
+        fake.script(answer(rename));
         await dlg.getByLabel('Question').fill('Rename Orders to Sales');
         const unchanged = await page.evaluate(() => snap());
         await press('Preview'); await says('Intent: Propose model changes (review required)');

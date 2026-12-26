@@ -34,9 +34,10 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   }
   // shortcut: recognize clear English requests locally; ask rather than guessing at the rest.
   function inferIntent(text) {
-    const words = text.trim().replace(/^(?:please\s+)?(?:(?:can|could|would|will) you\s+)?(?:please\s+)?/i, '');
+    const words = text.trim().replace(/^please\s+/i, '');
     if (/^(?:add|create|rename|remove|delete|drop|move|split|merge|replace|change|convert|update|propose)\s+\p{L}/iu.test(words)) {
-      if (/\bor\b/i.test(words) || /^\S+\s+(?:it|this|that|something|(?:the |a )?(?:model|table|column|key|relationship))[.!?\s]*$/i.test(words)) return '';
+      if (/\?$|\bor\b|^\S+\s+(?:it|this|that|something)\b/i.test(words)
+        || /^\S+\s+(?:(?:the|a)\s+)?(?:model|table|column|key|relationship)(?:\s+please)?[.!\s]*$/i.test(words)) return '';
       if (/^rename\b/i.test(words) && !/^rename\s+.+\s+to\s+\S/i.test(words)) return '';
       return 'propose';
     }
@@ -91,7 +92,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (!r.previewId) return show('idle', r.error);
     previewId = r.previewId;
     notice.textContent = r.historyDropped ? AI_RESTARTED : '';
-    destination.textContent = `Destination: ${provider.selectedOptions[0].textContent} · ${modelName}`;
+    destination.textContent = `Destination: ${provider.selectedOptions[0].textContent} · ${modelName}${r.localEndpoint ? ` · ${r.localEndpoint}` : ''}`;
     intent.textContent = `Intent: ${change ? 'Propose model changes (review required)' : 'Answer a question (no model changes)'}`;
     size.textContent = `${r.bytes} bytes, about ${r.estimatedTokens} tokens. Nothing is sent until you choose Send.`;
     body.textContent = r.body;

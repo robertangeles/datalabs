@@ -18,8 +18,9 @@ async function run({ route, model, out, port = 8888, key, log = console.log }) {
   if (!['local', 'openrouter'].includes(route) || !model || !out) throw new Error('Usage: node test/ai-exam-run.js local|openrouter <model> <out.json>');
   if (route === 'openrouter' && !key) throw new Error('OPENROUTER_API_KEY is not set.');
   const audit = { append: async () => ({ ok: true }) }; // synthetic models: nothing to log
-  const sessions = createAiSessions({ audit, app: 'exam', admission: createAiAdmission({ audit, app: 'exam',
-    binding: async () => ({ host: '127.0.0.1', port, listenerPorts: [], value: key }), send: route === 'local' ? send : openRouter(model, key) }) });
+  const localServer = () => ({ host: '127.0.0.1', port, listenerPorts: [] });
+  const sessions = createAiSessions({ audit, app: 'exam', admission: createAiAdmission({ audit, app: 'exam', localServer,
+    binding: async () => ({ ...localServer(), value: key }), send: route === 'local' ? send : openRouter(model, key) }) });
   const saved = fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, 'utf8')) : { route, model, results: [] };
   if (saved.route !== route || saved.model !== model) throw new Error(`${out} holds answers from ${saved.route} ${saved.model}. Use another file.`);
   const { questions } = read('key.json');
