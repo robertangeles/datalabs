@@ -3,7 +3,7 @@ const { launch, stub, tmp, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
-  test('ai compare proposal: accepting a public rename preserves a restricted copy and one Undo restores the model', async () => {
+  const proposal = (name, reject) => test(`ai compare proposal: ${name}`, async () => {
     const fake = await createProvider(), ud = tmp();
     let app;
     try {
@@ -40,6 +40,20 @@ module.exports = test => {
       const request = fake.requests[0].body.toString();
       assert.match(request, /Orders/); assert.doesNotMatch(request, /held_lab/i);
       assert.equal(await snapshot(), before);
+      if (reject) {
+        assert.match(await review.textContent(), /Orders.*Sales/s);
+        await review.getByRole('button', { name: 'Reject' }).click();
+        await chat.getByText('Rejected. Your model has not changed.').waitFor();
+        assert.equal(await snapshot(), before);
+        await press('Close'); await chat.waitFor({ state: 'hidden' });
+        await page.keyboard.press('F1'); await page.click('#ai-ask');
+        await chat.getByRole('button', { name: 'Preview', exact: true }).waitFor();
+        assert.equal(await review.count(), 0);
+        assert.equal(await chat.getByRole('button', { name: 'Send', exact: true }).count(), 0);
+        assert.equal(fake.requests.length, 1);
+        assert.equal(await snapshot(), before);
+        return;
+      }
       await accept.click(); await chat.getByText('Changes applied.').waitFor();
       const after = await snapshot();
       assert.equal(JSON.stringify(JSON.parse(after).e.find(e => e.id === copy.id)), JSON.stringify(copy));
@@ -50,4 +64,6 @@ module.exports = test => {
       assert.equal(await snapshot(), before);
     } finally { if (app) await app.close(); await fake.close(); }
   });
+  proposal('accepting a public rename preserves a restricted copy and one Undo restores the model', false);
+  proposal('rejecting a public rename leaves no pending change after reopening', true);
 };
