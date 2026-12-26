@@ -578,7 +578,11 @@ function build(M, scope = null, switches = {}) {
   const ready = sized(OPEN + json + CLOSE, own(switches, 'maxBytes'));
   if (deniedNames.size && turnMentions(ready.payload, nameMatcher(deniedNames))) refuseExcluded();
   for (const entry of unclassified.entities) if (typeof entry.name === 'string') entry.name = escapedName(entry.name);
-  return { ...ready, aliasMap, sentText, unknown: unknown.map(n => escapedName(String(n))), unclassified, overridden, descriptions, withheldNames, deniedNames, sentIds, counts };
+  // DR-15a also covers shared column names, which R15 deliberately allows.
+  const typed = own(switches, 'typedQuestion');
+  const mentionsExcluded = !!typed && nameMatcher(namesOf(rows(M, 'e').flatMap(table => [table, ...rows(table, 'a')])
+    .filter(item => withheld.has(item)), 'n', 'pn'))(typed);
+  return { ...ready, aliasMap, sentText, unknown: unknown.map(n => escapedName(String(n))), unclassified, overridden, descriptions, withheldNames, deniedNames, sentIds, counts, mentionsExcluded };
 }
 
 module.exports = { INSTRUCTIONS, GUIDES, instructionFor, build, checkRequestBody, excludedRefs, REGISTER };

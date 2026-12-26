@@ -96,7 +96,8 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         const proposing = mode === 'propose';
         if (proposing && namespace !== 'logical') return { error: 'Changes can be proposed only for the logical model.' };
         // The selection is applied first; the size limit then measures only what would be sent.
-        const { payload, deniedNames, sentIds, counts, aliasMap, sentText, unclassified, descriptions, unknown } = build(model, scope, { excludedIds, descriptions: share === true, redact: redactQuestion });
+        const { payload, deniedNames, sentIds, counts, aliasMap, sentText, unclassified, descriptions, unknown, mentionsExcluded } = build(model, scope, {
+          excludedIds, descriptions: share === true, redact: redactQuestion, typedQuestion: typed });
         if (descriptions.blocked !== undefined) return { error: `Not sent. Remove credential-like text from the description of ${descriptions.blocked} and preview again.` };
         const reason = dropReason(s, provider, sentIds, scope, share === true);
         const logged = reason ? dropHistory(s, reason) : true;
@@ -109,7 +110,8 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         s.pending = { previewId, provider, sentIds, question, modelName, shown: { bytes, objects: counts.n_sent, descriptions: descriptions.sent, turns: s.history.length },
           ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question } }) };
         const ok = await logged;
-        const warning = [question !== typed && MASK_WARNING, !ok && AUDIT_WARNING].filter(Boolean).join(' ');
+        const warning = [mentionsExcluded && 'Your question mentions a name used by an excluded object. Check the preview before sending.',
+          question !== typed && MASK_WARNING, !ok && AUDIT_WARNING].filter(Boolean).join(' ');
         return { previewId, body, bytes, estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
       } catch (e) { return { error: SHOWN.has(e?.code) ? e.message : 'The request could not be prepared.' }; }
     },
