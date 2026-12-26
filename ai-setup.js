@@ -21,7 +21,8 @@ function createAiSetup({ read, write, confirm, off, now = Date.now, table = PROV
     try { return await confirm(dialog) === true; } catch { return false; } finally { asking = false; }
   };
   const cancelled = () => ({ error: 'Not confirmed.' });
-  const card = provider => isProviderSelectable(provider) && isTermsDateCurrent(table[provider].checked, now()) ? table[provider] : null;
+  const card = provider => isProviderSelectable(provider) && table[provider]?.verified === true
+    && isTermsDateCurrent(table[provider].checked, now()) ? table[provider] : null;
 
   return {
     // No confirmation. off() runs even if the save fails, so nothing keeps sending; the save error is still returned.
