@@ -107,6 +107,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         const { payload, deniedNames, sentIds, counts, aliasMap, sentText, unclassified, descriptions, unknown, overridden } = build(model, scope, {
           excludedIds, descriptions: share === true, redact: redactQuestion, ...(shareOnce && { overrideIds: new Set([shareOnce]) }),
         });
+        if (descriptions.blocked !== undefined) return { error: `Not sent. Remove credential-like text from the description of ${descriptions.blocked} and preview again.` };
         if (shareOnce && !overridden.has(shareOnce)) return { error: 'This table cannot be included for this request.' };
         const exception = shareOnce && model.e.find(e => e.id === shareOnce).n;
         const reason = dropReason(s, provider, sentIds, scope, share === true);

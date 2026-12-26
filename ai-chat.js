@@ -151,7 +151,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     described.hidden = !ds;
     if (ds) described.textContent = [`Descriptions sent: ${ds.sent}, including those of unclassified tables.`,
       ds.notTyped && `${ds.notTyped} not sent: not typed in DataLabs (edit one to send it).`,
-      ds.omitted.length && `${ds.omitted.length} not sent: excluded name or credential-like text in ${ds.omitted.join(', ')}.`].filter(Boolean).join(' ');
+      ds.omitted.length && `${ds.omitted.length} not sent: excluded name in ${ds.omitted.join(', ')}.`].filter(Boolean).join(' ');
     show('review', r.warning);
     body.scrollTop = 0;
     review.scrollIntoView({ block: 'start' });
