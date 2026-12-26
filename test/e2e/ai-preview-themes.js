@@ -73,15 +73,25 @@ module.exports = test => {
       await page.mouse.move(0, 0);
       const surface = await chat.evaluate(el => getComputedStyle(el).backgroundColor);
       assert.equal(luminance(surface) < 0.5, theme === 'dark', `${theme}: preview surface must match theme (${surface})`);
-      const destination = `Destination: the local model · synthetic-model · 127.0.0.1:${fake.port}`;
+      const destination = 'To: synthetic-model, on this computer';
+      assert.doesNotMatch(await chat.innerText(), /127\.0\.0\.1:/);
       assert.match(await body.textContent(), /ThemeInventory/);
       assert.ok((await body.textContent()).includes(cancelledQuestion));
-      const checks = [['destination', exact(destination)], ['sharing heading', exact('Data sent')],
-        ['sharing disclosure', exact('1 table has no classification and will be sent: ThemeInventory')],
+      const checks = [['destination', exact(destination)], ['sharing heading', exact('Check before sending')],
+        ['intent', exact('You are asking a question. Your model will not change.')],
+        ['sharing disclosure', exact('Included without classification (1 table): ThemeInventory')],
         ['Send', button('Send')], ['Cancel', button('Cancel')]];
       const ratios = [];
       const inspect = async (label, locator, snippet) => ratios.push(`${label} ${(await checkText(locator, `${theme} ${label}`, snippet)).toFixed(2)}:1`);
       for (const [label, locator] of checks) await inspect(label, locator);
+      const details = exact('Details'), size = chat.getByText(/bytes, about .* tokens/);
+      assert.equal(await body.isVisible(), false, 'request starts collapsed');
+      assert.equal(await size.isVisible(), false);
+      await inspect('Details', details);
+      if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, `summary-${theme}.png`) });
+      await details.click();
+      assert.ok(await size.isVisible());
+      assert.ok((await size.innerText()).startsWith(`127.0.0.1:${fake.port} · `));
       await inspect('exact request start', body, 'synthetic-model');
       await body.press('Control+End');
       await until(page, () => { const pre = document.querySelector('#ai-chat pre'); return pre.scrollHeight - pre.clientHeight - pre.scrollTop <= 1; });
@@ -101,8 +111,17 @@ module.exports = test => {
       await question.fill('Which tables should I review?');
       await button('Preview').click();
       await button('Send').waitFor();
+      assert.equal(await body.isVisible(), false, 'new review resets Details');
       const shown = await body.textContent();
+      fake.pause();
       await button('Send').click();
+      await exact('Waiting for synthetic-model…').waitFor();
+      await exact('Included without classification (1 table): ThemeInventory').waitFor();
+      if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, `sent-${theme}.png`) });
+      await details.click();
+      assert.doesNotMatch(await chat.innerText(), /Check before sending|Nothing is sent|will be sent/);
+      if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, `waiting-${theme}.png`) });
+      fake.resume();
       await exact('Synthetic control reply.').waitFor();
       assert.equal(fake.count, 1, 'only the explicitly sent control reached the provider');
       assert.deepEqual(fake.requests[0].body, Buffer.from(shown));
