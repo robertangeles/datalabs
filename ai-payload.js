@@ -161,15 +161,19 @@ function excludedRefs(M, scope = null, switches = {}) {
   function component(parent, child) { needs(parent, child); needs(child, parent); }
   const optional = (o, key, index) => { const val = own(o, key); if (val !== undefined) needs(o, index.get(val)); };
   const outside = o => scope != null && !scope.has(id(o));
-  const marked = o => {
+  const protectedTable = (o, law) => {
     const sec = own(o, 'sec');
     return ['confidential', 'restricted'].includes(own(sec, 'cls')) || own(sec, 'pii') === true
-      || (own(switches, 'excludeLaw') !== false && list(own(sec, 'law')).length > 0) || excludedIds?.has(id(o));
+      || (law && list(own(sec, 'law')).length > 0);
   };
+  const marked = o => protectedTable(o, own(switches, 'excludeLaw') !== false) || excludedIds?.has(id(o));
   for (const o of e) {
     if (outside(o)) omit(o);
     else if (own(o, 'aiUnknown') === true) { unknown.push(own(o, 'n')); omit(o); } // aiView: origin unknown, no override
-    else if (marked(o)) { if (overrideIds?.has(id(o))) overridden.add(id(o)); else omit(o); }
+    else if (marked(o)) {
+      if (excludedIds?.has(id(o)) && overrideIds?.has(id(o)) && !protectedTable(o, true)) overridden.add(id(o));
+      else omit(o);
+    }
     for (const col of rows(o, 'a')) {
       needs(col, o);
       if (own(col, 'aiHide') === true) omit(col); // aiView: a plain copy of a marked table's key
@@ -578,7 +582,11 @@ function build(M, scope = null, switches = {}) {
   const ready = sized(OPEN + json + CLOSE, own(switches, 'maxBytes'));
   if (deniedNames.size && turnMentions(ready.payload, nameMatcher(deniedNames))) refuseExcluded();
   for (const entry of unclassified.entities) if (typeof entry.name === 'string') entry.name = escapedName(entry.name);
-  return { ...ready, aliasMap, sentText, unknown: unknown.map(n => escapedName(String(n))), unclassified, overridden, descriptions, withheldNames, deniedNames, sentIds, counts };
+  // DR-15a also covers shared column names, which R15 deliberately allows.
+  const typed = own(switches, 'typedQuestion');
+  const mentionsExcluded = !!typed && nameMatcher(namesOf(rows(M, 'e').flatMap(table => [table, ...rows(table, 'a')])
+    .filter(item => withheld.has(item)), 'n', 'pn'))(typed);
+  return { ...ready, aliasMap, sentText, unknown: unknown.map(n => escapedName(String(n))), unclassified, overridden, descriptions, withheldNames, deniedNames, sentIds, counts, mentionsExcluded };
 }
 
 module.exports = { INSTRUCTIONS, GUIDES, instructionFor, build, checkRequestBody, excludedRefs, REGISTER };

@@ -1,6 +1,6 @@
 // AI Assistant preview, send and cancel through the real main handlers. Synthetic loopback servers only.
 const assert = require('assert'), fs = require('fs'), path = require('path');
-const { launch, stub, tmp } = require('../helpers');
+const { launch, stub, tmp, until } = require('../helpers');
 const { createProvider, answer, hang, echoKeyInBody } = require('../ai-fakes/provider');
 const { createTlsProvider } = require('../ai-fakes/tls-provider');
 
@@ -38,6 +38,72 @@ const round = (test, name, make, run) => test('ai send: ' + name, async () => {
 });
 
 module.exports = test => {
+  round(test, 'share once marks the preview, requires consent, and expires with its history', createProvider, async fake => {
+    const s = await start(fake), { page } = s;
+    try {
+      // Open a real model so main can compare the override with the live editor.
+      const file = path.join(path.dirname(s.log), 'share-once.erm');
+      const fixture = { ...model(true), target: 'postgres' };
+      for (const e of fixture.e) Object.assign(e, { x: 0, y: 0 });
+      for (const e of fixture.e) e.a[0].t = 'INT';
+      fs.writeFileSync(file, JSON.stringify(fixture));
+      await stub(s.app, 'showOpenDialog', { canceled: false, filePaths: [file] });
+      await page.evaluate(() => CMDS.open()); await until(page, f => cur === f, file);
+      assert.deepEqual(await page.evaluate(() => M.e.map(e => e.n)), ['Table_t1', 'Table_t2']);
+      await page.evaluate(() => CMDS.askAssistant());
+      const chat = page.locator('#ai-chat'), ask = chat.getByRole('textbox', { name: 'Question' });
+      const click = name => chat.getByRole('button', { name, exact: true }).click({ timeout: 2000 });
+      await chat.getByRole('textbox', { name: 'Model name' }).fill('synthetic-model');
+      await chat.locator('summary').click();
+      assert.equal(await chat.locator('option[value=t2]').count(), 0, 'protected tables are never offered');
+      await chat.getByRole('combobox', { name: 'Table sharing' }).selectOption('t1', { timeout: 2000 });
+      await click('Exclude table');
+      const options = path.join(path.dirname(s.log), 'options.json');
+      const before = [fs.readFileSync(file), fs.readFileSync(options)];
+      const request = chat.getByLabel('Exact request');
+      await ask.fill('List the first set of tables.');
+      await click('Preview with this table once');
+      await chat.getByText('Included for this request only: Table_t1 (structure only).', { exact: true }).waitFor();
+      await until(page, () => document.querySelector('#ai-chat pre').textContent.includes('Table_t1'));
+      assert.doesNotMatch(await request.textContent(), /Table_t2|col_t2/);
+      const endpoint = `127.0.0.1:${fake.port}`;
+      assert.ok((await chat.locator('#ai-chat-destination').textContent()).endsWith(` · ${endpoint}`));
+      if (process.env.AI_SHARE_ONCE_SCREENSHOT) await page.screenshot({ path: process.env.AI_SHARE_ONCE_SCREENSHOT });
+      await s.app.evaluate(({ dialog }) => {
+        dialog.showMessageBox = async (_win, opts) => { globalThis.shareOnceDialog = opts; return { response: opts.cancelId }; };
+      });
+      await click('Send'); await chat.getByText('Not sent. Nothing left this computer.', { exact: true }).waitFor();
+      const confirmation = await s.app.evaluate(() => globalThis.shareOnceDialog);
+      assert.equal(confirmation.defaultId, 0);
+      assert.equal(fake.connections.length, 0, 'Cancel never dials the Local server');
+      assert.equal(confirmation.message, `Send this request to ${endpoint}?`);
+      assert.match(confirmation.detail, /^\d+ bytes go to the local server on this computer:/);
+      assert.match(confirmation.detail, /Table_t1.*for this request only/);
+      await stub(s.app, 'showMessageBox', { response: 1 });
+      await click('Preview with this table once'); await request.waitFor();
+      const first = await request.textContent();
+      fake.script(answer('First synthetic reply: Table_t1'));
+      await click('Send'); await chat.getByText('First synthetic reply: Table_t1', { exact: true }).waitFor();
+      await ask.fill('List the second set of tables.'); await click('Preview'); await request.waitFor();
+      const second = await request.textContent();
+      assert.doesNotMatch(second, /Table_t[12]|col_t[12]|first set|First synthetic reply/);
+      assert.equal(await chat.getByText('First synthetic reply: Table_t1', { exact: true }).count(), 0);
+      await click('Send'); await chat.getByText('ok', { exact: true }).waitFor();
+      assert.deepEqual(fake.requests.map(r => r.body), [Buffer.from(first), Buffer.from(second)]);
+      assert.deepEqual(s.rows().filter(r => r.event === 'send').map(r => r.n_overridden), [1, 0]);
+      assert.deepEqual(s.rows().filter(r => r.event === 'history_dropped').map(r => r.reason), ['excluded_changed']);
+      assert.deepEqual([fs.readFileSync(file), fs.readFileSync(options)], before);
+      await page.evaluate(() => api.ai.exclusions(curDoc.id, 't2'));
+      for (const shareOnce of ['t2', 'absent', ['t1']]) {
+        const r = await page.evaluate(shareOnce => api.ai.preview({ docId: curDoc.id, model: { ...M, e: M.e.map(({ sec, ...e }) => e) },
+          provider: 'local', modelName: 'synthetic-model', mode: 'ask', question: 'List the tables.', shareOnce }), shareOnce);
+        assert.ok(r.error && !r.previewId && !r.body);
+      }
+      assert.equal(fake.connections.length, 2);
+      console.log('Native dismissal: zero connections. Exact preview bytes matched both sends; overrides [1, 0], one history reset, no file changes; protected and invalid IDs refused.');
+    } finally { await s.app.close(); }
+  });
+
   round(test, 'a proposed change is reviewed, claimed once, and refused after the model changed', createProvider, async fake => {
     const s = await start(fake), m = { ...model(), target: 'postgres' };
     m.e.forEach(e => { e.x = e.y = 0; e.a[0].t = 'int'; });
@@ -147,10 +213,13 @@ module.exports = test => {
     assert.deepStrictEqual(await s.send(await preview()), { error: 'Not sent. Nothing left this computer.' });
     assert.strictEqual(fake.connections.length, 0);
     // The dialog says how many descriptions leave.
-    await s.app.evaluate(({ dialog }) => { dialog.showMessageBox = async (_win, o) => { global.detail = o.detail; return { response: 0 }; }; });
+    await s.app.evaluate(({ dialog }) => { dialog.showMessageBox = async (_win, o) => { globalThis.hostedDialog = o; return { response: o.cancelId }; }; });
     const m = model(); m.e[0].d = 'Sales orders'; m.e[0].dtyp = descMark(m.e[0].d);
     await s.send(await preview({ model: m, descriptions: true }));
-    assert.match(await s.app.evaluate(() => global.detail), /2 model objects, 1 description, and 0 earlier turns/);
+    const confirmation = await s.app.evaluate(() => globalThis.hostedDialog);
+    assert.equal(confirmation.message, 'Send this request to openrouter.ai?');
+    assert.match(confirmation.detail, /^\d+ bytes leave this computer: your question, names and structure of 2 model objects, 1 description, and 0 earlier turns\.$/);
+    assert.strictEqual(fake.connections.length, 0);
     await stub(s.app, 'showMessageBox', { response: 1 });
     fake.script(echoKeyInBody()); fake.pause();
     const p = await preview(), flight = s.send(p);
