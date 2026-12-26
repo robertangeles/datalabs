@@ -1,6 +1,10 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { maskCode } = require('../ai-mask');
+const { compareModels, checkSchema, defaultProps, setResolution, chosen, applyToModel } = require('../compare');
+const { toSchema } = require('../ddl');
+const { validate } = require('../model');
+const { build } = require('../ai-payload');
 
 function masked(text, dialect, expected, hidden) {
   const result = maskCode(text, dialect);
@@ -17,6 +21,52 @@ test('masks CHECK and DEFAULT even for short enum literals', () => {
     'postgres', "CHECK (status IN ('<lit1>','<lit2>') /*<cmt1>*/ AND id >= -1.25e+3) DEFAULT /*<cmt2>*/ '<lit3>'",
     ["'A'", "'B'", 'check-marker', 'default-marker']);
 });
+
+const compareFixture = (target, check, def) => ({
+  target, r: [], e: [{ id: 'sample', n: 'sample', x: 0, y: 0,
+    a: [{ id: 'status', n: 'status', t: 'VARCHAR(32)', ...(def && { def }) }],
+    ck: check ? [{ id: 'ck1', n: 'ck_status', x: check }] : [] }],
+});
+
+for (const [dialect, quote] of [
+  ['postgres', marker => `E'${marker}'`], ['mysql', marker => `'${marker}'`],
+  ['oracle', marker => `q'[${marker}]'`], ['sqlserver', marker => `N'${marker}'`],
+]) {
+  test(`T-12 ${dialect}: masks CHECK and DEFAULT from Compare into Current`, () => {
+    const checkMarker = 'ZZ_CHECK_PRIVATE', defaultMarker = 'ZZ_DEFAULT_PRIVATE';
+    const check = `status <> ${quote(checkMarker)} AND 7 < 23`;
+    const def = `(CONCAT(${quote(defaultMarker)}, 23))`;
+    const current = compareFixture(dialect), source = compareFixture(dialect, check, def);
+    const { payload } = build(current);
+    assert.ok(payload.includes('status'), 'permitted column appears in the catalog');
+    const target = toSchema(source, dialect);
+    assert.equal(checkSchema(target), null);
+    const { rows } = compareModels(toSchema(current, dialect), target, dialect, { props: defaultProps() });
+    for (const row of rows) setResolution(rows, row.id, 'toCurrent');
+    assert.deepEqual(applyToModel(current, chosen(rows).current, dialect), []);
+    assert.equal(validate(current), null);
+    const { ck, a } = current.e[0];
+    assert.deepEqual([ck[0]?.x, a[0].def], [check, def], 'Compare must retain the raw expressions before masking');
+    masked(ck[0].x, dialect, "status <> '<lit1>' AND 7 < 23", [checkMarker]);
+    masked(a[0].def, dialect, "(CONCAT('<lit1>', 23))", [defaultMarker]);
+    assert.equal(build(current).payload, payload, 'with the code gate closed the entire expressions stay out');
+  });
+}
+
+// Compare refuses these fragments before merging. Exercise masking separately without bypassing that gate.
+for (const [dialect, check, expected, refusal] of [
+  ['postgres', 'status <> $tag$ZZ_PRIVATE$tag$ AND LENGTH(status) >= 7', "status <> '<lit1>' AND LENGTH(status) >= 7", /quoting/],
+  ['mysql', 'LENGTH(`status`) >= 7 # ZZ_PRIVATE\nAND LENGTH(`status`) <= 23', 'LENGTH(`status`) >= 7 /*<cmt1>*/\nAND LENGTH(`status`) <= 23', /comment in MySQL/],
+  ['sqlserver', "[status] <> N'ZZ_PRIVATE1' /* ZZ_PRIVATE2 /* ZZ_PRIVATE3 */ ZZ_PRIVATE4 */ AND LEN([status]) >= 7",
+    "[status] <> '<lit1>' /*<cmt1>*/ AND LEN([status]) >= 7", /contains a comment/],
+]) {
+  test(`T-12 ${dialect}: Compare refuses the dialect fragment; standalone masking preserves its SQL structure`, () => {
+    const target = toSchema(compareFixture(dialect), dialect);
+    target.tables[0].checks = [{ name: 'ck_status', x: check }];
+    assert.match(checkSchema(target), refusal);
+    masked(check, dialect, expected, ['ZZ_PRIVATE']);
+  });
+}
 
 test('routine literals and comments leave no synthetic markers', () => {
   masked("SELECT 'synthetic.person@example.test', 'hunter2-synthetic'; -- note ZZ\r\nSELECT 42; -- eof-marker",
