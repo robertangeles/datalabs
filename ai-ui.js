@@ -93,5 +93,5 @@
     setup(host);
     $('opt').onclose = () => wipe(host);
   };
-  $('help').querySelector('header span').prepend(el('button', { type: 'button', id: 'ai-open', textContent: 'AI Assistant setup', onclick: open }));
+  $('hc-actions').append(el('button', { type: 'button', id: 'ai-open', textContent: 'AI Assistant setup', onclick: open }));
 })();
