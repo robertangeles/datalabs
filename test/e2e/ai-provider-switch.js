@@ -6,8 +6,9 @@ const { createTlsProvider } = require('../ai-fakes/tls-provider');
 module.exports = test => {
   test('ai history: E15 provider switch shows new terms and drops earlier turns on the wire', () => run(false));
   test('ai compare E15: switching providers restarts chat and keeps earlier turns local', () => run(true));
+  test('ai compare E15: same-provider model change keeps earlier turns exactly once', () => run(true, 'synthetic-alternate'));
 
-  async function run(afterCompare) {
+  async function run(afterCompare, newModel) {
     const ud = tmp(), local = await createProvider();
     let hosted, app;
     try {
@@ -54,6 +55,7 @@ module.exports = test => {
       const button = (dialog, name) => dialog.getByRole('button', { name, exact: true });
       const pick = chat.getByLabel('Provider');
       const notice = chat.getByRole('status').filter({ hasText: 'Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.' });
+      const audit = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
       const preview = async question => {
         await chat.getByLabel('Question').fill(question);
         await button(chat, 'Preview').click();
@@ -74,6 +76,32 @@ module.exports = test => {
       await chat.getByText(firstAnswer, { exact: true }).waitFor();
       assert.deepEqual(local.requests.map(r => r.body), [Buffer.from(first)]);
       assert.ok(local.requests[0].body.includes(firstQuestion));
+      if (newModel) {
+        const reply = 'Here is the summary from the alternate local model.';
+        assert.equal(JSON.parse(local.requests[0].body).model, 'synthetic-model');
+        await chat.getByLabel('Model name').fill(newModel);
+        assert.equal(await pick.inputValue(), 'local');
+        const second = await preview(nextQuestion);
+        assert.equal(await notice.count(), 0, 'changing only the model must not show a restart in preview');
+        assert.deepEqual([local.count, hosted.count], [1, 0], 'preview sends nothing');
+        local.script(answer(reply));
+        await button(chat, 'Send').click();
+        await chat.getByText(reply, { exact: true }).waitFor();
+        assert.deepEqual([local.count, hosted.count], [2, 0]);
+        const { body: wire, url } = local.requests[1];
+        assert.equal(url, '/v1/chat/completions');
+        assert.deepEqual(wire, Buffer.from(second));
+        const { model, messages } = JSON.parse(wire);
+        assert.equal(model, newModel, 'follow-up wire must target the alternate model');
+        assert.deepEqual(messages.map(m => m.role), ['system', 'user', 'assistant', 'user'], 'one prior turn must precede the follow-up');
+        assert.deepEqual(messages.slice(1, 3).map(m => m.content), [firstQuestion, firstAnswer]);
+        assert.ok(messages[3].content.endsWith(nextQuestion));
+        for (const turn of [firstQuestion, firstAnswer]) assert.equal(wire.toString().split(turn).length - 1, 1, `one occurrence: ${turn}`);
+        assert.equal(await notice.count(), 0, 'no restart notice after the alternate model replies');
+        assert.deepEqual(audit().map(r => r.event), ['send', 'answer', 'send', 'answer'], 'no history_dropped audit entry');
+        console.log(`DR-15: Local synthetic-model → ${model}; exact preview on wire; prior question and answer once each; no restart notice or history_dropped audit; 2 loopback requests`);
+        return;
+      }
       const replay = await preview(nextQuestion);
       for (const turn of [firstQuestion, firstAnswer]) assert.ok(replay.includes(turn), `same provider retains: ${turn}`);
       assert.equal(await notice.count(), 0);
@@ -110,8 +138,7 @@ module.exports = test => {
       for (const marker of ['Spring Orchard', firstQuestion, firstAnswer]) assert.ok(!wire.includes(marker), `second provider must not receive: ${marker}`);
       assert.ok(wire.includes(nextQuestion));
       assert.deepEqual(JSON.parse(wire).messages.map(m => m.role), ['system', 'user']);
-      const rows = fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
-      assert.deepEqual(rows.filter(r => r.event === 'history_dropped').map(r => r.reason), ['provider_changed']);
+      assert.deepEqual(audit().filter(r => r.event === 'history_dropped').map(r => r.reason), ['provider_changed']);
       console.log('E15: OpenAI terms and restart notice shown; 1 request per fake; second wire equals preview with 0 earlier turns; audit: provider_changed');
     } finally {
       try { await app?.close(); } finally { await Promise.all([local.close(), hosted?.close()]); }
