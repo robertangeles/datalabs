@@ -5,7 +5,10 @@ if (process.env.ER_TEST_LOCAL_TERMS || process.env.ER_TEST_CLOUD_TERMS) {
   const file = require.resolve('../ai-providers.js'), providers = require(file);
   const table = { ...providers.PROVIDER_TERMS, ...JSON.parse(process.env.ER_TEST_CLOUD_TERMS || '{}') };
   if (process.env.ER_TEST_LOCAL_TERMS) table.local = { ...table.local, ...JSON.parse(process.env.ER_TEST_LOCAL_TERMS) };
-  require.cache[file].exports = { ...providers, PROVIDER_TERMS: table };
+  require.cache[file].exports = { ...providers, PROVIDER_TERMS: table,
+    // Exercise dormant Meta consent without enabling its transport target.
+    isProviderSelectable: (...args) => (process.env.ER_TEST_META_CONSENT === '1' && args[0] === 'meta') || providers.isProviderSelectable(...args),
+  };
 }
 // Count Node client sockets before startup, including attempts that never reach a provider.
 if (process.env.ER_TEST_COUNT_CLIENT_SOCKETS === '1') {

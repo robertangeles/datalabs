@@ -100,6 +100,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         if (proposing && namespace !== 'logical') return { error: 'Changes can be proposed only for the logical model.' };
         // The selection is applied first; the size limit then measures only what would be sent.
         const { payload, deniedNames, sentIds, counts, aliasMap, sentText, unclassified, descriptions, unknown } = build(model, scope, { excludedIds, descriptions: share === true, redact: redactQuestion });
+        if (descriptions.blocked !== undefined) return { error: `Not sent. Remove credential-like text from the description of ${descriptions.blocked} and preview again.` };
         const reason = dropReason(s, provider, sentIds, scope, share === true);
         const logged = reason ? dropHistory(s, reason) : true;
         const request = wire.request(`${payload}\n\n${question}`, s.history, modelName, mode, question, model.target);
