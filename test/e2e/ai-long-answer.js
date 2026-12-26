@@ -118,6 +118,11 @@ module.exports = test => {
       await shot('end');
       console.log(`L4 ${width}x${height}: ${lines.length + 1} lines / ${Buffer.byteLength(long)} bytes; ${keyboard ? 'keyboard' : 'wheel'} scrolling revealed the complete final marker`);
 
+      const pinned = async text => chat.getByText(text, { exact: false }).evaluate(el => {
+        const r = el.getBoundingClientRect(); return el.closest('dialog') === el.parentElement && r.top >= 0 && r.bottom <= innerHeight;
+      });
+      await question.fill('fix it'); await button('Preview').click();
+      assert.ok(await pinned('Could you clarify'), 'clarification stays outside the long transcript'); await question.fill('');
       const followUp = 'Which finding should I review first?';
       if (keyboard) await tabTo(question, 'Tab');
       else await question.click();
@@ -130,7 +135,7 @@ module.exports = test => {
         await tabTo(button('Send'), 'Tab'); await press('Enter');
       } else await send();
       const followUpReply = chat.getByText(reply, { exact: true });
-      await chat.getByText('Waiting for synthetic-model…', { exact: true }).waitFor();
+      assert.ok(await pinned('Waiting for synthetic-model…'), 'waiting stays outside the long transcript');
       for (let i = 0; i < 100 && !fake.requests[index]?.body; i++) await page.waitForTimeout(50);
       const request = fake.requests[index];
       assert.ok(request?.body?.includes(followUp), 'the provider received the follow-up');

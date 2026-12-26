@@ -20,6 +20,7 @@
 #main:has(#ai-chat[open]) .ex-tabs button{padding-inline:3px}
 #main:has(#ai-chat[open]) #rdock{max-width:18vw}
 #ai-chat menu{flex-wrap:wrap;flex-shrink:0}
+#ai-chat>[role=status]{margin:6px 0 0}#ai-chat>[role=status]:empty{display:none}
 #ai-chat .ai-answer :is(p,h4,pre,ul,ol){margin:4px 0}
 #ai-chat .ai-answer :is(ul,ol){padding-inline-start:1.5em}
 #ai-chat .ai-answer pre{white-space:pre-wrap}
