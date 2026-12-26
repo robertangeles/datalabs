@@ -77,6 +77,15 @@ module.exports = test => {
       for (const row of expected) console.log(row);
       console.log(`Discarded: ${discarded.map(tag).join(', ')}`);
 
+      // DR-9/T-9b: RDF is export-only. rdf-ui.js calls RDF.turtle → rdfWrite;
+      // main.js exposes rdf:dir, rdf:pick (Save) and rdf:write, no Turtle reader.
+      // Use the real JSON import above. Export must not make its descriptions locally typed.
+      const turtle = await page.evaluate(() => RDF.turtle(M));
+      assert.deepEqual(turtle.match(marker), [tag('TABLE'), tag('COLUMN')]);
+      for (const slot of ['TABLE', 'COLUMN']) assert.ok(turtle.includes(`dcterms:description """${tag(slot)}"""`));
+      assert.deepEqual(await page.evaluate(() => JSON.parse(snap())), model);
+      console.log('RDF export only: table and column markers retained in Turtle descriptions; model unchanged.');
+
       await until(page, () => !!document.getElementById('ai-ask'));
       await stub(app, 'showMessageBox', { response: 1 });
       assert.deepEqual(await page.evaluate(() => api.ai.enable()), { ok: true });
