@@ -122,13 +122,13 @@ module.exports = test => {
       // Preview shows the request and sends nothing, even on Enter; Cancel and closing drop it
       await press('Preview'); await button('Send').waitFor();
       assert.match(await body.textContent(), /Orders.*What tables are in the model/); assert.match(await body.textContent(), /You are a senior data modeller/);
-      await dlg.getByRole('heading', { name: 'Data sent' }).waitFor();
-      await says('Destination: the local model · synthetic-model');
-      await says('Intent: Answer a question (no model changes)');
+      await dlg.getByRole('heading', { name: 'Check before sending' }).waitFor();
+      await says('To: synthetic-model, on this computer');
+      await says('You are asking a question. Your model will not change.');
       const sendBox = await button('Send').boundingBox();
       assert.ok(sendBox.y >= 0 && sendBox.y + sendBox.height <= height, 'Send stays in view during preview');
       assert.ok(await question.isDisabled());
-      assert.strictEqual(await dlg.locator('#ai-unclassified').textContent(), '3 tables have no classification and will be sent: Orders, Customers, <i id="bad">Items</i>');
+      assert.strictEqual(await dlg.locator('#ai-unclassified').textContent(), 'Included without classification (3 tables): Orders, Customers, <i id="bad">Items</i>');
       await page.keyboard.press('Enter'); await shot('preview');
       await press('Cancel'); await says('Cancelled. Nothing was sent.');
       await press('Preview'); await button('Send').waitFor(); await page.keyboard.press('Escape');
@@ -234,7 +234,8 @@ module.exports = test => {
         await dlg.getByLabel('Model name').fill('synthetic-model');
         await dlg.getByLabel('Question').fill('How do keys work?');
         await button('Preview').click(); await button('Send').waitFor();
-        const firstLabel = await dlg.getByText('Destination:', { exact: false }).textContent();
+        const size = dlg.getByText(/bytes, about .* tokens/);
+        const firstLabel = await size.textContent();
         second.script(answer('Answer from the second server'));
         assert.strictEqual((await page.evaluate(port => api.ai.port(port), second.port)).ok, true);
         await button('Send').click();
@@ -244,8 +245,7 @@ module.exports = test => {
         assert.ok(firstLabel.includes(`127.0.0.1:${first.port}`));
 
         await button('Preview').click(); await button('Send').waitFor();
-        assert.strictEqual(await dlg.getByText('Destination:', { exact: false }).textContent(),
-          `Destination: the local model · synthetic-model · 127.0.0.1:${second.port}`);
+        assert.ok((await size.textContent()).startsWith(`127.0.0.1:${second.port} · `));
         const body = await dlg.getByLabel('Exact request').textContent();
         assert.deepStrictEqual([first.connections.length, second.connections.length], [0, 0]);
         await button('Send').click(); await dlg.getByText('Answer from the second server', { exact: true }).waitFor();
@@ -285,7 +285,7 @@ module.exports = test => {
         'Could you rename Orders to Sales without changing its columns?']) {
         await dlg.getByLabel('Question').fill(text);
         await press('Preview'); await send.or(clarify).waitFor();
-        routes[text] = await send.isVisible() ? await dlg.getByText('Intent:', { exact: false }).textContent() : 'Clarify';
+        routes[text] = await send.isVisible() ? await dlg.getByText(/^You are asking /).textContent() : 'Clarify';
         if (await send.isVisible()) await press('Cancel');
         assert.strictEqual(fake.connections.length, 0);
         assert.strictEqual(await page.evaluate(() => snap()), before);
@@ -293,7 +293,7 @@ module.exports = test => {
       assert.deepStrictEqual(routes, {
         'Delete one of the tables': 'Clarify',
         'Change Orders to something else': 'Clarify',
-        'Could you rename Orders to Sales without changing its columns?': 'Intent: Propose model changes (review required)',
+        'Could you rename Orders to Sales without changing its columns?': 'You are asking for changes. You review them before anything changes.',
       });
       await dlg.getByLabel('Question').fill('Change the table');
       await press('Preview'); await says('Do you want an answer, or a change to your model?');
@@ -303,7 +303,7 @@ module.exports = test => {
       if (process.env.AI_SHOTS) await dlg.screenshot({ path: `${process.env.AI_SHOTS}/ai-intent-clarify-${width}.png` });
       await press('Suggest changes'); await says('Name the change you want to make, including which table or column to change.');
       assert.strictEqual(await dlg.getByRole('button', { name: 'Send', exact: true }).count(), 0);
-      await press('Preview'); await press('Just answer'); await says('Intent: Answer a question (no model changes)');
+      await press('Preview'); await press('Just answer'); await says('You are asking a question. Your model will not change.');
       assert.strictEqual(fake.connections.length, 0);
       assert.strictEqual(await page.evaluate(() => snap()), before);
       await press('Cancel');
@@ -311,7 +311,7 @@ module.exports = test => {
       const rename = JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'Sales' }]);
       await dlg.getByLabel('Question').fill(advice);
       await press('Preview'); await dlg.getByRole('button', { name: 'Send', exact: true }).waitFor();
-      assert.match(await dlg.textContent(), /Intent: Answer a question/);
+      assert.match(await dlg.textContent(), /You are asking a question\. Your model will not change\./);
       assert.strictEqual(fake.connections.length, 0);
       if (process.env.AI_SHOTS) await dlg.screenshot({ path: `${process.env.AI_SHOTS}/ai-intent-question-${width}.png` });
       fake.script(answer(rename)); // even valid proposal JSON is only answer text in Ask
@@ -322,7 +322,7 @@ module.exports = test => {
         fake.script(answer(rename));
         await dlg.getByLabel('Question').fill('Could you rename Orders to Sales without changing its columns?');
         const unchanged = await page.evaluate(() => snap());
-        await press('Preview'); await says('Intent: Propose model changes (review required)');
+        await press('Preview'); await says('You are asking for changes. You review them before anything changes.');
         await press('Send'); await accept.waitFor();
         assert.strictEqual(await page.evaluate(() => snap()), unchanged);
       };

@@ -68,7 +68,7 @@ module.exports = test => {
         await chat.getByLabel('Question').fill(question);
         await click('Preview');
         const exact = chat.getByLabel('Exact request');
-        await exact.waitFor();
+        await chat.getByText('Details', { exact: true }).click(); await exact.waitFor();
         const preview = await exact.textContent();
         assert.ok(preview.includes(question));
         await click('Send');
@@ -98,7 +98,7 @@ module.exports = test => {
       });
       await send('List Orchid tables.');
       const finish = await paused.promise;
-      await chat.getByText(/Waiting for the answer/).waitFor();
+      await chat.getByText('Waiting for synthetic-model…', { exact: true }).waitFor();
       await click('Cancel');
       await chat.getByText(/Cancelled\. The request may already have reached the provider/).waitFor();
       assert.doesNotMatch(await chat.innerText(), /Orchid prefix|GardenId|Maple/);
@@ -140,14 +140,14 @@ module.exports = test => {
         await page.evaluate(() => CMDS.askAssistant());
         await chat.getByLabel('Model name').fill('synthetic-model');
         if (i === 2) {
-          await chat.locator('summary').click();
+          await chat.getByText('Table sharing', { exact: true }).click();
           await chat.getByLabel('Table sharing').selectOption('t1');
           await click('Exclude table');
         }
         await chat.getByLabel('Question').fill(questions[i]);
         await click('Preview');
         const request = chat.getByLabel('Exact request');
-        await request.waitFor();
+        await chat.getByText('Details', { exact: true }).click(); await request.waitFor();
         const preview = await request.textContent();
         assert.ok(preview.includes(questions[i]) && preview.includes(`${doc}_Table_t2`));
         if (i < 2) assert.ok(preview.includes(`${doc}_Table_t1`));
@@ -186,12 +186,12 @@ module.exports = test => {
         await chat.getByLabel('Model name').fill('synthetic-model');
         await chat.getByLabel('Question').fill(`List the tables for turn ${i + 1}.`);
         if (i === 0) {
-          await chat.locator('summary').click();
+          await chat.getByText('Table sharing', { exact: true }).click();
           await chat.getByLabel('Table sharing').selectOption('t1');
           await click('Preview with this table once');
         } else await click('Preview');
         const request = chat.getByLabel('Exact request');
-        await request.waitFor();
+        await chat.getByText('Details', { exact: true }).click(); await request.waitFor();
         const preview = await request.textContent();
         assert.ok(preview.includes(`${doc}_Table_t2`));
         assert.doesNotMatch(preview, /B_Table_t1|B_col_t1/);
@@ -248,7 +248,7 @@ module.exports = test => {
       const chat = page.locator('#ai-chat'), ask = chat.getByRole('textbox', { name: 'Question' });
       const click = name => chat.getByRole('button', { name, exact: true }).click({ timeout: 2000 });
       await chat.getByRole('textbox', { name: 'Model name' }).fill('synthetic-model');
-      await chat.locator('summary').click();
+      await chat.getByText('Table sharing', { exact: true }).click();
       assert.equal(await chat.locator('option[value=t2]').count(), 0, 'protected tables are never offered');
       await chat.getByRole('combobox', { name: 'Table sharing' }).selectOption('t1', { timeout: 2000 });
       await click('Exclude table');
@@ -262,7 +262,7 @@ module.exports = test => {
       await until(page, () => document.querySelector('#ai-chat pre').textContent.includes('Table_t1'));
       assert.doesNotMatch(await request.textContent(), /Table_t2|col_t2/);
       const endpoint = `127.0.0.1:${fake.port}`;
-      assert.ok((await chat.locator('#ai-chat-destination').textContent()).endsWith(` · ${endpoint}`));
+      assert.ok((await chat.getByText(/bytes, about .* tokens/).textContent()).startsWith(`${endpoint} · `));
       if (process.env.AI_SHARE_ONCE_SCREENSHOT) await page.screenshot({ path: process.env.AI_SHARE_ONCE_SCREENSHOT });
       await s.app.evaluate(({ dialog }) => {
         dialog.showMessageBox = async (_win, opts) => { globalThis.shareOnceDialog = opts; return { response: opts.cancelId }; };
@@ -275,7 +275,7 @@ module.exports = test => {
       assert.match(confirmation.detail, /^\d+ bytes go to the local server on this computer:/);
       assert.match(confirmation.detail, /Table_t1.*for this request only/);
       await stub(s.app, 'showMessageBox', { response: 1 });
-      await click('Preview with this table once'); await request.waitFor();
+      await click('Preview with this table once'); await chat.getByText('Details', { exact: true }).click(); await request.waitFor();
       const first = await request.textContent();
       assert.match(first, /Table_t1/); assert.match(first, /col_t1/);
       assert.doesNotMatch(first, /Table_t[23]|col_t[23]/);
@@ -284,7 +284,7 @@ module.exports = test => {
       await click('Send'); await chat.getByText('First synthetic reply: Table_t1', { exact: true }).waitFor();
       assert.deepEqual(s.rows().filter(r => r.event === 'send').map(r => r.n_overridden), [1]);
       assert.deepEqual(saved(), before, 'send does not persist the override');
-      await ask.fill('List the second set of tables.'); await click('Preview'); await request.waitFor();
+      await ask.fill('List the second set of tables.'); await click('Preview'); await chat.getByText('Details', { exact: true }).click(); await request.waitFor();
       const second = await request.textContent();
       assert.doesNotMatch(second, /Table_t[123]|col_t[123]|first set|First synthetic reply/);
       assert.deepEqual(JSON.parse(second).messages.map(m => m.role), ['system', 'user']);

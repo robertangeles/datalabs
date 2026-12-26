@@ -72,6 +72,17 @@ test('no keyring or a failing one is a safe unavailable state', async () => {
   assert.strictEqual(await broken.ai.binding(PROVIDER), null);
 });
 
+test('a loopback-only launch cannot configure or use a hosted key', async () => {
+  const provider = 'openrouter';
+  const { ai, calls, h } = fake({ cloudAvailable: () => false, options: {
+    ...consent(), 'ai.terms': { [provider]: { version: PROVIDER_TERMS[provider].version } },
+  }, secrets: { [`ai:${provider}`]: KEY } });
+  assert.deepStrictEqual(await h['ai:status']({ provider }), { configured: false, cloudUnavailable: true });
+  assert.match((await h['ai:setKey']({ provider, key: KEY })).error, /Cloud is unavailable/);
+  assert.strictEqual(await ai.binding(provider), null);
+  assert.deepStrictEqual(calls, []);
+});
+
 test('bad renderer arguments reach no keyring', async () => {
   const { calls, h } = fake();
   const bad = [undefined, null, 'x', {}, { provider: 'local' }, { provider: `db:${PROVIDER}` }, { provider: 'constructor' },
