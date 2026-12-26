@@ -54,6 +54,7 @@ module.exports = test => {
         await chat.getByLabel('Question').fill(next);
         await button('Preview').click();
         const request = chat.getByLabel('Exact request');
+        await chat.getByText('Details', { exact: true }).click();
         await request.waitFor();
         const preview = await request.textContent();
         for (const text of [...markers, question]) assert.ok(!preview.includes(text), `preview retained ${text}`);

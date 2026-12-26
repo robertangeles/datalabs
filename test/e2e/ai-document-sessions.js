@@ -40,6 +40,7 @@ module.exports = test => {
         assert.equal(await button('Send').isVisible(), false, 'no Send before the full preview');
         await button('Preview').click();
         const exact = chat.getByLabel('Exact request');
+        await chat.getByText('Details', { exact: true }).click();
         await exact.waitFor();
         await button('Send').waitFor();
         const preview = await exact.textContent();

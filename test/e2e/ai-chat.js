@@ -122,13 +122,13 @@ module.exports = test => {
       // Preview shows the request and sends nothing, even on Enter; Cancel and closing drop it
       await press('Preview'); await button('Send').waitFor();
       assert.match(await body.textContent(), /Orders.*What tables are in the model/); assert.match(await body.textContent(), /You are a senior data modeller/);
-      await dlg.getByRole('heading', { name: 'Data sent' }).waitFor();
+      await dlg.getByRole('heading', { name: 'Review before sending' }).waitFor();
       await says('Destination: the local model · synthetic-model');
       await says('Intent: Answer a question (no model changes)');
       const sendBox = await button('Send').boundingBox();
       assert.ok(sendBox.y >= 0 && sendBox.y + sendBox.height <= height, 'Send stays in view during preview');
       assert.ok(await question.isDisabled());
-      assert.strictEqual(await dlg.locator('#ai-unclassified').textContent(), '3 tables have no classification and will be sent: Orders, Customers, <i id="bad">Items</i>');
+      assert.strictEqual(await dlg.locator('#ai-unclassified').textContent(), 'Included without classification (3 tables): Orders, Customers, <i id="bad">Items</i>');
       await page.keyboard.press('Enter'); await shot('preview');
       await press('Cancel'); await says('Cancelled. Nothing was sent.');
       await press('Preview'); await button('Send').waitFor(); await page.keyboard.press('Escape');
