@@ -44,8 +44,9 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     type: 'question', buttons: ['Cancel', button], defaultId: 0, cancelId: 0, noLink: true, message, detail, signal,
   })).response === 1;
   // Main supplies the destination, counts and the checked table name, not the request's labels.
-  const confirmSend = ({ provider, bytes, objects, descriptions, turns, exception }) => confirm({ message: `Send this request to ${TARGETS[provider].host}?`,
-    detail: `${bytes} bytes leave this computer: your question, names and structure of ${objects} model objects, ${descriptions ? `${descriptions} ${descriptions === 1 ? 'description' : 'descriptions'}, ` : ''}and ${turns} earlier turns.${exception ? `\n\nInclude the excluded table “${exception}” for this request only (structure only).` : ''}`, button: 'Send' });
+  const confirmSend = ({ provider, localEndpoint, bytes, objects, descriptions, turns, exception }) => confirm({
+    message: `Send this request to ${provider === 'local' ? localEndpoint : TARGETS[provider].host}?`,
+    detail: `${bytes} bytes ${provider === 'local' ? 'go to the local server on this computer' : 'leave this computer'}: your question, names and structure of ${objects} model objects, ${descriptions ? `${descriptions} ${descriptions === 1 ? 'description' : 'descriptions'}, ` : ''}and ${turns} earlier turns.${exception ? `\n\nInclude the excluded table “${exception}” for this request only (structure only).` : ''}`, button: 'Send' });
   const sessions = createAiSessions({ confirmSend, noKey: credentials.noKey, admission: createAiAdmission({ binding: credentials.binding, localServer, audit, send, app: version }), audit, app: version,
     docPath: id => openDocs.get(id)?.path ?? openDocs.get(id)?.dir ?? undefined });
   const mcp = createAiMcp({ on: () => current()['ai.on'], confirm, window, openDocs, propose: sessions.offer,

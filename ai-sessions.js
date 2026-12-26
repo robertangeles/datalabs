@@ -34,7 +34,7 @@ const SHOWN = new Set(['EXCLUDED_NAME', 'PAYLOAD_TOO_LARGE', 'COMBINING_MARKS'])
 const SW = { text: false, imported_text: false, literals_masked: true };
 
 // docPath(docId) is main's own absolute path for the document, or undefined when it was never saved.
-// confirmSend asks the user, in a dialog main owns, before anything goes to a hosted provider. Without it no hosted send happens.
+// confirmSend asks the user, in a dialog main owns, before hosted sends or one-time exceptions.
 function createAiSessions({ admission, audit, app, docPath = () => undefined, confirmSend = async () => false, noKey = async () => false }) {
   const sessions = new Map();
   let asking = false; // one dialog at a time, across documents
@@ -117,7 +117,8 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         const { previewId, localEndpoint, error } = admission.preview(docId, { provider, model: modelName, path: request.path, body, parse: (status, bodyText, key) => wire.parse(status, bodyText, key, mode),
           meta: { ...(doc && { doc }), ...counts, turns: s.history.length, sw: { ...SW, text: descriptions.sent > 0 } } });
         if (!previewId) return { error };
-        s.pending = { previewId, provider, sentIds, question, modelName, expectedState, shown: { bytes, objects: counts.n_sent, descriptions: descriptions.sent, turns: s.history.length, ...(shareOnce && { exception }) },
+        s.pending = { previewId, provider, sentIds, question, modelName, expectedState,
+          shown: { bytes, objects: counts.n_sent, descriptions: descriptions.sent, turns: s.history.length, ...(localEndpoint && { localEndpoint }), ...(shareOnce && { exception }) },
           ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question } }) };
         const ok = await logged;
         const warning = [question !== typed && MASK_WARNING, !ok && AUDIT_WARNING].filter(Boolean).join(' ');

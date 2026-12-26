@@ -66,6 +66,8 @@ module.exports = test => {
       await chat.getByText('Included for this request only: Table_t1 (structure only).', { exact: true }).waitFor();
       await until(page, () => document.querySelector('#ai-chat pre').textContent.includes('Table_t1'));
       assert.doesNotMatch(await request.textContent(), /Table_t2|col_t2/);
+      const endpoint = `127.0.0.1:${fake.port}`;
+      assert.ok((await chat.locator('#ai-chat-destination').textContent()).endsWith(` · ${endpoint}`));
       if (process.env.AI_SHARE_ONCE_SCREENSHOT) await page.screenshot({ path: process.env.AI_SHARE_ONCE_SCREENSHOT });
       await s.app.evaluate(({ dialog }) => {
         dialog.showMessageBox = async (_win, opts) => { globalThis.shareOnceDialog = opts; return { response: opts.cancelId }; };
@@ -73,8 +75,10 @@ module.exports = test => {
       await click('Send'); await chat.getByText('Not sent. Nothing left this computer.', { exact: true }).waitFor();
       const confirmation = await s.app.evaluate(() => globalThis.shareOnceDialog);
       assert.equal(confirmation.defaultId, 0);
+      assert.equal(fake.connections.length, 0, 'Cancel never dials the Local server');
+      assert.equal(confirmation.message, `Send this request to ${endpoint}?`);
+      assert.match(confirmation.detail, /^\d+ bytes go to the local server on this computer:/);
       assert.match(confirmation.detail, /Table_t1.*for this request only/);
-      assert.equal(fake.connections.length, 0);
       await stub(s.app, 'showMessageBox', { response: 1 });
       await click('Preview with this table once'); await request.waitFor();
       const first = await request.textContent();
@@ -209,10 +213,13 @@ module.exports = test => {
     assert.deepStrictEqual(await s.send(await preview()), { error: 'Not sent. Nothing left this computer.' });
     assert.strictEqual(fake.connections.length, 0);
     // The dialog says how many descriptions leave.
-    await s.app.evaluate(({ dialog }) => { dialog.showMessageBox = async (_win, o) => { global.detail = o.detail; return { response: 0 }; }; });
+    await s.app.evaluate(({ dialog }) => { dialog.showMessageBox = async (_win, o) => { globalThis.hostedDialog = o; return { response: o.cancelId }; }; });
     const m = model(); m.e[0].d = 'Sales orders'; m.e[0].dtyp = descMark(m.e[0].d);
     await s.send(await preview({ model: m, descriptions: true }));
-    assert.match(await s.app.evaluate(() => global.detail), /2 model objects, 1 description, and 0 earlier turns/);
+    const confirmation = await s.app.evaluate(() => globalThis.hostedDialog);
+    assert.equal(confirmation.message, 'Send this request to openrouter.ai?');
+    assert.match(confirmation.detail, /^\d+ bytes leave this computer: your question, names and structure of 2 model objects, 1 description, and 0 earlier turns\.$/);
+    assert.strictEqual(fake.connections.length, 0);
     await stub(s.app, 'showMessageBox', { response: 1 });
     fake.script(echoKeyInBody()); fake.pause();
     const p = await preview(), flight = s.send(p);
