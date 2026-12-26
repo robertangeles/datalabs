@@ -2,15 +2,17 @@ const assert = require('node:assert/strict'), fs = require('node:fs'), path = re
 const { cmd, launch, stub, tmp, until } = require('../helpers');
 const { createProvider, status, answer } = require('../ai-fakes/provider');
 
-const prompt = 'Summarize the compared tables AUDIT_SYNTHETIC_QUESTION';
+const questionMarker = 'AUDIT_SYNTHETIC_QUESTION';
+const prompt = `Summarize the compared tables ${questionMarker}`;
+const providerModel = 'synthetic-model';
 const requestRows = audit => audit.toString().trim().split('\n').map(JSON.parse).filter(row => row.req);
 
 module.exports = test => {
-  async function afterCompare(run) {
+  async function afterCompare(run, project = 'Compare audit fixture') {
     const ud = tmp(), source = path.join(ud, 'source.erm'), dest = path.join(ud, 'destination.erm');
     const table = n => ({ id: n, n, pn: n, x: 0, y: 0, sec: { cls: 'public' }, a: [{ id: `${n}_key`, n: 'fixture_key', t: 'INT', pk: true }] });
     const control = table('AuditHarbor'), copied = table('AuditOrchard');
-    const model = e => JSON.stringify({ name: 'Compare audit fixture', target: 'postgres', e, r: [] });
+    const model = e => JSON.stringify({ name: project, target: 'postgres', e, r: [] });
     fs.writeFileSync(dest, model([control])); fs.writeFileSync(source, model([control, copied]));
     const fake = await createProvider();
     let app;
@@ -43,7 +45,7 @@ module.exports = test => {
         await button('Preview').click(); await button('Send').waitFor();
         return chat.getByLabel('Exact request').textContent();
       };
-      await chat.getByLabel('Model name').fill('synthetic-model');
+      await chat.getByLabel('Model name').fill(providerModel);
       await chat.getByLabel('Question').fill(prompt);
       const log = path.join(ud, 'ai-audit.jsonl');
       await run({ page, fake, chat, button, preview, log, copied: copied.n });
@@ -52,6 +54,36 @@ module.exports = test => {
     }
   }
 
+  test('ai compare: T-27b audits the selected AI model without project or chat content', () => {
+    const project = 'T27B_Synthetic_Project', reply = 'T27B_SYNTHETIC_ANSWER';
+    return afterCompare(async ({ page, fake, chat, button, preview, log, copied }) => {
+      assert.equal(await page.evaluate(() => M.name), project, 'the compared document retains the project canary');
+      fake.script(answer(reply));
+      const reviewed = await preview();
+      assert.equal(fake.count, 0, 'Preview did not transmit');
+      await button('Send').click();
+      await chat.getByText(reply, { exact: true }).waitFor();
+      assert.equal(fake.count, 1);
+      const wire = fake.requests[0].body.toString();
+      assert.equal(wire, reviewed);
+      assert.equal(JSON.parse(wire).model, providerModel);
+      assert.ok(wire.includes(questionMarker) && wire.includes(copied), 'the provider received the question and copied table');
+
+      const audit = fs.readFileSync(log, 'utf8');
+      const rows = audit.trim().split('\n').map(JSON.parse);
+      const request = rows.filter(row => row.req);
+      assert.deepEqual(request.map(row => row.event), ['send', 'answer']);
+      const [send, outcome] = request;
+      assert.equal(send.model, providerModel, 'audit model must be the selected AI model ID');
+      assert.equal(outcome.req, send.req);
+      assert.equal(outcome.http, 200);
+      for (const [kind, marker] of [['project', project], ['question', questionMarker], ['answer', reply]]) {
+        assert.ok(!audit.includes(marker), `whole audit must omit the ${kind} canary`);
+      }
+      console.log(`T-27b: Compare → approved loopback send → HTTP ${outcome.http} answer; audit model=${send.model}; no project, question or answer canary in all ${rows.length} records.`);
+    }, project);
+  });
+
   test('ai compare: E8 error audit preserves distinct failure and retry records', () =>
     afterCompare(async ({ fake, chat, button, preview, log, copied }) => {
       const diagnostic = 'AUDIT_SYNTHETIC_500_BODY', reply = 'AUDIT_SYNTHETIC_RETRY_ANSWER';
@@ -59,7 +91,7 @@ module.exports = test => {
       fake.script(status(500, body), answer(reply));
       const readAudit = () => fs.readFileSync(log, 'utf8');
       const assertNoContent = audit => {
-        for (const marker of [prompt, 'AUDIT_SYNTHETIC_QUESTION', copied, diagnostic, reply]) {
+        for (const marker of [prompt, questionMarker, copied, diagnostic, reply]) {
           assert.ok(!audit.includes(marker), 'synthetic prompt, model and response markers must not be in the audit');
         }
       };
