@@ -38,13 +38,15 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const typed = text.trim().replace(/^please[, ]+\s*/i, '');
     const polite = /^(?:can|could|would|will) you\s+(?:please\s+)?(.+?)\s*\??$/is.exec(typed);
     const words = polite ? polite[1] : typed;
-    // A question about feasibility stays read-only even when it names an edit.
-    if (polite && /\b(?:if|without|whether|possible|safely)\b/i.test(words)) return 'ask';
-    if (/^(?:add|create|rename|remove|delete|drop|move|split|merge|replace|change|convert|update|propose)\s+\p{L}/iu.test(words)) {
-      if (/\?$|\bor\b|^\S+\s+(?:it|this|that|something)\b/i.test(words)
-        || /^\S+\s+(?:(?:the|a)\s+)?(?:model|table|column|key|relationship)(?:\s+please)?[.!\s]*$/i.test(words)) return '';
-      if (/^rename\b/i.test(words) && !/^rename\s+.+\s+to\s+\S/i.test(words)) return '';
-      if (/^(?:change|update|convert|replace)\b/i.test(words) && !/\b(?:to|with|by|from)\s+\p{L}/iu.test(words)) return '';
+    // A constraint can qualify a concrete edit without turning it into a feasibility question.
+    const [edit, constraint] = words.split(/\s+without\s+/i, 2);
+    if (polite && /\b(?:if|whether|possible|safely)\b/i.test(edit)) return 'ask';
+    if (/^(?:add|create|rename|remove|delete|drop|move|split|merge|replace|change|convert|update|propose)\s+\p{L}/iu.test(edit)) {
+      if (polite && constraint && /^\S+\s+(?:a|an)\s+(?:(?:primary|foreign)\s+)?(?:model|table|column|key|relationship|entity|attribute)$/i.test(edit)) return 'ask';
+      if (words.endsWith('?') || /\bor\b|^\S+\s+(?:it|this|that|something|(?:one|any) of)\b|\b(?:to|with)\s+(?:something|anything)\b/i.test(edit)
+        || /^\S+\s+(?:(?:the|a|an)\s+)?(?:model|table|column|key|relationship|entity|attribute)(?:\s+please)?[.!\s]*$/i.test(edit)) return '';
+      if (/^rename\b/i.test(edit) && !/^rename\s+.+\s+to\s+\S/i.test(edit)) return '';
+      if (/^(?:change|update|convert|replace)\b/i.test(edit) && !/\b(?:to|with|by|from)\s+\p{L}/iu.test(edit)) return '';
       return 'propose';
     }
     return /^(?:(?:what|why|how|which|where|when|who|is|are|do|does|did|should|can|could|would|will|explain|describe|list|show|review|compare|summari[sz]e|tell|suggest|recommend)\s+\p{L}|make sense of\s+\p{L})/iu.test(words) ? 'ask' : '';
