@@ -95,6 +95,11 @@ module.exports = test => {
       assert.match(await question.inputValue(), /Find the entities/);
       assert.strictEqual(await dlg.getByLabel('Mode', { exact: true }).inputValue(), 'ask');
       await question.press('Control+End'); await question.pressSequentially('We sell books to customers.');
+      const draft = await question.inputValue();
+      await press('Collapse'); await dlg.waitFor({ state: 'hidden' });
+      assert.strictEqual(await body.getByText('Guide me: step 1 of 7').isVisible(), false);
+      await page.getByRole('button', { name: 'Reopen AI Assistant' }).click();
+      assert.strictEqual(await question.inputValue(), draft);
       await dlg.getByLabel('Model name').fill('synthetic-model');
       await press('Preview'); await dlg.getByRole('button', { name: 'Send', exact: true }).waitFor();
       const shown = await dlg.getByLabel('Exact request').textContent();
