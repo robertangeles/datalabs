@@ -174,7 +174,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const r = await call(() => api.ai.send(doc.id, id));
     if (mine !== step) return;
     previewId = '';
-    if ((r.proposalId || typeof r.answer === 'string') && !unchanged()) return stale();
+    const moved = typeof r.answer === 'string' && aiMovedSince([sentDoc.id, sentView, sentRevision]);
+    if ((r.proposalId || typeof r.answer === 'string' && !moved) && !unchanged()) return stale();
     if (r.proposalId) {
       if (dlg.open) return propose(r);
       deferred = () => unchanged() ? propose(r) : stale();
@@ -182,8 +183,10 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     if (typeof r.answer !== 'string') return show('idle', [r.error, r.warning].filter(Boolean).join(' '));
     chats.get(doc).append(el('p', {}, el('b', { textContent: 'You: ' }), asked), formatAnswer(r.answer, source));
+    if (moved) chats.get(doc).append(el('p', { textContent: 'The model changed after you asked.' }));
     question.value = ''; mode.value = 'auto';
-    await call(() => api.ai.acknowledge(sentDoc.id, id));
+    if (!moved) await call(() => api.ai.acknowledge(sentDoc.id, id));
+    else if (!r.moved) await call(() => api.ai.cancel(sentDoc.id)); // a drag after main replied must not retain its pending turn
     if (mine !== step) return;
     const focused = dlg.contains(document.activeElement);
     show('idle', r.warning);

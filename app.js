@@ -124,8 +124,11 @@ const world = ev => { const p = screen(ev); return { x: (p.x - V.tx) / V.s, y: (
 
 // ---------- history / dirty / files ----------
 const snap = () => JSON.stringify(rootOf(M)); // (the file's model: an independent physical model's lists are part of it)
-let editorRevision = 0; // An edit followed by Undo can restore the bytes, but not the revision.
-function resetHistory() { editorRevision++; hist = [snap()]; hi = 0; lastKey = ''; }
+let editorRevision = 0, contentRevision = 0; // Undo can restore the bytes, but not the revision.
+const revise = (dragOnly = false) => { editorRevision++; if (!dragOnly) contentRevision = editorRevision; };
+const aiMovedSince = ([id, view, revision]) => curDoc.id === id && VIEW === view &&
+  editorRevision > revision && contentRevision <= revision && snap() === hist[hi];
+function resetHistory() { revise(); hist = [snap()]; hi = 0; lastKey = ''; }
 // Consecutive commits with the same key (typing in one field) collapse into one undo step.
 function commit(key = '', { reviewed = false } = {}) {
   if (!isMounted(M)) syncMount(); // (an edit that assigned a copy of the file's model leaves the working model of an independent physical model to be mounted again)
@@ -140,7 +143,7 @@ function commit(key = '', { reviewed = false } = {}) {
   }
   const s = snap();
   if (s !== hist[hi]) {
-    editorRevision++;
+    revise(key === 'drag');
     if (key && key === lastKey && Date.now() - lastT < 1200 && hi === hist.length - 1 && hi > 0) hist[hi] = s;
     else { hist.splice(hi + 1); hist.push(s); hi++; if (hist.length > OPTS.cur['undo.max'] + 1) { hist.shift(); hi--; } }
   }
@@ -159,7 +162,7 @@ function refresh() { // dirty = differs from what was last saved, so undoing bac
 function title() { if (typeof shellUpdate === 'function') shellUpdate(); document.title = !docs.length ? 'Archos DataLabs' : `${repo ? `${M.name || base(repo.dir)} [${repo.branch || 'no branch'}]` : cur ? (OPTS.cur['app.fullPath'] ? cur : base(cur)) : 'Untitled'}${dirty ? ' *' : ''} – Archos DataLabs`; }
 function go(i) {
   if (i < 0 || i >= hist.length) return;
-  if (i !== hi) editorRevision++;
+  if (i !== hi) revise();
   hi = i; restoreM(hist[hi]); lastKey = ''; mode = pend = null;
   if (curDg && !dgObj()) curDg = null;
   if (!ent(M, sel) && !relOf(sel) && !viewOf(sel)) sel = null;
@@ -200,6 +203,7 @@ const DOCS = DOCST.bind({
   recTimer: acc(() => recTimer, v => (recTimer = v), () => 0), repo: acc(() => repo, v => (repo = v), () => null), dirty: acc(() => dirty, v => (dirty = v), () => false),
   hist: acc(() => hist, v => (hist = v), () => []), hi: acc(() => hi, v => (hi = v), () => 0), saved: acc(() => saved, v => (saved = v), () => ''), lastKey: acc(() => lastKey, v => (lastKey = v), () => ''),
   editorRevision: acc(() => editorRevision, v => (editorRevision = v), () => 0),
+  contentRevision: acc(() => contentRevision, v => (contentRevision = v), () => 0),
   lastT: acc(() => lastT, v => (lastT = v), () => 0), notes: acc(() => notes, v => (notes = v), () => []), VIEW: acc(() => VIEW, v => (VIEW = v), () => 'logical'),
   V: acc(() => ({ ...V }), v => Object.assign(V, v), () => ({ s: 1, tx: 0, ty: 0 })), // (V is one object the drawing code holds: its values are copied, never replaced)
   active: acc(() => active, v => { active = v; cv = PANES[v].el; }, () => 0), paneLayout: acc(() => paneLayout, v => (paneLayout = v), () => 'single'),
