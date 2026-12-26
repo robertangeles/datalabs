@@ -60,7 +60,8 @@ module.exports = test => {
       await chat.getByLabel('Exact request').waitFor();
       assert.equal(await answers.locator('button, [aria-label="Exact request"]').count(), 0);
       await press('Send');
-      const accept = review.getByRole('button', { name: 'Accept all (one undo step)' });
+      const acceptName = 'Accept all (one undo step)', rejectName = 'Reject';
+      const accept = review.getByRole('button', { name: acceptName, exact: true });
       await accept.waitFor();
       const request = fake.requests.at(-1).body.toString();
       assert.match(request, /Orders/); assert.doesNotMatch(request, /held_lab/i);
@@ -70,8 +71,21 @@ module.exports = test => {
         assert.equal(await answers.locator('#ai-review, button, [role="button"]').count(), 0);
         console.log('E7: literal HTML and Markdown, unchanged classes and computed styles, no links or images; both answers labelled unverified, review controls separate.');
         assert.match(await review.textContent(), /Orders.*Sales/s);
-        await review.getByRole('button', { name: 'Reject' }).click();
+        const rejectButton = review.getByRole('button', { name: rejectName, exact: true });
+        assert.deepEqual([await accept.innerText(), await rejectButton.innerText()], [acceptName, rejectName],
+          'accessible names must match their visible actions');
+        const cdp = await page.context().newCDPSession(page);
+        const proposalActions = async () => {
+          const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+          return nodes.filter(n => !n.ignored && n.role?.value === 'button' && [acceptName, rejectName].includes(n.name?.value))
+            .map(n => `${n.role.value}: ${n.name.value}`).sort();
+        };
+        const beforeReject = await proposalActions();
+        assert.deepEqual(beforeReject, [`button: ${acceptName}`, `button: ${rejectName}`]);
+        await rejectButton.click();
         await chat.getByText('Rejected. Your model has not changed.').waitFor();
+        const afterReject = await proposalActions();
+        assert.deepEqual(afterReject, [], 'dismissed proposal actions must be absent from the accessibility tree');
         assert.equal(await snapshot(), before);
         await press('Close'); await chat.waitFor({ state: 'hidden' });
         await page.keyboard.press('F1'); await page.click('#ai-ask');
@@ -80,7 +94,7 @@ module.exports = test => {
         assert.equal(await chat.getByRole('button', { name: 'Send', exact: true }).count(), 0);
         assert.equal(fake.requests.length, 3);
         assert.equal(await snapshot(), before);
-        return;
+        return `Chromium AX before Reject: ${JSON.stringify(beforeReject)}; after Reject: ${JSON.stringify(afterReject)}`;
       }
       await accept.click(); await chat.getByText('Changes applied.').waitFor();
       const after = await snapshot();
