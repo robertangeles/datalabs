@@ -73,10 +73,10 @@ test('error truncation never exposes the start of a credential crossing the cap'
   }
 });
 
-test('oversized errors, non-JSON errors and object messages expose status only', () => {
+test('oversized errors, non-JSON errors and object messages expose only status and local guidance', () => {
   for (const body of [JSON.stringify({ error: { message: 'hidden' }, padding: 'é'.repeat(1024) }),
     `not JSON: ${fixture}`, JSON.stringify({ error: { message: { _header: fixture } } })]) {
-    assert.deepEqual(WIRES.chat.parse(500, body, fixture), { error: { class: 'server', msg: 'HTTP 500' } });
+    assert.deepEqual(WIRES.chat.parse(500, body, fixture), { error: { class: 'server', msg: 'HTTP 500: Server error. Wait a moment and preview again.' } });
   }
 });
 
