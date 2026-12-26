@@ -37,6 +37,37 @@ test('the preview is the sent body, and the send row carries the counts', async 
     n_unclassified: 2, n_overridden: 0, turns: 0, sw: { text: false, imported_text: false, literals_masked: true } });
 });
 
+test('DR-13: shipped examples pass default sharing; sensitive typed descriptions stop sharing', async t => {
+  const examples = Object.entries(require('../examples.js'));
+  const { fromJson } = require('../modeljson.js');
+  assert.ok(examples.length > 0);
+  for (const [name, make] of examples) {
+    const { model } = fromJson(make());
+    const r = rig();
+    const { p, out } = await r.turn({ model });
+    assert.equal(out.answer, 'First answer', name);
+    assert.deepEqual(r.dials, [p.body]);
+    assert.ok(r.rows[0].n_sent > 0);
+    assert.equal(r.rows[0].sw.text, false);
+    t.diagnostic(`${name} (${model.name}): default sharing passed, ${r.rows[0].n_sent} tables sent to fake`);
+
+    // Prove the same field is eligible before testing refusal.
+    const entity = model.e[0], safe = 'Example table description.';
+    Object.assign(entity, { d: safe, dtyp: descMark(safe) });
+    const eligible = await rig().api.preview('doc', ask({ model, descriptions: true }));
+    assert.ok(eligible.body.includes(safe));
+
+    const d = 'password=syntheticExampleOnly';
+    Object.assign(entity, { d, dtyp: descMark(d) });
+    const control = rig();
+    const { p: refused } = await control.turn({ model, descriptions: true });
+    assert.ok(!JSON.stringify(refused).includes('syntheticExampleOnly'));
+    assert.deepEqual(refused, { error: `Not sent. Remove credential-like text from the description of ${entity.n} and preview again.` });
+    assert.equal(control.dials.length, 0);
+    t.diagnostic(`${name}: typed description refused without its value, no preview or send`);
+  }
+});
+
 test('DR-9 / T-9b: glossary CSV text stays out of both Assistant request bodies', async t => {
   const glossary = require('../glossary.js'), { REGISTER } = require('../ai-payload.js');
   const model = M(), d = 'Locally typed inventory description.';
