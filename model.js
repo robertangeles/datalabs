@@ -404,10 +404,21 @@ function delRel(M, id) {
   pruneClusters(M); syncConcepts(M);
 }
 
+// Source keys for a foreign key about to become a plain column (aiKey).
+const aiKeysOf = (cols, a) => [...fkKeys(cols, a, x => [x.id, x.sourceId, x.aiFrom, ...(x.aiKey || [])], new Set(a.aiKey))];
+// Columns held back for unknown origin: a table of unknown origin, or hidden by itself. A key copied from one stays held, however long the chain.
+const aiHeldCols = es => new Set(es.flatMap(e => e.a.filter(a => e.aiUnknown || a.aiHide).map(a => a.id)));
+// An independent physical model just received tables or columns that may name no source (a Compare merge, a paste from an untraced model): AI Assistant stops trusting that (see aiView).
+function aiUntrace(M) { if (MOUNTS.has(M)) delete (M.physical.find(p => p.id === mountedId(M)) || {}).aiOrigins; }
+
 // Remove a relationship but keep its columns as ordinary columns (what dropping a foreign key constraint does).
-function detachRel(M, id) {
-  const r = M.r.find(x => x.id === id);
+function detachRel(M, id, { preserveAiKeys = true } = {}) {
+  const r = M.r.find(x => x.id === id), cols = new Map(M.e.flatMap(e => e.a.map(a => [a.id, a])));
+  const held = aiHeldCols(M.e); // the table of unknown origin may be deleted next: the column stays hidden by itself
   M.e.forEach(e => e.a.filter(a => linkOf(a, id)).forEach(a => {
+    const k = aiKeysOf(cols, a);
+    if (k.some(x => held.has(x))) a.aiHide = true;
+    if (preserveAiKeys && k.length) a.aiKey = k;
     const keep = fkLinks(a).filter(l => l.rel !== id); if (keep.length) return setLinks(a, keep); // still serves another relationship
     const notNull = a.pk || a.nn || !r.opt, src = typeSrc(M, a);
     a.t = src.t; if (src.pt) a.pt = { ...src.pt };
@@ -1019,9 +1030,20 @@ const aiMarked = s => !!s && (['confidential', 'restricted'].includes(s.cls) || 
 function aiView(M) {
   const m = MOUNTS.get(M); if (!m) return M;
   const sec = new Map(m.root.e.filter(e => aiMarked(e.sec)).flatMap(e => [e, ...e.a].map(o => [o.id, e.sec])));
-  // A plain column that was a foreign key to a marked key (aiKey) is held back by itself, as the foreign key was.
-  const hide = a => (!a.fk && [].concat(a.aiKey || []).some(x => sec.has(x)) ? { ...a, aiHide: true } : a);
-  const Y = { ...M, e: M.e.map(e => { const id = [e, ...e.a].flatMap(o => [o.sourceId, o.aiFrom]).find(x => sec.has(x)); return { ...e, a: e.a.map(hide), ...(id ? { sec: sec.get(id) } : {}) }; }),
+  const cols = new Map(m.root.e.flatMap(e => e.a.map(a => [a.id, a])));
+  const origins = o => [o.sourceId, o.aiFrom].filter(Boolean);
+  // A plain column that was a foreign key to a marked key is held back by itself, as the foreign key was: recorded (aiKey), or still a foreign key in the logical model.
+  const keys = a => [].concat(a.aiKey || [], ...origins(a).map(x => (cols.has(x) ? [...fkKeys(cols, cols.get(x), k => [k.id])] : [])));
+  // A physical model made independent before origins were recorded (no aiOrigins) may hold copies of marked columns that name no source: while any table is marked, such a table is held back.
+  const old = sec.size && !(m.root.physical.find(p => p.id === m.id) || {}).aiOrigins;
+  const unknown = e => old && (e.a.length ? !e.a.every(a => origins(a).some(x => cols.has(x))) : !origins(e).some(x => m.root.e.some(l => l.id === x)));
+  // The key of a table held back as unknown stays in with it: a plain copy of that key is hidden as a marked one is.
+  const held = aiHeldCols(M.e.map(e => (unknown(e) ? { ...e, aiUnknown: true } : e)));
+  const hide = a => {
+    const { aiKey, ...c } = a; // independent origins are resolved here, not against the projected physical tables
+    return !a.fk && keys(a).some(x => sec.has(x) || held.has(x)) ? { ...c, aiHide: true } : aiKey ? c : a;
+  };
+  const Y = { ...M, e: M.e.map(e => { const id = [e, ...e.a].flatMap(origins).find(x => sec.has(x)); return { ...e, a: e.a.map(hide), ...(id ? { sec: sec.get(id) } : unknown(e) ? { aiUnknown: true } : {}) }; }),
     physical: M.physical.map(({ owned, ...q }) => q) }; // a plain copy that still holds the owned lists does not validate, so MCP would refuse it
   delete Y.udm;
   return Y;
@@ -1135,10 +1157,18 @@ function copyEntities(M, ids) {
   const set = new Set(ids), es = M.e.filter(e => set.has(e.id)), rs = M.r.filter(r => set.has(r.p) && set.has(r.c)), keepRel = new Set(rs.map(r => r.id));
   const out = { app: 'archos-datalabs', ents: [], rels: JSON.parse(JSON.stringify(rs)), domains: [] }, doms = new Set();
   const scs = (M.sc || []).filter(c => rs.some(r => r.sc === c.id)); if (scs.length) out.sc = JSON.parse(JSON.stringify(scs)); // the clusters of the copied subtype links
+  if (!MOUNTS.has(M) || !(M.physical.find(p => p.id === mountedId(M)) || {}).aiOrigins) out.untraced = true;
+  // What AI Assistant holds back here travels with the copy: another project cannot look it up by id.
+  const V = aiView(M), seen = new Map(V.e.map(e => [e.id, e])), secret = new Set([...(MOUNTS.get(M)?.root || M).e.filter(e => aiMarked(e.sec)), ...V.e.filter(e => e.aiUnknown)].flatMap(e => e.a.map(a => a.id)));
+  const cols = new Map(M.e.flatMap(x => x.a.map(a => [a.id, a]))), held = aiHeldCols(V.e);
   for (const e of es) {
-    const c = JSON.parse(JSON.stringify(e)); delete c.lock;
+    const c = JSON.parse(JSON.stringify(e)), v = seen.get(e.id), hidden = new Set(v.a.filter(a => a.aiHide).map(a => a.id)); delete c.lock;
+    if (aiMarked(v.sec)) c.sec = JSON.parse(JSON.stringify(v.sec));
+    if (v.aiUnknown) c.aiUnknown = true;
     for (const a of c.a) {
-      if (a.fk && !fkLinks(a).every(l => keepRel.has(l.rel))) { const src = M.e.flatMap(x => x.a).find(x => x.id === a.id); a.t = type(M, src); const pt = typeSrc(M, src).pt; if (pt) a.pt = { ...pt }; delete a.fk; }
+      if (a.fk && !fkLinks(a).every(l => keepRel.has(l.rel))) { const src = cols.get(a.id), k = aiKeysOf(cols, a); if (k.length) a.aiKey = k; a.t = type(M, src); const pt = typeSrc(M, src).pt; if (pt) a.pt = { ...pt }; delete a.fk; }
+      if (!a.fk && (a.aiKey || []).some(x => held.has(x))) a.aiHide = true; // (the paste target may know the columns between: they do not make it traced)
+      if (hidden.has(a.id) || (!a.fk && (a.aiKey || []).some(x => secret.has(x)))) a.aiHeld = true;
       if (a.dom) doms.add(a.dom);
     }
     out.ents.push(c);
@@ -1154,6 +1184,8 @@ function pasteEntities(M, clip, dx = 40, dy = 40) {
   for (const e of copy.ents) { emap.set(e.id, uid()); for (const a of e.a) amap.set(a.id, uid()); }
   for (const r of copy.rels || []) rmap.set(r.id, uid());
   const made = [];
+  if (copy.untraced && copy.ents.length) aiUntrace(M);
+  const known = new Set((MOUNTS.get(M)?.root || M).e.filter(e => !e.aiUnknown).flatMap(e => e.a.map(a => a.id)));
   for (const e of copy.ents) {
     const was = e.n; let n = was, k = 1; while (have.has(n.toLowerCase())) n = `${was}_${k++}`; // A pasted copy is named <Name>_<n>, the next free n (a name that is free, e.g. after Cut, is kept)
     have.add(n.toLowerCase()); if (n !== was) delete e.pn;
@@ -1162,7 +1194,7 @@ function pasteEntities(M, clip, dx = 40, dy = 40) {
     if (sfx && e.a.some(a => a.pk)) e.pkn = (e.pkn || 'PK' + e.no) + sfx;
     if (sfx) for (const k2 of ['idx', 'ak']) for (const x of e[k2] || []) { x.n += sfx; delete x.pn; }
     delete e.no; // a pasted entity gets its own constraint number
-    delete e.sourceId; for (const a of e.a) { if (a.sourceId) a.aiFrom = a.aiFrom || a.sourceId; delete a.sourceId; delete a.dsave; delete a.rnm; } for (const k2 of ['idx', 'ak']) for (const x of e[k2] || []) delete x.sourceId; // (a copy made in an independent physical model exists only there: it is not made from the logical table its original was)
+    delete e.sourceId; for (const a of e.a) { if (a.sourceId) a.aiFrom = a.aiFrom || a.sourceId; delete a.sourceId; delete a.dsave; delete a.rnm; if (a.aiHeld && ![a.aiFrom, ...(a.aiKey || [])].some(x => known.has(x))) a.aiHide = true; delete a.aiHeld; } for (const k2 of ['idx', 'ak']) for (const x of e[k2] || []) delete x.sourceId; // (a copy made in an independent physical model exists only there: it is not made from the logical table its original was)
     e.n = n; e.id = emap.get(e.id); e.x = Math.round(e.x + dx); e.y = Math.round(e.y + dy);
     for (const a of e.a) {
       a.id = amap.get(a.id); if (a.fk) { const mp = l => ({ ...l, rel: rmap.get(l.rel), ref: amap.get(l.ref) }); setLinks(a, fkLinks(a).map(mp)); } if (a.dom) { if (dmap.has(a.dom)) a.dom = dmap.get(a.dom); else delete a.dom; }
@@ -1812,4 +1844,4 @@ function cleanMacroView(v) {
   return o;
 }
 
-if (typeof module !== 'undefined') module.exports = { descMark, markTyped, submodelScope, identRing, ORA_STORE_NUMS, ORA_STORE_FLAGS, ORA_PART_TYPES, armDup, armRel, dupAsks, keepCounters, burnRelNo, colNameFor, setFkCol, tableNameFor, tableNameProblem, placeFk, attrOrder, keysFirst, setAttrOrder, cleanMacroView, propSets, propsProblem, copyYear, PP_NH, setPlatform, platProblem, migratePlatforms, DRAW_ARROWS, DRAW_LINES, DRAW_SHAPES, drawProblem, dropDraw, pruneDraw, CX_ENT_LIST, CX_ATTR_LIST, COLOR_ROLES, COLOR_INHERIT, ENT_CATS, colorsProblem, FONT_ROLES, fontsProblem, fkNul, parentKey, newEntNo, entNameProblem, entNameMax, ENT_NAME_LEN, fkLinks, fkKeys, linkOf, fkCols, setLinks, syncFks, numberObjects, fkPlan, termText, copyEntities, pasteEntities, PROC_KINDS, PRIVS, SEC_CLASSES, ATT_TYPES, entityExtraProblem, syncPhysical, activatePhysical, ensurePhysical, addPhysical, delPhysical, physicalView, withOwned, activeView, isOwned, ownedProblem, mountOwned, aiView, rootOf, isMounted, mountedId, ownedSources, OWN_PARTS, OWN_LOGICAL, relatedOf, createSubmodel, setSubmodelMembers, submodelKids, submodelTree, delSubmodel, conOf, crelOf, syncConcepts, addConcept, addCrel, delCrel, delConcept, genConcepts, realize, realizeConcept, realizeRel, pruneFlows, pruneLineage, migrateLineage, ruleValueProblem, SRC_TYPES, RULE_TYPES, RULE_TEXT_TYPES, CONN_KEYS, LINEAGE_LIMITS, delSystem, separatorLine, CLIENTWORD, joinClientLines, TARGETS, CONTROL, fragmentProblem, viewProblem, balanced, rawProblems, uid, ent, attr, root, domainOf, udtOf, typeSrc, type, ATT_VT, addRel, setRelType, setRole, deleteRel, relType, relOpt, relChildOpt, relCard, relCardN, relIsOneToOne, relCardText, relFkPairs, setRelCard, migrateRels, REL_NAME, resolveNM, delAttr, delRel, detachRel, delEntity, delView, delDomain, delDomainFolder, setIdent, setSub, CAP_PER, PRINCIPAL, validate, SUB_DEFAULT_MEM, SUB_TYPE_TEXT, SUB_MEM_TEXT, SUB_OWN_KEY_WARNING, clusterOf, clusterRels, subtypeLink, clusterText, subtypeProblem, addSubtypes, addToCluster, removeFromCluster, delCluster, setCluster, dissolveSubtype, pruneClusters, migrateSubtypes, demoteOwnKeys, viewById, viewCycle, isStructured, viewAlias, newViewName, addViewTable, addView, addViewRel, delViewRel, dropViewSource, syncViewRels, viewReads, udmProblem, pruneUdm, udmIds, UDM_MAX };
+if (typeof module !== 'undefined') module.exports = { aiUntrace, aiHeldCols, descMark, markTyped, submodelScope, identRing, ORA_STORE_NUMS, ORA_STORE_FLAGS, ORA_PART_TYPES, armDup, armRel, dupAsks, keepCounters, burnRelNo, colNameFor, setFkCol, tableNameFor, tableNameProblem, placeFk, attrOrder, keysFirst, setAttrOrder, cleanMacroView, propSets, propsProblem, copyYear, PP_NH, setPlatform, platProblem, migratePlatforms, DRAW_ARROWS, DRAW_LINES, DRAW_SHAPES, drawProblem, dropDraw, pruneDraw, CX_ENT_LIST, CX_ATTR_LIST, COLOR_ROLES, COLOR_INHERIT, ENT_CATS, colorsProblem, FONT_ROLES, fontsProblem, fkNul, parentKey, newEntNo, entNameProblem, entNameMax, ENT_NAME_LEN, fkLinks, fkKeys, linkOf, fkCols, setLinks, syncFks, numberObjects, fkPlan, termText, copyEntities, pasteEntities, PROC_KINDS, PRIVS, SEC_CLASSES, ATT_TYPES, entityExtraProblem, syncPhysical, activatePhysical, ensurePhysical, addPhysical, delPhysical, physicalView, withOwned, activeView, isOwned, ownedProblem, mountOwned, aiView, rootOf, isMounted, mountedId, ownedSources, OWN_PARTS, OWN_LOGICAL, relatedOf, createSubmodel, setSubmodelMembers, submodelKids, submodelTree, delSubmodel, conOf, crelOf, syncConcepts, addConcept, addCrel, delCrel, delConcept, genConcepts, realize, realizeConcept, realizeRel, pruneFlows, pruneLineage, migrateLineage, ruleValueProblem, SRC_TYPES, RULE_TYPES, RULE_TEXT_TYPES, CONN_KEYS, LINEAGE_LIMITS, delSystem, separatorLine, CLIENTWORD, joinClientLines, TARGETS, CONTROL, fragmentProblem, viewProblem, balanced, rawProblems, uid, ent, attr, root, domainOf, udtOf, typeSrc, type, ATT_VT, addRel, setRelType, setRole, deleteRel, relType, relOpt, relChildOpt, relCard, relCardN, relIsOneToOne, relCardText, relFkPairs, setRelCard, migrateRels, REL_NAME, resolveNM, delAttr, delRel, detachRel, delEntity, delView, delDomain, delDomainFolder, setIdent, setSub, CAP_PER, PRINCIPAL, validate, SUB_DEFAULT_MEM, SUB_TYPE_TEXT, SUB_MEM_TEXT, SUB_OWN_KEY_WARNING, clusterOf, clusterRels, subtypeLink, clusterText, subtypeProblem, addSubtypes, addToCluster, removeFromCluster, delCluster, setCluster, dissolveSubtype, pruneClusters, migrateSubtypes, demoteOwnKeys, viewById, viewCycle, isStructured, viewAlias, newViewName, addViewTable, addView, addViewRel, delViewRel, dropViewSource, syncViewRels, viewReads, udmProblem, pruneUdm, udmIds, UDM_MAX };

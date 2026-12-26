@@ -3,10 +3,11 @@ const { randomUUID, createHash } = require('node:crypto');
 const { redact } = require('./ai-redact.js');
 
 const AUDIT_WARNING = 'The answer arrived, but the AI log could not be updated.';
+const sameEndpoint = (a, b) => !!a && !!b && a.host === b.host && a.port === b.port;
 
 // binding(provider) is ai-credentials' guard: null unless ai.on, current terms and a keyring key (Local: server settings, no key).
 // audit is the ai-audit writer; send is ai-transport's send. app is the version for audit rows.
-function createAiAdmission({ binding, audit, send, app }) {
+function createAiAdmission({ binding, localServer, audit, send, app }) {
   const reviewed = new Map(); // docId -> the only admissible preview
   const refused = () => ({ error: 'Not sent. Preview the request again.' });
 
@@ -14,22 +15,26 @@ function createAiAdmission({ binding, audit, send, app }) {
     // The caller has already run the payload checks on body; these exact bytes are what may leave.
     // meta: extra send-row fields. parse: the provider's reply parser, run here because only here is the key known.
     preview(docId, { provider, model, path, body, meta, parse }) {
+      const local = provider === 'local';
+      const server = local && localServer?.();
+      if (local && !server) return { error: 'The local server is not configured.' };
+      const endpoint = server ? { host: server.host, port: server.port } : null;
       const previewId = randomUUID();
-      reviewed.set(docId, { previewId, provider, model, path, body, meta, parse });
-      return { previewId, body };
+      reviewed.set(docId, { previewId, provider, model, path, body, meta, parse, endpoint });
+      return { previewId, body, ...(endpoint && { localEndpoint: `${endpoint.host}:${endpoint.port}` }) };
     },
     invalidate: docId => { reviewed.delete(docId); },
     async send(docId, previewId, signal) {
       const entry = reviewed.get(docId);
       if (!entry || entry.used || entry.previewId !== previewId) return refused();
       entry.used = true; // consumed before the first await
-      const { provider, model, path, body, meta, parse } = entry;
+      const { provider, model, path, body, meta, parse, endpoint } = entry;
       // A newer preview, invalidate or abort during an await cancels this one.
       const stale = () => reviewed.get(docId) !== entry || signal?.aborted;
       const local = provider === 'local';
       try {
         const key = await binding(provider);
-        if (!key || stale()) return refused();
+        if (!key || stale() || (local && !sameEndpoint(key, endpoint))) return refused();
         if (!local && (!key.value || body.includes(key.value) || body.includes(JSON.stringify(key.value).slice(1, -1)))) return refused();
         const row = (event, extra) => ({ v: 1, ts: new Date().toISOString(), app, event, req: previewId, provider, model, ...extra });
         const sent = row('send', { ...meta, route: local ? 'local' : 'api_key', bytes_out: Buffer.byteLength(body),
@@ -37,7 +42,7 @@ function createAiAdmission({ binding, audit, send, app }) {
         if ((await audit.append(sent))?.ok !== true) return { error: 'Not sent. The AI log cannot be written.' };
         // Consent, the key or the local server may have changed while the log was written.
         const current = await binding(provider).catch(() => null);
-        const same = !!current && (local ? current.host === key.host && current.port === key.port : current.value === key.value);
+        const same = local ? sameEndpoint(current, endpoint) : current?.value === key.value;
         if (!same || stale()) {
           await audit.append(row('cancelled', { error: 'cancelled' })); // nothing left the machine
           return refused();

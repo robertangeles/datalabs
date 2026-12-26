@@ -661,3 +661,85 @@ test('columns a mapping copied or a paste duplicated keep the marking of their s
   M.e[0].sec = { pii: true };
   assert.doesNotMatch(build(aiView(Y), null, { descriptions: true }).payload, /Diagnosis|HealthRecord|Secret clinical/);
 });
+
+test('a model made independent before origins were recorded holds back what it cannot trace', () => {
+  const { materialize } = require('../ddl.js'), { mountOwned, aiView, addRel, syncFks, numberObjects } = require('../model.js');
+  const table = (id, n, ...extra) => ({ id, n, x: 0, y: 0, a: [{ id: `${id}k`, n: `${n}Id`, t: 'INT', pk: true }, ...extra] });
+  const M = { name: 'Clinic', target: 'postgres', seq: { e: 0, r: 0 }, r: [], e: [table('h', 'HealthRecord', { id: 'dx', n: 'DiagnosisCode', t: 'INT' }), table('v', 'Visit'), table('o', 'Room'), table('w', 'Ward')] };
+  assert.ok(addRel(M, 'h', 'v')); syncFks(M); numberObjects(M);
+  materialize(M);
+  // As made by an older build: no marker, a copied column that names no source, a key column turned plain without aiKey.
+  delete M.physical[0].aiOrigins;
+  const Y = mountOwned(M), named = n => Y.e.find(e => e.n === n);
+  named('Room').a.push({ id: 'c1', n: 'DiagnosisCode', t: 'INT', sourceId: null });
+  const arrived = named('Visit').a.find(a => a.fk); delete arrived.fk; delete arrived.aiKey; Y.r.length = 0;
+  assert.match(build(aiView(Y), null, {}).payload, /DiagnosisCode/, 'nothing marked: sent as before');
+  M.e[0].sec = { cls: 'restricted' };
+  const r = build(aiView(Y), null, {});
+  assert.doesNotMatch(r.payload, /DiagnosisCode|HealthRecord|Room/);
+  assert.match(r.payload, /Ward/);
+  assert.match(r.payload, /Visit/);
+  assert.deepEqual(r.unknown, ['Room']);
+  assert.equal(validate(structuredClone(aiView(Y))), null);
+});
+
+test('a relationship drawn in an independent model and then dropped keeping its column does not send the marked key name', () => {
+  const { materialize } = require('../ddl.js'), { mountOwned, aiView, addRel, syncFks, detachRel, delEntity } = require('../model.js');
+  const table = (id, n) => ({ id, n, x: 0, y: 0, a: [{ id: `${id}k`, n: `${n}Id`, t: 'INT', pk: true }] });
+  for (const drop of ['relationship', 'parent table']) {
+    const M = { name: 'Clinic', target: 'postgres', seq: { e: 0, r: 0 }, r: [], e: [table('h', 'HealthRecord'), table('o', 'Room')] };
+    materialize(M);
+    const Y = mountOwned(M), named = n => Y.e.find(e => e.n === n);
+    assert.ok(addRel(Y, named('HealthRecord').id, named('Room').id)); syncFks(Y);
+    if (drop === 'relationship') detachRel(Y, Y.r[0].id); else delEntity(Y, named('HealthRecord').id, { native: true });
+    M.e[0].sec = { cls: 'restricted' };
+    assert.match(JSON.stringify(named('Room')), /"HealthRecordId"/, drop);
+    const r = build(aiView(Y), null, {});
+    assert.doesNotMatch(r.payload, /HealthRecordId/, drop);
+    assert.match(r.payload, /Room/, drop);
+  }
+});
+
+test('a column dragged out of a held table, or a key copied from one, is not sent', () => {
+  const { materialize } = require('../ddl.js'), { mountOwned, aiView, addRel, syncFks, delEntity } = require('../model.js'), { drop } = require('../attrmove.js');
+  const table = (id, n) => ({ id, n, x: 0, y: 0, a: [{ id: `${id}k`, n: `${n}Id`, t: 'INT', pk: true }] });
+  for (const logical of [true, false]) for (const source of ['foreign key', 'own column']) for (const copy of [true, false]) {
+    const why = `logical ${logical}, ${source}, copy ${copy}`;
+    let M = { name: 'Clinic', target: 'postgres', seq: { e: 0, r: 0 }, r: [], e: [table('h', 'HealthRecord'), table('v', 'Visit'), table('o', 'Room')] };
+    if (!logical) { materialize(M); M = mountOwned(M); }
+    const [held, visit, room] = M.e;
+    assert.ok(addRel(M, held.id, visit.id), why); syncFks(M);
+    held.aiUnknown = true;
+    const col = source === 'own column' ? held.a[0] : visit.a.find(a => a.fk);
+    assert.ok(drop(M, col.id, room.id, { copy, area: 'nonkey', after: null }).id, why);
+    const sent = () => build(aiView(M), null, {}).payload;
+    assert.doesNotMatch(sent(), /HealthRecord/, why);
+    delEntity(M, held.id, { native: true });
+    assert.equal(validate(structuredClone(aiView(M))), null, why);
+    assert.match(JSON.stringify(M.e), /HealthRecordId/, why);
+    assert.doesNotMatch(sent(), /HealthRecord/, `${why}, parent deleted`);
+    assert.match(sent(), /Room/, why);
+  }
+});
+
+test('a held key stays held in a grandchild that is copied or detached', () => {
+  const { materialize } = require('../ddl.js'), { mountOwned, aiView, addRel, syncFks, delEntity, detachRel, copyEntities, pasteEntities } = require('../model.js');
+  const table = (id, n) => ({ id, n, x: 0, y: 0, a: [{ id: `${id}k`, n: `${n}Id`, t: 'INT', pk: true }] });
+  for (const logical of [true, false]) for (const orphan of [false, true]) for (const step of ['copy', 'detach']) {
+    if (!orphan && step === 'detach') continue; // the held parent is still there
+    const why = `logical ${logical}, parent deleted ${orphan}, ${step}`;
+    let M = { name: 'Clinic', target: 'postgres', seq: { e: 0, r: 0 }, r: [], e: [table('h', 'HealthRecord'), table('w', 'Ward'), table('b', 'Bed')] };
+    if (!logical) { materialize(M); M = mountOwned(M); }
+    const [held, ward, bed] = M.e;
+    for (const [p, c] of [[held, ward], [ward, bed]]) assert.ok(addRel(M, p.id, c.id, { ident: true }), why);
+    syncFks(M);
+    held.aiUnknown = true;
+    if (orphan) delEntity(M, held.id, { native: true });
+    if (step === 'detach') detachRel(M, M.r.find(r => r.c === bed.id).id);
+    else pasteEntities(M, copyEntities(M, [bed.id]));
+    assert.equal(validate(structuredClone(aiView(M))), null, why);
+    const sent = build(aiView(M), null, {}).payload;
+    assert.doesNotMatch(sent, /HealthRecord/, why);
+    assert.match(sent, /Ward/, why);
+  }
+});
