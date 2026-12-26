@@ -3,7 +3,7 @@ const { cmd, launch, stub, tmp, until } = require('../helpers');
 const { createProvider, status, huge, hang, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
-  test('ai compare: E8 provider 429 shows bounded recovery advice and preserves unsaved edits', () => run('rate'));
+  test('ai compare: E8 provider 429 recovers only after an explicit resend', () => run('rate'));
   test('ai compare: E8 oversized reply preserves unsaved edits and allows retry', () => run('oversize'));
   test('ai compare: E8 provider 500 preserves unsaved edits and allows retry', () => run('server'));
   test('ai compare: K-ERR-1 oversized error body shows only local advice before explicit retry', () => run('largeError'));
@@ -31,7 +31,7 @@ module.exports = test => {
       else if (largeError) fake.script(status(500, oversized), answer(retry));
       else if (scenario === 'oversize') fake.script(huge(limit + 1), answer(retry));
       else if (server) fake.script(status(500, { error: { message: `${'busy '.repeat(80)}${marker}` } }), answer(retry));
-      else fake.script(status(429, response));
+      else fake.script(status(429, response), answer(retry));
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
@@ -65,7 +65,8 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       await chat.getByLabel('Model name').fill('synthetic-model');
-      await chat.getByLabel('Question').fill('Describe the compared model');
+      const question = 'Describe the compared model';
+      await chat.getByLabel('Question').fill(question);
       await button('Preview').click(); await button('Send').waitFor();
       const preview = await chat.getByLabel('Exact request').textContent();
       assert.ok(preview.includes(copied.n), 'preview includes the Compare copy');
@@ -146,14 +147,40 @@ module.exports = test => {
       assert.equal(fake.count, 1, 'returning to the model did not retry');
       assert.deepEqual(await modelState(), before, 'same model, exact snapshot bytes and unsaved edit');
       assert.deepEqual(fs.readFileSync(dest), diskBefore, 'destination file bytes unchanged');
-      const audit = fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8');
-      for (const text of [marker, advice, 'quota quota']) assert.ok(!audit.includes(text), 'audit must exclude provider text');
-      const events = audit.trim().split('\n').map(line => JSON.parse(line)).filter(row => row.req);
+      const readAudit = () => {
+        const audit = fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8');
+        for (const text of [question, marker, advice, 'quota quota', retry]) {
+          assert.ok(!audit.includes(text), 'audit must exclude question and provider text');
+        }
+        return audit.trim().split('\n').map(line => JSON.parse(line)).filter(row => row.req);
+      };
+      const events = readAudit();
       assert.deepEqual(events.map(row => row.event), ['send', 'error']);
       const [send, { v, ts, app: version, event, req, provider, model: modelName, ...detail }] = events;
       assert.equal(req, send.req);
       assert.deepEqual(detail, { error: 'rate', http: 429, bytes_in: Buffer.byteLength(JSON.stringify(response)) });
-      console.log(`E8: one loopback 429; ${displayed.length}-character status retained recovery advice and omitted the marker. Design ribbon responded; snapshot and file bytes unchanged; audit error=rate, no provider text.`);
+
+      await page.keyboard.press('F1'); await page.click('#ai-ask');
+      await chat.waitFor();
+      assert.equal(await chat.getByLabel('Question').inputValue(), question, 'the failed question remains available');
+      const visibleAnswer = chat.getByText(retry, { exact: true });
+      assert.equal(await visibleAnswer.count(), 0);
+      await button('Preview').click(); await button('Send').waitFor();
+      assert.equal(await chat.getByLabel('Exact request').textContent(), preview);
+      assert.equal(fake.count, 1, 'reopening and previewing did not resend');
+      await button('Send').click();
+      await visibleAnswer.waitFor();
+      await button('Preview').waitFor();
+      assert.equal(await visibleAnswer.count(), 1);
+      assert.equal(fake.count, 2, 'one explicit resend');
+      assert.deepEqual(fake.requests[1].body, Buffer.from(preview));
+      const after = readAudit();
+      assert.deepEqual(after.map(row => row.event), ['send', 'error', 'send', 'answer']);
+      assert.notEqual(after[2].req, send.req);
+      assert.equal(after[3].req, after[2].req);
+      assert.deepEqual(await modelState(), before);
+      assert.deepEqual(fs.readFileSync(dest), diskBefore);
+      console.log(`E8: one loopback 429 before explicit resend; ${displayed.length}-character recovery status; Design ribbon responded. Audit error=rate, http=429; no question or provider text. One approved resend: ${fake.count} total requests, one visible answer, model and file unchanged.`);
     } finally {
       try { await app?.close(); } finally { await fake.close(); }
     }
