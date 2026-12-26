@@ -320,13 +320,13 @@ test('missing model structure or an unrecognised scope fails closed', () => {
   assert.deepEqual(catalog(build({ e: [], r: [] }).payload), { e: [], r: [] });
 });
 
-function unregistered(data, kind, at = 'M', requiredClass) {
+function unregistered(data, kind, at = 'M', requiredClass, register = REGISTER) {
   if (kind === '*' || !data || typeof data !== 'object') return [];
-  if (Array.isArray(data)) return data.flatMap(v => unregistered(v, kind.replace(/\[\]$/, ''), at + '[]', requiredClass));
+  if (Array.isArray(data)) return data.flatMap(v => unregistered(v, kind.replace(/\[\]$/, ''), at + '[]', requiredClass, register));
   return Object.entries(data).flatMap(([key, v]) => {
-    const loc = `${at}.${key}`, field = REGISTER[kind]?.[key];
+    const loc = `${at}.${key}`, field = register[kind]?.[key];
     const valid = field && (requiredClass ? field.cls === requiredClass && field.shape !== '*' : /^[STICPGX]$/.test(field.cls));
-    return valid ? unregistered(v, field.shape, loc, requiredClass) : [loc];
+    return valid ? unregistered(v, field.shape, loc, requiredClass, register) : [loc];
   });
 }
 
@@ -348,7 +348,10 @@ test('T-3: model files and shared model factories have no unregistered fields', 
 });
 
 test('T-3: populated dictionary declarations and bindings are registered but do not change the payload', () => {
-  const M = full(), original = build(M, null, registerTestPolicy);
+  const M = full(), entity = M.e[0], attr = entity.a[1], domain = M.domains[0];
+  for (const obj of [M, entity, attr, M.r[0]]) delete obj.zz_new;
+  delete entity.sec.law; // Exercise the eligible domain reference under default exclusions.
+  const original = build(M);
   const id = key => `ZZ_dict_${key}_ZZ`;
   const binding = key => [{ id: id(key), v: id(`${key}_value`) }];
   const comments = key => [{ t: id(`${key}_comment`), u: id(`${key}_author`), d: '2042-01-02' }, id(`${key}_legacy`)];
@@ -361,23 +364,39 @@ test('T-3: populated dictionary declarations and bindings are registered but do 
         d: id('list_description'), ab: binding('property'), cmt: comments('list') },
       { id: id('range'), n: id('range_name'), k: 'range', min: '10', max: '20' },
     ],
-    udts: [{ id: id('type'), n: id('type_name'), t: 'INTEGER', df: defaults.id, ru: id('rule') }],
+    udts: [{ id: id('type'), n: id('type_name'), t: 'NUMERIC(17, 4)', df: defaults.id, ru: id('rule') }],
     nsts: [{ id: id('naming'), n: id('naming_name') }],
     atypes: [{ id: id('property_type'), n: id('property_type_name'), use: ['attribute'] }],
     atts: [{ id: id('property'), ty: id('property_type'), n: id('property_name'), vt: 'text' }],
     sectypes: [{ id: id('security_type'), n: id('security_type_name') }],
     secprops: [{ id: id('security'), ty: id('security_type'), n: id('security_name'), vt: 'text' }],
   });
-  for (const obj of [M.e[0], M.e[0].a[1], M.domains[0]]) Object.assign(obj, {
+  for (const obj of [entity, attr, domain]) Object.assign(obj, {
     df: defaults.id, ru: id('rule'), rv: id('values'), udt: id('type'), rt: "@var <> 'ZZ_inline_rule_ZZ'",
     frz: true, nt: id('naming'), ab: binding('property'), sv: binding('security'),
   });
   assert.equal(validate(M), null);
   assert.deepEqual(unregistered({ refvals: M.refvals }, 'M', 'M', 'X'), []);
-  const unknown = ['M.zz_new', 'M.e[].zz_new', 'M.e[].a[].zz_new', 'M.r[].zz_new'];
-  assert.deepEqual([...new Set(unregistered(M, 'M'))].sort(), unknown.sort());
+  const checkCoverage = (register = REGISTER) => assert.deepEqual([...new Set(unregistered(M, 'M', 'M', undefined, register))].sort(), []);
+  checkCoverage();
+  for (const [kind, key, missing] of [
+    ['GovernanceBinding', 'v', ['M.domains[].ab[].v', 'M.domains[].sv[].v', 'M.e[].a[].ab[].v', 'M.e[].a[].sv[].v', 'M.e[].ab[].v', 'M.e[].sv[].v']],
+    ['DictionaryBinding', 'v', ['M.defaults[].ab[].v', 'M.refvals[].ab[].v']],
+    ['DictionaryComment', 't', ['M.defaults[].cmt[].t', 'M.refvals[].cmt[].t']],
+    ['DictionaryExpression', 'x', ['M.defaults[].x', 'M.rules[].x']],
+  ]) {
+    const { [key]: omitted, ...rest } = REGISTER[kind];
+    assert.ok(omitted, `${kind}.${key}`);
+    assert.throws(() => checkCoverage({ ...REGISTER, [kind]: rest }), { code: 'ERR_ASSERTION', actual: missing, expected: [] });
+  }
   for (const freeText of [false, true]) for (const item10 of [false, true]) {
-    const { payload, sentText, aliasMap } = build(M, null, { ...registerTestPolicy, freeText, item10 });
+    const { payload, sentText, aliasMap } = build(M, null, { freeText, item10 });
+    const wire = catalog(payload), wireDomain = wire.domains.find(d => d.n === domain.n);
+    const wireAttr = wire.e.find(e => e.n === entity.n)?.a.find(a => a.n === attr.n);
+    assert.ok(wireDomain?.id);
+    assert.equal(wireAttr?.dom, wireDomain.id);
+    assert.equal(wireAttr.t, attr.t);
+    assert.doesNotMatch(payload, /ZZ_dict_|ZZ_default_expr_ZZ|ZZ_rule_expr_ZZ|ZZ_inline_rule_ZZ|NUMERIC\(17, 4\)/);
     assert.equal(payload, original.payload);
     assert.deepEqual(sentText, new Set());
     assert.deepEqual(aliasMap, original.aliasMap);
