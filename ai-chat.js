@@ -45,10 +45,11 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   }
   const chats = new WeakMap(); // document -> its answered turns, for this run only
   let doc, base = null, starter = '', previewId = '', step = 0, answered = null, handed = null; // handed: a panel's unsent question and the draft it covered. answered: who else gets the next answer. step: a reply from an earlier step (closed, cancelled) is ignored
-  let guideDone;
+  let guideDone, localDefault = '';
 
   const notice = el('p', { role: 'status' }), said = el('p', { role: 'status' }), turns = el('div', {});
   const provider = el('select', { ariaLabel: 'Provider' }), model = el('input', { ariaLabel: 'Model name', placeholder: 'Model name' });
+  provider.onchange = () => { model.value = provider.value === 'local' && localDefault ? localDefault : model.value === localDefault ? '' : model.value; };
   const mode = el('select', { ariaLabel: 'Mode' }, el('option', { value: 'auto', textContent: 'Detect intent' }), el('option', { value: 'ask', textContent: 'Ask' }), el('option', { value: 'propose', textContent: 'Change model' }));
   const question = el('textarea', { ariaLabel: 'Question', placeholder: 'Ask about the model or describe a change', rows: 6 });
   const body = el('pre', { tabIndex: 0, ariaLabel: 'Exact request' }), size = el('p', {}), destination = el('p', {}), intent = el('p', {});
@@ -233,6 +234,11 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     share.checked = shared.has(M.e);
     provider.replaceChildren(...Object.entries({ local: 'the local model', ...AI_HOSTED }).filter(([id]) => terms[id]).map(([value, textContent]) => el('option', { value, textContent })));
     if (terms[was]) provider.value = was;
+    const nextLocal = saved['ai.localModel'] || '';
+    if (provider.value !== was || (provider.value === 'local' && localDefault !== nextLocal)) {
+      model.value = provider.value === 'local' ? nextLocal : '';
+    }
+    localDefault = nextLocal;
     show('idle', provider.value ? '' : 'Set up a provider first: Help, then AI Assistant setup.');
     dlg.showModal();
     if (start) { guideDone = start.done; question.focus(); }

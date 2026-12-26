@@ -9,8 +9,8 @@ const { createAiAdmission } = require('./ai-admission.js');
 const { createAiSessions } = require('./ai-sessions.js');
 const { createAudit } = require('./ai-audit.js');
 const { createAiMcp } = require('./ai-mcp.js');
-const { send } = require('./ai-transport.js');
-const { PROVIDER_TERMS, TARGETS } = require('./ai-providers.js');
+const { send, localModels } = require('./ai-transport.js');
+const { PROVIDER_TERMS, TARGETS, selectableModel } = require('./ai-providers.js');
 
 // Adds the setup dialog and Help articles to the first window (the app's own).
 const loadPage = app => app.once('browser-window-created', (_event, win) => win.webContents.on('did-finish-load', () => win.webContents.executeJavaScript(`
@@ -29,7 +29,7 @@ function salt(userData) {
 function createAiHandlers({ app, dialog, window, safeStorage, userData, read, write, getSecret, setSecret, revokeSecret, openDocs }) {
   loadPage(app);
   // A Turn off that could not be saved still counts as off until a later save works.
-  let latched = false;
+  let latched = false, finding;
   const current = () => latched ? { ...read(), 'ai.on': false } : read();
   const save = next => { write(next); latched = false; };
   const keyring = async () => await safeStorage.isAsyncEncryptionAvailable() && safeStorage.getSelectedStorageBackend?.() !== 'basic_text';
@@ -80,6 +80,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     'ai:enable': () => setup.enable(),
     'ai:acceptTerms': provider => setup.acceptTerms(provider),
     'ai:turnOff': async () => {
+      finding?.abort();
       const reply = await setup.turnOff();
       if (reply.error) latched = true;
       return reply;
@@ -89,7 +90,25 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
       if (!current()['ai.on']) return { error: 'off' };
       if (port === undefined) return { ok: true, port: current()['ai.localPort'] };
       if (!Number.isInteger(port) || port < 1 || port > 65535) return { error: 'Enter a port from 1 to 65535.' };
-      try { save({ ...current(), 'ai.localPort': port }); return { ok: true }; } catch { return { error: 'Cannot save the options.' }; }
+      const saved = current();
+      if (port === saved['ai.localPort']) return { ok: true };
+      try { save({ ...saved, 'ai.localPort': port, 'ai.localModel': '' }); finding?.abort(); return { ok: true }; } catch { return { error: 'Cannot save the options.' }; }
+    },
+    'ai:localModels': async () => {
+      const endpoint = await credentials.binding('local');
+      if (!endpoint?.port) return { error: 'Accept Local terms and save the local port first.' };
+      if (finding) return { error: 'A local connection check is already running.' };
+      const check = finding = new AbortController();
+      try {
+        const result = await localModels(endpoint, check.signal);
+        return !check.signal.aborted && endpoint.port === localServer().port && await credentials.binding('local')
+          ? result : { error: 'Local settings changed. Check the connection again.' };
+      } finally { finding = undefined; }
+    },
+    'ai:localModel': async model => {
+      const endpoint = await credentials.binding('local');
+      if (!endpoint?.port || !selectableModel(model)) return { error: 'Save the local port and enter a valid model name.' };
+      try { save({ ...current(), 'ai.localModel': model }); return { ok: true }; } catch { return { error: 'Cannot save the options.' }; }
     },
     'ai:mcp': () => mcp.configure(),
     'ai:mcpPropose': () => mcp.allowProposals(),

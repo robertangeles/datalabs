@@ -18,13 +18,14 @@ test('K-NET-1: each hosted provider has one immutable host and a fixed wire, pat
     openai: ['api.openai.com', 'chat', '/v1/chat/completions', 'bearer'],
     google: ['generativelanguage.googleapis.com', 'gemini', '/v1beta/models/{model}:generateContent', 'x-goog-api-key'],
     xai: ['api.x.ai', 'chat', '/v1/chat/completions', 'bearer'],
+    openrouter: ['openrouter.ai', 'openrouter', '/api/v1/chat/completions', 'bearer'],
     meta: ['api.meta.ai', 'chat', '/v1/chat/completions', 'bearer'],
   });
   assert.ok(Object.isFrozen(local));
   assert.equal(local.enabled, true);
   assert.equal(local.host, undefined);
   assert.equal(local.port, undefined);
-  assert.equal(local.wire, 'chat');
+  assert.equal(local.wire, 'local');
 });
 
 test('T-24: Google and Meta card text starts with the training warning regardless of tier', () => {
