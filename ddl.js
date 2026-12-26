@@ -3,7 +3,7 @@
 // Logical names/types live on the model (e.n, a.n, a.t); physical overrides are e.pn, a.pn, a.pt[dialect].
 // Generate Database: the script layout, names, quoting and option defaults.
 // In the page the model functions are globals; list every one this file uses (a missing name only fails at call time).
-const MD = typeof require === 'function' ? require('./model.js') : { colNameFor, setFkCol, tableNameFor, CONTROL, viewById, isStructured, termText, ent, attr, root, fkNul, relFkPairs, fkLinks, linkOf, fkCols, numberObjects, resolveNM, rawProblems, typeSrc, domainOf, udtOf, separatorLine, joinClientLines, physicalView, uid, ensurePhysical, activeView, ownedProblem, mountOwned, rootOf, ownedSources, syncFks, validate, activatePhysical };
+const MD = typeof require === 'function' ? require('./model.js') : { colNameFor, setFkCol, tableNameFor, CONTROL, viewById, isStructured, termText, ent, attr, root, fkNul, relFkPairs, fkLinks, linkOf, fkCols, numberObjects, resolveNM, rawProblems, typeSrc, domainOf, udtOf, separatorLine, joinClientLines, physicalView, uid, ensurePhysical, activeView, aiCopyHoldback, ownedProblem, mountOwned, rootOf, ownedSources, syncFks, validate, activatePhysical };
 const DNZ = typeof require === 'function' ? require('./denormalize.js') : DN; // the physical model's Denormalization Mappings, applied to the copy toSchema works on
 const DC = typeof require === 'function' ? require('./dictionary.js') : DDO; // bound defaults, rules and user datatypes (dictionary.js)
 const TM = typeof require === 'function' ? require('./typemap.js') : { LOGICAL_LIST, logicalName, logicalOf, mapLogical, identityType };
@@ -151,9 +151,10 @@ function derive(M0) {
   DNZ.applyTo(M); // Denormalization Mappings: the tables the physical model really has
   return M;
 }
-function toSchema(M0, d = M0.target || 'postgres', gen0) {
+function toSchema(M0, d = M0.target || 'postgres', gen0, holdback = undefined) {
   const prof = PL.resolve(d, M0.platform, M0.version, M0.mapping), pfx = prof.flags, dflt = prof.id === PL.defaultProfile(d).id, gen = genOf(dflt ? gen0 : { ...gen0, pf: prof.id }, d), M = derive(M0); // prof: the platform version this model's script is written for
   const src = o => (o.sourceId ? { src: o.sourceId } : {}); // an independent model's object says which logical one it was made from: Compare matches the logical model to it on that (compare.js pair), then by name
+  if (holdback) DNZ.noteKeys(M);
   const tn = e => fold(d, tname(e)), cn = a => fold(d, cname(a)); // the only place physical names are folded for the export
   const lakeDecl = (M.schemas || []).length > 0 || !!M.catalog; // a model that declares schemas or a catalog (model.json import) gets the Databricks schema statements and tags
   const tt = MD.termText(M); // a column's business term, as the glossary spells it
@@ -183,8 +184,10 @@ function toSchema(M0, d = M0.target || 'postgres', gen0) {
       ...(e.idx || []).filter(i => !i.lo && i.cols.length).map(i => ({ ...ix(i.id, i, !!i.uq), kind: i.ie ? 'ie' : 'idx' })),
       ...rels.map(r => ({ r, cols: MD.relFkPairs(M, r).map(x => MD.attr(M, x.col)) })).filter(x => x.cols.length).map(x => ({ key: 'fk:' + x.r.id, name: fkIndexName(MD.ent(M, x.r.p), x.r), cols: x.cols.map(cn), unique: false, kind: 'fk' })),
     ].filter(i => ({ ak: gen.akIdx, ie: gen.ieIdx, fk: gen.fkIdx, idx: true })[i.kind]);
+    const held = holdback && [e.id, DNZ.sourceOf(e)].some(id => holdback.tables.has(id));
     return {
       key: e.id, ...src(e), no: e.no, name: qn(e), ...(pfx.friendlyName ? { entity: e.n } : {}), pkName: pkNameOf(e), ...(e.dng ? { dng: true } : {}), ...(inhIds.size ? { inherits: rels.filter(inherits).map(r => qn(MD.ent(M, r.p))) } : {}), comment: e.d || undefined, pk: pk.map(cn), uniques: d === 'databricks' ? [] : [...uniq.values()], // Databricks has no UNIQUE constraint (lint says so)
+      ...(held ? { aiHeld: true } : {}),
       tags: tagsOf(e, { dbx_domain: (!LAKE[d] || lakeDecl) && e.sc && e.sc.toLowerCase(), dbx_subdomain: e.sub, dbx_data_type: e.cls, steward: e.steward, sec_classification: e.sec && e.sec.cls, pii: e.sec && e.sec.pii ? 'true' : undefined, compliance: e.sec && e.sec.law && e.sec.law.length ? e.sec.law.join(',') : undefined }),
       checks: (e.ck || []).map(c => ({ name: String(c.n).trim() ? fold(d, physName(c.n)) : '', x: c.x.trim() })), grants: (e.gr || []).map(g => ({ ...principal(g.to, g.k), priv: g.priv, ...(g.rv && g.rv.length ? { rv: g.rv } : {}) })), pre: e.pre && e.pre.trim() ? e.pre : undefined, post: e.post && e.post.trim() ? e.post : undefined,
       store: e.st ? { ts: e.st.ts, part: (e.st.part || []).map(c => cn(MD.attr(M, c))), clu: (e.st.clu || []).map(c => cn(MD.attr(M, c))), ...(d === 'oracle' && e.st.ora ? { ora: e.st.ora } : {}), ...(d === 'oracle' && e.st.pt ? { pt: { ...e.st.pt, cols: (e.st.pt.cols || []).map(c => cn(MD.attr(M, c))) } } : {}) } : undefined, cmpx: e.cx && Object.values(e.cx).some(Boolean) ? e.cx : undefined,
@@ -192,6 +195,7 @@ function toSchema(M0, d = M0.target || 'postgres', gen0) {
         const ud = MD.udtOf(M, a), asType = ud && sqs && gen.udts, t = asType ? (udts.set(ud.id, ud), quoteName(d, fold(d, physName(ud.n)), gen)) : ptype(M, a, d), df = DC.ddlFacts(M, a, d, gen, dictUsed); // a bound default / rule (dictionary.js); SQL Server writes a user datatype by name
         const ai = isIdentity(M, a) && d !== 'databricks' && pfx.ident !== 'none' && !(d === 'sqlite' && !(a.pk && pk.length === 1)); // Databricks has no identity; SQLite: only a single-column key can auto-increment
         return { key: a.id, ...src(a), name: cn(a), type: t, nullable: isNullable(M, a) && !(pfx.bitNotNull && /^bit$/i.test(t)), def: df.def, ...(df.check && (gen.colConstraint || (ckf(gen, d, 'ckTlOnly', pfx) && gen.tableCheck)) ? { check: df.check, ...(a.rn && String(a.rn).trim() && gen.colConstraint ? { ckName: String(a.rn).trim() } : {}) } : {}), ...(df.bind ? { bind: df.bind } : {}), comment: a.d || undefined, ...(a.cx && Object.values(a.cx).some(Boolean) ? { cmpx: a.cx } : {}),
+          ...(held || (holdback && [a.id, DNZ.originOf(a), ...DNZ.keysOf(a)].some(id => holdback.columns.has(id))) ? { aiHeld: true } : {}),
           ai, ...(ai && a.gbd ? { gbd: true } : {}), ...(ai && Number.isSafeInteger(a.seed) ? { seed: a.seed } : {}), ...(ai && Number.isSafeInteger(a.inc) ? { inc: a.inc } : {}), tags: tagsOf(a, { dbx_business_glossary_term: tt(a), steward: a.steward }) };
       }),
       fks: [...rels].sort(fkOrder).filter(r => !r.dng && !inhIds.has(r.id)).map(r => {
@@ -634,7 +638,11 @@ function physicalView0(M, p) { // the model whose active physical model is p (M 
   if (!(M.physical || []).some(x => x.id === p)) throw new Error('There is no physical model ' + JSON.stringify(String(p)));
   return MD.physicalView(M, p);
 }
-const physicalSchema = (M, p, d, gen) => { const X = physicalView0(M, p); return toSchema(X, d === undefined ? X.target || 'postgres' : d, gen); };
+const physicalSchema = (M, p, d, gen, forCompare = false) => {
+  const X = physicalView0(M, p);
+  const holdback = forCompare ? MD.aiCopyHoldback(MD.mountOwned({ ...MD.rootOf(M), pm: p ?? M.pm }) || X) : undefined;
+  return toSchema(X, d === undefined ? X.target || 'postgres' : d, gen, holdback);
+};
 const physicalModel = (M, p) => DNZ.apply(physicalView0(M, p)); // {M, skipped, refused}: the physical model as its Denormalization Mappings leave it (M itself when it has none)
 
 // ---- Make Independent: freeze what physicalModel derives into the entry's own lists (model.js: the data shape). ONE-WAY except by undo; the logical model's later edits do not reach it.

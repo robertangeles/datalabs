@@ -1,0 +1,133 @@
+const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
+const { spawn } = require('node:child_process'), readline = require('node:readline');
+const { launch, stub, tmp, until } = require('../helpers');
+const { createProvider } = require('../ai-fakes/provider');
+const { addRel, syncFks } = require('../../model');
+const { materialize } = require('../../ddl');
+
+const col = (id, n, pk) => ({ id, n, pn: n, t: 'INT', ...(pk ? { pk } : {}) });
+const table = (id, n, ...a) => ({ id, n, pn: n, x: 0, y: 0, a });
+function fixture(level, source, owned) {
+  const room = table('room', 'room', col('rk', 'room_id', true));
+  const ward = table('ward', 'ward', col('wk', 'ward_id', true));
+  const bed = table('bed', 'bed', col('bk', 'bed_id', true));
+  const root = { name: 'Compare fixture', target: 'postgres', e: [room, ward, bed], r: [] };
+  if (source) {
+    room.sec = { cls: 'restricted' }; room.a.push(col('note', 'synthetic_note'));
+    bed.a.push(col('public', 'public_detail'));
+    if (level === 'physical') {
+      const lab = table('lab', 'synthetic_lab', col('labkey', 'synthetic_key', true));
+      lab.sec = { pii: true }; root.e.push(lab);
+      addRel(root, lab.id, ward.id); syncFks(root);
+      const fk = ward.a.find(a => a.fk); fk.n = fk.pn = 'synthetic_fk';
+    }
+  }
+  if (owned) materialize(root);
+  if (source && owned) {
+    // Legacy independent source: an ambiguous column has no usable logical origin.
+    const p = root.physical[0]; delete p.aiOrigins;
+    p.owned.entities.find(e => e.n === 'ward').a.push(col('legacy', 'synthetic_legacy'));
+  }
+  return root;
+}
+
+async function readMcp(home) {
+  const socket = path.join(home, '.datalabs-mcp', 'rpc.sock');
+  for (let i = 0; i < 100 && !fs.existsSync(socket); i++) await new Promise(r => setTimeout(r, 50));
+  assert.ok(fs.existsSync(socket));
+  const shim = spawn(process.execPath, [path.join(__dirname, '../../datalabs-mcp.js')], { env: { ...process.env, HOME: home }, stdio: ['pipe', 'pipe', 'ignore'] });
+  const lines = readline.createInterface({ input: shim.stdout })[Symbol.asyncIterator]();
+  async function rpc(id, method, params) {
+    shim.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    if (id === undefined) return;
+    const line = (await lines.next()).value, reply = JSON.parse(line);
+    assert.ok(reply.result && !reply.result.isError, line);
+    return line;
+  }
+  try {
+    await rpc(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'Fixture' } });
+    await rpc(undefined, 'notifications/initialized');
+    const read = (name, args = {}) => rpc(2, 'tools/call', { name, arguments: args });
+    const list = await read('list_entities');
+    const structures = [];
+    for (const entity of new Set(list.match(/\bE\d+\b/g))) structures.push(await read('get_entity_structure', { entity }));
+    return [list, ...structures, await read('get_relationships')].join('\n');
+  } finally { shim.stdin.end(); }
+}
+
+module.exports = test => {
+  for (const level of ['physical', 'logical']) for (const toTarget of [false, true]) {
+    if (process.platform !== 'linux') continue;
+    test(`ai compare: ${level} ${toTarget ? 'into target file' : 'into current model'} holds copied metadata after reopen`, async () => {
+      const home = tmp(), ud = tmp(), left = path.join(home, 'left.erm'), right = path.join(home, 'right.erm');
+      const phy = level === 'physical', dest = toTarget ? right : left, fake = await createProvider();
+      let app;
+      try {
+        fs.writeFileSync(left, JSON.stringify(fixture(level, toTarget, phy)));
+        fs.writeFileSync(right, JSON.stringify(fixture(level, !toTarget, phy && toTarget)));
+        fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port, 'dir.reports': home }));
+        const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: home } });
+        app = started.app; const { page } = started;
+        const command = id => page.evaluate(i => CMDS[i](), id);
+        const open = async file => {
+          await stub(app, 'showOpenDialog', { canceled: false, filePaths: [file] });
+          await command('open'); await until(page, f => cur === f, file);
+          await page.evaluate(v => { const s = document.getElementById('viewmode'); s.value = v; s.dispatchEvent(new Event('change')); }, level);
+          await until(page, v => VIEW === v, level);
+        };
+        await open(left); await command('compare');
+        await page.check('#cw-body input[value=file]');
+        await stub(app, 'showOpenDialog', { canceled: false, filePaths: [right] });
+        const next = () => page.click('#cw-next');
+        await next(); await page.locator('#cw-body input[name=cw-model]').first().check(); await next();
+        if (phy && toTarget) await page.check('#cw-gen');
+        await next(); await next(); await until(page, () => cw.page === 'results');
+        const picked = await page.evaluate(dir => {
+          const adds = [];
+          for (const row of cw.rows) {
+            const ops = (dir === 'toTarget' ? row.a : row.b)?.ops || [];
+            if (ops.some(o => ['createTable', 'addColumn', 'lAddAttr'].includes(o.op))) {
+              row.res = dir; adds.push(...ops.filter(o => ['createTable', 'addColumn', 'lAddAttr'].includes(o.op)).map(o => o.op));
+            }
+          }
+          cwUpdate(); cwRender(); return adds;
+        }, toTarget ? 'toTarget' : 'toCurrent');
+        assert.ok(picked.includes(phy ? 'createTable' : 'lAddAttr'));
+        if (phy) assert.ok(picked.includes('addColumn'));
+        if (phy && toTarget) {
+          await next();
+          const { dir } = await page.evaluate(() => api.reportDir());
+          await page.fill('#cw-file', path.join(dir, 'compare.sql'));
+        }
+        await stub(app, 'showMessageBox', { response: 0 }); await page.click('#cw-finish'); await page.locator('#cw').waitFor({ state: 'hidden' });
+        if (!toTarget) {
+          await page.keyboard.press('Control+s'); await until(page, () => !document.title.includes('*'));
+          await command('closeModel'); await until(page, f => !docs.some(d => d.path === f), dest);
+        }
+        await open(dest);
+        const hidden = ['synthetic_note', ...(phy ? ['synthetic_lab', 'synthetic_key', 'synthetic_fk'] : []), ...(phy && toTarget ? ['synthetic_legacy'] : [])];
+        const present = await page.evaluate(() => M.e.flatMap(e => [e.n, ...e.a.flatMap(a => [a.n, a.pn])]));
+        for (const n of hidden) assert.ok(present.includes(n), `reopened model retains ${n}: ${present}`);
+        assert.ok(present.includes('public_detail'));
+        await stub(app, 'showMessageBox', { response: 1 });
+        await until(page, () => !!document.getElementById('ai-ask'));
+        await page.evaluate(async () => { await api.ai.enable(); await api.ai.acceptTerms('local'); });
+        await command('mcp'); const mcp = await readMcp(home);
+        await page.keyboard.press('F1'); await page.click('#ai-ask');
+        const chat = page.locator('#ai-chat');
+        await chat.getByLabel('Model name').fill('synthetic-model'); await chat.getByLabel('Question').fill('Describe the model');
+        await chat.getByRole('button', { name: 'Preview', exact: true }).click();
+        const send = chat.getByRole('button', { name: 'Send', exact: true }); await send.waitFor();
+        const preview = await chat.getByLabel('Exact request').textContent(); await send.click();
+        for (let i = 0; i < 100 && !fake.requests[0]?.body; i++) await new Promise(r => setTimeout(r, 30));
+        assert.equal(fake.count, 1); assert.deepEqual(fake.requests[0].body, Buffer.from(preview));
+        for (const output of [preview, mcp]) {
+          assert.match(output, /room_id/);
+          assert.match(output, /public_detail/);
+        }
+        const leaked = output => hidden.filter(n => output.includes(n)).join(',');
+        assert.equal(`chat wire: ${leaked(preview)}; MCP: ${leaked(mcp)}`, 'chat wire: ; MCP: ');
+      } finally { if (app) await app.close(); await fake.close(); }
+    });
+  }
+};
