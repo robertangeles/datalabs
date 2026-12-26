@@ -3,13 +3,15 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), net = require('node:net'), readline = require('node:readline');
 const { once } = require('node:events'), { spawn } = require('node:child_process');
 const { createMcpServer } = require('../mcp-server');
+const { createMcpTools } = require('../mcp-tools');
+const { createAudit } = require('../ai-audit');
 
 const init = (name = 'Fixture Client') => ({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name, version: '1.0' } } });
 const line = m => JSON.stringify(m) + '\n', request = method => ({ jsonrpc: '2.0', id: 2, method });
-const fixture = (t, approve = () => true) => {
+const fixture = (t, approve = () => true, tools) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-'));
   const dir = path.join(home, '.datalabs-mcp'), socketPath = path.join(dir, 'rpc.sock');
-  const server = createMcpServer({ home, approve });
+  const server = createMcpServer({ home, approve, tools: tools?.(home) });
   t.after(async () => { await server.stop(); fs.rmSync(home, { recursive: true, force: true }); });
   const connect = () => net.createConnection({ path: socketPath }).on('error', () => {});
   const command = () => {
@@ -17,7 +19,7 @@ const fixture = (t, approve = () => true) => {
     t.after(() => shim.kill());
     return { shim, exited: once(shim, 'exit') };
   };
-  return { dir, socketPath, server, connect, command };
+  return { home, dir, socketPath, server, connect, command };
 };
 const posix = { skip: process.platform !== 'linux', timeout: 5000 };
 
@@ -105,4 +107,32 @@ test('never asks for approval on pre-initialize, malformed or oversized input, a
     assert.equal(got, reply);
   }
   assert.equal(prompts, 0);
+});
+
+test('the 16th refused call closes the connection with one row saying why; a new connection starts at 0', posix, async t => {
+  const model = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/ai/classified.model'), 'utf8'));
+  const { home, server, connect } = fixture(t, () => true, userData => {
+    const audit = createAudit({ userData, salt: Buffer.alloc(32) });
+    return createMcpTools({ readModel: () => model, audit: row => audit.append({ v: 1, ts: new Date().toISOString(), app: '1.0.0', event: 'mcp_call', ...row }).ok });
+  });
+  await server.start();
+  const call = name => line({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name } });
+  const open = async () => {
+    const socket = connect(), input = readline.createInterface({ input: socket })[Symbol.asyncIterator]();
+    const next = async () => { const { value, done } = await input.next(); return done ? null : JSON.parse(value); };
+    socket.write(line(init())); await next();
+    socket.write(line({ jsonrpc: '2.0', method: 'notifications/initialized' }));
+    return { socket, next, closed: once(socket, 'close') };
+  };
+  const rows = () => fs.readFileSync(path.join(home, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+  for (let round = 1; round <= 2; round++) {
+    const { socket, next, closed } = await open();
+    for (let i = 0; i < 15; i++) { socket.write(call('apply')); assert.equal((await next()).error.code, -32602); }
+    socket.write(call('list_entities')); assert.ok((await next()).result, '15 refusals still get an answer');
+    socket.write(call('apply').repeat(40)); // queued calls behind the 16th add no rows
+    await closed;
+    assert.equal(rows().length, 17 * round);
+    assert.deepEqual(rows().filter(r => r.reason).map(r => r.reason), Array(round).fill('refusal_limit'));
+    await new Promise(setImmediate);
+  }
 });
