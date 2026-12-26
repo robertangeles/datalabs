@@ -37,6 +37,34 @@ test('the preview is the sent body, and the send row carries the counts', async 
     n_unclassified: 2, n_overridden: 0, turns: 0, sw: { text: false, imported_text: false, literals_masked: true } });
 });
 
+test('DR-9 / T-9b: glossary CSV text stays out of both Assistant request bodies', async t => {
+  const glossary = require('../glossary.js'), { REGISTER } = require('../ai-payload.js');
+  const model = M(), d = 'Locally typed inventory description.';
+  Object.assign(model.e[0], { d, dtyp: descMark(d) });
+  const plan = glossary.plan(model, 'Term,Abbreviation,Definition,Synonyms,Category\nStockUnit,SKU,CSV_DEF,CSV_SYN,CSV_CAT');
+  assert.deepEqual(plan.errors, []);
+  glossary.apply(model, plan);
+  const [entry] = model.glossary;
+  assert.deepEqual([entry.def, entry.syn, entry.cat], ['CSV_DEF', ['CSV_SYN'], 'CSV_CAT']);
+  for (const key of ['def', 'syn', 'cat']) assert.equal(REGISTER.Glossary[key].cls, 'I');
+  t.diagnostic(`Imported: ${entry.def}, ${entry.syn.join(';')}, ${entry.cat} (class I)`);
+
+  for (const descriptions of [false, true]) {
+    const r = rig();
+    await r.turn({ model, descriptions });
+    assert.equal(r.dials.length, 1);
+    const [body] = r.dials;
+    assert.doesNotMatch(body, /CSV_DEF|CSV_SYN|CSV_CAT/);
+    assert.equal(body.includes(d), descriptions);
+    const user = JSON.parse(body).messages.find(m => m.role === 'user').content;
+    const data = JSON.parse(user.match(/<untrusted_data>\n([\s\S]+?)\n<\/untrusted_data>/)[1]);
+    assert.equal(data.e[0].n, 'Table_t1');
+    assert.equal(data.e[0].a[0].n, 'col_t1');
+    assert.deepEqual(data.glossary, [{ term: 'StockUnit', abbr: 'SKU' }]);
+    t.diagnostic(`descriptions=${descriptions}: ${Buffer.byteLength(body)} offline bytes, Table_t1.col_t1 and StockUnit/SKU present, no private markers`);
+  }
+});
+
 test('the send row and the confirm dialog count the descriptions that leave', async () => {
   let asked;
   const r = rig({ confirmSend: async request => { asked = request; return true; } }), d = 'Sales orders';
