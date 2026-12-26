@@ -53,7 +53,7 @@ module.exports = test => {
         const wire = fake.requests.at(-1).body;
         assert.deepEqual(wire, Buffer.from(preview));
         assert.ok(wire.includes(question));
-        if (narrow) await button('Close').click();
+        if (narrow) await button('Collapse').click();
         return wire;
       };
       const checkA = (wire, both) => {

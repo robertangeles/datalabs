@@ -47,7 +47,7 @@ module.exports = test => {
       const chat = page.locator('#ai-chat'), review = page.locator('#ai-review');
       const press = name => chat.getByRole('button', { name, exact: true }).click();
       const openChat = async () => { await page.keyboard.press('F1'); await page.click('#ai-ask'); await chat.waitFor(); };
-      const closeChat = async () => { await press('Close'); await chat.waitFor({ state: 'hidden' }); };
+      const closeChat = async () => { await press('Collapse'); await chat.waitFor({ state: 'hidden' }); };
       const send = async (mode, question) => {
         await chat.getByLabel('Mode', { exact: true }).selectOption(mode);
         await chat.getByLabel('Question').fill(question);

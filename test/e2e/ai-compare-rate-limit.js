@@ -107,7 +107,7 @@ module.exports = test => {
         await button('Send').click();
         await chat.getByText(retry, { exact: true }).waitFor();
         assert.deepEqual(fake.requests[1].body, Buffer.from(second));
-        await button('Close').click(); await chat.waitFor({ state: 'hidden' });
+        await button('Collapse').click(); await chat.waitFor({ state: 'hidden' });
         const design = page.locator('#bar .rp.on[data-tab=design]');
         assert.equal(await design.count(), 0, 'Design ribbon is not the active ribbon yet');
         await page.click('#rtabs [data-tab=design]'); await design.waitFor();
@@ -140,7 +140,7 @@ module.exports = test => {
       assert.deepEqual(fake.requests[0].body, Buffer.from(preview));
       if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, 'e8-provider-429.png') });
 
-      await button('Close').click(); await chat.waitFor({ state: 'hidden' });
+      await button('Collapse').click(); await chat.waitFor({ state: 'hidden' });
       const design = page.locator('#bar .rp.on[data-tab=design]');
       assert.equal(await design.count(), 0, 'Design ribbon is not the active ribbon yet');
       await page.click('#rtabs [data-tab=design]'); await design.waitFor();

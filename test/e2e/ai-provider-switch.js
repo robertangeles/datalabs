@@ -123,7 +123,7 @@ module.exports = test => {
       const replay = await preview(nextQuestion);
       for (const turn of [firstQuestion, firstAnswer]) assert.ok(replay.includes(turn), `same provider retains: ${turn}`);
       assert.equal(await notice.count(), 0);
-      await button(chat, 'Cancel').click(); await button(chat, 'Close').click();
+      await button(chat, 'Cancel').click(); await button(chat, 'Collapse').click();
 
       const terms = setup.getByText('OpenAI does not train on API inputs or outputs', { exact: false });
       const reviewTerms = async () => {
@@ -144,7 +144,7 @@ module.exports = test => {
         await button(chat, 'Send').click();
         await chat.getByText(reply, { exact: true }).waitFor();
         assert.deepEqual(local.requests[1].body, Buffer.from(other));
-        await button(chat, 'Close').click();
+        await button(chat, 'Collapse').click();
         await reviewTerms();
         await button(setup, 'Cancel').click();
         await setup.getByText('Cancelled. Nothing was changed.', { exact: true }).waitFor();
@@ -154,7 +154,7 @@ module.exports = test => {
         await chat.getByText(firstAnswer, { exact: true }).waitFor();
         assert.equal(await pick.locator('option[value=openai]').count(), 0, 'cancel must not enable OpenAI on revisit');
         assert.deepEqual([local.count, hosted.count], [2, 0]);
-        await button(chat, 'Close').click();
+        await button(chat, 'Collapse').click();
         console.log('E15 L4: cancelled OpenAI terms in second.erm; first.erm still excludes OpenAI; 2 local, 0 hosted requests');
       }
       await reviewTerms();
@@ -172,7 +172,7 @@ module.exports = test => {
         await open('#ai-ask');
         await chat.getByText('Willow Creek inventory.', { exact: true }).waitFor();
         await pick.selectOption('openai');
-        await button(chat, 'Close').click();
+        await button(chat, 'Collapse').click();
         await switchTo('first.erm');
       }
       await open('#ai-ask');

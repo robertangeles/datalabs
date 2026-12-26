@@ -106,7 +106,7 @@ module.exports = test => {
         const wire = await send(questions[i], answers[i], models[i], { shot: i === 1 ? 't21-second-document-preview.png' : null });
         initial.push(catalog(wire));
         assert.ok(initial[i].includes(names[i]) && !wire.includes(names[1 - i]));
-        await button('Close').click();
+        await button('Collapse').click();
       }
       console.log('T-21: both documents open; after A sent, B showed the full preview with no new connection, then sent the exact bytes on confirmation');
 
@@ -118,7 +118,7 @@ module.exports = test => {
         for (const other of [questions[1 - i], answers[1 - i]]) assert.ok(!shown.includes(other), `${file} must not display ${other}`);
         console.log(`L4 ${file}: its own question and answer are visible; neither foreign marker is visible`);
         if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, `l4-${file}.png`) });
-        await button('Close').click();
+        await button('Collapse').click();
       }
 
       assert.equal(fake.count, 2, 'switching documents did not send another request');
@@ -133,7 +133,7 @@ module.exports = test => {
       for (const old of [...questions, ...answers]) assert.ok(!reopened.includes(old), `reopened A must not send ${old}`);
       console.log('L4 reopened first.erm: first request matches preview and excludes both completed turns');
       assert.equal(catalog(reopened), initial[0]);
-      await button('Close').click();
+      await button('Collapse').click();
 
       await page.selectOption('#viewmode', 'logical');
       await until(page, () => VIEW === 'logical');
@@ -152,7 +152,7 @@ module.exports = test => {
       console.log('L4 double Send A: one exact request with the fake paused, one question and one answer after release, no B context');
       console.log(`T-14/L4 A: wire matches preview; ${renamed} replaces ${names[0]}; no B markers`);
       await stage(files[0]);
-      await button('Close').click();
+      await button('Collapse').click();
 
       await switchTo(files[1]);
       await openChat();

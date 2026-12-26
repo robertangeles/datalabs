@@ -260,7 +260,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   } },
     el('header', {}, el('h3', { textContent: 'AI Assistant' }), Object.assign(button('?', () => openDialogHelp('ai-chat')), { ariaLabel: 'Help' }), collapse), el('div', {}, provider, model),
     el('div', { className: 'ai-chat-content', role: 'region', tabIndex: 0, ariaLabel: 'Assistant conversation' }, notice, turns, review, said),
-    el('footer', {}, mode, question, shareRow, sharing, el('menu', {}, ask, sendIt, stop, button('Close', () => closeChat()))));
+    el('footer', {}, mode, question, shareRow, sharing, el('menu', {}, ask, sendIt, stop)));
   $('main').append(dlg, reopen); reopen.setAttribute('aria-controls', dlg.id);
   document.head.append(el('link', { rel: 'stylesheet', href: 'ai-review-dialog.css' }));
 
@@ -319,6 +319,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     refreshTables(holds.ids || []);
     if (start) { // swap Guide me's last starter text for the new one, and keep what the user typed
+      if (handed && question.value === handed.text) question.value = handed.draft;
+      answered = handed = null;
       const typed = typedText();
       mode.value = start.mode; starter = start.question; question.value = starter + typed;
       seen = question.value; own = 's'.repeat(starter.length) + 'u'.repeat(seen.length - starter.length);

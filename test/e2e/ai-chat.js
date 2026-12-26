@@ -97,8 +97,9 @@ module.exports = test => {
       await until(page, () => !!document.getElementById('ai-ask'));
 
       await open(); await says('Set up a provider first');
+      assert.equal(await button('Close').count(), 0, 'the dock only collapses');
       assert.ok(await button('Preview').isDisabled());
-      await press('Close');
+      await press('Collapse');
       await page.evaluate(async () => {
         await api.ai.enable(); await api.ai.acceptTerms('local'); await api.ai.acceptTerms('openai');
         M.e.push({ id: 't1', n: 'Orders', a: [{ id: 'c1', n: 'order_id', pk: true }], x: 0, y: 0 });
@@ -139,7 +140,7 @@ module.exports = test => {
       await open(); await press('Cancel'); assert.strictEqual(await button('Send').count(), 0);
 
       // Descriptions: off by default; on sends the one typed in the Dictionary table, not the imported one
-      await press('Close');
+      await press('Collapse');
       await page.evaluate(() => {
         M.e[1].d = 'Imported text';
         $('doc-table').innerHTML = '<input data-did="e:t1">';
@@ -206,7 +207,7 @@ module.exports = test => {
       assert.strictEqual(fake.count, 1);
       await press('Cancel'); await says('may already have reached the provider');
 
-      // Back from the chat's own Help: a review keeps Send, a request in flight keeps Cancel, and Close still stops it
+      // Back from the chat's own Help: a review keeps Send, and a request in flight keeps Cancel.
       const viaHelp = async () => { await press('Help'); await page.click('#ai-ask'); await page.locator('#hc').waitFor({ state: 'hidden' }); };
       const errors = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').filter(line => JSON.parse(line).event === 'error').length;
       fake.reset(); fake.script(hang());
@@ -218,7 +219,7 @@ module.exports = test => {
       await viaHelp(); await shot('help-in-flight');
       assert.ok(await button('Cancel').isVisible() && await question.isDisabled());
       const before = errors();
-      await press('Close');
+      await press('Cancel'); await press('Collapse');
       for (let i = 0; i < 100 && errors() === before; i++) await new Promise(r => setTimeout(r, 50));
       assert.strictEqual(errors(), before + 1);
       await open(); await press('Preview'); await button('Send').waitFor(); await press('Cancel');
@@ -327,7 +328,7 @@ module.exports = test => {
       await page.evaluate(() => { M.e[0].n = 'Edited'; commit(); });
       await accept.click(); await says('The model changed after this proposal was made. Ask again.');
       assert.deepStrictEqual(await names(), ['Edited']);
-      await press('Close'); await page.keyboard.press('Control+z'); await page.keyboard.press('F1'); await page.click('#ai-ask');
+      await press('Collapse'); await page.keyboard.press('Control+z'); await page.keyboard.press('F1'); await page.click('#ai-ask');
 
       // Accept installs what was reviewed, as one undo step, and is logged
       await propose();
@@ -337,7 +338,7 @@ module.exports = test => {
       assert.deepStrictEqual(await names(), ['Sales']);
       assert.strictEqual(await page.evaluate(() => snap()), before.replace('"Orders"', '"Sales"'));
       assert.strictEqual(await page.evaluate(() => hi), steps + 1);
-      await press('Close'); await page.keyboard.press('Control+z');
+      await press('Collapse'); await page.keyboard.press('Control+z');
       assert.strictEqual(await page.evaluate(() => snap()), before);
       const events = fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line).event);
       assert.strictEqual(events.filter(e => e === 'accepted').length, 1);
@@ -420,7 +421,7 @@ module.exports = test => {
       }));
       assert.ok(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top, 'Product overlaps Customer');
       assert.deepStrictEqual(await page.evaluate(() => [M.e[0].x, M.e[0].y, hi]), [60, 40, steps + 1]);
-      await press('Close'); await page.keyboard.press('Control+z');
+      await press('Collapse'); await page.keyboard.press('Control+z');
       const model = s => ({ ...JSON.parse(s), seq: 0 }); // undo never hands an id out again
       assert.deepStrictEqual(model(await page.evaluate(() => snap())), model(before));
     } finally { await app.close(); await fake.close(); }

@@ -124,7 +124,7 @@ module.exports = test => {
       assert.equal(await notice.count(), 0);
       assert.deepEqual(drops(), ['switch_off']);
       console.log('DR-15 on: description and permitted question and answer present; withdrawn turn still absent; no new reset');
-      await button('Close').click();
+      await button('Collapse').click();
       await page.keyboard.press('Control+s'); await until(page, () => !document.title.includes('*'));
       await command('closeModel'); await until(page, f => !docs.some(d => d.path === f), dest);
       await open();
@@ -148,7 +148,7 @@ module.exports = test => {
       await chat.getByText('Rejected. Your model has not changed.').waitFor();
       assert.deepEqual(await state(), before);
       console.log(`DR-17 on: original sent; review showed ${allowed} -> ${replacement}; model and history unchanged through Reject`);
-      await button('Close').click();
+      await button('Collapse').click();
     } finally {
       try { if (app) await app.close(); } finally { await fake.close(); }
     }

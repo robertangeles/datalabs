@@ -83,7 +83,7 @@ module.exports = test => {
       await page.locator('#ai-review').getByRole('button', { name: 'Accept all (one undo step)' }).click();
       await chat.getByText('Changes applied.').waitFor();
       assert.deepStrictEqual(await names(), ['Orders', 'Note']);
-      await press(chat, 'Close');
+      await press(chat, 'Collapse');
       await page.evaluate(() => CMDS.undo());
       assert.deepStrictEqual(await names(), ['Orders', 'Stuff']);
     } finally {

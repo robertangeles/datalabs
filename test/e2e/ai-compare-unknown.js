@@ -51,7 +51,7 @@ module.exports = test => {
       const shared = [modelName, 'ZZ_Harbor_ZZ', 'ZZ_Dock_ZZ', 'ZZ_Relation_ZZ'];
       const before = markerSet(await previewRequest());
       assert.deepEqual(before, [...shared, retired].sort(), 'default preview before Compare');
-      await button('Cancel').click(); await button('Close').click();
+      await button('Cancel').click(); await button('Collapse').click();
 
       await command('compare'); await page.check('#cw-body input[value=file]');
       await stub(app, 'showOpenDialog', { canceled: false, filePaths: [source] });
