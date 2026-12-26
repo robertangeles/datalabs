@@ -15,7 +15,7 @@ function readable(line) {
 }
 
 module.exports = test => {
-  test('ai long answer: scroll to the end and send a follow-up', async () => {
+  for (const [width, height] of [[1280, 800], [1024, 700]]) test(`ai long answer: scroll and send a follow-up at ${width}x${height}`, async () => {
     const ud = tmp(), fake = await createProvider();
     let app;
     try {
@@ -28,6 +28,10 @@ module.exports = test => {
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
       page.setDefaultTimeout(8000);
+      await app.evaluate(({ BrowserWindow }, [w, h]) => {
+        const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setContentSize(w, h);
+      }, [width, height]);
+      await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [width, height]);
       await stub(app, 'showMessageBox', { response: 1 });
       await until(page, () => !!document.getElementById('ai-ask'));
       assert.deepEqual(await page.evaluate(() => api.ai.enable()), { ok: true });
@@ -49,31 +53,60 @@ module.exports = test => {
       await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Question');
       const transcript = chat.locator('article.ai-answer').locator('..').locator('..');
       assert.equal(await transcript.locator('article p').count(), lines.length + 1);
-      await transcript.hover();
-      await page.mouse.wheel(0, -600);
+      const keyboard = width === 1024, press = key => page.keyboard.press(key);
+      const tabTo = async (locator, key) => {
+        for (let i = 0; i < 12; i++) {
+          if (await locator.evaluate(el => el === document.activeElement)) return;
+          await press(key);
+        }
+        assert.fail(`Could not focus ${locator} with ${key}`);
+      };
+      if (keyboard) {
+        await tabTo(transcript, 'Shift+Tab');
+        await press('Home');
+      } else {
+        await transcript.hover();
+        await page.mouse.wheel(0, -600);
+      }
       const pane = await transcript.elementHandle();
       await page.waitForFunction(el => el.scrollHeight - el.clientHeight - el.scrollTop > el.clientHeight, pane);
       assert.equal(await marker.evaluate(readable), false, 'the final line starts outside the scrolled-up viewport');
-      await page.mouse.wheel(0, 1200);
+      if (keyboard) await press('End');
+      else await page.mouse.wheel(0, 1200);
       await page.waitForFunction(el => el.scrollHeight - el.clientHeight - el.scrollTop <= 1, pane);
       assert.equal(await marker.evaluate(readable), true, 'the complete final line must fit in the visible transcript');
-      if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, 'long-answer-end.png') });
-      console.log(`L4: ${lines.length + 1} lines / ${Buffer.byteLength(long)} bytes; wheel scrolling revealed the complete final marker`);
+      const shot = async name => {
+        if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, `long-answer-${name}-${width}.png`) });
+      };
+      await shot('end');
+      console.log(`L4 ${width}x${height}: ${lines.length + 1} lines / ${Buffer.byteLength(long)} bytes; ${keyboard ? 'keyboard' : 'wheel'} scrolling revealed the complete final marker`);
 
       const followUp = 'Which finding should I review first?';
-      await question.click();
+      if (keyboard) await tabTo(question, 'Tab');
+      else await question.click();
       await page.keyboard.type(followUp);
       assert.equal(await question.inputValue(), followUp);
-      await send();
+      fake.pause();
+      if (keyboard) {
+        await tabTo(button('Preview'), 'Tab'); await press('Enter');
+        await tabTo(button('Send'), 'Tab'); await press('Enter');
+      } else await send();
       const followUpReply = chat.getByText(reply, { exact: true });
+      await chat.getByText('Sent. Waiting for the answer…', { exact: true }).waitFor();
+      for (let i = 0; i < 100 && !fake.requests[1]?.body; i++) await page.waitForTimeout(50);
+      assert.ok(fake.requests[1]?.body?.includes(followUp), 'the provider received the follow-up');
+      assert.equal(fake.requests[1].behaviour, null, 'the provider has not served the held reply');
+      assert.equal(await question.isDisabled(), true);
+      assert.equal(await followUpReply.count(), 0, 'the held reply must not be visible yet');
+      fake.resume();
       await followUpReply.waitFor();
       await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Question');
       assert.equal(await followUpReply.evaluate(readable), true, 'the follow-up reply must be readable without extra scrolling');
+      assert.equal(await question.isEnabled(), true);
       assert.equal(await question.inputValue(), '');
       assert.equal(fake.count, 2);
-      assert.ok(fake.requests[1].body.includes(followUp));
-      if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, 'long-answer-follow-up.png') });
-      console.log('L4: typed a follow-up in the same composer; the reply was readable and the composer cleared; exactly two loopback requests');
+      await shot('follow-up');
+      console.log(`L4 ${width}x${height}: delayed reply readable without scrolling; composer cleared, re-enabled and focused; exactly two loopback requests`);
     } finally {
       try { await app?.close(); } finally { await fake.close(); }
     }
