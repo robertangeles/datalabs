@@ -169,7 +169,8 @@ for (const [name, { answer, empty, refusal, blocked }] of Object.entries(replies
   });
   test(`${name} classifies HTTP and malformed responses without reflecting raw bodies`, () => {
     for (const [status, kind] of [[302, 'redirect'], [400, 'server'], [401, 'auth'], [403, 'auth'], [413, 'toolarge'], [429, 'rate'], [500, 'server']]) {
-      const msg = status === 401 ? 'HTTP 401: the provider refused the API key. Check the key in AI Assistant setup.' : `HTTP ${status}`;
+      const msg = status === 401 ? 'HTTP 401: the provider refused the API key. Check the key in AI Assistant setup.'
+        : status === 500 ? 'HTTP 500: Server error. Wait a moment and preview again.' : `HTTP ${status}`;
       assert.deepEqual(wire(name).parse(status, '<html>raw body</html>'), { error: { class: kind, msg } });
       assert.equal(parse(status, answer).error.class, kind);
     }

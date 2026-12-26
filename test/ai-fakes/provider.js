@@ -15,7 +15,7 @@ const slow = (ms, inner = answer('slow')) => ({ kind: 'slow', ms, inner });
 const hang = () => ({ kind: 'hang' });
 const malformed = () => ({ kind: 'malformed' });
 const badContentType = (type = 'text/html') => ({ kind: 'badType', type });
-const dropMidBody = () => ({ kind: 'drop' });
+const dropMidBody = text => ({ kind: 'drop', text });
 
 const wireOf = url => /\/messages\b/.test(url) ? 'anthropic' : /\/chat\/completions\b/.test(url) ? 'openai' : /:(stream)?generateContent\b/.test(url) ? 'gemini' : 'unknown';
 const shape = (wire, text) => wire === 'anthropic' ? { id: 'msg_fake', type: 'message', role: 'assistant', content: [{ type: 'text', text }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } }
@@ -45,7 +45,16 @@ async function createProvider({ tls } = {}) {
       case 'hang': return;                                     // never answer; close() destroys the socket
       case 'malformed': return json(res, 200, '{"content":[{"type":"text","text":"cut off', 'application/json');
       case 'badType': return json(res, 200, shape(rec.wire, 'wrong type'), b.type);
-      case 'drop': res.writeHead(200, { 'content-type': 'application/json', 'content-length': 1000 }); res.write('{"id":"par'); return later(20, () => res.socket?.destroy());
+      case 'drop': {
+        // The received bytes alone are a valid answer, but the advertised HTTP body never completes.
+        const body = Buffer.from(JSON.stringify(shape(rec.wire, b.text ?? 'partial answer')));
+        res.writeHead(200, { 'content-type': 'application/json', 'content-length': body.length + 1 });
+        return res.write(body, err => {
+          if (err) return;
+          rec.bytesSent = body.length;
+          return later(20, () => res.socket?.destroy());
+        });
+      }
     }
   };
   const handler = (req, res) => {

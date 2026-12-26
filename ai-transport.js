@@ -114,7 +114,7 @@ async function send(targetId, wireRequest, binding, signal, localConfig) {
         response.on('data', chunk => {
           if (done) return;
           size += chunk.length;
-          if (size > RESPONSE_MAX) return finish(failure('toolarge', 'Response exceeds 4 MiB'));
+          if (size > RESPONSE_MAX) return finish(failure('toolarge', 'Response exceeds 4 MiB. Ask for a shorter answer and preview again.'));
           chunks.push(chunk);
         });
         response.on('end', () => finish({ status, bodyText: Buffer.concat(chunks).toString('utf8') }));
