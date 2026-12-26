@@ -38,18 +38,35 @@ const round = (test, name, make, run) => test('ai send: ' + name, async () => {
 });
 
 module.exports = test => {
-  round(test, 'share once marks the preview, requires consent, and expires with its history', createProvider, async fake => {
+  round(test, 'share once marks the preview, requires consent, and expires with its history after Compare (T-7a)', createProvider, async fake => {
     const s = await start(fake), { page } = s;
     try {
-      // Open a real model so main can compare the override with the live editor.
       const file = path.join(path.dirname(s.log), 'share-once.erm');
+      const source = path.join(path.dirname(s.log), 'share-source.erm');
       const fixture = { ...model(true), target: 'postgres' };
-      for (const e of fixture.e) Object.assign(e, { x: 0, y: 0 });
-      for (const e of fixture.e) e.a[0].t = 'INT';
+      const compared = table('t3', { sec: { cls: 'restricted' } });
+      for (const e of [...fixture.e, compared]) {
+        Object.assign(e, { x: 0, y: 0 }); e.a[0].t = 'INT';
+      }
       fs.writeFileSync(file, JSON.stringify(fixture));
+      fs.writeFileSync(source, JSON.stringify({ ...fixture, e: [...fixture.e, compared] }));
       await stub(s.app, 'showOpenDialog', { canceled: false, filePaths: [file] });
       await page.evaluate(() => CMDS.open()); await until(page, f => cur === f, file);
       assert.deepEqual(await page.evaluate(() => M.e.map(e => e.n)), ['Table_t1', 'Table_t2']);
+      await page.selectOption('#viewmode', 'logical'); await until(page, () => VIEW === 'logical');
+      await page.evaluate(() => CMDS.compare()); await page.check('#cw-body input[value=file]');
+      await stub(s.app, 'showOpenDialog', { canceled: false, filePaths: [source] });
+      const next = () => page.click('#cw-next');
+      await next(); await page.locator('#cw-body input[name=cw-model]').first().check();
+      await next(); await next(); await next(); await until(page, () => cw.page === 'results');
+      await page.selectOption('#cw-setall', 'toCurrent');
+      await stub(s.app, 'showMessageBox', { response: 0 });
+      await page.click('#cw-finish'); await page.locator('#cw').waitFor({ state: 'hidden' });
+      assert.equal(await page.evaluate(n => M.e.find(e => e.n === n)?.aiUnknown, compared.n), true);
+      const save = async () => assert.equal(await page.evaluate(() => CMDS.save()), true);
+      await save();
+      assert.ok(JSON.parse(fs.readFileSync(file)).e.some(e => e.n === compared.n), 'Compare change was saved');
+      await stub(s.app, 'showMessageBox', { response: 1 });
       await page.evaluate(() => CMDS.askAssistant());
       const chat = page.locator('#ai-chat'), ask = chat.getByRole('textbox', { name: 'Question' });
       const click = name => chat.getByRole('button', { name, exact: true }).click({ timeout: 2000 });
@@ -59,7 +76,8 @@ module.exports = test => {
       await chat.getByRole('combobox', { name: 'Table sharing' }).selectOption('t1', { timeout: 2000 });
       await click('Exclude table');
       const options = path.join(path.dirname(s.log), 'options.json');
-      const before = [fs.readFileSync(file), fs.readFileSync(options)];
+      const saved = () => [fs.readFileSync(file), fs.readFileSync(options)];
+      const before = saved();
       const request = chat.getByLabel('Exact request');
       await ask.fill('List the first set of tables.');
       await click('Preview with this table once');
@@ -82,17 +100,23 @@ module.exports = test => {
       await stub(s.app, 'showMessageBox', { response: 1 });
       await click('Preview with this table once'); await request.waitFor();
       const first = await request.textContent();
+      assert.match(first, /Table_t1/); assert.match(first, /col_t1/);
+      assert.doesNotMatch(first, /Table_t[23]|col_t[23]/);
+      assert.deepEqual(saved(), before, 'preview does not persist the override');
       fake.script(answer('First synthetic reply: Table_t1'));
       await click('Send'); await chat.getByText('First synthetic reply: Table_t1', { exact: true }).waitFor();
+      assert.deepEqual(s.rows().filter(r => r.event === 'send').map(r => r.n_overridden), [1]);
+      assert.deepEqual(saved(), before, 'send does not persist the override');
       await ask.fill('List the second set of tables.'); await click('Preview'); await request.waitFor();
       const second = await request.textContent();
-      assert.doesNotMatch(second, /Table_t[12]|col_t[12]|first set|First synthetic reply/);
+      assert.doesNotMatch(second, /Table_t[123]|col_t[123]|first set|First synthetic reply/);
+      assert.deepEqual(JSON.parse(second).messages.map(m => m.role), ['system', 'user']);
       assert.equal(await chat.getByText('First synthetic reply: Table_t1', { exact: true }).count(), 0);
       await click('Send'); await chat.getByText('ok', { exact: true }).waitFor();
+      await chat.getByRole('status').filter({ hasText: 'Conversation restarted: what may be sent changed.' }).waitFor();
       assert.deepEqual(fake.requests.map(r => r.body), [Buffer.from(first), Buffer.from(second)]);
       assert.deepEqual(s.rows().filter(r => r.event === 'send').map(r => r.n_overridden), [1, 0]);
       assert.deepEqual(s.rows().filter(r => r.event === 'history_dropped').map(r => r.reason), ['excluded_changed']);
-      assert.deepEqual([fs.readFileSync(file), fs.readFileSync(options)], before);
       await page.evaluate(() => api.ai.exclusions(curDoc.id, 't2'));
       for (const shareOnce of ['t2', 'absent', ['t1']]) {
         const r = await page.evaluate(shareOnce => api.ai.preview({ docId: curDoc.id, model: { ...M, e: M.e.map(({ sec, ...e }) => e) },
@@ -100,7 +124,9 @@ module.exports = test => {
         assert.ok(r.error && !r.previewId && !r.body);
       }
       assert.equal(fake.connections.length, 2);
-      console.log('Native dismissal: zero connections. Exact preview bytes matched both sends; overrides [1, 0], one history reset, no file changes; protected and invalid IDs refused.');
+      await click('Close'); await save();
+      assert.deepEqual(saved(), before, 'resaving the compared project does not persist the override');
+      console.log('T-7a after Compare: preview marked structure-only sharing; both sends matched preview; overrides [1, 0]; excluded_changed reset with no earlier turn; saved project and options unchanged.');
     } finally { await s.app.close(); }
   });
 
