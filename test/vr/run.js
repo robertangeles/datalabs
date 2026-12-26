@@ -540,8 +540,28 @@ async function runSize(W, H, outRoot) {
         if (bad) assert.ok(await pasteDialog().locator('#paste-sql-error').textContent(), `no message for ${JSON.stringify(bad)}`);
         await escapeDialogs();
       }
-      await readSql(SQL); await review().waitFor();
-      assert.deepEqual(await snap(), before, 'model edited before Accept');
+
+      const expectReview = async () => {
+        await review().getByRole('rowheader', { name: 'public.customer', exact: true }).waitFor();
+        assert.deepEqual(await snap(), before, 'model edited before Accept');
+      };
+      await readSql(SQL); await expectReview();
+      await review().getByRole('button', { name: 'Reject', exact: true }).click();
+      await review().waitFor({ state: 'detached' });
+      assert.deepEqual(await snap(), before, 'rejecting the import changed the model');
+
+      // Valid DDL under a comment: 5 MB in JS code units but one byte over in UTF-8.
+      const prefix = '-- é', suffix = '\n' + SQL, bytes = 5_000_001;
+      const oversized = prefix + 'x'.repeat(bytes - Buffer.byteLength(prefix + suffix)) + suffix;
+      assert.equal(Buffer.byteLength(oversized), bytes);
+      await readSql(oversized);
+      const message = 'SQL text is larger than 5 MB.';
+      await pasteDialog().getByText(message, { exact: true }).waitFor();
+      assert.equal(await review().count(), 0, 'oversized input opened a model review');
+      assert.deepEqual(await snap(), before, 'oversized input changed the model');
+
+      await readSql(SQL); await expectReview(); // recover in the same Paste SQL dialog
+      console.log(tag, 'Paste SQL: public.customer reviewed and rejected unchanged;', `${bytes} bytes refused (${message}); valid retry opened review unchanged.`);
       await acceptImport();
       assert.deepEqual(await names(), ['customer', 'orders']);
       assert.deepEqual(await counts(), [2, 5]);
