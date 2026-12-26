@@ -6,6 +6,7 @@ const { TARGETS, WIRES } = require('./ai-providers.js');
 const { redactQuestion } = require('./ai-redact.js');
 const { propose, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED } = require('./ai-worker.js');
 const { HAS_DESCRIPTION } = require('./ai-invariant.js');
+const { forbiddenField } = require('./ai-proposal.js');
 
 const AUDIT_WARNING = 'The AI log could not be updated.';
 const MASK_WARNING = 'Something in your question looked like a key or password, so it was masked.';
@@ -23,6 +24,8 @@ const WHY = {
 // Only fixed wording reaches the page: never the refusal's internal path or IDs.
 function why(message) {
   if (WHY[message]) return WHY[message];
+  const field = forbiddenField(/^Invalid proposal op \d+: unexpected field: (\w+)$/.exec(message)?.[1]);
+  if (field) return `The proposed change was refused: ${field} is not allowed. Your model has not changed.`;
   if (/^Proposal cannot change .*\/d$/.test(message)) return 'The assistant tried to replace a description that was not sent to it. Your model has not changed. Ask again.';
   if (/^Invalid proposal op \d+: link description not allowed$/.test(message)) return 'The assistant tried to put a description on a link, which is not allowed. Your model has not changed. Ask again.';
   return REFUSED;
@@ -97,6 +100,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         if (proposing && namespace !== 'logical') return { error: 'Changes can be proposed only for the logical model.' };
         // The selection is applied first; the size limit then measures only what would be sent.
         const { payload, deniedNames, sentIds, counts, aliasMap, sentText, unclassified, descriptions, unknown } = build(model, scope, { excludedIds, descriptions: share === true, redact: redactQuestion });
+        if (descriptions.blocked !== undefined) return { error: `Not sent. Remove credential-like text from the description of ${descriptions.blocked} and preview again.` };
         const reason = dropReason(s, provider, sentIds, scope, share === true);
         const logged = reason ? dropHistory(s, reason) : true;
         const request = wire.request(`${payload}\n\n${question}`, s.history, modelName, mode, question, model.target);
