@@ -41,15 +41,8 @@ module.exports = test => {
       await chat.getByLabel('Model name').fill('synthetic-model');
       const late = 'Obsolete fixture answer';
       const rename = 'Rename FixtureOrders to FixtureSales', proposal = JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'FixtureSales' }]);
-      for (const [i, question, reply] of [
-        [0, 'Describe the original compared model', late],
-        [1, rename, proposal],
-        [2, rename, proposal],
-        [3, 'Describe the now obsolete model', 'Obsolete queued answer'],
-        [4, 'Describe the model before undo', 'Obsolete restored-by-undo answer'],
-      ]) {
-        const queued = i >= 2;
-        if (queued) await app.evaluate((_, ch) => process.__ipcGate(ch, true), channel);
+      const sendPaused = async (question, reply) => {
+        const i = fake.count;
         fake.pause(); fake.script(answer(reply));
         await chat.getByLabel('Question').fill(question);
         await button('Preview').click(); await button('Send').waitFor();
@@ -63,6 +56,19 @@ module.exports = test => {
         const request = fake.requests[i];
         assert.ok(request?.body?.includes(copied.n), 'the paused request includes the Compare copy');
         assert.equal(request.behaviour, null, 'no reply reached the app yet');
+        return { request, send };
+      };
+      const accept = review.getByRole('button', { name: 'Accept all (one undo step)', exact: true });
+      for (const [i, question, reply] of [
+        [0, 'Describe the original compared model', late],
+        [1, rename, proposal],
+        [2, rename, proposal],
+        [3, 'Describe the now obsolete model', 'Obsolete queued answer'],
+        [4, 'Describe the model before undo', 'Obsolete restored-by-undo answer'],
+      ]) {
+        const queued = i >= 2;
+        if (queued) await app.evaluate((_, ch) => process.__ipcGate(ch, true), channel);
+        const { request, send } = await sendPaused(question, reply);
         if (queued) {
           fake.resume();
           const held = () => app.evaluate((_, ch) => process.__ipcHeld[ch], channel);
@@ -86,7 +92,10 @@ module.exports = test => {
         await send.evaluate(button => button.pending.then(() => true));
         assert.equal(await chat.locator('.ai-answer').count(), 0, 'obsolete answers must not appear');
         assert.equal(await review.isVisible(), false, 'obsolete proposals must not be offered for Accept');
-        assert.ok(await chat.getByText('The model changed. Preview again.').isVisible());
+        assert.equal(await accept.count(), 0);
+        const reason = 'The model changed. Preview again.';
+        assert.ok(await chat.getByText(reason).isVisible());
+        if (reply === proposal) console.log(`K-APPLY-4: ${reason} No review or Accept action.`);
         assert.deepEqual(await state(), edited, 'exact edited model and undo history survive the late reply');
         if (i === 3 && process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, 'e9-stale-reply.png') });
         console.log(`E9 ${['provider answer', 'provider proposal', 'queued proposal IPC', 'queued answer IPC', 'queued answer after Undo'][i]}: discarded; ${Buffer.byteLength(edited.bytes)} model bytes and undo history preserved`);
@@ -102,6 +111,17 @@ module.exports = test => {
       assert.doesNotMatch(wire, /Obsolete fixture answer|Describe the original compared model|Obsolete queued answer|Describe the now obsolete model|Obsolete restored-by-undo answer|Describe the model before undo/);
       assert.deepEqual(await state(), edited);
       console.log('E9 retry: current answer visible; wire includes the edit and excludes the obsolete turn');
+
+      const { request, send } = await sendPaused(rename, proposal);
+      assert.deepEqual(await state(), edited);
+      fake.resume();
+      await send.evaluate(button => button.pending.then(() => true));
+      assert.equal(request.behaviour, 'answer');
+      await accept.waitFor();
+      assert.ok(await accept.isEnabled());
+      assert.match(await review.innerText(), /FixtureOrders.*FixtureSales/s);
+      assert.deepEqual(await state(), edited, 'review must not apply the rename or change undo history');
+      console.log('K-APPLY-4: no intervening edit; identical rename reached review with Accept enabled, model and undo history unchanged');
     } finally {
       try { await app?.close(); } finally { await fake.close(); }
     }
