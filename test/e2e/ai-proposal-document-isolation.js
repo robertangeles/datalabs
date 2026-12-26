@@ -3,7 +3,7 @@ const { cmd, launch, stub, tmp, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
-  test('ai proposal: pending rename stays with its original document', async () => {
+  const refusalRound = (name, editOriginal) => test(`ai proposal: ${name}`, async () => {
     const ud = tmp(), files = ['original.erm', 'copy.erm'].map(file => path.join(ud, file));
     const fixture = JSON.stringify({ name: 'Identical model', target: 'postgres', r: [],
       e: [{ id: 't1', n: 'FixtureOrders', x: 0, y: 0, a: [{ id: 'c1', n: 'FixtureKey', t: 'INT', pk: true }] }] });
@@ -33,6 +33,17 @@ module.exports = test => {
         await until(page, f => cur === f, file);
       };
       const state = () => page.evaluate(() => ({ id: curDoc.id, view: VIEW, bytes: snap(), undo: JSON.stringify({ hist, hi }) }));
+      const renameManually = async name => {
+        await page.evaluate(() => openEe(M.e[0].id));
+        await page.locator('#ee [data-p="n"]').fill(name);
+        await page.click('#ee-ok');
+        await page.locator('#ee').waitFor({ state: 'hidden' });
+      };
+      if (editOriginal) {
+        const before = await state();
+        await renameManually('FixtureCopyEdit');
+        assert.equal(JSON.parse((await state()).undo).hi, JSON.parse(before.undo).hi + 1, 'B has an independent undo entry');
+      }
       const copy = await state();
       await switchTo(files[0]);
       // Give A a distinct redo entry without changing the current model bytes.
@@ -41,7 +52,7 @@ module.exports = test => {
       assert.notEqual(original.id, copy.id);
       assert.equal(original.view, 'logical');
       assert.equal(copy.view, 'logical');
-      assert.equal(original.bytes, copy.bytes, 'matching snapshots make document identity decisive');
+      if (!editOriginal) assert.equal(original.bytes, copy.bytes, 'matching snapshots make document identity decisive');
       assert.notEqual(original.undo, copy.undo, 'the histories must independently survive refusal');
 
       await page.keyboard.press('F1'); await page.click('#ai-ask');
@@ -49,27 +60,44 @@ module.exports = test => {
       const review = page.locator('#ai-review'), accept = review.getByRole('button', { name: 'Accept all (one undo step)', exact: true });
       const requestRename = async () => {
         await chat.getByLabel('Mode', { exact: true }).selectOption('propose');
-        await chat.getByLabel('Question').fill('Rename FixtureOrders to FixtureSales');
+        const currentName = await page.evaluate(() => M.e[0].n);
+        await chat.getByLabel('Question').fill(`Rename ${currentName} to FixtureSales`);
         await button('Preview').click(); await button('Send').click();
         await accept.waitFor();
         assert.ok(await accept.isEnabled());
-        assert.match(await review.innerText(), /FixtureOrders.*FixtureSales/s);
+        assert.match(await review.innerText(), new RegExp(`${currentName}.*FixtureSales`, 's'));
       };
       await requestRename();
       assert.deepEqual(await state(), original, 'review is pending, not applied');
-      // The modal normally blocks tab changes. Exercise a stale review using the real document transition below that guard.
-      assert.equal(await page.evaluate(() => activate(docs.find(d => d.id !== curDoc.id))), false);
-      await page.evaluate(() => { const other = docs.find(d => d.id !== curDoc.id); leave(); enter(other); });
-      assert.deepEqual(await state(), copy, 'the matching copy is active before the click');
+      let unchanged = copy;
+      if (editOriginal) {
+        // The review modal blocks the normal entry point; open the real Entity Editor directly.
+        await renameManually('FixtureManualEdit');
+        unchanged = await state();
+        assert.equal(unchanged.id, original.id, 'the original document is still active');
+        assert.equal(JSON.parse(unchanged.bytes).e[0].n, 'FixtureManualEdit');
+        assert.equal(JSON.parse(unchanged.undo).hi, JSON.parse(original.undo).hi + 1, 'manual edit added one undo step');
+        assert.ok(await accept.isVisible(), 'the original review is still open');
+      } else {
+        // The modal normally blocks tab changes; use the real document transition below that guard.
+        assert.equal(await page.evaluate(() => activate(docs.find(d => d.id !== curDoc.id))), false);
+        await page.evaluate(() => { const other = docs.find(d => d.id !== curDoc.id); leave(); enter(other); });
+        assert.deepEqual(await state(), copy, 'the matching copy is active before the click');
+      }
       await accept.click();
       const outcome = chat.getByText(/The model changed after this proposal was made|Changes applied/);
       await outcome.waitFor();
-      assert.deepEqual(await state(), copy, 'B snapshot, undo and redo are unchanged');
+      assert.deepEqual(await state(), unchanged, 'active snapshot, undo and redo are unchanged after refusal');
       assert.equal(await outcome.textContent(), 'The model changed after this proposal was made. Ask again.');
       await button('Close').click();
-      await switchTo(files[0]);
-      assert.deepEqual(await state(), original, 'A snapshot, undo and redo are unchanged');
-      console.log('K-APPLY-4 / L4: Accept refused with the identical copy active; both snapshots and undo/redo histories unchanged.');
+      await switchTo(files[editOriginal ? 1 : 0]);
+      assert.deepEqual(await state(), editOriginal ? copy : original, 'inactive snapshot, undo and redo are unchanged');
+      if (editOriginal) {
+        console.log('E13 / L4: model-changed refusal kept A’s manual edit and both exact snapshots and undo/redo histories.');
+        await switchTo(files[0]);
+      } else {
+        console.log('K-APPLY-4 / L4: Accept refused with the identical copy active; both snapshots and undo/redo histories unchanged.');
+      }
 
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       await requestRename(); await accept.click();
@@ -81,4 +109,6 @@ module.exports = test => {
       try { await app?.close(); } finally { await fake.close(); }
     }
   });
+  refusalRound('pending rename stays with its original document', false);
+  refusalRound('stale proposal preserves both document histories', true);
 };
