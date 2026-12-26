@@ -1,5 +1,10 @@
 // Test-only: loaded with `electron -r` before main.js, so even startup dialogs are answerable.
 const { dialog, shell } = require('electron');
+// Count Node client sockets before startup, including attempts that never reach a provider.
+if (process.env.ER_TEST_COUNT_CLIENT_SOCKETS === '1') {
+  process.__clientSockets = 0;
+  require('node:diagnostics_channel').channel('net.client.socket').subscribe(() => { process.__clientSockets++; });
+}
 const q = JSON.parse(process.env.ER_TEST_MSGBOX || '[]');
 if (q.length) dialog.showMessageBox = async () => ({ response: q.length > 1 ? q.shift() : q[0] });
 // ER_TEST_IPC_DELAY {"<channel>": ms | "gate"}: that handler does its work, then its reply waits before it reaches the page (a reply that lands
