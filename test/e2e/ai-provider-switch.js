@@ -1,0 +1,103 @@
+const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
+const { launch, stub, tmp, until } = require('../helpers');
+const { createProvider, answer } = require('../ai-fakes/provider');
+const { createTlsProvider } = require('../ai-fakes/tls-provider');
+
+module.exports = test => {
+  test('ai history: E15 provider switch shows new terms and drops earlier turns on the wire', async () => {
+    const ud = tmp(), local = await createProvider();
+    let hosted, app;
+    try {
+      hosted = await createTlsProvider('trusted');
+      fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': local.port }));
+      const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
+      app = started.app;
+      const { page } = started;
+      page.setDefaultTimeout(8000);
+      await stub(app, 'showMessageBox', { response: 1 });
+      await app.evaluate(({ safeStorage }, { port, ca }) => {
+        Object.assign(safeStorage, {
+          isAsyncEncryptionAvailable: async () => true, getSelectedStorageBackend: () => 'gnome_libsecret',
+          encryptStringAsync: async t => Buffer.from(t), decryptStringAsync: async b => ({ result: String(b) }),
+        });
+        // Replace the destination only. The hosted request still crosses the real TLS transport.
+        const dns = process.getBuiltinModule('node:dns/promises'), https = process.getBuiltinModule('node:https');
+        const request = https.request;
+        dns.lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+        https.request = o => {
+          if (o.hostname !== 'api.openai.com') throw new Error('Unexpected hosted destination');
+          return request({ ...o, lookup: undefined, hostname: '127.0.0.1', servername: 'localhost', port, ca });
+        };
+      }, { port: hosted.port, ca: String(hosted.ca) });
+      await until(page, () => !!document.getElementById('ai-ask'));
+      assert.deepEqual(await page.evaluate(() => api.ai.enable()), { ok: true });
+      assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
+      const open = async id => { await page.keyboard.press('F1'); await page.click(id); };
+      const chat = page.locator('#ai-chat'), setup = page.locator('#ai-dlg');
+      const button = (dialog, name) => dialog.getByRole('button', { name, exact: true });
+      const pick = chat.getByLabel('Provider');
+      const notice = chat.getByRole('status').filter({ hasText: 'Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.' });
+      const preview = async question => {
+        await chat.getByLabel('Question').fill(question);
+        await button(chat, 'Preview').click();
+        await button(chat, 'Send').waitFor();
+        return chat.getByLabel('Exact request').textContent();
+      };
+      const firstQuestion = 'What does the Spring Orchard model represent?';
+      const firstAnswer = 'The Spring Orchard model represents fruit inventory.';
+      const nextQuestion = 'Which tables are in the model?';
+      const nextAnswer = 'Here is the model summary from the second provider.';
+      local.script(answer(firstAnswer)); hosted.script(answer(nextAnswer));
+      await open('#ai-ask');
+      assert.equal(await pick.inputValue(), 'local');
+      assert.equal(await pick.locator('option[value=openai]').count(), 0, 'OpenAI is not eligible before terms');
+      await chat.getByLabel('Model name').fill('synthetic-model');
+      const first = await preview(firstQuestion);
+      await button(chat, 'Send').click();
+      await chat.getByText(firstAnswer, { exact: true }).waitFor();
+      assert.deepEqual(local.requests.map(r => r.body), [Buffer.from(first)]);
+      assert.ok(local.requests[0].body.includes(firstQuestion));
+      const replay = await preview(nextQuestion);
+      for (const turn of [firstQuestion, firstAnswer]) assert.ok(replay.includes(turn), `same provider retains: ${turn}`);
+      assert.equal(await notice.count(), 0);
+      await button(chat, 'Cancel').click(); await button(chat, 'Close').click();
+
+      await open('#ai-open');
+      await button(setup, 'Hosted').click();
+      await setup.getByLabel('Provider', { exact: true }).selectOption('openai');
+      const terms = setup.getByText('OpenAI does not train on API inputs or outputs', { exact: false });
+      await terms.waitFor();
+      assert.match(await terms.textContent(), /Abuse monitoring logs are normally retained for up to 30 days/);
+      assert.equal(hosted.count, 0);
+      if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, 'e15-openai-terms.png') });
+      await button(setup, 'Continue').click();
+      await setup.getByText('Data terms accepted for OpenAI. No connection was made.', { exact: true }).waitFor();
+      await setup.getByLabel('API key', { exact: true }).fill('k'.repeat(16));
+      await button(setup, 'Save key').click();
+      await setup.getByText('Key saved.', { exact: true }).waitFor();
+      await button(setup, 'Close').click();
+
+      await open('#ai-ask');
+      await chat.getByText(firstAnswer, { exact: true }).waitFor();
+      await pick.selectOption('openai');
+      const second = await preview(nextQuestion);
+      await notice.waitFor();
+      assert.deepEqual([local.count, hosted.count], [1, 0], 'preview and consent send nothing');
+      if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, 'e15-history-dropped.png') });
+      await button(chat, 'Send').click();
+      await chat.getByText(nextAnswer, { exact: true }).waitFor();
+      assert.deepEqual([local.count, hosted.count], [1, 1]);
+      const wire = hosted.requests[0].body;
+      assert.equal(hosted.requests[0].url, '/v1/chat/completions');
+      assert.deepEqual(wire, Buffer.from(second));
+      for (const turn of [firstQuestion, firstAnswer]) assert.ok(!wire.includes(turn), `second provider must not receive: ${turn}`);
+      assert.ok(wire.includes(nextQuestion));
+      assert.deepEqual(JSON.parse(wire).messages.map(m => m.role), ['system', 'user']);
+      const rows = fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+      assert.deepEqual(rows.filter(r => r.event === 'history_dropped').map(r => r.reason), ['provider_changed']);
+      console.log('E15: OpenAI terms and restart notice shown; 1 request per fake; second wire equals preview with 0 earlier turns; audit: provider_changed');
+    } finally {
+      try { await app?.close(); } finally { await Promise.all([local.close(), hosted?.close()]); }
+    }
+  });
+};
