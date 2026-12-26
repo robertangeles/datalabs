@@ -4,7 +4,8 @@ const { createProvider } = require('../ai-fakes/provider');
 const { disclosureVersion } = require('../../options-store');
 
 module.exports = test => {
-  test('ai compare: E2 first-use disclosure gates setup after reopening the merged model', async () => {
+  const verifyDisclosure = async prior => {
+    const scenario = prior ? 'T-19 renewal' : 'E2';
     const ud = tmp(), target = path.join(ud, 'canal.erm'), source = path.join(ud, 'lock.erm');
     const entity = n => ({ id: n, n, pn: n, x: 0, y: 0, a: [{ id: `${n}_key`, n: 'id', t: 'INT', pk: true }] });
     const write = (file, names) => fs.writeFileSync(file, JSON.stringify({ name: 'E2 synthetic canal', target: 'postgres', e: names.map(entity), r: [] }));
@@ -12,7 +13,7 @@ module.exports = test => {
     const fake = await createProvider(), optionsFile = path.join(ud, 'options.json');
     let app;
     try {
-      fs.writeFileSync(optionsFile, JSON.stringify({ 'ai.localPort': fake.port }));
+      fs.writeFileSync(optionsFile, JSON.stringify({ 'ai.localPort': fake.port, 'ai.on': !!prior, 'ai.disclosure': prior }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
       const cmd = id => page.evaluate(i => CMDS[i](), id);
@@ -40,8 +41,8 @@ module.exports = test => {
       const settings = () => page.evaluate(() => api.optionsGet());
       const assertOff = async () => {
         const o = await settings();
-        assert.equal(o['ai.on'], false);
-        assert.equal(o['ai.disclosure'], null);
+        assert.equal(o['ai.on'], false, 'prior-version consent must not keep Assistant on');
+        assert.deepEqual(o['ai.disclosure'], prior, 'the saved acknowledgement must remain readable');
         assert.deepEqual(o['ai.terms'], {});
       };
       const assertOffline = () => {
@@ -70,10 +71,11 @@ module.exports = test => {
       await continueLocal();
       await setup.getByText('AI Assistant was not turned on.', { exact: true }).waitFor();
       await assertOff();
-      assert.deepEqual(fs.readFileSync(optionsFile), before, 'dismissal must not write consent');
       const dismissed = await dialogs();
       assert.deepEqual(dismissed.map(d => d.message), ['Turn on AI Assistant?'], 'setup must stop before provider terms');
       await press('Close');
+      await setup.waitFor({ state: 'hidden' });
+      assert.deepEqual(fs.readFileSync(optionsFile), before, 'closing setup after dismissal must not write consent');
       await openHelp('ai-ask');
       const chat = page.locator('#ai-chat');
       await chat.getByText('Set up a provider first: Help, then AI Assistant setup.', { exact: true }).waitFor();
@@ -81,7 +83,7 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => api.ai.preview({ docId: curDoc.id, model: M, provider: 'local', modelName: 'synthetic-model', question: 'List the tables.' })), { error: 'off' });
       assertOffline();
       await chat.getByRole('button', { name: 'Close', exact: true }).click();
-      console.log('E2 dismissal: merged model reopened, Assistant off, consent unchanged, Preview disabled, 0 provider connections and requests.');
+      console.log(`${scenario} dismissal: merged model reopened, Assistant off, consent ${JSON.stringify(prior)} unchanged, Preview disabled, 0 provider connections and requests.`);
 
       await app.evaluate(() => { globalThis.acknowledge = true; });
       await openHelp('ai-open');
@@ -104,9 +106,11 @@ module.exports = test => {
       assert.ok(Date.parse(ack.ts) >= acknowledgedAfter && Date.parse(ack.ts) <= Date.now(), 'timestamp must come from this acknowledgement');
       assert.deepEqual((await settings())['ai.disclosure'], ack);
       assertOffline();
-      console.log(`E2 acknowledgement: all three disclosure parts presented to the native dialog, setup continued, stored version=${ack.version} ts=${ack.ts}, 0 provider requests.`);
+      console.log(`${scenario} acknowledgement: all three disclosure parts presented to the native dialog, setup continued, stored version=${ack.version} ts=${ack.ts}, 0 provider connections and requests.`);
     } finally {
       try { await app?.close(); } finally { await fake.close(); }
     }
-  });
+  };
+  test('ai compare: E2 first-use disclosure gates setup after reopening the merged model', () => verifyDisclosure(null));
+  test('ai compare: T-19 renewed disclosure gates setup after reopening the merged model', () => verifyDisclosure({ version: disclosureVersion - 1, ts: '2025-01-01T00:00:00.000Z' }));
 };
