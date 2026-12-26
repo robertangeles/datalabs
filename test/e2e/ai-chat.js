@@ -11,6 +11,36 @@ module.exports = test => {
     await app.close();
   });
 
+  test('ai chat: Model name and Database remain clickable with the dock open', async () => {
+    const { app, page } = await launch(tmp(), { env: { ARCHOS_AI_PREVIEW: '1' } });
+    try {
+      await stub(app, 'showMessageBox', { response: 1 });
+      await until(page, () => !!document.getElementById('ai-ask'));
+      await page.evaluate(async () => { await api.ai.enable(); await api.ai.acceptTerms('local'); CMDS.askAssistant(); });
+      const model = page.locator('#ai-chat').getByLabel('Model name'), database = page.locator('#docbar #target');
+      await model.waitFor();
+      for (const [width, height] of [[640, 480], [800, 600], [1024, 700], [1280, 800]]) {
+        await app.evaluate(({ BrowserWindow }, [w, h]) => {
+          const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setMinimumSize(w, h); win.setContentSize(w, h);
+        }, [width, height]);
+        await until(page, ([w, h]) => innerWidth === w && innerHeight === h, [width, height]);
+        if (process.env.AI_SHOTS) await page.locator('#main').screenshot({ path: `${process.env.AI_SHOTS}/ai-dock-${width}.png` });
+        for (const control of [model, database]) {
+          const [x, y, hit] = await control.evaluate(el => {
+            const r = el.getBoundingClientRect(), target = document.elementFromPoint(r.left + 12, r.top + r.height / 2);
+            return [r.left + 12, r.top + r.height / 2, target === el ? '' : target?.id || target?.tagName || 'outside viewport'];
+          });
+          assert.strictEqual(hit, '', `${control} at ${width}×${height} is covered by ${hit}`);
+          if (control === model) {
+            await page.mouse.click(x, y);
+            assert.ok(await model.evaluate(el => el === document.activeElement));
+          } else await database.click({ trial: true });
+        }
+        assert.ok(await database.evaluate(el => el.getBoundingClientRect().right <= el.closest('#stage').getBoundingClientRect().right));
+      }
+    } finally { await app.close(); }
+  });
+
   test('ai chat: an independent physical model takes the logical classification', async () => {
     const { app, page } = await launch(tmp(), { env: { ARCHOS_AI_PREVIEW: '1' } });
     try {
