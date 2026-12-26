@@ -93,7 +93,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   ask.className = sendIt.className = 'primary'; sendIt.setAttribute('aria-describedby', destination.id);
   const reopen = Object.assign(button('AI Assistant', () => open()), { id: 'ai-chat-reopen' });
   const collapse = Object.assign(button('»', () => { dlg.close(); reopen.focus(); }), { ariaLabel: 'Collapse' });
-  body.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;user-select:text';
+  body.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;padding:0 4px 4px 0';
 
   // idle: edit and preview. review: the form is locked, so what is shown is what Send sends. busy: waiting for main.
   function show(state, message = '') {
@@ -187,8 +187,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       if (dlg.open) return deliver();
       deferred = deliver;
     }
-    turns.parentElement.scrollTop = turns.scrollHeight;
-    if (focused) question.focus();
+    turns.parentElement.scrollTop = turns.scrollHeight; if (focused) question.focus();
   }
 
   // The review is the only way in: Accept claims main's copy once, and installs it only over the unchanged model.
@@ -250,7 +249,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); collapse.click(); }
   } },
     el('header', {}, el('h3', { textContent: 'AI Assistant' }), Object.assign(button('?', () => openDialogHelp('ai-chat')), { ariaLabel: 'Help' }), collapse), el('div', {}, provider, model),
-    el('div', { className: 'ai-chat-content' }, notice, turns, review, said),
+    el('div', { className: 'ai-chat-content', role: 'region', tabIndex: 0, ariaLabel: 'Assistant conversation' }, notice, turns, review, said),
     el('footer', {}, mode, question, shareRow, sharing, el('menu', {}, ask, sendIt, stop, button('Close', () => closeChat()))));
   $('main').append(dlg, reopen); reopen.setAttribute('aria-controls', dlg.id);
   document.head.append(el('link', { rel: 'stylesheet', href: 'ai-review-dialog.css' }));

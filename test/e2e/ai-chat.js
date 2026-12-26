@@ -172,9 +172,7 @@ module.exports = test => {
       assert.ok(await button('Send').isDisabled());
       assert.strictEqual(await dlg.locator('.ai-answer').count(), 0);
       await shot('double-send');
-      await page.keyboard.press('Escape');
-      await tab.getByText(/waiting/).waitFor();
-      fake.resume();
+      await page.keyboard.press('Escape'); await tab.getByText(/waiting/).waitFor(); fake.resume();
       await tab.getByText(/reply ready/).waitFor();
       assert.ok(await tab.evaluate(el => el === document.activeElement), 'reply does not steal focus');
       await page.keyboard.press('Enter');

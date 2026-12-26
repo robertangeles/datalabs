@@ -51,7 +51,7 @@ module.exports = test => {
       const marker = chat.getByText(end, { exact: true });
       await marker.waitFor();
       await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Question');
-      const transcript = chat.locator('article.ai-answer').locator('..').locator('..');
+      const transcript = chat.getByLabel('Assistant conversation');
       assert.equal(await transcript.locator('article p').count(), lines.length + 1);
       const keyboard = width === 1024, press = key => page.keyboard.press(key);
       const tabTo = async (locator, key) => {

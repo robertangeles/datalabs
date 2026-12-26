@@ -89,7 +89,6 @@ module.exports = test => {
       await outcome.waitFor();
       assert.deepEqual(await state(), unchanged, 'active snapshot, undo and redo are unchanged after refusal');
       assert.equal(await outcome.textContent(), 'The model changed after this proposal was made. Ask again.');
-      if (editOriginal) await button('Close').click();
       await switchTo(files[editOriginal ? 1 : 0]);
       assert.deepEqual(await state(), editOriginal ? copy : original, 'inactive snapshot, undo and redo are unchanged');
       if (editOriginal) {
