@@ -39,7 +39,11 @@ module.exports = test => {
         assert.equal(await button('Send').isVisible(), false);
         await activate(button('Preview'));
         const body = chat.getByLabel('Exact request');
-        await body.waitFor();
+        const details = chat.getByText('Details', { exact: true });
+        await details.waitFor();
+        assert.ok(await details.evaluate(el => el === document.activeElement));
+        assert.equal(await body.isVisible(), false);
+        await key('Enter'); await tabTo(body);
         assert.ok(await body.evaluate(el => el === document.activeElement));
         assert.match(await body.textContent(), /Rename Orders to Sales/);
         assert.equal(fake.requests.length, 0);

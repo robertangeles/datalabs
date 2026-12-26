@@ -57,6 +57,7 @@ module.exports = test => {
       fake.script(answer(JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'Sales' }])));
       await chat.getByLabel('Question').fill('Rename Orders to Sales');
       await press('Preview');
+      await chat.getByText('Details', { exact: true }).click();
       await chat.getByLabel('Exact request').waitFor();
       assert.equal(await answers.locator('button, [aria-label="Exact request"]').count(), 0);
       await press('Send');
