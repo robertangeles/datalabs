@@ -1,10 +1,11 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const { cmd, launch, stub, tmp, until } = require('../helpers');
-const { createProvider, status, huge, answer } = require('../ai-fakes/provider');
+const { createProvider, status, huge, hang, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
   test('ai compare: E8 provider 429 shows bounded recovery advice and preserves unsaved edits', () => run('rate'));
   test('ai compare: E8 oversized reply preserves unsaved edits and allows retry', () => run('oversize'));
+  test('ai compare: E8 silent provider timeout allows retry without changing the model', () => run('timeout'));
 
   async function run(scenario) {
     const ud = tmp(), source = path.join(ud, 'source.erm'), dest = path.join(ud, 'destination.erm');
@@ -19,13 +20,19 @@ module.exports = test => {
     const fake = await createProvider();
     let app;
     try {
-      const limit = 4 * 1024 * 1024, retry = 'Both tables have a primary key.';
-      if (scenario === 'oversize') fake.script(huge(limit + 1), answer(retry));
+      const limit = 4 * 1024 * 1024, retry = 'Both tables have a primary key.', silent = scenario === 'timeout';
+      if (silent) fake.script(hang(), answer(retry));
+      else if (scenario === 'oversize') fake.script(huge(limit + 1), answer(retry));
       else fake.script(status(429, response));
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
       page.setDefaultTimeout(8000);
+      // Shorten only the local provider deadline in this disposable app.
+      if (silent) await app.evaluate(() => {
+        const real = global.setTimeout;
+        global.setTimeout = (run, wait, ...rest) => real(run, wait === 600_000 ? 2000 : wait, ...rest);
+      });
       await stub(app, 'showOpenDialog', { canceled: false, filePaths: [dest] });
       await cmd(page, 'open'); await until(page, file => cur === file, dest);
       await page.selectOption('#viewmode', 'logical'); await until(page, () => VIEW === 'logical');
@@ -56,33 +63,44 @@ module.exports = test => {
       assert.ok(preview.includes(copied.n), 'preview includes the Compare copy');
       assert.equal(fake.count, 0, 'preview does not transmit');
       await button('Send').click();
-      if (scenario === 'oversize') {
-        const message = chat.getByRole('status').filter({ hasText: /^Response exceeds/ });
+      if (silent || scenario === 'oversize') {
+        if (silent) await button('Cancel').waitFor();
+        const message = chat.getByRole('status').filter({ hasText: silent ? /^HTTP request timed out/ : /^Response exceeds/ });
         await message.waitFor();
         const displayed = await message.textContent();
-        assert.equal(displayed, 'Response exceeds 4 MiB. Ask for a shorter answer and preview again.');
+        assert.equal(displayed, silent ? 'HTTP request timed out. Preview and send again.'
+          : 'Response exceeds 4 MiB. Ask for a shorter answer and preview again.');
         assert.equal(fake.count, 1);
-        assert.ok(fake.requests[0].bytesSent > limit);
+        if (silent) assert.equal(fake.requests[0].behaviour, 'hang');
+        else assert.ok(fake.requests[0].bytesSent > limit);
         assert.deepEqual(fake.requests[0].body, Buffer.from(preview));
         assert.deepEqual(await modelState(), before);
         assert.deepEqual(fs.readFileSync(dest), diskBefore);
-        if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, 'e8-oversize.png') });
+        if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, `e8-${scenario}.png`) });
 
-        await chat.getByLabel('Question').fill('Describe the compared model in one sentence');
+        const question = chat.getByLabel('Question');
+        if (silent) assert.equal(await question.inputValue(), 'Describe the compared model');
+        else await question.fill('Describe the compared model in one sentence');
         await button('Preview').click(); await button('Send').waitFor();
         const second = await chat.getByLabel('Exact request').textContent();
         assert.equal(fake.count, 1);
         await button('Send').click();
         await chat.getByText(retry, { exact: true }).waitFor();
         assert.deepEqual(fake.requests[1].body, Buffer.from(second));
+        if (silent) assert.equal(second, preview, 'retry sends the same approved Compare context and question');
         await button('Close').click(); await chat.waitFor({ state: 'hidden' });
+        await page.click('#rtabs [data-tab=design]');
+        await page.locator('#bar .rp.on[data-tab=design]').waitFor();
         assert.equal(fake.count, 2);
         assert.deepEqual(await modelState(), before);
         assert.deepEqual(fs.readFileSync(dest), diskBefore);
         const rows = fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(row => row.req);
         assert.deepEqual(rows.map(row => row.event), ['send', 'error', 'send', 'answer']);
-        assert.equal(rows[1].error, 'toolarge');
-        console.log(`E8: ${fake.requests[0].bytesSent} padding bytes; audit error=toolarge; ${displayed.length} characters: ${displayed} Retry displayed: ${retry} Closed chat; unsaved snapshot and file unchanged throughout.`);
+        assert.equal(rows[1].error, silent ? 'timeout' : 'toolarge');
+        assert.equal(rows[1].req, rows[0].req);
+        assert.equal(rows[3].req, rows[2].req);
+        assert.notEqual(rows[0].req, rows[2].req);
+        console.log(`E8: ${silent ? 'silent loopback provider' : `${fake.requests[0].bytesSent} padding bytes`}; correlated audit error=${rows[1].error}; ${displayed.length} characters: ${displayed} Retry displayed: ${retry} Design ribbon responded; unsaved snapshot and file unchanged throughout.`);
         return;
       }
       const message = chat.getByRole('status').filter({ hasText: /^HTTP 429:/ });
