@@ -209,6 +209,7 @@ module.exports = test => {
       else await pick.selectOption('openai');
       const second = await preview(nextQuestion);
       await notice.waitFor();
+      await chat.getByText('To: synthetic-model, OpenAI (external service)', { exact: true }).waitFor();
       assert.deepEqual([local.count, hosted.count], [localTurns, 0], 'preview and consent send nothing');
       if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, 'e15-history-dropped.png') });
       await button(chat, 'Send').click();

@@ -56,7 +56,10 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const body = el('pre', { tabIndex: 0, ariaLabel: 'Exact request' }), size = el('p', {}), destination = el('p', { id: 'ai-chat-destination' }), intent = el('p', {});
   const unsorted = el('p', { id: 'ai-unclassified' }), held = el('p', { id: 'ai-held' }), described = el('p', { id: 'ai-descriptions' });
   const exception = el('p', {});
-  const review = el('div', {}, el('h4', { textContent: 'Data sent' }), destination, intent, size, exception, held, unsorted, described, body);
+  const heading = el('h4', {}), summary = el('summary', { textContent: 'Details' });
+  const details = el('details', {}, summary, size, body);
+  const review = el('div', {}, heading, destination, intent, exception, held, unsorted, described, details);
+  review.style.overflowWrap = 'anywhere';
   // Off by default, kept per open model: a replaced model is a new M.e, so it starts off again.
   const shared = new WeakSet(), share = el('input', { type: 'checkbox', onchange: () => { shared[share.checked ? 'add' : 'delete'](M.e); } });
   const shareRow = el('label', { className: 'chk' }, share, ' Send table and column descriptions typed in DataLabs');
@@ -136,33 +139,37 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     previewId = r.previewId;
     notice.textContent = r.historyDropped ? AI_RESTARTED : '';
     if (r.historyDropped) chats.get(doc).replaceChildren();
-    destination.textContent = `Destination: ${provider.selectedOptions[0].textContent} · ${modelName}${r.localEndpoint ? ` · ${r.localEndpoint}` : ''}`;
-    intent.textContent = `Intent: ${change ? 'Propose model changes (review required)' : 'Answer a question (no model changes)'}`;
-    size.textContent = `${r.bytes} bytes, about ${r.estimatedTokens} tokens. Nothing is sent until you choose Send.`;
+    destination.textContent = `To: ${modelName}, ${id === 'local' ? 'on this computer' : `${provider.selectedOptions[0].textContent} (external service)`}`;
+    intent.textContent = change ? 'You are asking for changes. You review them before anything changes.' : 'You are asking a question. Your model will not change.';
+    heading.textContent = 'Check before sending';
+    details.open = false;
+    size.textContent = `${r.localEndpoint ? `${r.localEndpoint} · ` : ''}${r.bytes} bytes, about ${r.estimatedTokens} tokens.`;
     exception.hidden = !r.exception;
     exception.textContent = r.exception ? `Included for this request only: ${r.exception} (structure only).` : '';
     body.textContent = r.body;
     const n = r.unclassified.length;
     unsorted.hidden = !n;
-    unsorted.textContent = `${n} ${n === 1 ? 'table has' : 'tables have'} no classification and will be sent: ${r.unclassified.join(', ')}`;
+    unsorted.textContent = `Included without classification (${n} ${n === 1 ? 'table' : 'tables'}): ${r.unclassified.join(', ')}`;
     held.hidden = !r.unknown;
     if (r.unknown) held.textContent = `${r.unknown.length} ${r.unknown.length === 1 ? 'table is' : 'tables are'} held back, not sent: a table is classified and DataLabs cannot tell where some columns here came from: ${r.unknown.join(', ')}`;
     const ds = r.descriptions;
     described.hidden = !ds;
-    if (ds) described.textContent = [`Descriptions sent: ${ds.sent}, including those of unclassified tables.`,
+    if (ds) described.textContent = [`Descriptions included: ${ds.sent}, including those of unclassified tables.`,
       ds.notTyped && `${ds.notTyped} not sent: not typed in DataLabs (edit one to send it).`,
       ds.omitted.length && `${ds.omitted.length} not sent: excluded name in ${ds.omitted.join(', ')}.`].filter(Boolean).join(' ');
     show('review', r.warning);
     body.scrollTop = 0;
     review.scrollIntoView({ block: 'start' });
-    body.focus({ preventScroll: true }); // not Send: a second Enter must not send
+    summary.focus({ preventScroll: true }); // a second Enter opens Details, never Send
   }
 
   async function send() {
     const mine = ++step, id = previewId, asked = question.value;
     const sentDoc = doc, sentView = VIEW, sentRevision = editorRevision, sentModel = snap();
     const source = `AI-generated, unverified · ${provider.selectedOptions[0].textContent} · ${model.value.trim()}`;
-    show('busy', 'Sent. Waiting for the answer…');
+    // Main can still require confirmation or refuse the request before transmission.
+    heading.textContent = 'Request summary';
+    show('busy', `Waiting for ${model.value.trim()}…`);
     stop.focus();
     const r = await call(() => api.ai.send(doc.id, id));
     if (mine !== step) return;
