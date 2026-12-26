@@ -74,7 +74,6 @@ async function checkKeyringRefusal({ app, page, ud, fake }) {
   const priorStorage = await storage();
   const marker = 'synthetic-refused-key-e3';
   for (const mode of ['win32', 'darwin', 'unavailable', 'basic_text']) {
-    const priorOptions = fs.readFileSync(options);
     const simulated = { win32: 'Windows', darwin: 'macOS' }[mode];
     // Simulate the platform in the disposable Linux Electron process, not native storage.
     await app.evaluate(({ safeStorage }, { kind, simulated }) => {
@@ -84,8 +83,11 @@ async function checkKeyringRefusal({ app, page, ud, fake }) {
       globalThis.e3EncryptCalls = 0;
       safeStorage.encryptStringAsync = async () => { globalThis.e3EncryptCalls++; throw new Error('Unexpected encryption'); };
     }, { kind: mode, simulated });
-    await key.fill(marker); await press('Save key');
-    await setup.getByText('API key not saved: no OS keyring available', { exact: true }).waitFor({ timeout: 5000 });
+    await press('Back'); await press('Cloud'); await press('Continue');
+    await setup.getByText(/^Secure storage is unavailable\. Unlock your OS keyring/).waitFor({ timeout: 5000 });
+    const priorOptions = fs.readFileSync(options);
+    assert.ok(await key.isDisabled() && await button(setup, 'Save key').isDisabled());
+    assert.deepEqual(await page.evaluate(value => api.ai.setKey('anthropic', value), marker), { error: 'API key not saved: no OS keyring available' });
     assert.equal(await key.inputValue(), '');
     assert.deepEqual(await page.evaluate(() => api.ai.status('anthropic')), { configured: false, unavailable: true });
     assert.equal(await app.evaluate(() => globalThis.e3EncryptCalls), 0);
