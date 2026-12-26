@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 // An offscreen node can still pass Playwright's visibility check. Measure the text against the scrollport.
@@ -23,7 +23,10 @@ module.exports = test => {
       // Long enough to overflow the transcript, well below the 4 MiB response limit and small enough to replay.
       const lines = Array.from({ length: 1024 }, (_, i) => `Synthetic finding ${i + 1}: inventory data for review.`);
       const long = [...lines, end].join('\n');
-      fake.script(answer(long), answer(reply));
+      const switchDocs = width === 1280, ask = 'What findings are in this model?';
+      const maple = 'List Maple tables.', mapleReply = 'Maple has one table.', keys = 'List Maple keys.';
+      if (switchDocs) fake.script(answer(mapleReply), answer(long), answer('Maple has one key.'), answer(reply));
+      else fake.script(answer(long), answer(reply));
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
@@ -36,21 +39,55 @@ module.exports = test => {
       await until(page, () => !!document.getElementById('ai-ask'));
       assert.deepEqual(await page.evaluate(() => api.ai.enable()), { ok: true });
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
-      await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.getByRole('dialog', { name: 'AI Assistant' });
       const question = chat.getByRole('textbox', { name: 'Question' });
       const button = name => chat.getByRole('button', { name, exact: true });
       const send = async () => { await button('Preview').click(); await button('Send').click(); };
-      await chat.getByLabel('Model name').fill('synthetic-model');
+      const open = async name => {
+        if (name) await page.locator('#doctabs [role=tab]').filter({ hasText: `${name}.erm` }).locator('.dtl').click();
+        await page.keyboard.press('F1'); await page.click('#ai-ask');
+        await chat.getByLabel('Model name').fill('synthetic-model');
+      };
+      if (switchDocs) {
+        for (const name of ['Orchid', 'Maple']) {
+          const file = path.join(ud, `${name}.erm`);
+          fs.writeFileSync(file, JSON.stringify({ name, target: 'postgres', r: [],
+            e: [{ id: 't1', n: `${name}Table`, x: 0, y: 0, a: [{ id: 'c1', n: 'Id', t: 'INT', pk: true }] }] }));
+          await stub(app, 'showOpenDialog', { canceled: false, filePaths: [file] });
+          await cmd(page, 'open'); await until(page, f => cur === f, file);
+        }
+        await open('Maple');
+        await question.fill(maple); await send();
+        await chat.getByText(mapleReply, { exact: true }).waitFor();
+        await button('Collapse').click();
+      }
+      await open(switchDocs ? 'Orchid' : null);
       await button('Preview').click();
       await chat.getByText('Type a question first.', { exact: true }).waitFor();
-      assert.equal(fake.count, 0, 'an empty composer must not send');
-      await question.fill('What findings are in this model?');
+      assert.equal(fake.count, switchDocs ? 1 : 0, 'an empty composer must not send');
+      await question.fill(ask);
       await send();
 
       const marker = chat.getByText(end, { exact: true });
       await marker.waitFor();
       await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Question');
+      if (switchDocs) {
+        await button('Collapse').click(); await open('Maple');
+        const onlyMaple = text => {
+          assert.ok(text.includes(maple) && text.includes(mapleReply));
+          for (const token of ['OrchidTable', ask, 'Synthetic finding', end]) assert.ok(!text.includes(token), `unexpected ${token} in Maple`);
+        };
+        onlyMaple(await chat.innerText());
+        await question.fill(keys); await send();
+        await chat.getByText('Maple has one key.', { exact: true }).waitFor();
+        const wire = fake.requests.at(-1).body.toString();
+        onlyMaple(wire);
+        assert.ok(wire.includes(keys) && wire.includes('MapleTable'));
+        console.log('L4 Maple: original turn retained on screen and in follow-up request; no Orchid question, findings or final marker');
+        await button('Collapse').click(); await open('Orchid');
+        await marker.waitFor();
+        assert.doesNotMatch(await chat.innerText(), /Maple/);
+      }
       const transcript = chat.getByLabel('Assistant conversation');
       assert.equal(await transcript.locator('article p').count(), lines.length + 1);
       const keyboard = width === 1024, press = key => page.keyboard.press(key);
@@ -72,7 +109,7 @@ module.exports = test => {
       await page.waitForFunction(el => el.scrollHeight - el.clientHeight - el.scrollTop > el.clientHeight, pane);
       assert.equal(await marker.evaluate(readable), false, 'the final line starts outside the scrolled-up viewport');
       if (keyboard) await press('End');
-      else await page.mouse.wheel(0, 1200);
+      else await page.mouse.wheel(0, await transcript.evaluate(el => el.scrollHeight));
       await page.waitForFunction(el => el.scrollHeight - el.clientHeight - el.scrollTop <= 1, pane);
       assert.equal(await marker.evaluate(readable), true, 'the complete final line must fit in the visible transcript');
       const shot = async name => {
@@ -86,6 +123,7 @@ module.exports = test => {
       else await question.click();
       await page.keyboard.type(followUp);
       assert.equal(await question.inputValue(), followUp);
+      const index = fake.count;
       fake.pause();
       if (keyboard) {
         await tabTo(button('Preview'), 'Tab'); await press('Enter');
@@ -93,9 +131,15 @@ module.exports = test => {
       } else await send();
       const followUpReply = chat.getByText(reply, { exact: true });
       await chat.getByText('Waiting for synthetic-model…', { exact: true }).waitFor();
-      for (let i = 0; i < 100 && !fake.requests[1]?.body; i++) await page.waitForTimeout(50);
-      assert.ok(fake.requests[1]?.body?.includes(followUp), 'the provider received the follow-up');
-      assert.equal(fake.requests[1].behaviour, null, 'the provider has not served the held reply');
+      for (let i = 0; i < 100 && !fake.requests[index]?.body; i++) await page.waitForTimeout(50);
+      const request = fake.requests[index];
+      assert.ok(request?.body?.includes(followUp), 'the provider received the follow-up');
+      if (switchDocs) {
+        assert.ok(request.body.includes('OrchidTable') && request.body.includes(ask) && request.body.includes(end));
+        assert.doesNotMatch(request.body.toString(), /Maple/);
+        console.log('L4 Orchid: follow-up contains the original question and final marker, not Maple');
+      }
+      assert.equal(request.behaviour, null, 'the provider has not served the held reply');
       assert.equal(await question.isDisabled(), true);
       assert.equal(await followUpReply.count(), 0, 'the held reply must not be visible yet');
       fake.resume();
@@ -104,9 +148,9 @@ module.exports = test => {
       assert.equal(await followUpReply.evaluate(readable), true, 'the follow-up reply must be readable without extra scrolling');
       assert.equal(await question.isEnabled(), true);
       assert.equal(await question.inputValue(), '');
-      assert.equal(fake.count, 2);
+      assert.equal(fake.count, switchDocs ? 4 : 2);
       await shot('follow-up');
-      console.log(`L4 ${width}x${height}: delayed reply readable without scrolling; composer cleared, re-enabled and focused; exactly two loopback requests`);
+      console.log(`L4 ${width}x${height}: delayed reply readable without scrolling; composer cleared, re-enabled and focused; ${fake.count} loopback requests`);
     } finally {
       try { await app?.close(); } finally { await fake.close(); }
     }
