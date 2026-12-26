@@ -12,9 +12,10 @@ const now = Date.parse('2026-12-25T12:00:00Z');
 const table = Object.fromEntries(Object.entries(PROVIDER_TERMS).map(([k, v]) => [k, { ...v, checked: '2026-12-21' }]));
 const withRow = (route, change) => ({ ...table, [route]: { ...table[route], ...change } });
 
-test('DR-23: today\'s routes pass, including exactly 90 days old', () => {
+test('DR-23: today\'s routes pass with the oldest row at 89 or 90 days', () => {
   assert.deepEqual(staleTerms(table, now), []);
-  assert.deepEqual(staleTerms(withRow('openai', { checked: '2026-09-26' }), now), []);
+  assert.deepEqual(staleTerms(withRow('openai', { checked: '2026-09-27' }), now), []); // 89 days
+  assert.deepEqual(staleTerms(withRow('openai', { checked: '2026-09-26' }), now), []); // 90 days
 });
 
 test('DR-23: a 91-day-old, future, unverified or missing selectable row fails', () => {
