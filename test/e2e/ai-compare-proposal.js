@@ -50,4 +50,63 @@ module.exports = test => {
       assert.equal(await snapshot(), before);
     } finally { if (app) await app.close(); await fake.close(); }
   });
+
+  test('ai compare proposal: Compare invalidates an open review and preserves the restricted copy', async () => {
+    const fake = await createProvider(), ud = tmp(), home = tmp();
+    let app;
+    try {
+      fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
+      const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: home } });
+      app = started.app; const { page } = started;
+      await stub(app, 'showMessageBox', { response: 1 });
+      await until(page, () => !!document.getElementById('ai-ask'));
+      await page.evaluate(async () => {
+        await api.ai.enable(); await api.ai.acceptTerms('local');
+        M.e.push({ id: 'orders', n: 'Orders', x: 0, y: 0, a: [{ id: 'order_id', n: 'order_id', t: 'INT', pk: true }] });
+        commit();
+      });
+      const snapshot = () => page.evaluate(() => snap());
+      const before = await snapshot(), source = JSON.parse(before), file = path.join(home, 'restricted.erm');
+      source.e[0].sec = { cls: 'restricted' };
+      source.e[0].a.push({ id: 'held_note', n: 'held_note', t: 'INT' });
+      fs.writeFileSync(file, JSON.stringify(source));
+      fake.script(answer(JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'Sales' }])));
+      await page.keyboard.press('F1'); await page.click('#ai-ask');
+      const chat = page.locator('#ai-chat'), review = page.locator('#ai-review');
+      await chat.getByLabel('Model name').fill('synthetic-model');
+      await chat.getByLabel('Question').fill('Rename Orders to Sales');
+      for (const name of ['Preview', 'Send']) await chat.getByRole('button', { name, exact: true }).click();
+      const accept = review.getByRole('button', { name: 'Accept all (one undo step)' });
+      await accept.waitFor();
+      assert.equal(await review.locator('tr.lvl3 td').last().textContent(), 'Sales');
+      assert.equal(await snapshot(), before);
+
+      // Enter the real Compare wizard above the modal review to exercise this interleaving.
+      await page.evaluate(() => CMDS.compare());
+      await page.check('#cw-body input[value=file]');
+      await stub(app, 'showOpenDialog', { canceled: false, filePaths: [file] });
+      const next = () => page.click('#cw-next');
+      await next(); await page.locator('#cw-body input[name=cw-model]').first().check();
+      await next(); await next(); await next();
+      await page.locator('#cw tr[data-rid]').filter({ hasText: 'held_note' })
+        .getByLabel('Resolution').selectOption('toCurrent');
+      await page.click('#cw-finish'); await page.locator('#cw').waitFor({ state: 'hidden' });
+      const merged = await snapshot(), undo = await page.evaluate(() => JSON.stringify({ hist, hi }));
+      assert.notEqual(merged, before);
+      assert.equal(JSON.parse(merged).e[0].a.find(a => a.n === 'held_note')?.aiHide, true, 'Compare carried the holdback onto the copied attribute');
+      assert.ok(await accept.isVisible(), 'the original review is still open');
+
+      const refusal = 'The model changed after this proposal was made. Ask again.';
+      await accept.click();
+      await chat.getByText(/The model changed after this proposal was made|Changes applied\./).waitFor({ timeout: 5000 });
+      assert.equal(await snapshot(), merged, 'refusal leaves the exact post-Compare snapshot');
+      assert.equal(await page.evaluate(() => JSON.stringify({ hist, hi })), undo, 'refusal leaves undo history intact');
+      assert.equal(await chat.getByText(refusal).textContent(), refusal);
+      const rows = fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+      const proposal = rows.find(row => row.event === 'proposal');
+      assert.ok(proposal);
+      assert.deepEqual(rows.filter(row => row.req === proposal.req).slice(-2).map(row => row.event), ['proposal', 'refused_stale']);
+      assert.equal(fake.count, 1);
+    } finally { if (app) await app.close(); await fake.close(); }
+  });
 };
