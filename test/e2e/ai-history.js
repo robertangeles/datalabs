@@ -6,7 +6,7 @@ module.exports = test => {
   test('ai history: Compare edits refresh context; excluding the copy drops earlier turns', async () => {
     const ud = tmp(), source = path.join(ud, 'source.erm'), dest = path.join(ud, 'destination.erm');
     const copied = 'FixtureOrchard', detail = 'orchard_fixture_key', control = 'FixtureHarbor';
-    const entity = (id, n, column) => ({ id, n, pn: n, x: 0, y: 0, sec: { cls: 'public' }, a: [{ id: `${id}key`, n: column, pn: `${id}_db_key`, t: 'INT', pk: true }] });
+    const entity = (id, n, column) => ({ id, n, pn: n, x: 0, y: 0, sec: { cls: 'public' }, a: [{ id: `${id}key`, n: column, pn: 'shared_db_key', t: 'INT', pk: true }] });
     const write = (file, e) => fs.writeFileSync(file, JSON.stringify({ name: 'Compare history fixture', target: 'postgres', e, r: [] }));
     write(dest, [entity('harbor', control, 'harbor_key')]);
     write(source, [entity('harbor', control, 'harbor_key'), entity('orchard', copied, detail)]);
@@ -106,7 +106,25 @@ module.exports = test => {
         const e = M.e.find(e => e.id === id); return [e.n, e.sec.cls];
       }, copy.id), [copied, 'restricted']);
       await openChat();
+      const refusal = chat.getByRole('status').filter({ hasText: 'Request mentions an excluded object' });
+      for (const name of [copied, renamed]) {
+        await chat.getByLabel('Question').fill(`What is [${name.toUpperCase()}]?`);
+        await button('Preview').click();
+        await refusal.waitFor();
+        assert.ok(!(await refusal.textContent()).toLowerCase().includes(name.toLowerCase()));
+        assert.equal(await button('Send').count(), 0);
+        assert.equal(fake.count, 2);
+      }
+      // A column name shared with the public table is advisory, not an R15 refusal.
+      const warning = chat.getByRole('status').filter({ hasText: 'Your question mentions a name used by an excluded object' });
+      await preview('What is shared_db_key?');
+      assert.ok(await warning.isVisible(), 'warn about the shared name before confirmation');
+      assert.ok(await button('Send').isEnabled());
+      await button('Cancel').click();
       const third = await preview(finalQuestion);
+      assert.equal(await warning.count(), 0);
+      assert.equal(await refusal.count(), 0);
+      assert.equal(fake.count, 2);
       await notice.waitFor();
       await button('Send').click(); await chat.getByText(finalAnswer, { exact: true }).waitFor();
       assert.equal(fake.count, 3);
@@ -117,6 +135,7 @@ module.exports = test => {
       }
       assert.ok(wire.includes(control) && wire.includes(finalQuestion));
       assert.deepEqual(JSON.parse(wire).messages.map(m => m.role), ['system', 'user']);
+      console.log('T-15a: table and unique column refused; shared column warned with Send enabled; correction cleared warning, only approved bytes reached fake without restricted context');
     } finally {
       try { if (app) await app.close(); } finally { await fake.close(); }
     }
