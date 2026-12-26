@@ -1,9 +1,9 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
-  test('ai compare T15 selection: narrowing restarts chat and removes the copied table', () => run(true));
+  test('ai compare T15 selection: narrowing restarts only the affected chat and removes the copied table (L4)', () => run(true));
   test('ai compare T15 selection: widening retains both sides of the exchange', () => run(false));
 
   async function run(narrow) {
@@ -33,15 +33,17 @@ module.exports = test => {
         const preview = ipcMain._invokeHandlers.get('ai:preview');
         ipcMain.removeHandler('ai:preview');
         ipcMain.handle('ai:preview', (event, request) => preview(event, { ...request, scope: scopes.shift() }));
-      }, narrow ? [ids, one] : [one, ids]);
+      }, narrow ? [ids, ids, one, ids] : [one, ids]);
       await stub(app, 'showMessageBox', { response: 1 });
       assert.deepEqual(await page.evaluate(() => api.ai.enable()), { ok: true });
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
-      await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       const notice = chat.getByRole('status').filter({ hasText: 'Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.' });
-      await chat.getByLabel('Model name').fill('synthetic-model');
-      const turn = async (both, question, reply, restarted) => {
+      const turn = async (question, reply, restarted = false) => {
+        if (!await chat.isVisible()) {
+          await page.keyboard.press('F1'); await page.click('#ai-ask');
+          await chat.getByLabel('Model name').fill('synthetic-model');
+        }
         fake.script(answer(reply));
         await chat.getByLabel('Question').fill(question);
         await button('Preview').click(); await button('Send').waitFor();
@@ -50,21 +52,52 @@ module.exports = test => {
         await button('Send').click(); await chat.getByText(reply, { exact: true }).waitFor();
         const wire = fake.requests.at(-1).body;
         assert.deepEqual(wire, Buffer.from(preview));
-        for (const marker of ['FixtureHarbor', question]) assert.ok(wire.includes(marker), marker);
-        for (const marker of ['FixtureOrchard', 'FixtureOrchard_id']) assert.equal(wire.includes(marker), both, marker);
+        assert.ok(wire.includes(question));
+        if (narrow) await button('Close').click();
         return wire;
+      };
+      const checkA = (wire, both) => {
+        assert.ok(wire.includes('FixtureHarbor'));
+        assert.ok(!wire.includes('Maple'));
+        for (const marker of ['FixtureOrchard', 'FixtureOrchard_id']) assert.equal(wire.includes(marker), both, marker);
       };
       const name = narrow ? 'FixtureOrchard' : 'FixtureHarbor';
       const question = `What identifies ${name}?`, reply = `The key is ${name}_id.`;
-      await turn(narrow, question, reply, false);
-      const second = await turn(!narrow, 'List the current tables.', 'Here is the table summary.', narrow);
-      assert.equal(fake.count, 2);
+      checkA(await turn(question, reply), narrow);
+      const tabs = page.locator('#doctabs').getByRole('tab');
+      const bQuestion = 'List Maple keys.', bReply = 'Maple answer.';
+      const drops = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n')
+        .map(line => JSON.parse(line)).filter(r => r.event === 'history_dropped').map(r => r.reason);
+      if (narrow) {
+        // Reuse A's entity IDs with distinct names to detect cross-document context.
+        const file = path.join(ud, 'Maple.erm');
+        fs.writeFileSync(file, JSON.stringify({ name: 'Maple', target: 'postgres', r: [],
+          e: ids.map((id, i) => ({ id, n: `MapleTable${i}`, x: 0, y: 0, sec: { cls: 'public' },
+            a: [{ id: `key${i}`, n: `MapleKey${i}`, t: 'INT', pk: true }] })) }));
+        await stub(app, 'showOpenDialog', { canceled: false, filePaths: [file] });
+        await cmd(page, 'open'); await until(page, f => cur === f, file);
+        assert.equal(await tabs.count(), 2);
+        const firstB = await turn(bQuestion, bReply);
+        for (const marker of [question, reply, 'FixtureHarbor', 'FixtureOrchard']) assert.ok(!firstB.includes(marker), marker);
+        for (const marker of ['MapleTable0', 'MapleTable1']) assert.ok(firstB.includes(marker), marker);
+        assert.deepEqual(drops(), []);
+        await tabs.first().locator('.dtl').click();
+      }
+      const follow = 'List the current tables.', summary = 'Here is the table summary.';
+      const second = await turn(follow, summary, narrow);
+      checkA(second, !narrow);
       for (const marker of [question, reply]) assert.equal(second.includes(marker), !narrow, marker);
       assert.deepEqual(JSON.parse(second).messages.map(m => m.role), narrow ? ['system', 'user'] : ['system', 'user', 'assistant', 'user']);
-      const rows = fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
-      const drops = rows.filter(r => r.event === 'history_dropped').map(r => r.reason);
-      assert.deepEqual(drops, narrow ? ['selection_narrowed'] : []);
-      console.log('T15: both sends matched preview;', narrow ? '2→1: restart shown, copied markers and chat absent' : '1→2: prior question and reply retained', { drops });
+      assert.deepEqual(drops(), narrow ? ['selection_narrowed'] : []);
+      if (narrow) {
+        await tabs.last().locator('.dtl').click();
+        const secondB = await turn('Describe Maple tables.', 'Maple summary.');
+        for (const marker of [bQuestion, bReply, 'MapleTable0', 'MapleTable1']) assert.ok(secondB.includes(marker), marker);
+        for (const marker of [question, reply, follow, summary, 'FixtureHarbor', 'FixtureOrchard']) assert.ok(!secondB.includes(marker), marker);
+        assert.deepEqual(drops(), ['selection_narrowed']);
+      }
+      assert.equal(fake.count, narrow ? 4 : 2);
+      console.log('T15: all sends matched preview;', narrow ? 'A 2→1: restart shown, copied markers and chat absent; B retained only its own turn without restart' : '1→2: prior question and reply retained', { drops: drops() });
     } finally {
       try { await app?.close(); } finally { await fake.close(); }
     }
