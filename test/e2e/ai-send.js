@@ -53,6 +53,81 @@ async function openPair({ page, app, log }, excludeFirstTable = false) {
 }
 
 module.exports = test => {
+  round(test, 'cancelling a partial answer preserves the other chat (E9/L4)', createProvider, async fake => {
+    const s = await start(fake), { page } = s;
+    try {
+      await openPair(s);
+      const chat = page.locator('#ai-chat'), click = name => chat.getByRole('button', { name, exact: true }).click();
+      const open = async doc => {
+        await page.locator('#doctabs [role=tab]').filter({ hasText: `${doc}.erm` }).locator('.dtl').click();
+        await page.evaluate(() => CMDS.askAssistant());
+        await chat.getByLabel('Model name').fill('synthetic-model');
+        await chat.getByLabel('Mode', { exact: true }).selectOption('ask');
+      };
+      const send = async (question, reply) => {
+        const index = fake.count;
+        await chat.getByLabel('Question').fill(question);
+        await click('Preview');
+        const exact = chat.getByLabel('Exact request');
+        await exact.waitFor();
+        const preview = await exact.textContent();
+        assert.ok(preview.includes(question));
+        await click('Send');
+        if (reply) {
+          await chat.getByText(reply, { exact: true }).waitFor();
+          assert.equal(fake.count, index + 1);
+          assert.deepStrictEqual(fake.requests[index].body, Buffer.from(preview));
+        }
+        return preview;
+      };
+      const maple = 'List Maple tables.', reply = 'Maple has two tables.';
+      const paused = Promise.withResolvers();
+      fake.script(answer(reply), { kind: 'split', first: 'Orchid prefix', last: ' GardenId', paused: paused.resolve },
+        answer('Maple keys.'), answer('Cedar keys.'));
+      await open('B');
+      await send(maple, reply);
+      await click('Close');
+      await open('A');
+      // The same dialog renders both chats. Remember even a transient leak across switches.
+      const watch = await chat.evaluateHandle(panel => {
+        let leaked = false;
+        const observer = new MutationObserver(() => {
+          if (/Orchid prefix|GardenId/.test(panel.textContent)) leaked = true;
+        });
+        observer.observe(panel, { subtree: true, childList: true, characterData: true });
+        return () => { observer.disconnect(); return leaked; };
+      });
+      await send('List Orchid tables.');
+      const finish = await paused.promise;
+      await chat.getByText(/Waiting for the answer/).waitFor();
+      await click('Cancel');
+      await chat.getByText(/Cancelled\. The request may already have reached the provider/).waitFor();
+      assert.doesNotMatch(await chat.innerText(), /Orchid prefix|GardenId|Maple/);
+      await click('Close');
+
+      await open('B');
+      finish(); // Release A's final bytes with B active.
+      await chat.getByText(`You: ${maple}`, { exact: true }).waitFor();
+      await chat.getByText(reply, { exact: true }).waitFor();
+      const b = await send('List Maple keys.', 'Maple keys.');
+      assert.doesNotMatch(b, /Orchid|GardenId|A_Table_/);
+      assert.deepStrictEqual(JSON.parse(b).messages.slice(1, -1), [
+        { role: 'user', content: maple }, { role: 'assistant', content: reply },
+      ]);
+      assert.doesNotMatch(await chat.innerText(), /Orchid|GardenId/);
+      await click('Close');
+      await open('A');
+      assert.doesNotMatch(await chat.innerText(), /Orchid prefix|GardenId|Maple/);
+      const a = await send('List Cedar keys.', 'Cedar keys.');
+      assert.doesNotMatch(a, /Orchid|GardenId|Maple|B_Table_/);
+      assert.deepStrictEqual(JSON.parse(a).messages.map(m => m.role), ['system', 'user']);
+      assert.doesNotMatch(await chat.innerText(), /Orchid prefix|GardenId|Maple/);
+      assert.equal(await watch.evaluate(stop => stop()), false, 'discarded text appeared in chat');
+      assert.equal(fake.count, 4);
+      console.log('E9/L4: cancelled A after prefix, released suffix in B. Neither chat nor follow-up contained discarded text. B retained its Maple turn, A started fresh; both requests matched preview bytes.');
+    } finally { await s.app.close(); }
+  });
+
   round(test, 'excluding a table drops only its document history (E5/L4)', createProvider, async fake => {
     const s = await start(fake), { page } = s;
     try {
