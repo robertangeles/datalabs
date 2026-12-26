@@ -5,7 +5,7 @@ const { createProvider, answer } = require('../ai-fakes/provider');
 module.exports = test => {
   test('ai compare large deletions: five shown in review; one Accept removes all five', run(5));
   test('ai compare large deletions: six permitted deletions need a second confirmation; Cancel preserves exact model bytes', run(6));
-  test('ai compare large deletions: mixed review shows deletions and renames before additions', run(1, true));
+  test('ai compare large deletions: mixed review shows removals first and Reject preserves model and undo', run(1, true));
 };
 
 function run(count, mixed = false) {
@@ -54,6 +54,7 @@ function run(count, mixed = false) {
       // Send the mixed proposal in the opposite order to the expected review.
       const ops = mixed ? [
         { op: 'addAttr', e: 'E1', ref: 'new_column', n: 'new_column', t: 'INT' },
+        { op: 'addAttr', e: 'E1', ref: 'second_column', n: 'second_column', t: 'INT' },
         { op: 'renameAttr', a: 'E1.3', n: 'renamed_column' },
         ...drops,
       ] : drops;
@@ -62,19 +63,31 @@ function run(count, mixed = false) {
       const chat = page.locator('#ai-chat'), review = page.locator('#ai-review');
       await chat.getByLabel('Model name').fill('synthetic-model');
       const request = `Delete these Orders columns: ${deleted.join(', ')}.`;
-      await chat.getByLabel('Question').fill(mixed ? `${request} Rename legacy_2 to renamed_column and add new_column INT.` : request);
+      await chat.getByLabel('Question').fill(mixed ? `${request} Rename legacy_2 to renamed_column and add new_column INT and second_column INT.` : request);
       for (const name of ['Preview', 'Send']) await chat.getByRole('button', { name, exact: true }).click();
       const accept = review.getByRole('button', { name: 'Accept all (one undo step)', exact: true });
       await accept.waitFor();
       const deletionLabel = `${count} deletion${count === 1 ? '' : 's'}`;
-      assert.equal((await review.locator('#ai-review-counts').innerText()).split(' · ')[0], deletionLabel);
+      const counts = await review.locator('#ai-review-counts').innerText();
+      assert.equal(counts.split(' · ')[0], deletionLabel);
       assert.deepEqual(await review.locator('tr.destructive th[scope=row]').allTextContents(), deleted.map(n => `⚠Drop attribute ${n}`));
       assert.equal(fake.count, 1);
       if (mixed) {
-        assert.deepEqual(await review.getByRole('heading', { level: 4 }).allTextContents(), [
-          'Deletions (1)', 'Renames (1)', 'Additions (1)',
-        ]);
-        return;
+        const headings = await review.getByRole('heading', { level: 4 }).allTextContents();
+        assert.deepEqual(headings, ['Deletions (1)', 'Renames (1)', 'Additions (2)'], 'Review puts deletions and renames before additions');
+        assert.equal(counts, '1 deletion · 1 rename · 0 changes · 2 additions · 0 descriptions', 'Review totals match the proposal');
+        const rows = await review.locator('tr.lvl3:visible').allTextContents();
+        assert.equal(rows.length, 4);
+        assert.match(rows[0], /Drop attribute legacy_1/);
+        assert.match(rows[1], /legacy_2.*renamed_column/);
+        assert.deepEqual(rows.slice(2).map(row => row.match(/Add attribute (\w+)/)?.[1]).sort(), ['new_column', 'second_column']);
+        if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, 'mixed-proposal-review.png') });
+        await review.getByRole('button', { name: 'Reject', exact: true }).click();
+        await review.waitFor({ state: 'detached' });
+        await chat.getByText('Rejected. Your model has not changed.', { exact: true }).waitFor();
+        assert.equal(await snapshot(), before, 'Reject preserves the exact post-Compare snapshot');
+        assert.equal(await history(), beforeHistory, 'Reject preserves the Undo history and cursor');
+        return `${headings.join(' → ')}; ${counts}; Reject preserved exact model and undo history.`;
       }
       assert.equal(await accept.isEnabled(), false, 'review acknowledgement is required');
       await review.getByRole('checkbox', { name: `I have reviewed the ${deletionLabel}`, exact: true }).check();
