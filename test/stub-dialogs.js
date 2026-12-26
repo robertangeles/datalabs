@@ -1,5 +1,11 @@
 // Test-only: loaded with `electron -r` before main.js, so even startup dialogs are answerable.
 const { dialog, shell } = require('electron');
+// Keep a real profile across two synthetic versions without editing the shipped terms table.
+if (process.env.ER_TEST_LOCAL_TERMS) {
+  const file = require.resolve('../ai-providers.js'), providers = require(file);
+  const local = { ...providers.PROVIDER_TERMS.local, ...JSON.parse(process.env.ER_TEST_LOCAL_TERMS) };
+  require.cache[file].exports = { ...providers, PROVIDER_TERMS: { ...providers.PROVIDER_TERMS, local } };
+}
 // Count Node client sockets before startup, including attempts that never reach a provider.
 if (process.env.ER_TEST_COUNT_CLIENT_SOCKETS === '1') {
   process.__clientSockets = 0;
