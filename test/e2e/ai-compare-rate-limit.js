@@ -6,6 +6,7 @@ module.exports = test => {
   test('ai compare: E8 provider 429 shows bounded recovery advice and preserves unsaved edits', () => run('rate'));
   test('ai compare: E8 oversized reply preserves unsaved edits and allows retry', () => run('oversize'));
   test('ai compare: E8 provider 500 preserves unsaved edits and allows retry', () => run('server'));
+  test('ai compare: K-ERR-1 oversized error body shows only local advice before explicit retry', () => run('largeError'));
   test('ai compare: E8 silent provider timeout allows retry without changing the model', () => run('timeout'));
 
   async function run(scenario) {
@@ -22,8 +23,12 @@ module.exports = test => {
     let app;
     try {
       const limit = 4 * 1024 * 1024, retry = 'Both tables have a primary key.';
-      const silent = scenario === 'timeout', server = scenario === 'server';
+      const silent = scenario === 'timeout', largeError = scenario === 'largeError', server = scenario === 'server' || largeError;
+      // Valid JSON one byte over the limit, with the diagnostic inside the first 300 characters.
+      const errorBody = JSON.stringify({ error: { message: marker }, padding: 'é'.repeat(900) });
+      const oversized = errorBody + ' '.repeat(2049 - Buffer.byteLength(errorBody));
       if (silent) fake.script(hang(), answer(retry));
+      else if (largeError) fake.script(status(500, oversized), answer(retry));
       else if (scenario === 'oversize') fake.script(huge(limit + 1), answer(retry));
       else if (server) fake.script(status(500, { error: { message: `${'busy '.repeat(80)}${marker}` } }), answer(retry));
       else fake.script(status(429, response));
@@ -78,6 +83,10 @@ module.exports = test => {
           assert.match(displayed, /^HTTP 500: Server error\. Wait a moment and preview again\./);
           assert.ok(displayed.length <= 300);
           assert.ok(!(await chat.textContent()).includes(marker));
+          if (largeError) {
+            assert.equal(displayed, 'HTTP 500: Server error. Wait a moment and preview again.');
+            assert.doesNotMatch(await chat.textContent(), /rawHeaders|_header|content-type|content-length|application\/json/i);
+          }
         } else {
           assert.equal(displayed, 'Response exceeds 4 MiB. Ask for a shorter answer and preview again.');
           assert.ok(fake.requests[0].bytesSent > limit);
@@ -111,6 +120,10 @@ module.exports = test => {
         assert.equal(rows[3].req, rows[2].req);
         assert.notEqual(rows[0].req, rows[2].req);
         if (server) assert.equal(rows[1].http, 500);
+        if (largeError) {
+          assert.equal(rows[1].bytes_in, 2049);
+          console.log(`K-ERR-1: ${rows[1].bytes_in} error bytes; no raw headers; one request before explicit resend, ${fake.count} total.`);
+        }
         console.log(`E8: ${silent ? 'silent loopback provider' : server ? 'HTTP 500' : fake.requests[0].bytesSent + ' padding bytes'}; correlated audit error=${rows[1].error}; ${displayed.length} characters: ${displayed} Retry displayed: ${retry} Design ribbon responded; unsaved snapshot and file unchanged throughout.`);
         return;
       }
