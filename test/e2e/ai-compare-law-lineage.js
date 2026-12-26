@@ -56,30 +56,46 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       await chat.getByLabel('Model name').fill('synthetic-model');
-      await chat.getByLabel('Question').fill('What tables are in the model?');
-      await button('Preview').click(); await button('Send').waitFor();
-      const preview = await chat.getByLabel('Exact request').textContent();
-      assert.equal(fake.count, 0, 'preview must not send');
-      fake.script(answer('Catalog received.'));
-      await button('Send').click(); await chat.getByText('Catalog received.', { exact: true }).waitFor();
-      assert.equal(fake.count, 1);
-      const wire = fake.requests[0].body;
-      assert.deepEqual(wire, Buffer.from(preview), 'offline provider received the approved bytes');
-      const body = wire.toString('utf8');
-      const denied = /(?<![\p{L}\p{M}\p{N}_])(?:ZZ_X_LAW|ZZ_X_COL_5|ZZ_X_DFLOW|ZZ_X_TR|xl|xl_pk|xl_name|xl_ZZ_X_COL_5)(?![\p{L}\p{M}\p{N}_])/iu;
-      assert.doesNotMatch(body, denied);
-      const content = JSON.parse(body).messages.at(-1).content;
-      const catalog = JSON.parse(content.match(/<untrusted_data>\n(.*)\n<\/untrusted_data>/)[1]);
-      assert.doesNotMatch(JSON.stringify(catalog), denied);
-      assert.deepEqual(catalog.e.map(e => [e.n, e.a.map(a => a.n)]), [
+      const owners = [
         ['ZZ_I_UNCLASSIFIED_1', ['id', 'name', 'ZZ_I_COL_1']],
         ['ZZ_I_UNCLASSIFIED_2', ['id', 'name', 'ZZ_I_COL_2', lineageColumn.n]],
         ['ZZ_I_UNCLASSIFIED_3', ['id', 'name', 'ZZ_I_COL_3']],
         ['ZZ_I_PUBLIC', ['name', 'ZZ_I_COL_4']], // Its id is an inherited FK to the law-only owner.
-      ]);
-      assert.ok(catalog.e.every(e => !Object.hasOwn(e, 'lin') && e.a.every(a => !Object.hasOwn(a, 'lin') && !Object.hasOwn(a, 'fk'))));
-      for (const key of ['r', 'sc', 'flows', 'dflows']) assert.equal(catalog[key]?.length ?? 0, 0, `no excluded references in ${key}`);
-      return `T-6/F20: ${wire.length} approved bytes captured after Compare; law-only names and references absent; four included owners retain permitted columns, including three native id/name pairs.`;
+      ];
+      const firstQuestion = 'What tables are in the model?', firstReply = 'Catalog entry: ZZ_I_UNCLASSIFIED_2.ZZ_I_COL_2';
+      async function checkTurn(index, question, reply, expected) {
+        await chat.getByLabel('Question').fill(question);
+        await button('Preview').click(); await button('Send').waitFor();
+        const preview = await chat.getByLabel('Exact request').textContent();
+        assert.equal(fake.count, index, 'preview must not send');
+        fake.script(answer(reply));
+        await button('Send').click(); await chat.getByText(reply, { exact: true }).waitFor();
+        assert.equal(fake.count, index + 1);
+        const wire = fake.requests[index].body;
+        assert.deepEqual(wire, Buffer.from(preview), 'offline provider received the approved bytes');
+        const body = wire.toString('utf8'), { messages } = JSON.parse(body);
+        assert.deepEqual(messages.map(m => m.role), ['system', 'user']);
+        const content = messages.at(-1).content;
+        assert.ok(content.includes(question));
+        const catalog = JSON.parse(content.match(/<untrusted_data>\n(.*)\n<\/untrusted_data>/)[1]);
+        for (const text of [body, ...messages.map(m => m.content), JSON.stringify(catalog)]) {
+          assert.doesNotMatch(text, /ZZ_X_|\bx[crpl](?:_|\b)|\bu2_id\b/iu);
+          if (index === 1) {
+            assert.doesNotMatch(text, /ZZ_I_UNCLASSIFIED_2|ZZ_I_COL_2|load_batch|\bu2(?:_|\b)|Catalog entry:/iu);
+            assert.ok(!text.includes(firstQuestion));
+          }
+        }
+        assert.deepEqual(catalog.e.map(e => [e.n, e.a.map(a => a.n)]), expected);
+        assert.ok(catalog.e.every(e => !Object.hasOwn(e, 'lin') && e.a.every(a => !Object.hasOwn(a, 'lin') && !Object.hasOwn(a, 'fk'))));
+        for (const key of ['r', 'sc', 'flows', 'dflows']) assert.equal(catalog[key]?.length ?? 0, 0, `no excluded references in ${key}`);
+        return wire.length;
+      }
+      const first = await checkTurn(0, firstQuestion, firstReply, owners);
+      await chat.locator('summary').click();
+      await chat.getByRole('combobox', { name: 'Table sharing' }).selectOption('u2');
+      await button('Exclude table').click();
+      const second = await checkTurn(1, 'Which tables remain?', 'Remaining catalog received.', owners.filter(([n]) => n !== 'ZZ_I_UNCLASSIFIED_2'));
+      return `T-6/F20: ${first}/${second} approved bytes after Compare; first reply quoted ${firstReply}; second omitted dialogue, excluded markers and references; u1 and u3 kept id/name.`;
     } finally { try { await app?.close(); } finally { await fake.close(); } }
   });
 };
