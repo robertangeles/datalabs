@@ -523,13 +523,13 @@ test('name guard: a catalog block is only exempt in canonical form', () => {
 test('descriptions: off sends none; on sends only ones typed in DataLabs and allowed', () => {
   const typed = (n, d, more) => ({ id: n, n, d, dtyp: descMark(d), a: [], ...more });
   const M = { r: [], e: [
+    typed('Payroll', 'salary text', { sec: { cls: 'restricted' } }),
     typed('Customer', 'A buyer', { a: [
       { id: 'c1', n: 'code', d: 'Short code', dtyp: descMark('Short code') },
       { id: 'c2', n: 'imported', d: 'from the database' },
       { id: 'c3', n: 'changed', d: 'new text', dtyp: descMark('old text') },
       { id: 'c4', n: 'leaky', d: 'password=hunter2secret', dtyp: descMark('password=hunter2secret') },
       { id: 'c5', n: 'ref', d: 'Joins to Payroll', dtyp: descMark('Joins to Payroll') }] }),
-    typed('Payroll', 'salary text', { sec: { cls: 'restricted' } }),
     typed('Staff', 'staff text')] };
   const staff = new Set(['Staff']);
   for (const off of [undefined, {}, { descriptions: 'yes' }]) assert.doesNotMatch(build(M, null, off).payload, /"d":|A buyer|Short code/);
@@ -541,6 +541,7 @@ test('descriptions: off sends none; on sends only ones typed in DataLabs and all
   assert.equal(override.d, undefined); // DR-7a: an overridden table sends structure only
   assert.doesNotMatch(on.payload, /salary|staff text|hunter2|Joins to|dtyp/);
   assert.deepEqual(on.descriptions, { sent: 2, notTyped: 2, omitted: ['Customer.leaky', 'Customer.ref'] });
+  assert.deepEqual(on.sentText, new Set(['M.e[1].d', 'M.e[1].a[0].d']), 'use original positions, not filtered aliases');
   assert.doesNotMatch(build(M, null, { descriptions: true }).payload, /A buyer/);
 });
 
