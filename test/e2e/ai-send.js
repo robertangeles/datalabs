@@ -38,6 +38,60 @@ const round = (test, name, make, run) => test('ai send: ' + name, async () => {
 });
 
 module.exports = test => {
+  round(test, 'share once stays in its document across matching IDs (T-7a)', createProvider, async fake => {
+    const s = await start(fake), { page } = s;
+    try {
+      page.setDefaultTimeout(8000);
+      for (const doc of ['A', 'B']) {
+        const file = path.join(path.dirname(s.log), `${doc}.erm`), fixture = model();
+        for (const e of fixture.e) {
+          Object.assign(e, { x: 0, y: 0, n: `${doc}_${e.n}` });
+          Object.assign(e.a[0], { t: 'INT', n: `${doc}_${e.a[0].n}` });
+        }
+        fs.writeFileSync(file, JSON.stringify({ ...fixture, name: doc, target: 'postgres' }));
+        await stub(s.app, 'showOpenDialog', { canceled: false, filePaths: [file] });
+        await page.evaluate(() => CMDS.open()); await until(page, f => cur === f, file);
+        assert.deepStrictEqual(await page.evaluate(() => api.ai.exclusions(curDoc.id, 't1')), { ids: ['t1'] });
+      }
+      const chat = page.locator('#ai-chat'), click = name => chat.getByRole('button', { name, exact: true }).click();
+      const replies = ['Shared A_Table_t1 and A_col_t1.', 'Second reply.', 'Follow-up reply.'];
+      fake.script(...replies.map(answer));
+      for (const [i, doc] of ['A', 'B', 'A'].entries()) {
+        await page.locator('#doctabs [role=tab]').filter({ hasText: `${doc}.erm` }).locator('.dtl').click();
+        await page.evaluate(() => CMDS.askAssistant());
+        await chat.getByLabel('Model name').fill('synthetic-model');
+        await chat.getByLabel('Mode', { exact: true }).selectOption('ask');
+        await chat.getByLabel('Question').fill(`List the tables for turn ${i + 1}.`);
+        if (i === 0) {
+          await chat.locator('summary').click();
+          await chat.getByLabel('Table sharing').selectOption('t1');
+          await click('Preview with this table once');
+        } else await click('Preview');
+        const request = chat.getByLabel('Exact request');
+        await request.waitFor();
+        const preview = await request.textContent();
+        assert.ok(preview.includes(`${doc}_Table_t2`));
+        assert.doesNotMatch(preview, /B_Table_t1|B_col_t1/);
+        const mark = chat.getByText(/^Included for this request only:/);
+        if (i === 0) {
+          assert.match(preview, /A_Table_t1/); assert.match(preview, /A_col_t1/);
+          assert.equal(await mark.innerText(), 'Included for this request only: A_Table_t1 (structure only).');
+        } else {
+          assert.doesNotMatch(preview, /A_Table_t1|A_col_t1/);
+          assert.equal(await mark.isVisible(), false);
+        }
+        assert.equal(fake.count, i);
+        await click('Send'); await chat.getByText(replies[i], { exact: true }).waitFor();
+        assert.equal(fake.count, i + 1);
+        assert.deepStrictEqual(fake.requests[i].body, Buffer.from(preview));
+        await click('Close');
+      }
+      const counts = s.rows().filter(r => r.event === 'send').map(r => r.n_overridden);
+      assert.deepStrictEqual(counts, [1, 0, 0]);
+      console.log('T-7a matching IDs: A marked and shared only A_t1; B and returning A withheld both t1 tables and columns; all requests matched previews; overrides', counts);
+    } finally { await s.app.close(); }
+  });
+
   round(test, 'share once marks the preview, requires consent, and expires with its history after Compare (T-7a)', createProvider, async fake => {
     const s = await start(fake), { page } = s;
     try {

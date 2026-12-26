@@ -3,7 +3,7 @@ const { cmd, launch, stub, tmp, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
-  test('ai history: L4 separate document sessions keep chats and provider history isolated', async () => {
+  test('ai history: L4 separate document sessions isolate history and E17 Turn off stops both', async () => {
     const ud = tmp(), files = ['first.erm', 'second.erm'];
     const questions = ['What tables are in the model? Orchid question.', 'What columns are in the model? Maple question.'];
     const answers = ['Orchid reply from the local fixture.', 'Maple reply from the local fixture.'];
@@ -14,7 +14,8 @@ module.exports = test => {
     const fake = await createProvider();
     let app;
     try {
-      fake.script(...answers.map(answer), answer(followUpAnswer));
+      const fresh = 'What tables are in the reopened model? Cedar question.', freshAnswer = 'Cedar reply.';
+      fake.script(...answers.map(answer), answer(freshAnswer), answer(followUpAnswer));
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port, 'ai.localModel': 'synthetic-model' }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
@@ -43,6 +44,7 @@ module.exports = test => {
         await chat.getByText(reply, { exact: true }).waitFor();
         assert.equal(fake.count, count + 1);
         assert.deepEqual(fake.requests[count].body, Buffer.from(preview));
+        return preview;
       };
       const tabs = page.locator('#doctabs').getByRole('tab');
       const switchTo = async file => {
@@ -50,11 +52,20 @@ module.exports = test => {
         await tab.locator('.dtl').click();
         assert.equal(await tab.getAttribute('aria-selected'), 'true');
       };
-      for (const file of files) {
+      const pending = new Map();
+      const stage = async file => {
+        const request = await page.evaluate(() => ({ docId: curDoc.id, model: JSON.parse(snap()),
+          provider: 'local', modelName: 'synthetic-model', mode: 'ask', question: 'What are the primary keys?' }));
+        const { previewId } = await page.evaluate(r => api.ai.preview(r), request);
+        assert.ok(previewId, `${file} can preview a request before Turn off`);
+        pending.set(file, { request, previewId });
+      };
+      const openFile = async file => {
         const fullPath = path.join(ud, file);
         await stub(app, 'showOpenDialog', { canceled: false, filePaths: [fullPath] });
         await cmd(page, 'open'); await until(page, f => cur === f, fullPath);
-      }
+      };
+      for (const file of files) await openFile(file);
       assert.equal(await tabs.count(), 2);
       for (const [i, file] of files.entries()) {
         await switchTo(file);
@@ -72,17 +83,62 @@ module.exports = test => {
         for (const other of [questions[1 - i], answers[1 - i]]) assert.ok(!shown.includes(other), `${file} must not display ${other}`);
         console.log(`L4 ${file}: its own question and answer are visible; neither foreign marker is visible`);
         if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, `l4-${file}.png`) });
-        if (i === 0) await button('Close').click();
+        await button('Close').click();
       }
 
       assert.equal(fake.count, 2, 'switching documents did not send another request');
+      await switchTo(files[0]);
+      const oldId = await page.evaluate(() => curDoc.id);
+      await cmd(page, 'closeModel');
+      await until(page, id => !docs.some(d => d.id === id), oldId);
+      await openFile(files[0]);
+      assert.notEqual(await page.evaluate(() => curDoc.id), oldId, 'same file reopened as a new document');
+      await openChat();
+      const reopened = await send(fresh, freshAnswer, 'l4-reopened-preview.png');
+      for (const old of [...questions, ...answers]) assert.ok(!reopened.includes(old), `reopened A must not send ${old}`);
+      console.log('L4 reopened first.erm: first request matches preview and excludes both completed turns');
+      await stage(files[0]);
+      await button('Close').click();
+
+      await switchTo(files[1]);
+      await openChat();
       // Current UI requires the full preview again; DD2's optional placement is not implemented.
-      await send(followUp, followUpAnswer);
-      assert.equal(fake.count, 3);
-      const wire = fake.requests[2].body;
+      const wire = await send(followUp, followUpAnswer);
+      assert.equal(fake.count, 4);
       for (const own of [questions[1], answers[1], followUp]) assert.ok(wire.includes(own), `second document wire retains ${own}`);
-      for (const other of [questions[0], answers[0]]) assert.ok(!wire.includes(other), `second document wire must not send ${other}`);
-      console.log('L4 second.erm follow-up: provider bytes match preview, retain the Maple turn, and exclude both Orchid markers');
+      for (const other of [questions[0], answers[0], fresh, freshAnswer]) assert.ok(!wire.includes(other), `second document wire must not send ${other}`);
+      console.log('L4 second.erm follow-up: provider bytes match preview, retain the Maple turn, and exclude Orchid and Cedar turns');
+
+      await stage(files[1]);
+      assert.notEqual(pending.get(files[0]).request.docId, pending.get(files[1]).request.docId);
+      const traffic = () => [fake.connections.length, fake.count];
+      const beforeOff = traffic();
+      assert.ok(beforeOff[0] > 0, 'the fake observed a connection for the successful sends');
+      await button('Help').click(); await page.click('#ai-open');
+      const setup = page.locator('#ai-dlg');
+      assert.equal(await chat.isVisible(), true, 'B has an active chat before Turn off');
+      await setup.getByRole('button', { name: 'Turn off', exact: true }).click();
+      await setup.getByText('AI Assistant is off.').waitFor();
+      await setup.getByRole('button', { name: 'Close', exact: true }).click();
+      for (const [i, file] of [files[1], ...files, files[0]].entries()) {
+        if (i > 0) await switchTo(file);
+        assert.equal(await chat.isVisible(), false, `${file} must not restore an active chat`);
+        assert.equal(await button('Send').isVisible(), false, `${file} has no visible Send`);
+        assert.equal(await page.locator('#ai-chat-reopen').isVisible(), false, `${file} has no collapsed chat to restore`);
+        const { request, previewId } = pending.get(file);
+        assert.deepEqual(await page.evaluate(([doc, id]) => api.ai.send(doc, id), [request.docId, previewId]), { error: 'off' });
+        assert.deepEqual(await page.evaluate(r => api.ai.preview(r), request), { error: 'off' });
+        assert.deepEqual(traffic(), beforeOff, `${file} must not add a provider connection or request`);
+      }
+      if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, 'e17-returned-to-first-document.png') });
+      await page.keyboard.press('F1');
+      await page.locator('#ai-open').waitFor();
+      assert.equal(await page.locator('#ai-ask').isVisible(), false, 'Help offers setup but no chat entry while off');
+      await page.evaluate(() => CMDS.askAssistant());
+      assert.equal(await chat.isVisible(), false, 'the chat command cannot open a shell while off');
+      assert.equal(await button('Send').isVisible(), false);
+      assert.deepEqual(traffic(), beforeOff, 'the refused chat command sends nothing');
+      console.log(`E17/L4: Turn off in B; B → A → B → A restored no chat or Send. Both documents refused Preview and Send; ${beforeOff[0]} connections/${beforeOff[1]} successful requests before off, 0 additional connections/requests while off.`);
     } finally {
       try { if (app) await app.close(); } finally { await fake.close(); }
     }

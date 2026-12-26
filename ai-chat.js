@@ -240,7 +240,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   document.head.append(el('link', { rel: 'stylesheet', href: 'ai-review-dialog.css' }));
 
   // Other panels fill in the question; the user still previews and sends it here.
-  openAiChat = async (text, how, to) => { await open(); if (stop.hidden) { handed = { text, draft: question.value, mode: mode.value }; question.value = text; mode.value = how; answered = to; } };
+  openAiChat = async (text, how, to) => { if (await open() && stop.hidden) { handed = { text, draft: question.value, mode: mode.value }; question.value = text; mode.value = how; answered = to; } };
 
   // Turn off closes the chat. The question stays in it; true says there is one, so the user can be told.
   closeAiChat = () => {
@@ -266,7 +266,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   async function open(start) {
     const target = curDoc;
     const [saved, holds] = await Promise.all([api.optionsGet(), call(() => api.ai.exclusions(target.id))]);
-    if (target !== curDoc) return;
+    if (target !== curDoc || (!saved['ai.on'] && (saved['ai.disclosure'] || saved['ai.unsaved']))) return;
     const was = provider.value;
     closeHelp();
     if (dlg.open && !stop.hidden) return; // back from the chat's own Help: keep the review or the request in flight
@@ -292,6 +292,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     show('idle', provider.value ? '' : 'Set up a provider first: Help, then AI Assistant setup.');
     dlg.showModal();
     if (start) { guideDone = start.done; question.focus(); }
+    return true;
   }
   CMDS.askAssistant = open;
   $('ai-open').after(Object.assign(button('Ask AI Assistant', () => open()), { id: 'ai-ask' }));
