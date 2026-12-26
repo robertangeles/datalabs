@@ -43,7 +43,7 @@ async function send(targetId, wireRequest, binding, signal, localConfig) {
   const local = targetId === 'local', protocol = local ? 'HTTP' : 'HTTPS';
   const refused = () => failure('refused', `${protocol} request refused`);
   const failed = () => failure('server', `${protocol} request failed`);
-  const timedOut = () => failure('timeout', `${protocol} request timed out`);
+  const timedOut = () => failure('timeout', `${protocol} request timed out. Preview and send again.`);
   let target, body, headers, path, host, port;
   try {
     path = wireRequest?.path; body = wireRequest?.body;
