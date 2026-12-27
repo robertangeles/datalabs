@@ -515,6 +515,7 @@ module.exports = test => {
       assert.deepStrictEqual(await page.evaluate(() => [M.e[0].x, M.e[0].y, hi]), [60, 40, steps + 1]);
       const canvas = await page.evaluate(() => cv.getBoundingClientRect().toJSON());
       assert.ok(b.left >= canvas.left && b.right <= canvas.right && b.top >= canvas.top && b.bottom <= canvas.bottom, 'Product clipped by the docked canvas');
+      assert.strictEqual(canvas.right - b.right, 24, 'pan just enough to clear the dock');
       assert.strictEqual(await page.evaluate(() => V.s), 1.5);
       if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/accepted.png` });
       await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
@@ -522,6 +523,9 @@ module.exports = test => {
       assert.doesNotMatch(await dlg.innerText(), /Changes applied|One Undo restores/);
       const model = s => ({ ...JSON.parse(s), seq: 0 }); // undo never hands an id out again
       assert.deepStrictEqual(model(await page.evaluate(() => snap())), model(before));
+      await page.locator('#qat').getByRole('button', { name: 'Redo' }).click();
+      assert.strictEqual(await page.evaluate(() => M.e[1].n), 'Product');
+      assert.doesNotMatch(await dlg.innerText(), /Changes applied|One Undo restores/);
     } finally { await app.close(); await fake.close(); }
   });
 };

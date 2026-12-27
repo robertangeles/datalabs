@@ -1149,7 +1149,9 @@ function applyModel(next, options) {
     const box = DG.boxOf(ctx(), first, first);
     const reveal = (start, size, limit) => {
       if (start >= 0 && start + size <= limit) return 0;
-      return Math.max(12, (limit - size) / 2) - start;
+      if (size > limit) return 24 - start;
+      const margin = Math.min(24, (limit - size) / 2);
+      return (start < 0 ? margin : limit - margin - size) - start;
     };
     V.tx += reveal(V.tx + box.x * V.s, box.w * V.s, cv.clientWidth);
     V.ty += reveal(V.ty + box.y * V.s, box.h * V.s, cv.clientHeight);
