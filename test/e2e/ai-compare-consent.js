@@ -93,6 +93,7 @@ module.exports = test => {
         await outcome.waitFor();
         sends++;
         assert.equal(fake.count, sends);
+        if (!card) await button('What was sent').click();
         const preview = await chat.getByLabel('Exact request').textContent();
         const wire = fake.requests.at(-1).body;
         assert.deepEqual(wire, Buffer.from(preview));
