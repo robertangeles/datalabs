@@ -189,6 +189,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     sending.delete(id);
     if (lastSent.get(receipt.doc)?.order > receipt.order) return;
     lastSent.set(receipt.doc, receipt);
+    if (stream?.id === id) stream.awaitingApproval = false;
     if (doc === receipt.doc) { if (!previewId || previewId === id) review.hidden = true; drawLine(); }
     if (stream?.id === id && !stream.partial) said.textContent = stream.waiting;
   }
@@ -215,9 +216,10 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   }
   function drawLine() {
     const to = !provider.value ? '' : provider.value === 'local' ? 'On this computer' : `External · ${AI_HOSTED[provider.value]}`;
-    const sent = doc && lastSent.get(doc), last = sent?.provider === provider.value ? sent.text : '';
-    where.textContent = to && [modelName(), to, last && `sent ${last}`].filter(Boolean).join(' · ');
-    wasSent.hidden = !last;
+    const sent = doc && lastSent.get(doc), awaitingApproval = stream?.awaitingApproval;
+    const receipt = !awaitingApproval && sent?.provider === provider.value ? sent : null;
+    where.textContent = to && [modelName(), to, receipt?.r.objects > 0 ? `sent ${receipt.text}` : ''].filter(Boolean).join(' · ');
+    wasSent.hidden = !receipt;
   }
   // idle: edit and send. review: the form is locked, so what the card shows is what Send sends. busy: waiting for main.
   function show(state, message = '') {
@@ -346,7 +348,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (!previewId || !pending) return;
     const mine = ++step, id = previewId;
     const sentDoc = doc, sentView = VIEW, sentRevision = editorRevision, sentModel = snap();
-    const chosen = modelName(), waiting = `Waiting for ${chosen}…`, active = stream = { doc: sentDoc, id, step: mine, partial: null, waiting };
+    const chosen = modelName(), waiting = `Waiting for ${chosen}…`, awaitingApproval = asking.provider !== 'local' || !!asking.r.exception;
+    const active = stream = { doc: sentDoc, id, step: mine, partial: null, waiting, awaitingApproval };
     const current = () => mine === step && doc === sentDoc && curDoc === sentDoc;
     const unchanged = () => curDoc === sentDoc && VIEW === sentView && editorRevision === sentRevision && snap() === sentModel;
     const stale = () => { void call(() => api.ai.cancel(sentDoc.id)); show('idle', 'The model changed. Send it again.'); };
@@ -354,7 +357,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     // Main can still require confirmation or refuse the request before transmission.
     sending.set(id, { ...asking, order: mine });
     // Main's dialog comes first for hosted sends and one-time exceptions; onSent says the request has left.
-    show('busy', asking.provider !== 'local' || asking.r.exception ? 'Waiting for your approval. Nothing has been sent.' : waiting);
+    show('busy', awaitingApproval ? 'Waiting for your approval. Nothing has been sent.' : waiting);
     question.focus();
     const r = await call(() => api.ai.send(sentDoc.id, id));
     if (typeof r.answer === 'string' || r.proposalId) {
