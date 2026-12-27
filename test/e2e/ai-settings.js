@@ -61,6 +61,23 @@ module.exports = test => {
       await shot('failed');
       assert.equal((await options())['ai.localPort'], 0);
       assert.equal((await options())['ai.localModel'], '');
+      // Discovery alone has not saved a destination. Typing a name in chat must not offer Send.
+      await press('Close');
+      await page.keyboard.press('F1'); await page.click('#ai-ask');
+      const manual = page.locator('#ai-chat'), question = manual.getByLabel('Question');
+      await manual.getByLabel('Provider').selectOption('local');
+      await manual.getByLabel('Model name').fill('demo/one');
+      await question.fill('Describe this model');
+      const before = requests.length;
+      await manual.getByRole('button', { name: 'Preview', exact: true }).click();
+      await manual.getByText(/Use this model.*Advanced.*Save port/).waitFor({ timeout: 2000 });
+      assert.equal(await manual.getByRole('button', { name: 'Send', exact: true }).count(), 0);
+      assert.equal(await question.inputValue(), 'Describe this model');
+      assert.equal(requests.length, before);
+      if (process.env.AI_SHOTS) await manual.screenshot({ path: path.join(process.env.AI_SHOTS, 'manual-no-port.png') });
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('F1'); await page.click('#ai-open');
+      await press('Local'); await press('Continue'); await one.waitFor();
       models = ['demo/one', 'demo/two']; ready = true; await press('Find models');
       await setup.getByText('Found 2 models. The test sends no model data.', { exact: true }).waitFor();
       assert.ok(await focused(one), 'multiple models focus the first choice');
@@ -73,11 +90,11 @@ module.exports = test => {
       assert.equal((await options())['ai.localPort'], 8888);
       assert.deepEqual(requests.map(([method, url, auth]) => [method, url, auth]), [
         ['GET', '/v1/models', undefined], ['GET', '/v1/models', undefined], ['POST', '/v1/chat/completions', undefined],
-        ['GET', '/v1/models', undefined], ['POST', '/v1/chat/completions', undefined],
+        ['GET', '/v1/models', undefined], ['GET', '/v1/models', undefined], ['POST', '/v1/chat/completions', undefined],
       ]);
       const probe = model => ({ model, messages: [{ role: 'user', content: 'Reply OK.' }], max_tokens: 16, stream: false });
       assert.deepEqual(requests.map(([method, , , body]) => method === 'POST' ? JSON.parse(body) : body),
-        ['', '', probe('demo/one'), '', probe('demo/two')]);
+        ['', '', probe('demo/one'), '', '', probe('demo/two')]);
       await page.keyboard.press('Escape');
       await page.keyboard.press('F1'); await page.click('#ai-open');
       await press('Local'); await press('Continue'); await two.waitFor({ timeout: 3000 });
