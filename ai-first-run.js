@@ -72,7 +72,7 @@ function createAiFirstRun(root, { ai, cards, previous = '', using = '', localMod
     port.onkeydown = enter(savePort);
     const find = async (moveFocus = true) => {
       if (Number(port.value) !== savedPort) { connection.textContent = 'Save the local port before checking.'; return; }
-      const selected = pick.querySelector(':checked')?.value;
+      const selected = pick.querySelector(':checked')?.value ?? localModel;
       reset(); const mine = revision;
       check.classList.remove('primary');
       check.disabled = true; connection.textContent = 'Looking for local models…';
