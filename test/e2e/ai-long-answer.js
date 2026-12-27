@@ -67,7 +67,7 @@ module.exports = test => {
       await chat.getByText('Type a question first.', { exact: true }).waitFor();
       assert.equal(fake.count, switchDocs ? 1 : 0, 'an empty composer must not send');
       await question.fill(ask);
-      await send();
+      if (switchDocs) await send(); else await button('Send').click();
 
       const marker = chat.getByText(end, { exact: true });
       await marker.waitFor();
@@ -122,9 +122,7 @@ module.exports = test => {
       const pinned = async text => chat.getByText(text, { exact: false }).evaluate(el => {
         const r = el.getBoundingClientRect(); return !el.closest('.ai-chat-content') && r.top >= 0 && r.bottom <= innerHeight;
       });
-      await question.fill('fix it'); await button('Send').click();
-      assert.ok(await pinned('Do you want an answer, or a change to your model?'), 'clarification stays outside the long transcript'); await question.fill('');
-      const followUp = 'Which finding should I review first?';
+      const followUp = 'more detail please';
       if (keyboard) await tabTo(question, 'Tab');
       else await question.click();
       await page.keyboard.type(followUp);

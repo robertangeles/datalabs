@@ -368,9 +368,9 @@ async function runSize(W, H, outRoot) {
     await scenario('ask-preview', async () => {
       await openPanel();
       const before = await snap();
-      await preview('Change something');
-      await button('Just answer').waitFor(); await button('Suggest changes').waitFor();
-      assert.equal(await button('Send').count(), 0);
+      await chat().getByLabel('Question').fill('Change something'); await button('Send').click();
+      await chat().getByText(/Your model will not change/).waitFor();
+      await button('Cancel').click();
       fake.script('Alpha synthetic answer');
       await ask('Describe the model');
       await chat().getByText(/Your model will not change/).waitFor();

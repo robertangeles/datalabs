@@ -31,7 +31,7 @@ module.exports = test => {
       const chat = page.locator('#ai-chat'), answers = chat.locator('.ai-answer');
       const button = name => chat.getByRole('button', { name, exact: true });
       await chat.getByLabel('Question').fill(question);
-      await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor(); await button('Send').click();
+      await button('Send').click();
       for (let i = 0; i < 160 && !finish; i++) await new Promise(r => setTimeout(r, 50));
       assert.ok(finish, 'provider flushed the answer prefix');
       assert.equal(JSON.parse(fake.requests[0].body).stream, true);

@@ -89,7 +89,7 @@ module.exports = test => {
         }
         assert.equal(await tabs.count(), 2);
         await switchTo('first.erm');
-      }
+      } else await page.evaluate(() => { M.name = 'Provider test'; });
       await open('#ai-ask');
       assert.equal(await pick.inputValue(), 'local');
       assert.equal(await pick.locator('option[value=openai]').count(), 0, 'OpenAI is not eligible before terms');

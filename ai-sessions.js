@@ -107,7 +107,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
           if (flight.signal.aborted) return { error: 'Cancelled.' };
         }
         // The selection is applied first; the size limit then measures only what would be sent.
-        const { payload, deniedNames, sentIds, disclosures, counts, aliasMap, sentText, unclassified, descriptions, unknown, overridden, mentionsExcluded } = build(model, scope, {
+        const { payload, blank, deniedNames, sentIds, disclosures, counts, aliasMap, sentText, unclassified, descriptions, unknown, overridden, mentionsExcluded } = build(model, scope, {
           excludedIds, descriptions: share === true, redact: redactQuestion, typedQuestion: typed, ...(shareOnce && { overrideIds: new Set([shareOnce]) }),
         });
         if (descriptions.blocked !== undefined) return { error: `Not sent. Remove credential-like text from the description of ${descriptions.blocked} and send it again.` };
@@ -126,13 +126,15 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
           ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question } }) };
         // One-step send: only the destination and the model objects the user last sent, never more.
         const approval = JSON.stringify([provider, modelName, localEndpoint ?? '', share === true, [...excludedIds ?? []].sort(), personality]);
-        Object.assign(s.pending, { approval, proposing, disclosures });
+        Object.assign(s.pending, { approval, proposing, disclosures, blank });
         const ok = await logged;
         const warning = [mentionsExcluded && 'Your question mentions a name used by an excluded object. Check the preview before sending.',
           question !== typed && MASK_WARNING, !ok && AUDIT_WARNING].filter(Boolean).join(' ');
-        const approved = s.approved?.key === approval && !s.dropped && !shareOnce && !warning
+        const firstLocal = provider === 'local' && mode === 'ask' && !s.approved && !s.history.length && !personality && !share && !s.dropped && !shareOnce && !warning
+          && blank && !counts.n_sent && !counts.n_excluded && !unknown.length && !unclassified.count;
+        const approved = s.approved?.key === approval && !s.dropped && !shareOnce && !warning && (!s.approved.blank || blank)
           && (!proposing || s.approved.proposing) && sentIds.isSubsetOf(s.approved.ids) && disclosures.isSubsetOf(s.approved.disclosures);
-        return { previewId, approved, objects: counts.n_sent, body, bytes, ...(personality && { personality }), estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(shareOnce && { exception }), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
+        return { previewId, approved, firstLocal, objects: counts.n_sent, body, bytes, ...(personality && { personality }), estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(shareOnce && { exception }), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
       } catch (e) { return { error: SHOWN.has(e?.code) ? e.message : 'The request could not be prepared.' }; }
     },
     async send(docId, previewId, editorState, movedSince, progress) {
@@ -149,7 +151,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         if ((turn.provider !== 'local' || Object.hasOwn(turn.shown, 'exception')) && !await confirmed(turn)) return { error: 'Not sent. Nothing left this computer.' };
         if (turn.expectedState && turn.expectedState !== await editorState?.()) return { error: 'The model changed. Send it again.' };
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // cancelled, closed or turned off while asking
-        s.approved = { key: turn.approval, ids: turn.sentIds, disclosures: turn.disclosures, proposing: turn.proposing || (s.approved?.key === turn.approval && s.approved.proposing) };
+        s.approved = { key: turn.approval, blank: turn.provider === 'local' && turn.blank && !turn.proposing, ids: turn.sentIds, disclosures: turn.disclosures, proposing: turn.proposing || (s.approved?.key === turn.approval && s.approved.proposing) };
         const reply = await admission.send(docId, previewId, flight.signal, turn.provider === 'local' && !turn.job ? progress : undefined);
         const stale = !flight.signal.aborted && typeof reply.answer === 'string' && editorState && (before === null || before !== await editorState());
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // a late answer is not shown or remembered

@@ -44,12 +44,12 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (/^(?:add|create|rename|remove|delete|drop|move|split|merge|replace|change|convert|update|propose)\s+\p{L}/iu.test(edit)) {
       if (polite && constraint && /^\S+\s+(?:a|an)\s+(?:(?:primary|foreign)\s+)?(?:model|table|column|key|relationship|entity|attribute)$/i.test(edit)) return 'ask';
       if (words.endsWith('?') || /\bor\b|^\S+\s+(?:it|this|that|something|(?:one|any) of)\b|\b(?:to|with)\s+(?:something|anything)\b/i.test(edit)
-        || /^\S+\s+(?:(?:the|a|an)\s+)?(?:model|table|column|key|relationship|entity|attribute)(?:\s+please)?[.!\s]*$/i.test(edit)) return '';
-      if (/^rename\b/i.test(edit) && !/^rename\s+.+\s+to\s+\S/i.test(edit)) return '';
-      if (/^(?:change|update|convert|replace)\b/i.test(edit) && !/\b(?:to|with|by|from)\s+\p{L}/iu.test(edit)) return '';
+        || /^\S+\s+(?:(?:the|a|an)\s+)?(?:model|table|column|key|relationship|entity|attribute)(?:\s+please)?[.!\s]*$/i.test(edit)) return 'ask';
+      if (/^rename\b/i.test(edit) && !/^rename\s+.+\s+to\s+\S/i.test(edit)) return 'ask';
+      if (/^(?:change|update|convert|replace)\b/i.test(edit) && !/\b(?:to|with|by|from)\s+\p{L}/iu.test(edit)) return 'ask';
       return 'propose';
     }
-    return /^(?:(?:what|why|how|which|where|when|who|is|are|do|does|did|should|can|could|would|will|explain|describe|list|show|review|compare|summari[sz]e|tell|suggest|recommend)\s+\p{L}|make sense of\s+\p{L})/iu.test(words) ? 'ask' : '';
+    return 'ask';
   }
   const FOLLOW_UP = 'Make the change you suggested.';
   // "Can you add that for me?" means the last suggestion, but only when there is one to point at.
@@ -109,7 +109,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   }
   // A double click must not confirm the card that its first click opened.
   const ask = button('Send', e => e.isTrusted && submit()), sendIt = button('Send', e => e.isTrusted && e.detail < 2 && send()), stop = button('Cancel', e => e.detail < 2 && cancel()); // a double click on Send lands here
-  const submit = () => !ask.hidden && !ask.disabled && preview(undefined, undefined, undefined, true);
+  const submit = () => !ask.hidden && !ask.disabled && preview(undefined, undefined, true);
   question.onkeydown = e => {
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || !e.isTrusted) return;
     e.preventDefault();
@@ -142,16 +142,6 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (doc === receipt.doc) { if (!previewId || previewId === id) review.hidden = true; drawLine(); }
   }
   api.ai.onSent(recordSent);
-  const justAnswer = button('Just answer', e => { if (e.isTrusted && !clarify.hidden) void preview(undefined, 'ask', undefined, true); });
-  justAnswer.setAttribute('aria-describedby', 'ai-intent-question');
-  const clarify = el('article', { hidden: true },
-    el('header', {}, el('b', { textContent: 'Assistant:' })),
-    el('p', { id: 'ai-intent-question', textContent: 'Do you want an answer, or a change to your model? Name the change, for example “Rename Sales Order to Order”.' }),
-    justAnswer, ' ', button('Suggest changes', e => {
-      if (!e.isTrusted || clarify.hidden) return;
-      show('idle', 'Name the change you want to make, including which table or column to change.');
-      question.focus();
-    }));
   ask.className = sendIt.className = 'primary'; sendIt.setAttribute('aria-describedby', destination.id);
   const reopen = Object.assign(button('AI Assistant', () => open()), { id: 'ai-chat-reopen' });
   const collapse = Object.assign(button('»', () => { dlg.close(); reopen.focus(); }), { ariaLabel: 'Collapse' });
@@ -175,12 +165,11 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   function drawLine() {
     const to = !provider.value ? '' : provider.value === 'local' ? 'On this computer' : `External · ${provider.selectedOptions[0].textContent}`;
     const sent = doc && lastSent.get(doc), last = sent?.provider === provider.value ? sent.text : '';
-    where.textContent = to && [model.value.trim(), to, last ? `sent ${last}` : 'you check the first request before it goes'].filter(Boolean).join(' · ');
+    where.textContent = to && [model.value.trim(), to, last && `sent ${last}`].filter(Boolean).join(' · ');
     wasSent.hidden = !last;
   }
   // idle: edit and send. review: the form is locked, so what the card shows is what Send sends. busy: waiting for main.
   function show(state, message = '') {
-    clarify.hidden = true;
     if (state === 'idle') { asking = null; restore(); }
     ask.textContent = retries.get(doc)?.text === question.value ? 'Try again' : 'Send';
     for (const c of [provider, model, share, table, exclude, once, ...turns.querySelectorAll('button')]) c.disabled = state !== 'idle';
@@ -198,20 +187,14 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const call = async run => { try { return await run() || {}; } catch { return { error: 'The request failed.' }; } };
 
   // direct: the user pressed Enter or Send, so an already approved destination and content goes straight out.
-  async function preview(shareOnce, clarifiedMode, written, direct) {
+  async function preview(shareOnce, written, direct) {
     const mine = ++step, modelName = model.value.trim();
     if (!modelName) return show('idle', 'Type the model name first.');
     const text = written ?? question.value;
     if (!text.trim()) return show('idle', 'Type a question first.');
     const followUp = written !== undefined || chats.get(doc).querySelector('.ai-act') && meansSuggestion(text); // no button: nothing to point at
-    const requestMode = clarifiedMode || (followUp && 'propose') || (text === handed?.text && handed.mode) ||
+    const requestMode = (followUp && 'propose') || (text === handed?.text && handed.mode) ||
       (starter && text.startsWith(starter) && starterMode) || inferIntent(text);
-    if (!requestMode) {
-      show('idle');
-      clarify.hidden = false;
-      justAnswer.focus();
-      return;
-    }
     const change = requestMode === 'propose';
     if (shareOnce && change) return show('idle', 'Only read-only questions can include a table for one request.');
     if (change && !OPTS.cur['undo.max']) return show('idle', 'Turn Undo on in Options first.');
@@ -244,7 +227,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const n = r.unclassified.length;
     const to = `To: ${modelName}, ${id === 'local' ? 'on this computer' : `${provider.selectedOptions[0].textContent} (external service)`}${r.personality ? ' · Model Personality' : ''}`;
     asking = { doc, r, change, to, text: `${r.objects} ${r.objects === 1 ? 'object' : 'objects'}${n ? `, ${n} unclassified ${n === 1 ? 'table' : 'tables'}` : ''}${r.personality ? ', Model Personality' : ''}`, provider: id };
-    if (direct && r.approved && !pending.retry) return send();
+    const plain = r.firstLocal && !handed && !(starter && text.startsWith(starter));
+    if (direct && (r.approved || plain) && !pending.retry) return send();
     renderCard(asking, 'Check before sending');
     show('review', r.warning);
     body.scrollTop = 0;
@@ -342,7 +326,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const { node: you } = keep(), reply = formatAnswer(r.answer, source);
     const pane = turns.parentElement, follow = !!partial && pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24;
     chats.get(doc).querySelector('.ai-act')?.remove(); // only the latest suggestion can be acted on
-    if (!moved) reply.append(Object.assign(button('Turn into model changes', e => { if (e.isTrusted) void preview(undefined, undefined, FOLLOW_UP, true); }), { className: 'ai-act', disabled: true }));
+    if (!moved) reply.append(Object.assign(button('Turn into model changes', e => { if (e.isTrusted) void preview(undefined, FOLLOW_UP, true); }), { className: 'ai-act', disabled: true }));
     if (partial) partial.replaceWith(reply);
     else chats.get(doc).append(reply);
     retries.delete(doc);
@@ -443,7 +427,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); collapse.click(); }
   } },
     el('header', {}, el('h3', { textContent: 'AI Assistant' }), Object.assign(button('?', () => openDialogHelp('ai-chat')), { ariaLabel: 'Help' }), collapse), el('div', {}, provider, model),
-    el('div', { className: 'ai-chat-content', role: 'region', tabIndex: 0, ariaLabel: 'Assistant conversation' }, notice, turns, review), said, clarify,
+    el('div', { className: 'ai-chat-content', role: 'region', tabIndex: 0, ariaLabel: 'Assistant conversation' }, notice, turns, review), said,
     el('footer', {}, question, line, settings, el('menu', {}, ask, sendIt, stop)));
   settings.append(shareRow, sharing);
   $('main').append(dlg, reopen); reopen.setAttribute('aria-controls', dlg.id);
@@ -464,7 +448,6 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   question.onbeforeinput = () => { from = question.selectionStart; if (question.value !== seen) { seen = question.value; own = 'u'.repeat(seen.length); } };
   question.oninput = () => {
     retries.delete(doc); ask.textContent = 'Send';
-    clarify.hidden = true;
     const now = question.value, end = now.length - question.selectionEnd, at = Math.min(from, question.selectionEnd), tail = seen.length - end;
     const same = at <= tail && now.slice(0, at) === seen.slice(0, at) && now.slice(now.length - end) === seen.slice(tail); // else unclear, such as an undo: all the user's
     own = same ? own.slice(0, at) + 'u'.repeat(now.length - end - at) + own.slice(tail) : 'u'.repeat(now.length);

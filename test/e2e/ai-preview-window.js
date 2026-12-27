@@ -31,6 +31,7 @@ module.exports = test => {
         return `${actual.join('x')} window on ${display.join('x')} display (${content.join('x')} viewport)`;
       };
       const small = await resize(false);
+      await page.evaluate(() => { M.name = 'Window test'; });
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       const send = button('Send'), cancel = button('Cancel'), request = chat.getByLabel('Exact request');
