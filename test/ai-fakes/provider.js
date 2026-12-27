@@ -89,8 +89,8 @@ async function createProvider({ tls } = {}) {
 function assertOnlyModelDiscovery(fake) {
   assert.equal(fake.connections.length, 1, 'only the discovery connection was opened');
   assert.deepEqual(fake.requests.map(({ method, url, headers, body }) =>
-    [method, url, headers.authorization, headers['x-api-key'], body]),
-  [['GET', '/v1/models', undefined, undefined, Buffer.alloc(0)]], 'only a credential-free, bodyless model lookup is allowed');
+    [method, url, headers.authorization, headers['x-api-key'], headers['x-goog-api-key'], body]),
+  [['GET', '/v1/models', undefined, undefined, undefined, Buffer.alloc(0)]], 'only a credential-free, bodyless model lookup is allowed');
 }
 
 module.exports = { createProvider, assertOnlyModelDiscovery, answer, proposal, status, redirect, echoHeaders, echoKeyInBody, echoKeyUrlEncoded, huge, slow, hang, malformed, badContentType, dropMidBody, wireOf };
