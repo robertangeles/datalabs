@@ -67,7 +67,10 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const unsorted = el('p', { id: 'ai-unclassified' }), held = el('p', { id: 'ai-held' }), described = el('p', { id: 'ai-descriptions' });
   const exception = el('p', {});
   const heading = el('h4', {}), summary = el('summary', { textContent: 'Details' });
-  const details = el('details', {}, summary, size, body);
+  const personal = el('pre', {}), personalNote = el('p', { textContent: 'Model Personality, sent before your question:' });
+  const editPersonal = button('Edit Model Personality', () => window.editAiPersonality?.());
+  personal.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;user-select:text';
+  const details = el('details', {}, summary, size, personalNote, personal, editPersonal, body);
   const review = el('div', {}, heading, destination, intent, exception, held, unsorted, described, details);
   review.style.overflowWrap = 'anywhere';
   // Off by default, kept per open model: a replaced model is a new M.e, so it starts off again.
@@ -170,7 +173,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       if (followUp) { void call(() => api.ai.cancel(doc.id)); return show('idle', 'The earlier suggestion can no longer be sent. Ask again.'); }
     }
     previewId = r.previewId; asking = { text, fromBox: written === undefined };
-    destination.textContent = `To: ${modelName}, ${id === 'local' ? 'on this computer' : `${provider.selectedOptions[0].textContent} (external service)`}`;
+    destination.textContent = `To: ${modelName}, ${id === 'local' ? 'on this computer' : `${provider.selectedOptions[0].textContent} (external service)`}${r.personality ? ' · Model Personality' : ''}`;
+    personal.textContent = r.personality ?? ''; personal.hidden = personalNote.hidden = editPersonal.hidden = !r.personality;
     intent.textContent = change ? 'You are asking for changes. You review them before anything changes.' : 'You are asking a question. Your model will not change.';
     if (written !== undefined) intent.textContent += ` Your message: “${written}”`;
     heading.textContent = 'Check before sending';
@@ -339,6 +343,12 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const typedText = () => (question.value !== seen || own.split('s').length - 1 !== starter.length ? question.value
     : seen.replace(/[^]/g, (c, i) => (own[i] === 's' ? '\0' : c)).replace(/^\0+|\0+$/g, '').replace(/(\s?)\0+/g, (_, space) => space || ' '));
 
+  // The saved Model Personality changed (main already dropped every preview and history): retire ours, keep the thread and the question.
+  window.aiPersonalityChanged = () => {
+    step++; previewId = ''; deferred = null;
+    for (const d of docs) if (chats.get(d)?.children.length) chats.get(d).append(el('p', { textContent: 'Model Personality changed. The next question starts fresh; earlier messages are not sent.' }));
+    if (doc) show('idle');
+  };
   window.hasAiChat = () => chats.has(curDoc);
   window.leaveAiChat = (replace = false) => {
     closeChat(false);
