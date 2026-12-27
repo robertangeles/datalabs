@@ -44,6 +44,11 @@ test('set, status, bind and revoke use only the provider slot and never return t
   assert.deepStrictEqual(Object.keys(h), ['ai:status', 'ai:setKey', 'ai:revokeKey']);
 });
 
+test('OpenRouter Options status does not reveal any part of a saved key', async () => {
+  const { h } = fake({ secrets: { 'ai:openrouter': 'synthetic-fixture-42' } });
+  assert.deepStrictEqual(await h['ai:status']({ provider: 'openrouter' }), { configured: true });
+});
+
 test('binding does not fall back to another slot, or read without terms', async () => {
   const secrets = { [`ai:${OTHER}`]: KEY, [`db:${PROVIDER}`]: KEY };
   assert.strictEqual(await fake({ secrets }).ai.binding(PROVIDER), null);
