@@ -220,11 +220,11 @@ async function testLocalModel(config, model, signal) {
   } catch { return false; }
 }
 
-// Single-install profile client. The app may only reach the host broker's fixed Unix socket: one JSON line each way,
+// Single-install profile client. The app may only reach the host broker's fixed Unix socket: one request per connection,
 // explicit operations, a provider ID and (for send) the wire path and body. The file argument is for synthetic fixtures.
 const BROKER_SOCKET = '/run/adl/host', BROKER_REPLY_MAX = RESPONSE_MAX * 6 + 64 * 1024; // JSON envelope may escape each byte
 const profileAvailable = () => require('node:fs').existsSync(BROKER_SOCKET);
-function brokerCall(request, signal, file = BROKER_SOCKET) {
+function brokerCall(request, signal, file = BROKER_SOCKET, onSent) {
   return new Promise(resolve => {
     let done = false, size = 0, abortListener;
     const chunks = [], socket = net.createConnection({ path: file });
@@ -239,7 +239,17 @@ function brokerCall(request, signal, file = BROKER_SOCKET) {
     socket.on('data', chunk => {
       size += chunk.length; chunks.push(chunk);
       if (size > BROKER_REPLY_MAX) return finish({ error: 'toolarge' });
-      if (chunk.includes(10)) { try { finish(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { finish({ error: 'failed' }); } }
+      if (!chunk.includes(10)) return;
+      // The write receipt and final reply can share a chunk or arrive in fragments.
+      let bytes = Buffer.concat(chunks);
+      chunks.length = 0;
+      const receipt = '{"sent":true}\n';
+      if (request?.op === 'send' && bytes.toString('utf8', 0, receipt.length) === receipt) {
+        onSent?.(); onSent = undefined;
+        bytes = bytes.subarray(receipt.length);
+        if (!bytes.includes(10)) { chunks.push(bytes); return; }
+      }
+      try { finish(JSON.parse(bytes.toString('utf8'))); } catch { finish({ error: 'failed' }); }
     });
     socket.on('connect', () => socket.write(`${JSON.stringify(request)}\n`));
   });
@@ -248,8 +258,7 @@ const BROKER_FAILURE = { unreachable: ['offline', 'Provider is unreachable'], ca
 // A hosted send goes to the broker (which holds the key and the real transport); local keeps the normal transport.
 const profileSend = (file) => async (targetId, wireRequest, binding, signal, localConfig, discovery) => {
   if (targetId === 'local') return send(targetId, wireRequest, binding, signal, localConfig, discovery);
-  const reply = await brokerCall({ op: 'send', provider: targetId, key: binding?.value, path: wireRequest?.path, body: wireRequest?.body }, signal, file);
-  if (reply.result?.status) wireRequest.onSent?.();
+  const reply = await brokerCall({ op: 'send', provider: targetId, key: binding?.value, path: wireRequest?.path, body: wireRequest?.body }, signal, file, wireRequest?.onSent);
   const [kind, msg] = BROKER_FAILURE[reply.error] || ['server', 'HTTPS request failed'];
   return reply.result ?? failure(kind, msg);
 };

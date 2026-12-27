@@ -67,7 +67,8 @@ test('send: the broker checks the bound key and supplies the fixed host', async 
   await r.call({ op: 'set', provider: 'openai', key: KEY });
   const reply = await r.call({ op: 'send', provider: 'openai', key: KEY, path: '/v1/chat/completions', body: '{"q":1}' });
   assert.deepEqual(reply, { result: { status: 200, bodyText: '{"ok":1}' } });
-  const [id, wire, binding, signal] = seen[0];
+  const [id, { onSent, ...wire }, binding, signal] = seen[0];
+  assert.equal(typeof onSent, 'function');
   assert.deepEqual([id, wire, binding], ['openai', { path: '/v1/chat/completions', body: '{"q":1}' }, { provider: 'openai', host: 'api.openai.com', value: KEY }]);
   assert.ok(signal instanceof AbortSignal);
   assert.ok((await r.call({ op: 'send', provider: 'openrouter', key: KEY, path: '/api/v1/chat/completions', body: '{}' })).error);
@@ -83,6 +84,31 @@ test('the profile send forwards hosted calls to the broker and leaves local to t
   assert.equal((await send('xai', { path: '/v1/chat/completions', body: '{}' }, { provider: 'xai', host: 'api.x.ai', value: KEY })).error?.class, 'refused');
   assert.equal((await send('local', { path: '/v1/chat/completions', body: '{}' }, undefined, undefined, { host: 'example.com', port: 11434, listenerPorts: [] })).error.class, 'refused');
   assert.equal((await T.profileSend(path.join(os.tmpdir(), 'adl-absent'))('xai', { path: '/', body: '' }, {})).error.class, 'offline');
+});
+
+test('hosted receipts follow each transport write, even before a lost response, never a refusal or pre-send cancellation', async t => {
+  const writes = [], receipts = [], sent = Promise.withResolvers(), reply = Promise.withResolvers();
+  const r = await rig(t, { send: async (_id, wire) => {
+    writes.push(wire.body);
+    wire.onSent?.();
+    return writes.length === 1 ? { status: 200, bodyText: '{}' } : reply.promise;
+  } });
+  r.store.set('openai', KEY);
+  const send = T.profileSend(r.file);
+  const submit = (body, signal) => send('openai', { path: '/v1/chat/completions', body,
+    onSent: () => { receipts.push(body); if (body === second) sent.resolve(); } }, { value: KEY }, signal);
+  const first = '{"doc":"A"}', second = '{"doc":"B"}';
+  assert.equal((await submit(first)).status, 200);
+  const pending = submit(second);
+  await Promise.race([sent.promise, require('node:timers/promises').setTimeout(2000, null, { ref: false })]);
+  assert.deepEqual(receipts, [first, second]);
+  reply.resolve({ error: { class: 'server' } });
+  assert.equal((await pending).error.class, 'server');
+  assert.equal((await submit('cancelled', AbortSignal.abort())).error.class, 'cancelled');
+  r.store.clear();
+  assert.equal((await submit('refused')).error.class, 'refused');
+  assert.deepEqual(writes, [first, second]);
+  assert.deepEqual(receipts, writes);
 });
 
 test('disconnect aborts the send; a stalled client and an oversized request are dropped; concurrency is bounded', async t => {
