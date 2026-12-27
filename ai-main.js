@@ -80,7 +80,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     const lines = ['your question', 'DataLabs’ instructions to the model',
       modelOmitted ? 'nothing from your model: it is empty' : 'project details, such as the model name and database type',
       objects && `names and structure of ${objects} model ${objects === 1 ? 'object' : 'objects'}`,
-      turns && `${turns} earlier ${turns === 1 ? 'message' : 'messages'}`,
+      turns && `${turns * 2} earlier messages`,
       descriptions && `${descriptions} ${descriptions === 1 ? 'description' : 'descriptions'}`, personality && 'your Model Personality'];
     return confirm({
       message: `Send this request to ${local ? localEndpoint : TARGETS[provider].host}?${local ? '' : `\nModel: ${model}. ${proposing ? 'You review changes before anything is applied.' : 'Your model will not change.'}`}`,

@@ -115,6 +115,7 @@ module.exports = test => {
       await said('Waiting for your approval. Nothing has been sent.').waitFor();
       const [withMetadata] = await dialogs();
       assert.match(withMetadata.detail, /project details, such as the model name/);
+      assert.match(withMetadata.detail, /2 earlier messages/);
       assert.doesNotMatch(withMetadata.detail, /bytes|0 model objects|it is empty/);
       await answerDialog(0);
       await said('Not sent. Nothing left this computer.').waitFor();
