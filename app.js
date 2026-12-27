@@ -125,7 +125,10 @@ const world = ev => { const p = screen(ev); return { x: (p.x - V.tx) / V.s, y: (
 // ---------- history / dirty / files ----------
 const snap = () => JSON.stringify(rootOf(M)); // (the file's model: an independent physical model's lists are part of it)
 let editorRevision = 0, contentRevision = 0; // Undo can restore the bytes, but not the revision.
-const revise = (dragOnly = false) => { editorRevision++; if (!dragOnly) contentRevision = editorRevision; };
+const revise = (dragOnly = false) => {
+  editorRevision++; if (!dragOnly) contentRevision = editorRevision;
+  window.clearAiUndoHint?.();
+};
 const aiMovedSince = ([id, view, revision]) => curDoc.id === id && VIEW === view &&
   editorRevision > revision && contentRevision <= revision && snap() === hist[hi];
 function resetHistory() { revise(); hist = [snap()]; hi = 0; lastKey = ''; }
@@ -1139,6 +1142,19 @@ function applyModel(next, options) {
   if (curDg && !dgObj()) curDg = null;
   if (!ent(M, sel) && !relOf(sel) && !viewOf(sel)) sel = null;
   commit('', options); syncBar(); hint(); panel();
+  if (existing && !curDg && $('ai-chat')?.open) {
+    const first = M.e.find(e => !existing.has(e.id));
+    if (!first) return;
+    // Pan only the clipped axes; keep the user's zoom and the reviewed layout.
+    const box = DG.boxOf(ctx(), first, first);
+    const reveal = (start, size, limit) => {
+      if (start >= 0 && start + size <= limit) return 0;
+      return Math.max(12, (limit - size) / 2) - start;
+    };
+    V.tx += reveal(V.tx + box.x * V.s, box.w * V.s, cv.clientWidth);
+    V.ty += reveal(V.ty + box.y * V.s, box.h * V.s, cv.clientHeight);
+    applyView();
+  }
 }
 const macRun = tracked(async () => {
   if (macBusy) return;
