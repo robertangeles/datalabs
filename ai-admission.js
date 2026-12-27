@@ -17,7 +17,7 @@ function createAiAdmission({ binding, localServer, audit, send, app }) {
     preview(docId, { provider, model, path, body, meta, parse }) {
       const local = provider === 'local';
       const server = local && localServer?.();
-      if (local && !server) return { error: 'The local server is not configured.' };
+      if (local && !server?.port) return { error: 'Connect a local model before sending. Open Help → AI Assistant setup → Local → Continue. Select a model and choose Use this model. For manual setup, open Advanced, enter the server’s port, and choose Save port.' };
       const endpoint = server ? { host: server.host, port: server.port } : null;
       const previewId = randomUUID();
       reviewed.set(docId, { previewId, provider, model, path, body, meta, parse, endpoint });
