@@ -522,6 +522,20 @@ module.exports = test => {
       assert.match(await body.textContent(), /also add a Product table.*Can you add that for me\?/);
       await press('Cancel');
       assert.strictEqual(await question.inputValue(), 'Can you add that for me?');
+
+      // The model moves while advice is pending: that advice is not in history, so "that" has nothing to point at
+      fake.pause(); fake.script(answer('Add an Invoice table.'));
+      await question.fill('What about billing?'); await press('Preview'); await press('Send');
+      for (let i = 0; i < 160 && fake.count < 5; i++) await page.waitForTimeout(50);
+      const at = await page.locator('#cv g[data-e]').first().boundingBox();
+      await page.mouse.move(at.x + 18, at.y + 12); await page.mouse.down();
+      await page.mouse.move(at.x + 58, at.y + 43, { steps: 5 }); await page.mouse.up();
+      fake.resume();
+      await dlg.getByText('The model changed after you asked.').waitFor();
+      assert.strictEqual(await act.count(), 0);
+      await question.fill('Can you add that for me?'); await press('Preview');
+      await dlg.getByText('Do you want an answer, or a change to your model?').waitFor();
+      assert.ok(await button('Send').isHidden());
     } finally { await app.close(); await fake.close(); }
   });
 

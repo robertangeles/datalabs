@@ -47,7 +47,8 @@ module.exports = test => {
           const paragraph = turn.locator('p');
           await paragraph.waitFor();
           assert.equal(await paragraph.textContent(), text);
-          assert.equal(await turn.locator('p *, a, img, button, [role="button"], [aria-label="Exact request"]').count(), 0);
+          // The app's own follow-up button sits outside the reply text; nothing in the text may become a control.
+          assert.equal(await turn.locator('p *, a, img, button:not(.ai-act), [role="button"], [aria-label="Exact request"]').count(), 0);
           assert.ok(await turn.getByText('AI-generated, unverified · the local model · synthetic-model', { exact: true }).isVisible());
           return appearance(turn);
         };
@@ -59,7 +60,8 @@ module.exports = test => {
       await press('Preview');
       await chat.getByText('Details', { exact: true }).click();
       await chat.getByLabel('Exact request').waitFor();
-      assert.equal(await answers.locator('button, [aria-label="Exact request"]').count(), 0);
+      assert.equal(await answers.locator('button:not(.ai-act), [aria-label="Exact request"]').count(), 0);
+      assert.deepEqual(await answers.locator('button').allTextContents(), reject ? ['Turn into model changes'] : []);
       await press('Send');
       const acceptName = 'Accept all (one undo step)', rejectName = 'Reject';
       const accept = review.getByRole('button', { name: acceptName, exact: true });
@@ -69,7 +71,7 @@ module.exports = test => {
       assert.equal(await snapshot(), before);
       if (reject) {
         assert.equal(await answers.count(), 2);
-        assert.equal(await answers.locator('#ai-review, button, [role="button"]').count(), 0);
+        assert.equal(await answers.locator('#ai-review, button:not(.ai-act), [role="button"]').count(), 0);
         console.log('E7: literal HTML and Markdown, unchanged classes and computed styles, no links or images; both answers labelled unverified, review controls separate.');
         assert.match(await review.textContent(), /Orders.*Sales/s);
         const rejectButton = review.getByRole('button', { name: rejectName, exact: true });

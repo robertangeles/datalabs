@@ -137,7 +137,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (!modelName) return show('idle', 'Type the model name first.');
     const text = written ?? question.value;
     if (!text.trim()) return show('idle', 'Type a question first.');
-    const followUp = written !== undefined || chats.get(doc).querySelector('.ai-answer') && meansSuggestion(text);
+    const followUp = written !== undefined || chats.get(doc).querySelector('.ai-act') && meansSuggestion(text); // no button: nothing to point at
     const requestMode = clarifiedMode || (followUp && 'propose') || (text === handed?.text && handed.mode) ||
       (starter && text.startsWith(starter) && starterMode) || inferIntent(text);
     if (!requestMode) {

@@ -352,7 +352,7 @@ function mentions(text, matches) {
 
 // Text we write ourselves is not a mention. Only canonical JSON.stringify output is taken
 // apart; anything else (duplicate keys, odd escapes) is scanned whole.
-const PROPOSE = `Propose model changes for review. Reply with only a JSON array of at most 500 operations, no Markdown and no other text.
+const PROPOSE = `Propose model changes for review. Reply with only a JSON array of at most 500 operations, no Markdown and no other text. Put nothing before or after the array, even if your earlier replies were prose.
 Name existing objects by their aliases: E1 is an entity, E1.1 a column, R1 a relationship. A new object gets your own unique ref, which later operations may use.
 Operations (? marks an optional field): {"op":"addEntity","ref","n":name,"d"?:description}, {"op":"renameEntity","e","n"}, {"op":"setEntityDesc","e","d"}, {"op":"delEntity","e"},
 {"op":"addAttr","e","ref","n","t":type,"pk"?:bool,"nn"?:bool,"d"?}, {"op":"renameAttr","a","n"}, {"op":"setAttrType","a","t"}, {"op":"setAttrNull","a","nn":true for NOT NULL}, {"op":"setAttrDesc","a","d"}, {"op":"delAttr","a"},
