@@ -3,7 +3,7 @@ const test = require('node:test'), assert = require('node:assert/strict'), dns =
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { createAudit } = require('../ai-audit.js');
 const { createAiAdmission } = require('../ai-admission.js'), { createAiSessions } = require('../ai-sessions.js');
 const transport = require('../ai-transport.js'), { createTlsProvider } = require('./ai-fakes/tls-provider');
-const { createProvider } = require('./ai-fakes/provider'), { createAiCredentials } = require('../ai-credentials.js');
+const { createProvider, answer: fakeAnswer } = require('./ai-fakes/provider'), { createAiCredentials } = require('../ai-credentials.js');
 const { PROVIDER_TERMS } = require('../ai-providers.js'), OPTS = require('../options-store.js'), { descMark } = require('../model.js');
 
 const KEY = 'synthetic"key-fixture', HOST = 'api.openai.com';
@@ -288,6 +288,42 @@ test('Local: the loopback server gets exactly the previewed bytes once, without 
   const userData = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'loc-')); t.after(() => fs.rmSync(userData, { recursive: true, force: true }));
   const writer = createAudit({ userData, salt: Buffer.alloc(32) });
   for (const row of l.rows) assert.deepEqual(writer.append(row), { ok: true }, 'the real audit writer accepts the row');
+});
+
+test('Local: a schema-capable server gets a constrained edit and returns a reviewable proposal on the first send', async t => {
+  const flag = 'ARCHOS_AI_LOCAL_JSON_SCHEMA';
+  const saved = process.env[flag];
+  t.after(() => { if (saved === undefined) delete process.env[flag]; else process.env[flag] = saved; });
+  delete process.env[flag];
+  const l = await localRig(t);
+  // Fixed schema metadata is not a disclosure of a table called "array".
+  const model = { name: 'Shop', target: 'postgres', r: [], e: [{ id: 'hidden', n: 'array', x: 0, y: 0, a: [], sec: { cls: 'restricted' } }] };
+  const { syncFks, syncConcepts, syncPhysical } = require('../model.js');
+  syncFks(model); syncConcepts(model); syncPhysical(model);
+  const edit = { mode: 'propose', namespace: 'logical', question: 'Add a Changelog table with an integer primary key.', model };
+  const legacy = await l.preview(edit);
+  assert.ok(legacy.previewId, legacy.error);
+  assert.equal(JSON.parse(legacy.body).response_format, undefined);
+  const hosted = await rig().api.preview('doc', ask(edit));
+  process.env[flag] = '1';
+  assert.equal((await rig().api.preview('doc', ask(edit))).body, hosted.body);
+  assert.equal(JSON.parse((await l.preview()).body).response_format, undefined);
+
+  const supported = { type: 'json_schema', json_schema: { name: 'model_proposal', schema: { type: 'array', items: { type: 'object', additionalProperties: true } } } };
+  const ops = [{ op: 'addEntity', ref: 'new_table', n: 'Changelog' }, { op: 'addAttr', e: 'new_table', ref: 'new_key', n: 'id', t: 'integer', pk: true }];
+  l.fake.script(({ body }) => {
+    const { response_format, stream } = JSON.parse(body);
+    return fakeAnswer(!stream && JSON.stringify(response_format) === JSON.stringify(supported)
+      ? JSON.stringify(ops) : `Proposed changes: ${JSON.stringify(ops)}`);
+  });
+  const p = await l.preview(edit);
+  assert.ok(p.previewId, p.error);
+  assert.equal(l.fake.count, 0);
+  const out = await l.send(p);
+  assert.equal(l.fake.count, 1);
+  assert.deepEqual(l.fake.requests[0].body, Buffer.from(p.body));
+  assert.ok(out.proposalId, out.error);
+  assert.match(JSON.stringify(out.groups), /Changelog/);
 });
 
 test('Local: assistant off, old consent, a changed server or a failed audit write give zero connections', async t => {

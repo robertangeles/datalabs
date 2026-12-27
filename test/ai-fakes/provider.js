@@ -79,7 +79,14 @@ async function createProvider({ tls } = {}) {
     const chunks = [], rec = { n: requests.length + 1, method: req.method, url: req.url, wire: wireOf(req.url), headers: req.headers, rawHeaders: req.rawHeaders, remoteAddress: req.socket.remoteAddress, conn: req.socket._fake, at: Date.now(), behaviour: null, body: null };
     requests.push(rec);
     req.on('data', c => chunks.push(c));
-    req.on('end', () => { rec.body = Buffer.concat(chunks); const go = () => serve(queue.shift() || fb, req, res, rec); if (paused) paused.push(go); else go(); });
+    req.on('end', () => {
+      rec.body = Buffer.concat(chunks);
+      const go = () => {
+        const behaviour = queue.shift() || fb;
+        serve(typeof behaviour === 'function' ? behaviour(rec) : behaviour, req, res, rec);
+      };
+      if (paused) paused.push(go); else go();
+    });
   };
   const server = tls ? https.createServer(tls, handler) : http.createServer(handler);
   server.on('connection', s => { sockets.add(s); s.once('close', () => sockets.delete(s)); });
