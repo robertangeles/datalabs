@@ -152,6 +152,15 @@ async function localModels(config, signal) {
     return { models: [...new Set(data.map(row => row?.id).filter(selectableModel))].slice(0, 100) };
   } catch { return { error: 'The local server did not return an OpenAI-compatible model list.' }; }
 }
+async function testLocalModel(config, model, signal) {
+  const body = JSON.stringify({ model, messages: [{ role: 'user', content: 'Reply OK.' }], max_tokens: 16, stream: false });
+  const reply = await send('local', { path: TARGETS.local.path, body }, undefined, signal, config);
+  try {
+    const message = JSON.parse(reply.bodyText).choices?.[0]?.message;
+    // A reasoning model can spend the entire short probe budget before emitting visible content.
+    return reply.status === 200 && [message?.content, message?.reasoning_content].some(text => typeof text === 'string' && !!text.trim());
+  } catch { return false; }
+}
 
 // Single-install profile client. The app may only reach the host broker's fixed Unix socket: one JSON line each way,
 // explicit operations, a provider ID and (for send) the wire path and body. The file argument is for synthetic fixtures.
@@ -195,4 +204,4 @@ const profileKeys = file => {
     revokeSecret: async slot => { const r = await ask('clear', slot); return r.ok === true ? { ok: true } : { error: 'failed' }; },
   };
 };
-module.exports = { send, localModels, brokerCall, profileAvailable, profileSend, profileKeys };
+module.exports = { send, localModels, testLocalModel, brokerCall, profileAvailable, profileSend, profileKeys };

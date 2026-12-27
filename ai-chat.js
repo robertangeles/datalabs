@@ -329,7 +329,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   }
 
   // start: Guide me's { mode, question, done }. It fills the form and never sends; done runs when the chat closes.
-  async function open(start) {
+  async function open(start, preferred) {
     if (!docs.includes(curDoc)) return;
     const target = curDoc, mine = step;
     const [saved, holds] = await Promise.all([api.optionsGet(), call(() => api.ai.exclusions(target.id))]);
@@ -356,7 +356,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     share.checked = shared.has(M.e);
     acceptedTerms = { ...(saved['ai.on'] && saved['ai.terms']) };
     provider.replaceChildren(...Object.entries({ local: 'the local model', ...AI_HOSTED }).filter(([id]) => acceptedTerms[id]).map(([value, textContent]) => el('option', { value, textContent })));
-    if (acceptedTerms[was]) provider.value = was;
+    if (acceptedTerms[preferred || was]) provider.value = preferred || was;
     const nextLocal = saved['ai.localModel'] || '';
     if (provider.value !== was || (provider.value === 'local' && localDefault !== nextLocal)) {
       model.value = provider.value === 'local' ? nextLocal : '';

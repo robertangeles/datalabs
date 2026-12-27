@@ -27,7 +27,8 @@ input:not([type=checkbox]):not([type=radio]):not([type=color]),textarea,select{b
 input:not([type=checkbox]):not([type=radio]):not([type=color]):focus,textarea:focus,select:focus{border-color:var(--line-strong)}
 button:not(.qb):not(.rb):not(.rt):not(.tab):not([role=tab]):not(.mi){background:transparent;color:var(--ink);border:1px solid var(--line-strong);border-radius:var(--r-m);padding:4px 12px;font:inherit;cursor:pointer}
 button:not(.qb):not(.rb):not(.rt):not(.tab):not([role=tab]):not(.mi):hover:not(:disabled){background:var(--hover)}button:disabled{opacity:.45;cursor:default}
-dialog button[id$="-ok"],button.primary{background:var(--accent);color:#fcfbf8;border-color:var(--accent);box-shadow:inset 0 1px 0 rgba(255,255,255,.2)}button[id$="-ok"]:hover:not(:disabled),button.primary:hover:not(:disabled){background:#000}
+dialog button[id$="-ok"],button.primary,:is(#ai-dlg,#opt) .ai-setup-group button.primary{background:var(--accent);color:#fcfbf8;border-color:var(--accent);box-shadow:inset 0 1px 0 rgba(255,255,255,.2)}
+button[id$="-ok"]:hover:not(:disabled),button.primary:hover:not(:disabled),:is(#ai-dlg,#opt) .ai-setup-group button.primary:hover:not(:disabled){background:#000}
 .chk-error,.err{color:#a11d1d}
 /* tabs inside dialogs */
 .ee-tabs{border-bottom-color:var(--line)}.ee-tabs button{background:transparent!important;border:1px solid transparent!important;border-radius:var(--r-m)!important;color:var(--muted);padding:5px 11px}

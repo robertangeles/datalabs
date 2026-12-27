@@ -100,7 +100,7 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-open');
       await setup.getByRole('button', { name: 'Local', exact: true }).click();
       await setup.getByRole('button', { name: 'Continue', exact: true }).click();
-      await setup.getByText('Data terms accepted for the local model. No connection was made.').waitFor();
+      await setup.getByText('Data terms accepted for the local model.').waitFor();
       await setup.getByRole('button', { name: 'Close', exact: true }).click();
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       assert.strictEqual(await question.inputValue(), typed);
