@@ -55,7 +55,7 @@ module.exports = test => {
           await review.waitFor({ state: 'detached' });
           await until(page, () => M.e[0].a.length === 1);
           assert.deepEqual(JSON.parse((await state()).model).e[0].a.map(a => a.id), ['order_id']);
-          await chat.getByRole('button', { name: 'Close', exact: true }).click();
+          await chat.getByRole('button', { name: 'Collapse', exact: true }).click();
         } else {
           await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
           await confirm.waitFor({ state: 'detached' });

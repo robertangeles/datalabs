@@ -88,7 +88,7 @@ module.exports = test => {
         const afterReject = await proposalActions();
         assert.deepEqual(afterReject, [], 'dismissed proposal actions must be absent from the accessibility tree');
         assert.equal(await snapshot(), before);
-        await press('Close'); await chat.waitFor({ state: 'hidden' });
+        await press('Collapse'); await chat.waitFor({ state: 'hidden' });
         await page.keyboard.press('F1'); await page.click('#ai-ask');
         await chat.getByRole('button', { name: 'Preview', exact: true }).waitFor();
         assert.equal(await review.count(), 0);
@@ -103,7 +103,7 @@ module.exports = test => {
       expected.e.find(e => e.n === 'Orders').n = 'Sales';
       assert.equal(after, JSON.stringify(expected));
       assert.equal(await page.evaluate(() => hi), steps + 1);
-      await press('Close'); await page.keyboard.press('Control+z');
+      await press('Collapse'); await page.keyboard.press('Control+z');
       assert.equal(await snapshot(), before);
     } finally { if (app) await app.close(); await fake.close(); }
   });

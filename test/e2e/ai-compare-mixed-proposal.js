@@ -83,7 +83,7 @@ module.exports = test => {
       assert.equal(accepted.hi, before.hi + 1);
       assert.deepEqual(accepted.hist, [...before.hist, accepted.bytes], 'one history entry contains both changes');
 
-      await press('Close'); await chat.waitFor({ state: 'hidden' });
+      await press('Collapse'); await chat.waitFor({ state: 'hidden' });
       await page.keyboard.press('Control+z');
       const undone = await state();
       assertCopy(undone.bytes, 'excluded copy after Undo');

@@ -64,7 +64,7 @@ module.exports = test => {
         assert.equal(fake.count, beforeSend + 1);
         if (!narrow) assert.equal(await notice.isVisible(), false, 'no restart after the reply');
         assert.ok(wire.includes(question));
-        if (narrow) await button('Close').click();
+        if (narrow) await button('Collapse').click();
         return wire;
       };
       const checkA = (wire, both) => {

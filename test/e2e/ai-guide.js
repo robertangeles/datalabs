@@ -52,43 +52,44 @@ module.exports = test => {
       await page.evaluate(async () => { await api.ai.enable(); await api.ai.acceptTerms('local'); });
       const body = page.locator('#hc-body'), dlg = page.locator('#ai-chat'), question = dlg.getByLabel('Question');
       const guide = name => body.getByRole('button', { name, exact: true }).click(), press = name => dlg.getByRole('button', { name, exact: true }).click();
+      const returnToGuide = async () => { await press('Collapse'); await page.keyboard.press('F1'); await page.click('#ai-guide'); };
       const shot = async name => { if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-guide-${name}.png` }); };
       const before = await page.evaluate(() => snap());
       await page.keyboard.press('F1'); await page.click('#ai-guide');
 
       // Typed words survive Close, a change of button and a change of step; the starter text is not repeated
       const typed = 'We lend books. ';
-      await guide('Ask about this step'); await question.press('Control+End'); await question.pressSequentially(typed); await press('Close');
+      await guide('Ask about this step'); await question.press('Control+End'); await question.pressSequentially(typed); await returnToGuide();
       await guide('Suggest changes');
       assert.match(await question.inputValue(), /^I am on the step "Find the entities"\. Propose [^\n]*\nIn my own words: We lend books\. $/);
-      await press('Close'); await guide('Skip'); await guide('Ask about this step');
+      await returnToGuide(); await guide('Skip'); await guide('Ask about this step');
       assert.match(await question.inputValue(), /^I am on the step "Give each entity a key"\. Look [^\n]*\nIn my own words: We lend books\. $/);
       // Words typed in front of the starter, inside it (also inside a word) and after it all survive, and the starter appears once
       await question.press('Control+Home'); await question.pressSequentially('I am new. ');
       await question.evaluate(q => { const at = q.value.indexOf('model and') + 3; q.setSelectionRange(at, at); }); await question.pressSequentially('XYZ');
-      await press('Close'); await guide('Ask about this step');
+      await returnToGuide(); await guide('Ask about this step');
       assert.match(await question.inputValue(), /^I am on the step "Give each entity a key"\. Look at my model and tell me what to do next\.\nIn my own words: I am new\. XYZ We lend books\. $/);
       // Part of the starter replaced: the starter may repeat, but no letter of the user's own words is lost
       const own = 'In my own shop we lend books to readers: adults and kids.';
       await question.press('Control+End'); await question.press('Shift+Home'); await question.pressSequentially(own);
-      await press('Close'); await guide('Ask about this step');
+      await returnToGuide(); await guide('Ask about this step');
       assert.ok((await question.inputValue()).endsWith(`next.\n${own}`), await question.inputValue());
       // An edit near the end of the starter, a deletion and an undo keep the words too
-      await question.fill(''); await press('Close'); await guide('Ask about this step');
+      await question.fill(''); await returnToGuide(); await guide('Ask about this step');
       await question.press('Control+End'); await question.press('ArrowLeft'); await question.press('ArrowLeft'); await question.pressSequentially(' (few)');
       await question.press('Control+End'); await question.pressSequentially('We lend toys'); await question.press('Backspace'); await question.press('Control+z'); await question.press('Control+Shift+z');
-      await press('Close'); await guide('Ask about this step');
+      await returnToGuide(); await guide('Ask about this step');
       assert.match(await question.inputValue(), /^I am on the step "Give each entity a key"\. Look [^\n]*\nIn my own words:  \(few\) We lend toy$/);
       // A rewritten starter is the user's text too, and an emptied box stays empty
-      await question.fill('My own question'); await press('Close'); await guide('Back'); await guide('Ask about this step');
+      await question.fill('My own question'); await returnToGuide(); await guide('Back'); await guide('Ask about this step');
       assert.match(await question.inputValue(), /In my own words: My own question$/);
-      await question.fill(''); await press('Close');
+      await question.fill(''); await returnToGuide();
       // An unsent Review My Model question is not the user's words: closing puts their draft back
-      await guide('Ask about this step'); await question.press('Control+End'); await question.pressSequentially(typed); await press('Close');
+      await guide('Ask about this step'); await question.press('Control+End'); await question.pressSequentially(typed); await returnToGuide();
       await page.evaluate(() => CMDS.reviewModel()); await page.locator('#review-dlg').getByRole('button', { name: 'Ask the AI' }).click();
-      assert.match(await question.inputValue(), /^Review this model/); await press('Close'); await page.keyboard.press('F1'); await page.click('#ai-guide'); await guide('Ask about this step');
+      assert.match(await question.inputValue(), /^Review this model/); await returnToGuide(); await guide('Ask about this step');
       assert.match(await question.inputValue(), /^I am on the step "Find the entities"[^\n]*\nIn my own words: We lend books\. $/);
-      await question.fill(''); await press('Close');
+      await question.fill(''); await returnToGuide();
 
       // Ask: the question names the step, the user adds the need, and the bytes shown are the bytes sent
       await guide('Ask about this step');
@@ -97,7 +98,7 @@ module.exports = test => {
       const draft = await question.inputValue();
       await press('Collapse'); await dlg.waitFor({ state: 'hidden' });
       assert.strictEqual(await body.getByText('Guide me: step 1 of 7').isVisible(), false);
-      await page.getByRole('button', { name: 'Reopen AI Assistant' }).click();
+      await page.locator('#ai-chat-reopen').click();
       assert.strictEqual(await question.inputValue(), draft);
       await dlg.getByLabel('Model name').fill('synthetic-model');
       await press('Preview'); await dlg.getByRole('button', { name: 'Send', exact: true }).waitFor();
@@ -108,7 +109,7 @@ module.exports = test => {
       fake.script(answer('Start with Customer and Book.'));
       await press('Send'); await dlg.getByText('Start with Customer and Book.').waitFor();
       assert.deepStrictEqual(fake.requests[0].body, Buffer.from(shown));
-      await press('Close'); await body.getByText('Guide me: step 1 of 7').waitFor();
+      await returnToGuide(); await body.getByText('Guide me: step 1 of 7').waitFor();
 
       // Suggest changes: reviewed, accepted, checked by Next, then undone in one step
       await guide('Suggest changes');
@@ -120,7 +121,7 @@ module.exports = test => {
       assert.strictEqual(await page.evaluate(() => snap()), before);
       await accept.click(); await dlg.getByText('Changes applied.').waitFor();
       assert.deepStrictEqual(await page.evaluate(() => M.e.map(e => e.n)), ['Customer', 'Book']);
-      await press('Close'); await guide('Next'); await body.getByText('Guide me: step 2 of 7').waitFor(); await shot('step');
+      await returnToGuide(); await guide('Next'); await body.getByText('Guide me: step 2 of 7').waitFor(); await shot('step');
       await page.keyboard.press('Control+z');
       assert.deepStrictEqual(await page.evaluate(() => M.e), []);
 

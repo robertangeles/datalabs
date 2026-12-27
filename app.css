@@ -24,6 +24,8 @@ body{display:flex;flex-direction:column}
 .rb.on,.rb[aria-expanded=true]{background:#cfdffa;border-color:#7ea3e0}.rb:disabled{opacity:.38;cursor:default}.rb:focus-visible{outline:2px solid #3b6fd4;outline-offset:1px}.rb[hidden]{display:none}
 #docbar{display:flex;gap:16px;align-items:center;padding:3px 10px;background:#f7f8fa;border-bottom:1px solid #d5d8de;font-size:12px;color:#374151}
 #docbar select{height:24px;border:1px solid #b9bfca;border-radius:4px;background:#fff;font:12px system-ui,sans-serif;margin-left:4px}
+#main:has(#ai-chat[open]) #docbar{flex-wrap:wrap;row-gap:4px;overflow-wrap:anywhere}
+#main:has(#ai-chat[open]) #docbar select{max-width:calc(100% - 4px)}
 .menu{max-height:calc(100vh - 4px);overflow-y:auto;position:fixed;z-index:50;min-width:210px;background:#fff;border:1px solid #b9bfca;border-radius:5px;box-shadow:0 6px 18px rgba(20,30,50,.22);padding:4px 0;font:13px system-ui,sans-serif;user-select:none}
 .menu .mi{display:flex;align-items:center;gap:6px;padding:5px 12px 5px 6px;color:#1f2937;cursor:default;outline:none}
 .menu .mi:hover,.menu .mi:focus{background:#dbe4f3}.menu .mi.off{color:#9aa1ad}.menu .mi.off:hover{background:transparent}.menu .mi.mhead.off{color:inherit;font-weight:600}
