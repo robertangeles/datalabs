@@ -1,5 +1,5 @@
 // Main-process API key guard. Dormant: nothing registers it. The keyring is touched only after the protected opt-in.
-const { TARGETS, PROVIDER_TERMS, isProviderSelectable, isTermsDateCurrent } = require('./ai-providers.js');
+const { TARGETS, PROVIDER_TERMS, isProviderSelectable, isTermsDateCurrent, profileBlocked } = require('./ai-providers.js');
 const OPTS = require('./options-store.js');
 
 const NO_KEYRING = 'API key not saved: no OS keyring available';
@@ -8,7 +8,7 @@ const keyOK = key => typeof key === 'string' && key.length >= 8 && key.length <=
 // A renderer argument is exactly these own data properties, naming a cloud provider.
 const argOK = (v, fields) => !!v && Object.getPrototypeOf(v) === Object.prototype && Reflect.ownKeys(v).length === fields.length
   && fields.every(k => Object.hasOwn(Object.getOwnPropertyDescriptor(v, k) || {}, 'value'))
-  && typeof v.provider === 'string' && Object.hasOwn(TARGETS, v.provider) && v.provider !== 'local';
+  && typeof v.provider === 'string' && Object.hasOwn(TARGETS, v.provider) && v.provider !== 'local' && !profileBlocked(v.provider);
 
 // read() returns cleaned main-owned options. keyring() is true only for a real OS keyring (never basic_text).
 // localServer() returns main's own { host, port, listenerPorts } for the Local provider, never values from a request.
