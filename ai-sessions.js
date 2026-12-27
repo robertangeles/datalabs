@@ -127,13 +127,16 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
           ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question } }) };
         // One-step send: only the destination and the model objects the user last sent, never more.
         const approval = JSON.stringify([provider, modelName, localEndpoint ?? '', share === true, [...excludedIds ?? []].sort(), personality]);
-        Object.assign(s.pending, { approval, proposing, disclosures });
+        Object.assign(s.pending, { approval, proposing, disclosures, blank: emptyCatalog });
         const ok = await logged;
         const warning = [mentionsExcluded && 'Your question mentions a name used by an excluded object. Check the preview before sending.',
           question !== typed && MASK_WARNING, !ok && AUDIT_WARNING].filter(Boolean).join(' ');
+        const firstLocal = provider === 'local' && mode === 'ask' && !s.approved && !s.history.length && !personality && !share && !s.dropped && !shareOnce && !warning
+          && emptyCatalog && !counts.n_sent && !unknown.length && !unclassified.count;
         const approved = (provider === 'local' || modelOmitted || counts.n_sent > 0) && s.approved?.key === approval && !s.dropped && !shareOnce && !warning
+          && (!s.approved.blank || emptyCatalog)
           && (!proposing || s.approved.proposing) && sentIds.isSubsetOf(s.approved.ids) && disclosures.isSubsetOf(s.approved.disclosures);
-        return { previewId, approved, modelOmitted, objects: counts.n_sent, body, bytes, ...(personality && { personality }), estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(shareOnce && { exception }), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
+        return { previewId, approved, firstLocal, modelOmitted, objects: counts.n_sent, body, bytes, ...(personality && { personality }), estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(shareOnce && { exception }), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
       } catch (e) { return { error: SHOWN.has(e?.code) ? e.message : 'The request could not be prepared.' }; }
     },
     async send(docId, previewId, editorState, movedSince, progress) {
@@ -150,7 +153,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         if ((turn.provider !== 'local' || Object.hasOwn(turn.shown, 'exception')) && !await confirmed(turn)) return { error: 'Not sent. Nothing left this computer.' };
         if (turn.expectedState && turn.expectedState !== await editorState?.()) return { error: 'The model changed. Send it again.' };
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // cancelled, closed or turned off while asking
-        s.approved = { key: turn.approval, ids: turn.sentIds, disclosures: turn.disclosures, proposing: turn.proposing || (s.approved?.key === turn.approval && s.approved.proposing) };
+        s.approved = { key: turn.approval, blank: turn.provider === 'local' && turn.blank && !turn.proposing, ids: turn.sentIds, disclosures: turn.disclosures, proposing: turn.proposing || (s.approved?.key === turn.approval && s.approved.proposing) };
         const reply = await admission.send(docId, previewId, flight.signal, turn.provider === 'local' && !turn.job ? progress : undefined);
         const stale = !flight.signal.aborted && typeof reply.answer === 'string' && editorState && (before === null || before !== await editorState());
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // a late answer is not shown or remembered

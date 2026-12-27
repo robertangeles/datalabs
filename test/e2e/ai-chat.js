@@ -41,6 +41,33 @@ module.exports = test => {
     } finally { await app.close(); }
   });
 
+  test('ai chat: ordinary conversation on an empty Local model sends once per message', async () => {
+    const fake = await createProvider(), ud = tmp();
+    fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
+    const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1' } });
+    try {
+      await stub(app, 'showMessageBox', { response: 1 });
+      await until(page, () => !!document.getElementById('ai-ask'));
+      await page.evaluate(async () => { await api.ai.enable(); await api.ai.acceptTerms('local'); });
+      const before = await page.evaluate(() => snap());
+      await page.keyboard.press('F1'); await page.click('#ai-ask');
+      const dlg = page.locator('#ai-chat'), question = dlg.getByLabel('Question');
+      await dlg.getByLabel('Model name').fill('synthetic-model');
+      for (const [i, text] of ['Test', 'test again', 'more detail please'].entries()) {
+        fake.script(answer(`Reply ${i}`));
+        await question.fill(text); await question.press('Enter');
+        await dlg.getByText(`Reply ${i}`, { exact: true }).waitFor({ timeout: 3000 });
+        if (process.env.AI_SHOTS) await dlg.screenshot({ path: `${process.env.AI_SHOTS}/chat-${i}.png` });
+        const { messages } = JSON.parse(fake.requests[i].body);
+        assert.match(messages[0].content, /Never claim to have made advised changes/);
+        assert.ok(messages.at(-1).content.endsWith(`\n\n${text}`));
+        if (i) assert.strictEqual(messages.at(-2).content, `Reply ${i - 1}`);
+        assert.strictEqual(fake.count, i + 1);
+        assert.strictEqual(await page.evaluate(() => snap()), before);
+      }
+    } finally { await app.close(); await fake.close(); }
+  });
+
   test('ai chat: Enter shows the message at once and sends once; new content shows the check card again', async () => {
     const fake = await createProvider(), ud = tmp();
     fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
@@ -211,8 +238,8 @@ module.exports = test => {
       await press('Send'); await says('Type a question first.');
       assert.strictEqual(await dlg.getByLabel('Mode', { exact: true }).count(), 0);
       for (const text of ['Fix the order table', 'asdf qwer ???', 'Rename Orders', 'Change it please', 'Rename it to Sales', 'Add asdf ???', 'Could you update Orders?']) {
-        await question.fill(text); await press('Send'); await dlg.getByText('Do you want an answer, or a change to your model?').waitFor({ timeout: 3000 });
-        assert.strictEqual(await card.isVisible(), false);
+        await question.fill(text); await press('Send'); await says('You are asking a question. Your model will not change.');
+        await press('Cancel');
       }
       await question.fill('What tables are in the model?');
       const [canvas, dock] = await Promise.all([page.locator('#cv').boundingBox(), dlg.boundingBox()]);
@@ -352,6 +379,7 @@ module.exports = test => {
         await stub(app, 'showMessageBox', { response: 1 });
         await until(page, () => !!document.getElementById('ai-ask'));
         await page.evaluate(async () => { await api.ai.enable(); await api.ai.acceptTerms('local'); });
+        await page.evaluate(() => { M.name = 'Endpoint test'; });
         await page.keyboard.press('F1'); await page.click('#ai-ask');
         const dlg = page.locator('#ai-chat'), button = name => dlg.getByRole('button', { name, exact: true });
         await dlg.getByLabel('Model name').fill('synthetic-model');
@@ -402,31 +430,24 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       await dlg.getByLabel('Model name').fill('synthetic-model');
       assert.strictEqual(await dlg.getByRole('combobox', { name: 'Mode', exact: true }).count(), 0);
-      const clarify = dlg.getByRole('button', { name: 'Just answer', exact: true }), card = dlg.getByRole('heading', { name: 'Check before sending' });
+      const card = dlg.getByRole('heading', { name: 'Check before sending' });
       const proposalQuestion = 'Could you rename Orders to Sales without changing its columns?';
       const routes = {};
       for (const text of ['Delete one of the tables', 'Change Orders to something else', proposalQuestion]) {
         await dlg.getByLabel('Question').fill(text);
-        await press('Send'); await card.or(clarify).waitFor();
-        routes[text] = await card.isVisible() ? await dlg.getByText(/^You are asking /).textContent() : 'Clarify';
-        if (await card.isVisible()) await press('Cancel');
+        await press('Send'); await card.waitFor();
+        routes[text] = await dlg.getByText(/^You are asking /).textContent();
+        await press('Cancel');
         assert.strictEqual(fake.connections.length, 0);
         assert.strictEqual(await page.evaluate(() => snap()), before);
       }
       assert.deepStrictEqual(routes, {
-        'Delete one of the tables': 'Clarify',
-        'Change Orders to something else': 'Clarify',
+        'Delete one of the tables': 'You are asking a question. Your model will not change.',
+        'Change Orders to something else': 'You are asking a question. Your model will not change.',
         [proposalQuestion]: 'You are asking for changes. You review them before anything changes.',
       });
       await dlg.getByLabel('Question').fill('Change the table');
-      await press('Send'); await says('Do you want an answer, or a change to your model?');
-      assert.strictEqual(await card.isVisible(), false);
-      assert.strictEqual(fake.connections.length, 0);
-      assert.strictEqual(await page.evaluate(() => snap()), before);
-      if (process.env.AI_SHOTS) await dlg.screenshot({ path: `${process.env.AI_SHOTS}/ai-intent-clarify-${width}.png` });
-      await press('Suggest changes'); await says('Name the change you want to make, including which table or column to change.');
-      assert.strictEqual(await card.isVisible(), false);
-      await press('Send'); await press('Just answer'); await says('You are asking a question. Your model will not change.');
+      await press('Send'); await says('You are asking a question. Your model will not change.');
       assert.strictEqual(fake.connections.length, 0);
       assert.strictEqual(await page.evaluate(() => snap()), before);
       await press('Cancel');
@@ -544,7 +565,7 @@ module.exports = test => {
       await dlg.getByLabel('Model name').fill('synthetic-model'); await question.fill('Describe the model');
 
       fake.script(hang());
-      await press('Send'); await dlg.getByRole('heading', { name: 'Check before sending' }).waitFor(); await press('Send'); await arrived();
+      await press('Send'); await arrived();
       await timedOut.waitFor();
       assert.ok(await button('Send').isEnabled() && await question.isEditable());
       assert.strictEqual(await button('Stop').isVisible() || await button('Cancel').isVisible(), false);
@@ -589,7 +610,7 @@ module.exports = test => {
       const shot = async name => { if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-follow-${name}-${width}.png` }); };
       await dlg.getByLabel('Model name').fill('synthetic-model');
       await question.fill('Can you add that for me?'); await press('Send'); // nothing suggested yet
-      await dlg.getByText('Do you want an answer, or a change to your model?').waitFor();
+      await dlg.getByText('You are asking a question. Your model will not change.').waitFor(); await press('Cancel');
 
       const asked = 'How should I model an order with several products?';
       fake.script(answer(Array(30).fill('Add an OrderLine table between orders and products.').join('\n\n')));
@@ -650,10 +671,11 @@ module.exports = test => {
       await dlg.getByText('The model changed after you asked.').waitFor();
       assert.strictEqual(await act.count(), 0);
       assert.strictEqual(fake.count, 5);
+      fake.script(answer('Which suggestion?'));
       await question.fill('Can you add that for me?'); await press('Send');
-      await dlg.getByText('Do you want an answer, or a change to your model?').waitFor();
+      await dlg.getByText('Which suggestion?').waitFor();
       assert.ok(await card.isHidden());
-      assert.strictEqual(fake.count, 5);
+      assert.strictEqual(fake.count, 6);
     } finally { await app.close(); await fake.close(); }
   });
 

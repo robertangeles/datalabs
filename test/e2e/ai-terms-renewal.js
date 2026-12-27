@@ -30,6 +30,7 @@ module.exports = test => {
       const expectCard = (card, version) => assert.deepEqual(card, { message: 'Accept the data terms for local?',
         detail: `${terms(version).text}\nChecked ${checked}: ${sourceUrl}`, buttons: ['Cancel', 'Accept'] });
       const openChat = async page => {
+        await page.evaluate(() => { M.name = 'Terms test'; });
         await page.keyboard.press('F1'); await page.click('#ai-ask');
         const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
         const question = chat.getByLabel('Question');

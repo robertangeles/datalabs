@@ -379,6 +379,23 @@ test('a removed key: Send says the key is missing, before asking to send', async
   assert.equal(asked, 0);
 });
 
+test('only a plain first Local question can skip review without prior approval', async () => {
+  const audit = { append: async () => ({ ok: true }) };
+  const admission = createAiAdmission({ audit, localServer: () => ({ host: '127.0.0.1', port: 8080 }) });
+  const api = createAiSessions({ admission, audit });
+  const model = { target: 'postgres', e: [], r: [] };
+  const preview = extra => api.preview('doc', ask({ provider: 'local', model, ...extra }));
+  assert.equal((await preview()).firstLocal, true);
+  for (const extra of [{ provider: 'openai' }, { personality: 'Answer briefly' }, { descriptions: true },
+    { mode: 'propose', namespace: 'logical' }, { question: 'password=syntheticExampleOnly' },
+    { model: { ...model, name: 'Private' } }, { model: { ...model, target: 'mysql' } },
+    { model: { ...model, e: [table('h', { sec: { cls: 'restricted' } })] } }]) {
+    const p = await preview(extra);
+    assert.ok(p.previewId, p.error);
+    assert.equal(p.firstLocal || p.approved, false);
+  }
+});
+
 test('one-step send is approved only for the destination and objects last sent', async () => {
   const r = rig(), local = extra => ({ ...extra });
   const approved = async extra => (await r.api.preview('doc', ask(local(extra)))).approved;
