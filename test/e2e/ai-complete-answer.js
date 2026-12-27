@@ -1,9 +1,9 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
-  for (const action of ['complete', 'stop', 'truncate']) test(`ai chat: local stream ${action}`, () => splitReply(false, action));
+  for (const action of ['complete', 'read-up', 'personality-reset', 'stop', 'truncate']) test(`ai chat: local stream ${action}`, () => splitReply(false, action));
   test('ai chat: L4 complete answer appears once after the final bytes', () => splitReply(false));
   test('ai chat: E9 cancelled partial answer stays out of follow-ups', () => splitReply(true));
 
@@ -48,13 +48,67 @@ module.exports = test => {
         if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, `stream-${action}.png`) });
         const act = button('Turn into model changes');
         assert.equal(await act.count(), 0, 'unfinished advice cannot become a proposal');
-        if (action === 'complete') {
+        if (action === 'personality-reset') {
+          const original = page.locator('#doctabs [role=tab]').first();
+          await button('Collapse').click();
+          await cmd(page, 'options');
+          const opt = page.locator('#opt');
+          await opt.locator('#opt-cat').selectOption('ai');
+          await opt.getByRole('tab', { name: 'Model Personality', exact: true }).click();
+          await opt.getByRole('textbox', { name: 'Model Personality', exact: true }).fill('Keep answers short.');
+          await opt.getByRole('button', { name: 'Save', exact: true }).click();
+          await opt.getByRole('button', { name: 'Undo save', exact: true }).waitFor();
+          await opt.getByRole('button', { name: 'OK', exact: true }).click();
+          await page.click('#ai-chat-reopen');
+          await chat.getByText('The next question starts fresh', { exact: false }).waitFor();
+          await button('Collapse').click(); await cmd(page, 'new');
+          assert.equal(await original.getAttribute('aria-selected'), 'false');
+          await cmd(page, 'askAssistant');
+          finish();
+          const next = 'Which tables have foreign keys?', fresh = 'Fresh reply only.';
+          await chat.getByLabel('Question').fill(next);
+          await button('Preview').click(); await button('Send').waitFor();
+          const bytes = await chat.getByLabel('Exact request').textContent();
+          assert.deepEqual(JSON.parse(bytes).messages.map(m => m.role), ['system', 'user']);
+          assert.ok(!bytes.includes(question) && !bytes.includes(first));
+          fake.script(answer(fresh));
+          await button('Send').click(); await button('Preview').waitFor();
+          assert.deepEqual(fake.requests[1].body, Buffer.from(bytes));
+          assert.doesNotMatch(await chat.innerText(), /Orchid|GardenId/);
+          const nextReply = answers.filter({ hasText: fresh });
+          assert.equal(await nextReply.count(), 1, 'the next reply belongs in the new document');
+          assert.equal(await nextReply.evaluate(e => e.previousElementSibling?.textContent), `You: ${next}`);
+          await button('Collapse').click(); await original.locator('.dtl').click();
+          await cmd(page, 'askAssistant');
+          assert.equal(await partial.count(), 1, 'the next reply must not replace the original partial');
+          assert.equal(await nextReply.count(), 0, 'the next reply must not appear in the original document');
+          assert.doesNotMatch(await chat.innerText(), /GardenId/);
+          return;
+        }
+        if (action === 'complete' || action === 'read-up') {
           await checkPartial();
+          const pane = chat.locator('.ai-chat-content');
+          if (action === 'read-up') {
+            assert.ok(await pane.evaluate(e => e.scrollTop > 24), 'the partial reply was following before scrolling up');
+            await pane.evaluate(e => { e.scrollTop = 0; });
+          }
           finish();
           await answers.getByText(first + last).waitFor();
           assert.equal(await answers.count(), 1);
           assert.equal(await asked.count(), 1);
           await act.waitFor();
+          await button('Preview').waitFor();
+          if (action === 'read-up') {
+            assert.equal(await pane.evaluate(e => e.scrollTop), 0, 'completing a reply preserves the reader’s scroll');
+            return;
+          }
+          const { top, bottom } = await act.evaluate(e => {
+            const box = e.getBoundingClientRect(), viewport = e.closest('.ai-chat-content').getBoundingClientRect();
+            return { top: box.top - viewport.top, bottom: box.bottom - viewport.bottom };
+          });
+          if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, 'stream-done.png') });
+          assert.ok(top >= 0 && bottom <= 0, `follow-up button is clipped: top offset ${top}, bottom offset ${bottom}`);
+          console.log(`800×600 follow-up: ${bottom}px beyond pane bottom`);
           const draft = 'my unfinished draft', questionBox = chat.getByLabel('Question');
           const modelState = () => page.evaluate(() => [M.e.map(e => e.n), hi]);
           const before = await modelState();
