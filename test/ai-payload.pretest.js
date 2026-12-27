@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
 const { parse } = require('espree');
-const { build, checkRequestBody, excludedRefs, REGISTER } = require('../ai-payload.js');
+const { build, checkRequestBody, excludedRefs, PROPOSAL_FORMAT, REGISTER } = require('../ai-payload.js');
 const { validate, descMark } = require('../model.js');
 const { redactQuestion } = require('../ai-redact.js');
 const rowdata = require('./fixtures/ai/rowdata.js');
@@ -47,6 +47,15 @@ test('PR2c: enforces byte limits without changing accepted bytes', () => {
   assert.throws(() => checkRequestBody(body, new Set(), Buffer.byteLength(body) - 1), { code: 'PAYLOAD_TOO_LARGE' });
   assert.equal(checkRequestBody(body, new Set(), Buffer.byteLength(body)).preview, body);
   assert.throws(() => checkRequestBody(JSON.stringify({ question: 'é'.repeat(300_000) }), new Set()), { code: 'PAYLOAD_TOO_LARGE', maxBytes: 600_000 });
+});
+
+test('only the exact top-level proposal schema is fixed request metadata', () => {
+  const response_format = structuredClone(PROPOSAL_FORMAT), denied = new Set(['array']);
+  const check = body => checkRequestBody(JSON.stringify(body), denied);
+  assert.ok(check({ response_format }));
+  assert.throws(() => check({ extra: { response_format } }), { code: 'EXCLUDED_NAME' });
+  response_format.json_schema.name = 'custom';
+  assert.throws(() => check({ response_format }), { code: 'EXCLUDED_NAME' });
 });
 
 test('PR2c: refuses excluded names in structure and final JSON, including escaped catalog text', () => {

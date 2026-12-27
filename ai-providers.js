@@ -1,6 +1,6 @@
 // The caller assembles the current user turn and owns transport and the active credential.
 const { redact, redactQuestion } = require('./ai-redact');
-const { instructionFor } = require('./ai-payload');
+const { instructionFor, PROPOSAL_FORMAT } = require('./ai-payload');
 function checkedText(value) {
   if (typeof value !== 'string') throw new TypeError('Expected text in the user turn or history');
   return value;
@@ -77,8 +77,11 @@ function parser(read) {
   };
 }
 
-const completion = (path, local) => requester((model, instruction, messages, mode) => jsonRequest(path,
-  { model, stream: local && mode === 'ask', messages: [{ role: 'system', content: instruction }, ...messages] }), selectableModel);
+const completion = (path, local) => requester((model, instruction, messages, mode) => jsonRequest(path, {
+  model, stream: local && mode === 'ask', messages: [{ role: 'system', content: instruction }, ...messages],
+  // Only launchers for servers that support array schemas should set this capability.
+  ...(local && mode === 'propose' && process.env.ARCHOS_AI_LOCAL_JSON_SCHEMA === '1' && { response_format: PROPOSAL_FORMAT }),
+}), selectableModel);
 const WIRES = {
   anthropic: {
     request: requester((model, system, messages) => jsonRequest('/v1/messages',
