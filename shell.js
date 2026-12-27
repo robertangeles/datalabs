@@ -886,7 +886,7 @@ const SH = (() => {
 
   // ---- command palette (Ctrl+K): every ribbon command and drop-down item by name, run with Enter. A command that cannot run now is listed grey, with why;
   // the grey state is the rendered button's own (the OFF rules stay private to the ribbon). The last five commands run come first.
-  const PAL = { at: 0, rows: [] };
+  const PAL = { at: 0, rows: [] }, EXTRA = []; // EXTRA: commands with no ribbon button ({ cmd, label, where, tip })
   const palRecent = () => { try { const v = JSON.parse(localStorage.getItem('er.palRecent') || '[]'); return Array.isArray(v) ? v.filter(k => typeof k === 'string').slice(0, 5) : []; } catch { return []; } };
   function palItems() {
     const out = [], gone = b => !b || b.disabled || b.hidden;
@@ -896,6 +896,7 @@ const SH = (() => {
       for (const it of list) if (it.label && !it.sep && !it.sub && !it.cell && !it.ph && (it.cmd || it.run))
         out.push({ key: `d:${c.drop}:${it.label}`, label: it.label.replace(/…$/, ''), where: `${tabLabel} > ${c.label}`, tip: it.title || c.tip, off: gone(b) || !!(it.disabled && it.disabled()), run: () => (it.cmd ? CMDS[it.cmd]() : track(it.run())) }); // track(): as the menus run it, so a document switch waits for it
     }
+    for (const c of EXTRA) out.push({ ...c, key: 'c:' + c.cmd, off: false, run: () => CMDS[c.cmd]() });
     return out;
   }
   function palMatch(q, items) { // every word must appear in the name or where it lives; a name that starts with the first word ranks first
@@ -981,6 +982,6 @@ const SH = (() => {
   });
   wspLabel();
   setShow('explorer', show.explorer); ready = true; update();
-  return { update, exRender, reveal, closeAll, showTab, fitTab, RIBBON, DROPS, X, canvasMenu, contextMenu, itemsFor, runItem, relType };
+  return { update, exRender, reveal, closeAll, showTab, fitTab, RIBBON, EXTRA, DROPS, X, canvasMenu, contextMenu, itemsFor, runItem, relType };
 })();
 function shellUpdate() { SH.update(); docTabsRender(); if (typeof INSP !== 'undefined') INSP.update(); if (typeof SQLP !== 'undefined') SQLP.update(); }
