@@ -236,7 +236,7 @@ function optMessage(m, back) {
   d.onclose = () => { if (back) back.focus(); }; d.showModal(); $('opt-msg-ok').focus();
 }
 async function optOk() {
-  if (!optCommitVisible()) return false;
+  if (window.aiDraftBlocks?.() || !optCommitVisible()) return false; // an unsaved Model Personality draft keeps Options open
   const draft = optD, { live, ...values } = draft, r = await api.optionsSet(values).catch(() => null), dialog = $('opt');
   if (draft !== optD || !dialog.open) return false;
   if (!r || r.error) { dialog.querySelector('p.chk-error').textContent = OPT_TEXT.cantSave + ((r && r.error) || ''); return false; }

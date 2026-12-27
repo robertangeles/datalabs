@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { randomBytes } = require('node:crypto');
+const { redactQuestion } = require('./ai-redact.js');
 const { createAiSetup } = require('./ai-setup.js');
 const { createAiCredentials } = require('./ai-credentials.js');
 const { createAiAdmission } = require('./ai-admission.js');
@@ -41,6 +42,15 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
   const save = next => { write(next); latched = false; };
   const keyring = profile ? keys.keyring : async () => await safeStorage.isAsyncEncryptionAvailable() && safeStorage.getSelectedStorageBackend?.() !== 'basic_text';
 
+  // Model Personality: main alone reads and writes it. Text that fails the checks is never returned, logged or sent.
+  const PERSONALITY_MAX = 2000, personalityFile = path.join(userData, 'ai-personality.json');
+  const validText = text => typeof text === 'string' && text.length <= PERSONALITY_MAX && text.isWellFormed() && !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(text);
+  let savedPersonality;
+  try {
+    const text = JSON.parse(fs.readFileSync(personalityFile, 'utf8'));
+    if (validText(text) && redactQuestion(text) === text) savedPersonality = text;
+  } catch (e) { if (e.code === 'ENOENT') savedPersonality = ''; }
+
   const audit = createAudit({ userData, salt: salt(userData) });
   audit.prune(); // Retention (90 days, 10 MB). Never throws; an unusable log already refuses every send.
   // No AI listener runs in this app yet, so there is no own port to refuse.
@@ -53,9 +63,9 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     type: 'question', buttons: ['Cancel', button], defaultId: 0, cancelId: 0, noLink: true, message, detail, signal,
   })).response === 1;
   // Main supplies the destination, counts and the checked table name, not the request's labels.
-  const confirmSend = ({ provider, localEndpoint, bytes, objects, descriptions, turns, exception }) => confirm({
+  const confirmSend = ({ provider, localEndpoint, bytes, objects, descriptions, turns, exception, personality }) => confirm({
     message: `Send this request to ${provider === 'local' ? localEndpoint : TARGETS[provider].host}?`,
-    detail: `${bytes} bytes ${provider === 'local' ? 'go to the local server on this computer' : 'leave this computer'}: your question, names and structure of ${objects} model objects, ${descriptions ? `${descriptions} ${descriptions === 1 ? 'description' : 'descriptions'}, ` : ''}and ${turns} earlier turns.${exception ? `\n\nInclude the excluded table “${exception}” for this request only (structure only).` : ''}`, button: 'Send' });
+    detail: `${bytes} bytes ${provider === 'local' ? 'go to the local server on this computer' : 'leave this computer'}: your question, names and structure of ${objects} model objects, ${descriptions ? `${descriptions} ${descriptions === 1 ? 'description' : 'descriptions'}, ` : ''}${personality ? `your Model Personality (${personality} characters), ` : ''}and ${turns} earlier turns.${exception ? `\n\nInclude the excluded table “${exception}” for this request only (structure only).` : ''}`, button: 'Send' });
   const sessions = createAiSessions({ confirmSend, noKey: credentials.noKey, admission: createAiAdmission({ binding: credentials.binding, localServer, audit, send, app: version }), audit, app: version,
     docPath: id => openDocs.get(id)?.path ?? openDocs.get(id)?.dir ?? undefined });
   const mcp = createAiMcp({ on: () => current()['ai.on'], confirm, window, openDocs, propose: sessions.offer,
@@ -99,7 +109,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     // Raw overrideIds and policy switches remain ignored. A one-request candidate is checked against the live model.
     'ai:preview': forDoc((docId, { model, scope, provider, modelName, mode, namespace, question, descriptions, shareOnce }) => {
       const excludedIds = exclusions.get(docId);
-      return sessions.preview(docId, { model, scope: Array.isArray(scope) ? new Set(scope) : scope, provider, modelName, mode, namespace, question, descriptions,
+      return sessions.preview(docId, { personality: savedPersonality ?? '', model, scope: Array.isArray(scope) ? new Set(scope) : scope, provider, modelName, mode, namespace, question, descriptions,
         excludedIds, shareOnce, readLive: excludedIds && (() => liveModel(docId, mode === 'propose')) });
     }),
     'ai:send': forDoc((docId, { previewId }) => sessions.send(docId, previewId, editorState, movedSince)),
@@ -109,6 +119,22 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     'ai:cancel': forDoc(docId => { sessions.cancel(docId); return { ok: true }; }),
     // The page must see an unsaved Turn off as off, and still offer it so the save can be retried.
     'options:get': async () => pageOptions(latched ? { ...current(), 'ai.unsaved': true } : current()),
+    'ai:personality': async () => !current()['ai.on'] ? { error: 'off' } : savedPersonality === undefined ? { error: 'unreadable' } : { text: savedPersonality },
+    'ai:setPersonality': async text => {
+      if (!current()['ai.on']) return { error: 'off' };
+      if (typeof text !== 'string' || text.length > PERSONALITY_MAX) return { error: 'Keep it to 2000 characters or fewer.' };
+      if (!validText(text)) return { error: 'Enter plain text, then save.' };
+      if (redactQuestion(text) !== text) return { error: 'Remove the key or password, then save.' };
+      if (savedPersonality === text) return { text };
+      try {
+        const temp = `${personalityFile}.${randomBytes(8).toString('hex')}.tmp`;
+        fs.writeFileSync(temp, JSON.stringify(text), { mode: 0o600, flag: 'wx' });
+        try { fs.renameSync(temp, personalityFile); } catch (e) { fs.rmSync(temp, { force: true }); throw e; }
+      } catch { return { error: 'Could not save. Your last saved version is still in use.' }; }
+      savedPersonality = text;
+      void sessions.restart(); // invalidates synchronously, writes the metadata-only audit rows asynchronously
+      return { text };
+    },
     'ai:enable': () => setup.enable(),
     'ai:acceptTerms': provider => setup.acceptTerms(provider),
     'ai:turnOff': async () => {
