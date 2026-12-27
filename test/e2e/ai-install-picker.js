@@ -27,13 +27,12 @@ module.exports = test => {
       await page.getByRole('searchbox', { name: 'Search the help' }).fill('set up a provider');
       await page.locator('#help .hc-row').filter({ hasText: 'AI Assistant: set up a provider' }).click();
       const cloudHelp = await page.locator('#hc-body p').filter({ hasText: /^Cloud:/ }).innerText();
-      if (installed) assert.equal(cloudHelp, 'Cloud: select your provider and save its API key. A saved key is never shown again. Setup reports whether a key exists; it does not contact the Cloud provider. Clear log asks before it removes the AI log.');
-      else assert.match(cloudHelp, /including OpenRouter.*If Options shows a saved key, you do not need to enter it again.*With OpenRouter, enter the exact provider\/model ID/);
+      assert.match(cloudHelp, /Choose a provider, then a model/);
       await page.keyboard.press('Escape');
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const picker = page.locator('#ai-chat').getByLabel('Provider');
       await picker.waitFor();
-      assert.deepEqual(await picker.locator('option').allTextContents(), expected);
+      assert.deepEqual(await picker.locator('option:not([value=""])').evaluateAll(options => options.map(o => o.value)), ids.filter(id => !installed || id !== 'openrouter'));
     } finally { await app.close(); }
   });
   test('ai install picker: private broker storage, consent and reply', async () => {

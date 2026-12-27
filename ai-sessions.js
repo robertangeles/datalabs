@@ -44,7 +44,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
   async function confirmed(turn) {
     if (asking) return false;
     asking = true;
-    try { return await confirmSend({ provider: turn.provider, ...turn.shown }) === true; } catch { return false; } finally { asking = false; }
+    try { return await confirmSend({ provider: turn.provider, model: turn.modelName, ...turn.shown }) === true; } catch { return false; } finally { asking = false; }
   }
   const session = docId => {
     if (!sessions.has(docId)) sessions.set(docId, { history: [] });
@@ -86,7 +86,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
 
   return {
     // Only these fields are read. In particular overrideIds and excludeLaw are never taken from the request.
-    async preview(docId, { personality = '', model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed, descriptions: share, shareOnce, readLive }) {
+    async preview(docId, { personality = '', model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed, descriptions: share, shareOnce, readLive, catalogValid }) {
       const s = session(docId);
       if (s.inflight) return { error: 'busy' };
       s.pending = s.proposal = s.unacknowledged = null;
@@ -118,7 +118,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         const request = wire.request(`${payload}\n\n${personality ? `Model Personality:\n\n${personality}\n\n` : ''}${question}`, s.history, modelName, mode, question, model.target);
         const { payload: body, bytes, estimatedTokens } = checkRequestBody(request.body, deniedNames);
         const doc = docPath(docId);
-        const { previewId, localEndpoint, error } = admission.preview(docId, { provider, model: modelName, path: request.path, body, parse: (status, bodyText, key) => wire.parse(status, bodyText, key, mode),
+        const { previewId, localEndpoint, error } = admission.preview(docId, { provider, model: modelName, path: request.path, body, catalogValid, parse: (status, bodyText, key) => wire.parse(status, bodyText, key, mode),
           meta: { ...(doc && { doc }), ...counts, turns: s.history.length, sw: { ...SW, text: descriptions.sent > 0 } } });
         if (!previewId) return { error };
         s.pending = { previewId, provider, sentIds, question, modelName, expectedState,
