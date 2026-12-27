@@ -86,7 +86,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
 
   return {
     // Only these fields are read. In particular overrideIds and excludeLaw are never taken from the request.
-    async preview(docId, { model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed, descriptions: share, shareOnce, readLive }) {
+    async preview(docId, { personality = '', model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed, descriptions: share, shareOnce, readLive }) {
       const s = session(docId);
       if (s.inflight) return { error: 'busy' };
       s.pending = s.proposal = s.unacknowledged = null;
@@ -115,19 +115,19 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         const exception = shareOnce && model.e.find(e => e.id === shareOnce).n;
         const reason = dropReason(s, provider, sentIds, scope, share === true);
         const logged = reason ? dropHistory(s, reason) : true;
-        const request = wire.request(`${payload}\n\n${question}`, s.history, modelName, mode, question, model.target);
+        const request = wire.request(`${payload}\n\n${personality ? `Model Personality:\n\n${personality}\n\n` : ''}${question}`, s.history, modelName, mode, question, model.target);
         const { payload: body, bytes, estimatedTokens } = checkRequestBody(request.body, deniedNames);
         const doc = docPath(docId);
         const { previewId, localEndpoint, error } = admission.preview(docId, { provider, model: modelName, path: request.path, body, parse: (status, bodyText, key) => wire.parse(status, bodyText, key, mode),
           meta: { ...(doc && { doc }), ...counts, turns: s.history.length, sw: { ...SW, text: descriptions.sent > 0 } } });
         if (!previewId) return { error };
         s.pending = { previewId, provider, sentIds, question, modelName, expectedState,
-          shown: { bytes, objects: counts.n_sent, descriptions: descriptions.sent, turns: s.history.length, ...(localEndpoint && { localEndpoint }), ...(shareOnce && { exception }) },
+          shown: { personality: personality.length, bytes, objects: counts.n_sent, descriptions: descriptions.sent, turns: s.history.length, ...(localEndpoint && { localEndpoint }), ...(shareOnce && { exception }) },
           ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question } }) };
         const ok = await logged;
         const warning = [mentionsExcluded && 'Your question mentions a name used by an excluded object. Check the preview before sending.',
           question !== typed && MASK_WARNING, !ok && AUDIT_WARNING].filter(Boolean).join(' ');
-        return { previewId, body, bytes, estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(shareOnce && { exception }), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
+        return { previewId, body, bytes, ...(personality && { personality }), estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(shareOnce && { exception }), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
       } catch (e) { return { error: SHOWN.has(e?.code) ? e.message : 'The request could not be prepared.' }; }
     },
     async send(docId, previewId, editorState, movedSince) {
@@ -213,6 +213,12 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
       return { ok: true, ...(!ok && { warning: AUDIT_WARNING }) };
     },
     cancel,
+    // The saved Model Personality changed: every session drops what it prepared and its history in one synchronous pass.
+    async restart() {
+      const had = [];
+      for (const [docId, s] of sessions) { cancel(docId); if (s.history.length) had.push(s.history.length); s.history = []; s.dropped = undefined; }
+      await Promise.all(had.map(turns => log({ event: 'history_dropped', reason: 'personality_changed', turns })));
+    },
     // The document closed: forget it. A late answer finds no session to write to.
     close(docId) { cancel(docId); sessions.delete(docId); },
     // The assistant was switched off: stop every send and forget every conversation.

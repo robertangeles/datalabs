@@ -60,9 +60,9 @@
   EMPTY_OK.add('mcpShared');
 
   // ---- Options > AI Assistant: sub-tabs. Showing one only reads status; every change still asks in main's own dialog.
-  const TABS = ['Assistant', 'MCP Server', 'Shared with your AI client'];
+  const TABS = ['Assistant', 'MCP Server', 'Shared with your AI client', 'Model Personality'];
   const bar = el('div', { className: 'ee-tabs', role: 'tablist', ariaLabel: 'AI Assistant settings' }), body = el('div', { role: 'tabpanel' });
-  const assistant = el('div'), server = el('div'), sharing = el('div'), views = [assistant, server, sharing];
+  const assistant = el('div'), server = el('div'), sharing = el('div'), personal = el('div'), views = [assistant, server, sharing, personal];
   const serverState = el('strong', { role: 'status' }), serverReads = el('p'), serverNote = el('p', { className: 'hint' }), serverError = el('p', { className: 'err', role: 'alert' });
   const linux = navigator.platform.startsWith('Linux');
   const serverButton = el('button', { type: 'button', onclick: async () => {
@@ -75,13 +75,66 @@
   const needsAssistant = () => [el('p', { textContent: 'Turn on the AI Assistant first.' }), el('button', { type: 'button', textContent: 'Go to Assistant', onclick: () => select(0, true) })];
   serverOn.append(serverState, serverReads, serverNote, serverError, serverButton); serverOff.append(...needsAssistant());
   server.append(serverOn, serverOff); sharingOff.append(...needsAssistant()); sharing.append(sharingOn, sharingOff);
+  // Model Personality: main stores and checks the text. Only the saved text is ever sent; this box is a draft.
+  const MAX = 2000, FAILED = 'Could not save. Your last saved version is still in use.';
+  const pBox = el('textarea', { ariaLabel: 'Model Personality', rows: 8, disabled: true, placeholder: 'Example: Keep answers short. Use singular entity names. Explain trade-offs.' });
+  const pCount = el('small'), pStatus = el('p', { role: 'status' }), pOn = el('div'), pOff = el('div', { hidden: true }), pBar = el('div');
+  const pButton = (textContent, onclick) => el('button', { type: 'button', textContent, onclick });
+  const pSave = pButton('Save', () => pStore(pBox.value, 'Saved.')), pUndo = pButton('Undo save', () => pStore(pUndoTo, 'Save undone.'));
+  const pDiscard = pButton('Discard changes', () => { pBox.value = pSaved ?? ''; pRestored = false; pMsg = ''; paintP(); });
+  const pRestore = pButton('Restore default', () => { pBox.value = ''; pRestored = true; pMsg = 'Default restored in the box. Save to apply.'; paintP(); });
+  pBar.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center'; pBox.style.cssText = 'width:100%;box-sizing:border-box';
+  pBar.append(pSave, pDiscard, pRestore, pUndo);
+  pOn.append(el('p', { textContent: 'Model Personality' }), el('p', { className: 'hint', textContent: 'Tell the assistant how you work: tone, detail and naming habits. It applies to all your documents. It cannot change what is shared, or skip your approval or Undo.' }),
+    pBox, pCount, pStatus, pBar, el('p', { className: 'hint', textContent: 'Saved on this computer. Sent with each question to the model you chose. Do not include passwords or keys.' }));
+  pOff.append(...needsAssistant()); personal.append(pOn, pOff);
+  let pSaved = '', pReady = false, pBusy = false, pRestored = false, pUndoTo = null, pMsg = '', pAsked = 0; // pSaved null: the stored text is unreadable
+  const pDirty = () => pReady && (pBox.value !== (pSaved ?? '') || (pSaved === null && pRestored));
+  const paintP = () => {
+    const n = pBox.value.length, over = n > MAX, dirty = pDirty();
+    pCount.textContent = `${n} / ${MAX}`; pCount.style.color = over ? 'red' : '';
+    pBox.disabled = !pReady || pBusy; pSave.disabled = pBusy || !dirty || over; pDiscard.disabled = pBusy || !dirty; pUndo.hidden = pUndoTo === null || dirty;
+    pUndo.disabled = pBusy; pRestore.disabled = pBusy || !pReady;
+    pStatus.textContent = !pReady ? 'Loading…' : pMsg || (over ? 'Keep it to 2000 characters or fewer.' : '')
+      || (pSaved === null ? 'Your saved Model Personality could not be read. It is not being sent.' : pSaved === '' ? 'Not set. Nothing extra is sent.' : '');
+  };
+  pBox.oninput = () => { pMsg = ''; paintP(); };
+  const pStore = async (text, msg) => {
+    if (pBusy) return;
+    pBusy = true; paintP(); const mine = pAsked;
+    try {
+      const r = await api.ai.setPersonality(text).catch(() => ({ error: FAILED }));
+      if (mine !== pAsked) { if (typeof r.text === 'string') window.aiPersonalityChanged?.(); return; }
+      if (typeof r.text !== 'string') { pMsg = r.error === 'off' ? FAILED : r.error; return; }
+      const changed = r.text !== pSaved;
+      pUndoTo = msg === 'Saved.' ? pSaved : null; pSaved = pBox.value = r.text; pRestored = false; pMsg = msg; // shown from main's reread, not the box
+      if (changed) window.aiPersonalityChanged?.();
+    } finally { if (mine === pAsked) { pBusy = false; paintP(); } }
+  };
+  const pLoad = async () => {
+    if (pReady) return;
+    const mine = ++pAsked, r = await api.ai.personality().catch(() => ({ error: 'unreadable' }));
+    if (mine !== pAsked || pReady || r.error === 'off') return;
+    pSaved = r.text ?? null; pBox.value = r.text ?? ''; pReady = true; paintP();
+  };
+  const pReset = () => { pAsked++; pReady = pBusy = pRestored = false; pSaved = ''; pUndoTo = null; pMsg = ''; pBox.value = ''; paintP(); };
+  // OK, here and in Use local model, may not drop an unsaved draft.
+  window.aiDraftBlocks = () => {
+    if (!pDirty() && !pBusy) return false;
+    pMsg = 'Save or discard your changes first.';
+    if (optPage !== 'ai') { optPage = 'ai'; optRender(); }
+    select(3, true); paintP(); return true;
+  };
+  window.editAiPersonality = () => { aiTab = 3; optPage = 'ai'; CMDS.options(); };
+  paintP();
   let aiTab = 0, tabAsked = 0;
   const paintTab = async () => {
     const mine = ++tabAsked;
     const on = !!(await api.optionsGet())['ai.on'], { running } = await api.ai.mcpShared();
     if (mine !== tabAsked) return;
     if (running) serverError.textContent = ''; // a start that failed earlier is no longer true
-    serverOn.hidden = sharingOn.hidden = !on; serverOff.hidden = sharingOff.hidden = on;
+    serverOn.hidden = sharingOn.hidden = pOn.hidden = !on; serverOff.hidden = sharingOff.hidden = pOff.hidden = on;
+    if (on) void pLoad();
     serverState.textContent = running ? 'On for this run' : 'Off';
     serverReads.textContent = !linux ? 'The MCP server is available on Linux only.' : running ? 'An approved client can read the open model, without excluded objects.' : 'No AI client can read your model.';
     serverNote.textContent = `${running ? '' : 'The server is local and stays on only for this run. An approved client can read the open model, without excluded objects. '}Once your AI client has this, DataLabs cannot control where it goes.`;
@@ -152,7 +205,7 @@
     $('opt').querySelector('#opt-page').replaceChildren(page);
     setup(host);
     select(aiTab);
-    $('opt').onclose = () => { wipe(host); forget(); aiTab = 0; serverError.textContent = ''; };
+    $('opt').onclose = () => { wipe(host); forget(); aiTab = 0; serverError.textContent = ''; pReset(); };
   };
   $('hc-actions').append(el('button', { type: 'button', id: 'ai-open', textContent: 'AI Assistant setup', onclick: open }));
 })();
