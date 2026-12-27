@@ -50,7 +50,7 @@ module.exports = test => {
       const closeChat = async () => { await press('Collapse'); await chat.waitFor({ state: 'hidden' }); };
       const send = async question => {
         await chat.getByLabel('Question').fill(question);
-        await press('Preview'); await press('Send');
+        await press('Send'); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor(); await press('Send');
       };
       const conversation = () => chat.locator('p').filter({ hasText: /^You: / }).or(chat.locator('article.ai-answer')).allTextContents();
       await openChat(); await send(bQuestion);
@@ -71,7 +71,8 @@ module.exports = test => {
       for (const i of [1, 0]) {
         await switchTo(i); await openChat();
         assert.equal(await review.count(), 0, `${files[i]}: no pending proposal after reopening chat`);
-        assert.equal(await chat.getByRole('button', { name: 'Send', exact: true }).count(), 0, `${files[i]}: no pending send`);
+        assert.equal(await chat.getByRole('heading', { name: 'Check before sending' }).count(), 0, `${files[i]}: no pending send`);
+        assert.equal(await chat.getByRole('button', { name: /^(Cancel|Stop)$/ }).count(), 0, `${files[i]}: nothing to cancel`);
         const shown = await conversation();
         if (i === 1) assert.deepEqual(shown, bConversation, 'B retains exactly its own conversation');
         else assert.ok(shown.every(turn => !turn.includes(bQuestion) && !turn.includes(bAnswer)), 'A does not show B’s conversation');
@@ -80,7 +81,7 @@ module.exports = test => {
         await closeChat();
       }
       assert.equal(fake.count, 2, 'reopening either chat sends no request');
-      return 'Rejected the rename in A and closed chat; B → A showed no pending review or Send. Both exact snapshots, Undo histories and cursors were unchanged. B retained its exact conversation, with no B turn in A and only the two explicit requests.';
+      return 'Rejected the rename in A and closed chat; B → A showed no pending review or check card. Both exact snapshots, Undo histories and cursors were unchanged. B retained its exact conversation, with no B turn in A and only the two explicit requests.';
     } finally { try { await app?.close(); } finally { await fake.close(); } }
   });
 };

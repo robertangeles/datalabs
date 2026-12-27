@@ -44,14 +44,18 @@ module.exports = test => {
         const count = fake.count;
         fake.script(answer(JSON.stringify(ops)));
         await chat.getByLabel('Question').fill('Rename FixtureOrders to FixtureSales.');
-        await press('Preview');
+        await press('Send');
+        // Only the first request shows the check card; later ones go on that one press.
+        if (!count) {
+          await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+          assert.equal(fake.count, count, 'preview never sends');
+          await press('Send');
+        }
+        await result.waitFor();
+        assert.equal(fake.count, count + 1);
         const preview = await chat.getByLabel('Exact request').textContent();
         assert.match(preview, /FixtureOrders/);
         assert.doesNotMatch(preview, /FixtureHeld/);
-        assert.equal(fake.count, count, 'preview never sends');
-        await press('Send');
-        await result.waitFor();
-        assert.equal(fake.count, count + 1);
         assert.deepEqual(fake.requests.at(-1).body, Buffer.from(preview));
       };
 

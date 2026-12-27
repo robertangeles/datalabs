@@ -61,7 +61,7 @@ module.exports = test => {
       await shot('failed');
       assert.equal((await options())['ai.localPort'], 0);
       assert.equal((await options())['ai.localModel'], '');
-      // Discovery alone has not saved a destination. Typing a name in chat must not offer Send.
+      // Discovery alone has not saved a destination. Enter must not open confirmation or send.
       await press('Close');
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const manual = page.locator('#ai-chat'), question = manual.getByLabel('Question');
@@ -69,9 +69,10 @@ module.exports = test => {
       await manual.getByLabel('Model name').fill('demo/one');
       await question.fill('Describe this model');
       const before = requests.length;
-      await manual.getByRole('button', { name: 'Preview', exact: true }).click();
+      await question.press('Enter');
       await manual.getByText(/Connect a local model before sending.*Local → Continue.*Use this model.*Advanced.*Save port/).waitFor({ timeout: 2000 });
-      assert.equal(await manual.getByRole('button', { name: 'Send', exact: true }).count(), 0);
+      assert.equal(await manual.getByRole('heading', { name: 'Check before sending' }).count(), 0);
+      assert.equal(await manual.getByRole('button', { name: 'What was sent' }).count(), 0);
       assert.equal(await question.inputValue(), 'Describe this model');
       assert.equal(requests.length, before);
       if (process.env.AI_SHOTS) await manual.screenshot({ path: path.join(process.env.AI_SHOTS, 'manual-no-port.png') });

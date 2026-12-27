@@ -65,6 +65,7 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
+      const card = chat.getByRole('heading', { name: 'Check before sending' });
       const share = chat.getByLabel('Send table and column descriptions typed in DataLabs');
       assert.equal(await share.isChecked(), false);
       await chat.getByLabel('Model name').fill('synthetic-model');
@@ -72,7 +73,7 @@ module.exports = test => {
       async function preview(on) {
         await share.setChecked(on);
         assert.equal(await share.isChecked(), on);
-        await button('Preview').click(); await button('Send').waitFor();
+        await button('Send').click(); await card.waitFor();
         const wire = await chat.getByLabel('Exact request').textContent();
         const user = JSON.parse(wire).messages.find(m => m.role === 'user').content;
         for (const token of [...markers, 'ExternalRoot', 'ExternalType']) {
@@ -80,7 +81,7 @@ module.exports = test => {
         }
         const catalog = JSON.parse(user.match(/<untrusted_data>\n([\s\S]+?)\n<\/untrusted_data>/)[1]);
         assert.deepEqual(catalog.e.map(({ id, n, a }) => [id, n, a.map(c => [c.id, c.n, c.pk])]), [['E1', 'Stock', [['E1.1', 'Sku', true]]]]);
-        await button('Cancel').click(); await button('Send').waitFor({ state: 'hidden' });
+        await button('Cancel').click(); await card.waitFor({ state: 'hidden' });
         console.log(`Descriptions ${on ? 'on' : 'off'}: ${Buffer.byteLength(wire)} bytes; 0/${markers.length} XSD markers; control table, column and PK retained.`);
         return wire;
       }

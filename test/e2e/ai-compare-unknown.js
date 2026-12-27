@@ -43,7 +43,7 @@ module.exports = test => {
         assert.equal(await chat.getByLabel('Send table and column descriptions typed in DataLabs').isChecked(), false);
         await chat.getByLabel('Model name').fill('synthetic-model');
         await chat.getByLabel('Question').fill('List the tables in this model.');
-        await button('Preview').click(); await button('Send').waitFor();
+        await button('Send').click(); await button('Send').waitFor();
         assert.equal(fake.connections.length, 0, 'preview opens no provider connection');
         return chat.getByLabel('Exact request').textContent();
       };

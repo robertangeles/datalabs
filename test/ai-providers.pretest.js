@@ -170,7 +170,7 @@ for (const [name, { answer, empty, refusal, blocked }] of Object.entries(replies
   });
   test(`${name} classifies HTTP and malformed responses without reflecting raw bodies`, () => {
     for (const status of [500, 502, 503, 504]) {
-      const msg = `HTTP ${status}: Server error. Wait a moment and preview again.`;
+      const msg = `HTTP ${status}: Server error. Wait a moment and send it again.`;
       assert.deepEqual(wire(name).parse(status, '<html>raw body</html>'), { error: { class: 'server', msg } });
       assert.deepEqual(parse(status, answer), { error: { class: 'server', msg } });
     }

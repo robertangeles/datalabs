@@ -78,18 +78,23 @@ module.exports = test => {
       };
       const audit = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
       let sends = 0;
-      const ask = async (optIn, question, reply, outcome = chat.getByText(reply, { exact: true }), table = orchard) => {
+      const ask = async (optIn, question, reply, outcome = chat.getByText(reply, { exact: true }), table = orchard, card = true) => {
         // null means leave the existing consent untouched.
         if (optIn !== null) await share.setChecked(optIn);
         const sharing = await share.isChecked();
         await chat.getByLabel('Question').fill(question);
-        await button('Preview').click(); await button('Send').waitFor();
-        const preview = await chat.getByLabel('Exact request').textContent();
-        assert.equal(fake.count, sends, 'preview sends nothing');
         fake.script(answer(reply));
-        await button('Send').click(); await outcome.waitFor();
+        await button('Send').click();
+        if (card) {
+          await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+          assert.equal(fake.count, sends, 'preview sends nothing');
+          await button('Send').click();
+        }
+        await outcome.waitFor();
         sends++;
         assert.equal(fake.count, sends);
+        if (!card) await button('What was sent').click();
+        const preview = await chat.getByLabel('Exact request').textContent();
         const wire = fake.requests.at(-1).body;
         assert.deepEqual(wire, Buffer.from(preview));
         assert.ok(wire.includes(question) && wire.includes(table.n) && wire.includes(table.a[0].n));
@@ -100,7 +105,7 @@ module.exports = test => {
           const { req } = audit().find(row => row.event === 'send');
           assert.ok(req);
           const replay = await page.evaluate(id => api.ai.send(curDoc.id, id), req);
-          assert.deepEqual(replay, { error: 'Not sent. Preview the request again.' });
+          assert.deepEqual(replay, { error: 'Not sent. Send it again.' });
           assert.equal(fake.count, 1);
           assert.equal(fake.connections.length, 1);
           console.log(`Compare: ${wire.length} bytes matched preview; replay refused; ${fake.count} request, ${fake.connections.length} connection`);
@@ -147,7 +152,7 @@ module.exports = test => {
       await button('Close').click();
       await switchChat(other);
       assert.equal(await share.isChecked(), true, 'B stays opted in without touching its switch');
-      const otherFollowUp = await ask(null, 'What are the meadow keys?', 'Meadow keys reply.', undefined, meadow);
+      const otherFollowUp = await ask(null, 'What are the meadow keys?', 'Meadow keys reply.', undefined, meadow, false); // B's approved scope is unchanged: one press
       assert.deepEqual(JSON.parse(otherFollowUp).messages.map(m => m.role), ['system', 'user', 'assistant', 'user']);
       for (const marker of otherFirst) assert.ok(otherFollowUp.includes(marker), `B follow-up lost ${marker}`);
       for (const marker of [orchard.n, allowed, ...first, ...second]) assert.ok(!otherFollowUp.includes(marker), `B follow-up sent A marker: ${marker}`);

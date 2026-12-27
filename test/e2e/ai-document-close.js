@@ -31,7 +31,7 @@ module.exports = test => {
       const question = chat.getByLabel('Question'), openChat = () => page.evaluate(() => CMDS.askAssistant());
       const preview = async text => {
         await chat.getByLabel('Model name').fill('synthetic-model'); await question.fill(text);
-        await button('Preview').click(); await button('Send').waitFor();
+        await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
       };
       const snapshot = () => page.evaluate(() => ({ model: snap(), undo: hist, index: hi, dirty }));
       const oldPrompt = queued ? 'Rename FixtureOrders to FixtureRetired' : 'Describe the old fixture';
@@ -94,10 +94,11 @@ module.exports = test => {
         await chat.getByText(reply, { exact: true }).waitFor();
         checkMaple(await chat.innerText());
         const followUp = 'List Maple keys';
-        await preview(followUp);
-        const exact = await chat.getByLabel('Exact request').textContent();
-        await button('Send').click();
+        await question.fill(followUp);
+        await button('Send').click(); // Maple's scope is approved: one press sends
         await chat.getByText(mapleKeys, { exact: true }).waitFor();
+        await button('What was sent').click();
+        const exact = await chat.getByLabel('Exact request').textContent();
         assert.equal(fake.count, 3);
         const wire = fake.requests[2].body.toString();
         assert.equal(wire, exact);

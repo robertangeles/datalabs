@@ -16,7 +16,7 @@ module.exports = test => {
     const model = e => JSON.stringify({ name: 'Compare rate limit fixture', target: 'postgres', e, r: [] });
     fs.writeFileSync(dest, model([control])); fs.writeFileSync(source, model([control, copied]));
     const diskBefore = fs.readFileSync(dest);
-    const advice = 'Rate limit reached. Wait a minute and preview again.', marker = 'E8_PROVIDER_DIAGNOSTIC';
+    const advice = 'Rate limit reached. Wait a minute and send it again.', marker = 'E8_PROVIDER_DIAGNOSTIC';
     // Short enough to parse, but with a diagnostic past the display cap. The advice comes from the fake provider.
     const response = { error: { message: `${advice} ${'quota '.repeat(60)}${marker}` } };
     const fake = await createProvider();
@@ -67,13 +67,13 @@ module.exports = test => {
       await chat.getByLabel('Model name').fill('synthetic-model');
       const question = 'Describe the compared model';
       await chat.getByLabel('Question').fill(question);
-      await button('Preview').click(); await button('Send').waitFor();
+      await button('Send').click(); await button('Send').waitFor();
       const preview = await chat.getByLabel('Exact request').textContent();
       assert.ok(preview.includes(copied.n), 'preview includes the Compare copy');
       assert.equal(fake.count, 0, 'preview does not transmit');
       await button('Send').click();
       if (scenario !== 'rate') {
-        if (silent) await button('Cancel').waitFor();
+        if (silent) await button('Stop').waitFor();
         const message = chat.getByRole('status').filter({ hasText: silent ? /^HTTP request timed out/ : server ? /^HTTP 500/ : /^Response exceeds/ });
         await message.waitFor();
         const displayed = await message.textContent();
@@ -81,15 +81,15 @@ module.exports = test => {
           assert.equal(displayed, 'HTTP request timed out. Preview and send again.');
           assert.equal(fake.requests[0].behaviour, 'hang');
         } else if (server) {
-          assert.match(displayed, /^HTTP 500: Server error\. Wait a moment and preview again\./);
+          assert.match(displayed, /^HTTP 500: Server error\. Wait a moment and send it again\./);
           assert.ok(displayed.length <= 300);
           assert.ok(!(await chat.textContent()).includes(marker));
           if (largeError) {
-            assert.equal(displayed, 'HTTP 500: Server error. Wait a moment and preview again.');
+            assert.equal(displayed, 'HTTP 500: Server error. Wait a moment and send it again.');
             assert.doesNotMatch(await chat.textContent(), /rawHeaders|_header|content-type|content-length|application\/json/i);
           }
         } else {
-          assert.equal(displayed, 'Response exceeds 4 MiB. Ask for a shorter answer and preview again.');
+          assert.equal(displayed, 'Response exceeds 4 MiB. Ask for a shorter answer and send it again.');
           assert.ok(fake.requests[0].bytesSent > limit);
         }
         assert.equal(fake.count, 1);
@@ -100,12 +100,13 @@ module.exports = test => {
 
         if (silent) assert.equal(await chat.getByLabel('Question').inputValue(), 'Describe the compared model');
         else if (!server) await chat.getByLabel('Question').fill('Describe the compared model in one sentence');
-        await button('Preview').click(); await button('Send').waitFor();
+        assert.equal(fake.count, 1, 'no resend before the user presses Send');
+        await button('Send').click(); // same approved destination and content: one press sends once
+        await chat.getByText(retry, { exact: true }).waitFor();
+        assert.equal(fake.count, 2);
+        await button('What was sent').click();
         const second = await chat.getByLabel('Exact request').textContent();
         if (silent || server) assert.equal(second, preview);
-        assert.equal(fake.count, 1);
-        await button('Send').click();
-        await chat.getByText(retry, { exact: true }).waitFor();
         assert.deepEqual(fake.requests[1].body, Buffer.from(second));
         await button('Collapse').click(); await chat.waitFor({ state: 'hidden' });
         const design = page.locator('#bar .rp.on[data-tab=design]');
@@ -134,7 +135,7 @@ module.exports = test => {
       assert.ok(displayed.startsWith(`HTTP 429: ${advice}`));
       assert.ok(displayed.length <= 300, 'rate-limit status is capped at 300 characters');
       assert.ok(!(await chat.textContent()).includes(marker), 'no diagnostic marker in the panel');
-      assert.ok(await button('Preview').isEnabled(), 'the user can preview again');
+      assert.ok(await button('Send').isEnabled(), 'the user can send again');
       assert.equal(fake.count, 1, 'no automatic retry');
       assert.equal(fake.requests[0].behaviour, 'status');
       assert.deepEqual(fake.requests[0].body, Buffer.from(preview));
@@ -165,12 +166,12 @@ module.exports = test => {
       assert.equal(await chat.getByLabel('Question').inputValue(), question, 'the failed question remains available');
       const visibleAnswer = chat.getByText(retry, { exact: true });
       assert.equal(await visibleAnswer.count(), 0);
-      await button('Preview').click(); await button('Send').waitFor();
-      assert.equal(await chat.getByLabel('Exact request').textContent(), preview);
-      assert.equal(fake.count, 1, 'reopening and previewing did not resend');
-      await button('Send').click();
+      assert.equal(fake.count, 1, 'reopening did not resend');
+      await button('Send').click(); // one press sends once
       await visibleAnswer.waitFor();
-      await button('Preview').waitFor();
+      await button('Send').waitFor();
+      await button('What was sent').click();
+      assert.equal(await chat.getByLabel('Exact request').textContent(), preview);
       assert.equal(await visibleAnswer.count(), 1);
       assert.equal(fake.count, 2, 'one explicit resend');
       assert.deepEqual(fake.requests[1].body, Buffer.from(preview));

@@ -132,8 +132,8 @@ async function checkKeyringRefusal({ app, page, ud, fake }) {
   await chat.getByLabel('Provider', { exact: true }).selectOption('local');
   assert.equal(await chat.getByLabel('Model name').inputValue(), 'synthetic-model');
   await chat.getByLabel('Question').fill('List the tables.');
-  await button(chat, 'Preview').click();
-  await button(chat, 'Send').waitFor();
+  await button(chat, 'Send').click();
+  await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
   assertOnlyModelDiscovery(fake);
   const exact = await chat.getByLabel('Exact request').textContent();
   fake.script(answer('The compared model describes a ward.'));
@@ -224,7 +224,7 @@ module.exports = test => {
           assert.ok(await addressedSend.isVisible(), `DR-22: ${turn} Send identifies its provider and model`);
         };
         await chat.getByLabel('Model name').fill('synthetic-model'); await chat.getByLabel('Question').fill('Describe the model');
-        await chat.getByRole('button', { name: 'Preview', exact: true }).click();
+        await chat.getByRole('button', { name: 'Send', exact: true }).click();
         const send = chat.getByRole('button', { name: 'Send', exact: true }); await send.waitFor();
         if (checkLabels) await identifiesDestination('first');
         const preview = await chat.getByLabel('Exact request').textContent();
@@ -242,10 +242,10 @@ module.exports = test => {
         assert.equal(`chat wire: ${leaked(preview)}; MCP: ${leaked(mcp)}`, 'chat wire: ; MCP: ');
         if (checkLabels) {
           await chat.getByLabel('Question').fill('Which tables have a primary key?');
-          await chat.getByRole('button', { name: 'Preview', exact: true }).click();
-          await send.waitFor();
-          await identifiesDestination('second');
-          assert.equal(fake.count, 1, 'second preview has not reached the provider');
+          // Same destination and content: no card, so the line under the box says where the one press goes.
+          assert.ok(await chat.locator('#ai-chat-line').getByText('On this computer').isVisible(), 'DR-22: second question shows where it goes');
+          assert.equal(await chat.getByLabel('Model name').inputValue(), 'synthetic-model');
+          assert.equal(fake.count, 1, 'typing the second question has not reached the provider');
           fake.script(answer('The ward and room tables have primary keys.'));
           await send.click();
           const answers = chat.locator('.ai-answer');
@@ -253,12 +253,15 @@ module.exports = test => {
           await second.getByText('The ward and room tables have primary keys.', { exact: true }).waitFor();
           assert.equal(await answers.count(), 2);
           assert.equal(fake.count, 2);
+          await chat.getByRole('button', { name: 'What was sent', exact: true }).click();
+          assert.ok(await chat.getByText(destination).isVisible(), 'DR-22: the sent request names its destination');
+          assert.deepEqual(fake.requests[1].body, Buffer.from(await chat.getByLabel('Exact request').textContent()));
           for (const [i, reply] of ['The compared model describes a ward.', 'The ward and room tables have primary keys.'].entries()) {
             const turn = answers.nth(i);
             assert.ok(await turn.getByText(reply, { exact: true }).isVisible());
             assert.ok(await turn.locator('header').getByText(source, { exact: true }).isVisible(), `DR-22: answer ${i + 1} identifies its provider and model in its header`);
           }
-          console.log(`DR-22: both Send controls identified the local model · synthetic-model; both answer headers read “${source}”; 2 loopback requests.`);
+          console.log(`DR-22: the first Send and the second request summary named synthetic-model on this computer; both answer headers read “${source}”; 2 loopback requests.`);
         }
         if (!disable) return;
         await app.evaluate(({ safeStorage }) => {
