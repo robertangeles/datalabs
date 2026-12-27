@@ -3,16 +3,17 @@ const { launch, stub, tmp, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
+  for (const action of ['complete', 'stop', 'truncate']) test(`ai chat: local stream ${action}`, () => splitReply(false, action));
   test('ai chat: L4 complete answer appears once after the final bytes', () => splitReply(false));
   test('ai chat: E9 cancelled partial answer stays out of follow-ups', () => splitReply(true));
 
-  async function splitReply(cancel) {
+  async function splitReply(cancel, action) {
     const ud = tmp(), fake = await createProvider();
     const first = 'Orchid has a key', key = 'GardenId', last = ` named ${key}.`;
     const question = 'What are the primary keys?';
     let app, finish;
     try {
-      fake.script({ kind: 'split', first, last, paused: resume => { finish = resume; } });
+      fake.script({ kind: action ? 'stream' : 'split', first, last, truncated: action === 'truncate', paused: resume => { finish = resume; } });
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port, 'ai.localModel': 'synthetic-model' }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
@@ -28,7 +29,35 @@ module.exports = test => {
       await button('Preview').click(); await button('Send').click();
       for (let i = 0; i < 160 && !finish; i++) await new Promise(r => setTimeout(r, 50));
       assert.ok(finish, 'provider flushed the answer prefix');
-      assert.equal(JSON.parse(fake.requests[0].body).stream, false);
+      assert.equal(JSON.parse(fake.requests[0].body).stream, true);
+      if (action) {
+        const partial = chat.getByText(first, { exact: true });
+        await partial.waitFor();
+        assert.equal(await answers.count(), 0);
+        if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, 'stream.png') });
+        if (action === 'stop') {
+          await button('Stop').click();
+          await chat.getByText('Stopped', { exact: true }).waitFor();
+          assert.ok(await partial.isVisible());
+          finish();
+          await button('Try again').click();
+          assert.equal(fake.count, 1);
+          fake.script(answer('Fresh reply only.'));
+          await button('Send').click();
+          await answers.getByText('Fresh reply only.').waitFor();
+          assert.equal(fake.count, 2);
+          assert.deepEqual(fake.requests[1].body, fake.requests[0].body);
+          assert.ok(!(await chat.innerText()).includes(key));
+        } else {
+          finish();
+          await partial.waitFor({ state: 'detached' });
+          if (action === 'complete') await answers.getByText(first + last).waitFor();
+          else await button('Preview').waitFor();
+          assert.equal(await answers.count(), action === 'complete' ? 1 : 0);
+          assert.equal(fake.count, 1);
+        }
+        return;
+      }
       // Keep the body open across paints; catch a transient prefix even if later replaced.
       const markers = [first, key];
       const watch = await chat.evaluateHandle(async (panel, discarded) => {
@@ -44,7 +73,7 @@ module.exports = test => {
         return () => { observer.disconnect(); return seen || leaked(); };
       }, markers);
       assert.match(await chat.innerText(), /Waiting for synthetic-model…/);
-      console.log('L4 paused: stream=false, waiting, no answer or prefix');
+      console.log('L4 paused: JSON fallback, waiting, no answer or prefix');
       if (cancel) {
         await button('Cancel').click();
         await chat.getByText(/Cancelled\. The request may already have reached the provider/).waitFor();

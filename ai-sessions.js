@@ -130,7 +130,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         return { previewId, body, bytes, estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(shareOnce && { exception }), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
       } catch (e) { return { error: SHOWN.has(e?.code) ? e.message : 'The request could not be prepared.' }; }
     },
-    async send(docId, previewId, editorState, movedSince) {
+    async send(docId, previewId, editorState, movedSince, progress) {
       const s = sessions.get(docId);
       if (s?.inflight) return { error: 'busy' };
       const turn = s?.pending;
@@ -144,7 +144,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         if ((turn.provider !== 'local' || Object.hasOwn(turn.shown, 'exception')) && !await confirmed(turn)) return { error: 'Not sent. Nothing left this computer.' };
         if (turn.expectedState && turn.expectedState !== await editorState?.()) return { error: 'The model changed. Preview again.' };
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // cancelled, closed or turned off while asking
-        const reply = await admission.send(docId, previewId, flight.signal);
+        const reply = await admission.send(docId, previewId, flight.signal, turn.provider === 'local' && !turn.job ? progress : undefined);
         const stale = !flight.signal.aborted && typeof reply.answer === 'string' && editorState && (before === null || before !== await editorState());
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // a late answer is not shown or remembered
         if (stale) {

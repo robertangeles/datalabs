@@ -116,6 +116,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
 
   // idle: edit and preview. review: the form is locked, so what is shown is what Send sends. busy: waiting for main.
   function show(state, message = '') {
+    ask.textContent = retries.has(doc) && retries.get(doc) === question.value ? 'Try again' : 'Preview';
     clarify.hidden = true;
     for (const c of [provider, model, question, share, table, exclude, once]) c.disabled = state !== 'idle';
     ask.hidden = state !== 'idle'; ask.disabled = !provider.value;
@@ -185,6 +186,23 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (dlg.contains(document.activeElement)) summary.focus({ preventScroll: true }); // a second Enter opens Details, never Send
   }
 
+  const retries = new WeakMap();
+  let partial;
+  api.ai.onPartial((docId, id, text) => {
+    if (doc !== curDoc || doc?.id !== docId || !previewId || previewId !== id || !sendIt.disabled || !text.trim()) return;
+    const pane = turns.parentElement, follow = !partial || pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24;
+    if (!partial) {
+      partial = el('p', {});
+      partial.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;user-select:text';
+      review.hidden = true;
+      chats.get(doc).append(el('article', {}, el('b', { textContent: 'Assistant · AI-generated, unverified' }), partial));
+      stop.textContent = 'Stop';
+      said.textContent = 'Replying…';
+    }
+    partial.textContent = text;
+    if (follow) pane.scrollTop = pane.scrollHeight;
+  });
+
   async function send() {
     const mine = ++step, id = previewId, asked = question.value;
     const sentDoc = doc, sentView = VIEW, sentRevision = editorRevision, sentModel = snap();
@@ -197,6 +215,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     stop.focus();
     const r = await call(() => api.ai.send(doc.id, id));
     if (mine !== step) return;
+    partial?.parentElement.remove(); partial = null;
+    stop.textContent = 'Cancel';
     previewId = '';
     const moved = typeof r.answer === 'string' && aiMovedSince([sentDoc.id, sentView, sentRevision]);
     if ((r.proposalId || typeof r.answer === 'string' && !moved) && !unchanged()) return stale();
@@ -266,9 +286,16 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
 
   function cancel() {
     const sent = previewId && sendIt.disabled;
+    const stopped = !!partial;
+    if (partial) {
+      partial.parentElement.append(el('b', { textContent: 'Stopped' }));
+      partial = null;
+      stop.textContent = 'Cancel';
+      retries.set(doc, question.value);
+    }
     step++; previewId = '';
     call(() => api.ai.cancel(doc.id));
-    show('idle', sent ? 'Cancelled. The request may already have reached the provider.' : 'Cancelled. Nothing was sent.');
+    show('idle', stopped ? 'This partial reply won’t be sent as history.' : sent ? 'Cancelled. The request may already have reached the provider.' : 'Cancelled. Nothing was sent.');
     question.focus();
   }
 
@@ -303,6 +330,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   let seen = '', own = '', from = 0;
   question.onbeforeinput = () => { from = question.selectionStart; if (question.value !== seen) { seen = question.value; own = 'u'.repeat(seen.length); } };
   question.oninput = () => {
+    retries.delete(doc); ask.textContent = 'Preview';
     clarify.hidden = true;
     const now = question.value, end = now.length - question.selectionEnd, at = Math.min(from, question.selectionEnd), tail = seen.length - end;
     const same = at <= tail && now.slice(0, at) === seen.slice(0, at) && now.slice(now.length - end) === seen.slice(tail); // else unclear, such as an undo: all the user's

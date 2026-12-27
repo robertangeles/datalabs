@@ -45,6 +45,12 @@ async function createProvider({ tls } = {}) {
       case 'hang': return;                                     // never answer; close() destroys the socket
       case 'malformed': return json(res, 200, '{"content":[{"type":"text","text":"cut off', 'application/json');
       case 'badType': return json(res, 200, shape(rec.wire, 'wrong type'), b.type);
+      case 'stream': {
+        const frame = (content, reason = null) => `data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: reason }] })}\r\n\r\n`;
+        res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+        res.write(frame(b.first), () => b.paused(() => res.end(b.truncated ? '' : frame(b.last, 'stop') + 'data: [DONE]\n\n')));
+        return;
+      }
       case 'split': {
         const body = JSON.stringify(shape(rec.wire, b.first + b.last));
         const text = JSON.stringify(b.first + b.last);

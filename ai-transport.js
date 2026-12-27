@@ -37,6 +37,44 @@ function validPath(target, path) {
   } catch { return false; }
 }
 
+// Local OpenAI-compatible SSE. Only a complete stream goes through the normal answer parser.
+function localStream(partial) {
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let tail = '', data = '', content = '', stopped = false, ended = false, next = 0;
+  function event(value) {
+    if (ended) throw Error();
+    if (value === '[DONE]' && stopped) { ended = true; return; }
+    const { choices, error } = JSON.parse(value);
+    if (error || !Array.isArray(choices)) throw Error();
+    if (!choices.length) return; // usage
+    const [{ delta, finish_reason: reason, index }] = choices;
+    if (stopped || choices.length !== 1 || (index != null && index !== 0) || !delta || delta.refusal || delta.tool_calls || delta.function_call) throw Error();
+    if (reason != null && reason !== 'stop') throw Error();
+    if (delta.content != null && typeof delta.content !== 'string') throw Error();
+    content += delta.content ?? '';
+    stopped = reason === 'stop';
+  }
+  return {
+    push(chunk) {
+      const lines = (tail + decoder.decode(chunk, { stream: true })).split(/\r?\n/);
+      tail = lines.pop();
+      if (tail.length > 256 * 1024) throw Error();
+      const before = content.length;
+      for (const line of lines) {
+        if (line.startsWith(':')) continue;
+        if (line.startsWith('data:')) data += line.slice(5).trimStart() + '\n';
+        else if (!line && data) { event(data.trim()); data = ''; }
+        else if (line && !/^(id|event|retry):/.test(line)) throw Error();
+      }
+      if (content.length > before && Date.now() >= next) { partial(content); next = Date.now() + 60; }
+    },
+    result() {
+      if (decoder.decode() || tail.trim() || data || !ended) throw Error();
+      return JSON.stringify({ choices: [{ message: { content }, finish_reason: 'stop' }] });
+    },
+  };
+}
+
 async function send(targetId, wireRequest, binding, signal, localConfig, discovery = false) {
   // Main supplies the hosted credential binding OR current user options and its listener ports.
   // Never populate localConfig from a model, imported text or send IPC arguments.
@@ -108,7 +146,9 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
         response.on('error', () => finish(failed()));
         response.on('aborted', () => finish(failed()));
         if (status >= 300 && status < 400) return finish(failure('redirect', `HTTP ${status} redirect refused`));
-        if (!/^application\/json(?:\s*;[^\r\n]*)?$/i.test(response.headers['content-type'] || '')
+        const stream = local && !discovery && status === 200 && wireRequest.partial &&
+          /^text\/event-stream(?:\s*;[^\r\n]*)?$/i.test(response.headers['content-type'] || '') && localStream(wireRequest.partial);
+        if ((!stream && !/^application\/json(?:\s*;[^\r\n]*)?$/i.test(response.headers['content-type'] || ''))
           || (response.headers['content-encoding'] && response.headers['content-encoding'] !== 'identity')) return finish(failed());
         let size = 0; const chunks = [];
         response.on('data', chunk => {
@@ -116,9 +156,13 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
           size += chunk.length;
           if (size > (discovery ? 256 * 1024 : RESPONSE_MAX)) return finish(failure('toolarge',
             discovery ? 'Model list too large' : 'Response exceeds 4 MiB. Ask for a shorter answer and preview again.'));
-          chunks.push(chunk);
+          if (!stream) chunks.push(chunk);
+          else try { stream.push(chunk); } catch { finish(failed()); }
         });
-        response.on('end', () => finish({ status, bodyText: Buffer.concat(chunks).toString('utf8') }));
+        response.on('end', () => {
+          if (!stream) return finish({ status, bodyText: Buffer.concat(chunks).toString('utf8') });
+          try { finish({ status, bodyText: stream.result(), streamBytes: size }); } catch { finish(failed()); }
+        });
         response.on('close', () => { if (!done) finish(failed()); });
       });
     };

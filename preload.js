@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('api', {
     mcpShared: () => ipcRenderer.invoke('ai:mcpShared'), onMcpChanged: cb => { ipcRenderer.on('ai:mcpChanged', () => cb()); },
     mcpPropose: () => ipcRenderer.invoke('ai:mcpPropose'), onMcpProposal: cb => { ipcRenderer.on('ai:mcpProposal', (_event, review) => cb(review)); },
     exclusions: (docId, exclude) => ipcRenderer.invoke('ai:exclusions', { docId, exclude }),
+    onPartial: cb => { ipcRenderer.on('ai:partial', (_event, docId, id, text) => cb(docId, id, text)); },
     preview: request => ipcRenderer.invoke('ai:preview', request), send: (docId, previewId) => ipcRenderer.invoke('ai:send', { docId, previewId }),
     acknowledge: (docId, previewId) => ipcRenderer.invoke('ai:acknowledge', { docId, previewId }),
     claim: (docId, proposalId, model) => ipcRenderer.invoke('ai:claim', { docId, proposalId, model }), cancel: docId => ipcRenderer.invoke('ai:cancel', { docId }),
