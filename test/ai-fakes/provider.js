@@ -25,7 +25,7 @@ const shape = (wire, text) => wire === 'anthropic' ? { id: 'msg_fake', type: 'me
 const keyOf = (h, url) => (h['x-api-key'] || h['x-goog-api-key'] || (h.authorization || '').replace(/^Bearer\s+/i, '') || new URL(url, 'http://x').searchParams.get('key') || '');
 
 async function createProvider({ tls } = {}) {
-  const requests = [], connections = [], sockets = new Set(), timers = new Set(); let queue = [], fb = answer('ok'), paused = null;
+  const requests = [], connections = [], sockets = new Set(), timers = new Set(); let queue = [], fb = answer('ok'), paused = null, models;
   const later = (ms, run) => {
     const timer = setTimeout(() => { timers.delete(timer); run(); }, ms);
     timers.add(timer);
@@ -75,6 +75,7 @@ async function createProvider({ tls } = {}) {
     }
   };
   const handler = (req, res) => {
+    if (models && req.method === 'GET' && req.url === '/v1/models') return json(res, 200, { data: models.map(id => ({ id })) });
     const chunks = [], rec = { n: requests.length + 1, method: req.method, url: req.url, wire: wireOf(req.url), headers: req.headers, rawHeaders: req.rawHeaders, remoteAddress: req.socket.remoteAddress, conn: req.socket._fake, at: Date.now(), behaviour: null, body: null };
     requests.push(rec);
     req.on('data', c => chunks.push(c));
@@ -88,6 +89,7 @@ async function createProvider({ tls } = {}) {
   const port = server.address().port, base = `${tls ? 'https' : 'http'}://127.0.0.1:${port}`;
   return {
     port, url: base, host: '127.0.0.1', requests, connections, get count() { return requests.length; },
+    catalog: (...ids) => { models = ids; },
     rawBytes: i => Buffer.concat(requests[i].conn.raw),       // everything the request's connection sent, request line included (keep-alive: earlier requests too)
     script: (...b) => { queue.push(...b); }, fallback: b => { fb = b; }, reset: () => { queue = []; fb = answer('ok'); requests.length = 0; },
     pause: () => { paused = paused || []; }, resume: () => { const p = paused || []; paused = null; p.forEach(f => f()); },   // F3: requests arrive and are recorded, answers wait

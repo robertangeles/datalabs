@@ -5,12 +5,12 @@
 // One request per connection. A send may emit a write receipt before the final JSON reply. Never log keys.
 const net = require('node:net');
 const { execFile } = require('node:child_process');
-const { send } = require('./ai-transport.js');
+const { send, hostedModels } = require('./ai-transport.js');
 const { TARGETS } = require('./ai-providers.js');
 
 const APP = 'archos-datalabs-single-install', PROVIDERS = new Set(['anthropic', 'openai', 'google', 'xai']);
 const SECRET_TOOL = '/usr/bin/secret-tool', MAX_REQUEST = 2 * 1024 * 1024, TOOL_MS = 5000;
-const FIELDS = { available: [], get: ['provider'], set: ['provider', 'key'], clear: ['provider'], send: ['provider', 'key', 'path', 'body'] };
+const FIELDS = { available: [], get: ['provider'], set: ['provider', 'key'], clear: ['provider'], send: ['provider', 'key', 'path', 'body'], catalog: ['provider', 'key'] };
 const FAIL = { error: 'failed' };
 
 // secret-tool, fixed binary, argument list only; the key travels on stdin and never in argv.
@@ -33,7 +33,7 @@ function parse(line, openRouter) {
   return q;
 }
 
-function createBroker({ run = runTool, send: sendRequest = send, readMs = 10_000, maxConnections = 4, openRouter = false } = {}) {
+function createBroker({ run = runTool, send: sendRequest = send, catalog = hostedModels, readMs = 10_000, maxConnections = 4, openRouter = false } = {}) {
   const attr = provider => ['app', APP, 'provider', provider];
   // Exit 1 with no stderr is "no such item"; anything else (no D-Bus, locked, timeout) is a keyring failure.
   const miss = r => r.code === 1 && !r.stderr;
@@ -46,6 +46,10 @@ function createBroker({ run = runTool, send: sendRequest = send, readMs = 10_000
     async get({ provider }, signal) { const value = await lookup(provider, signal); return value === undefined ? FAIL : { value }; },
     async set({ provider, key }, signal) { return (await run(['store', '--label=Archos DataLabs AI key', ...attr(provider)], key, signal)).code === 0 ? { ok: true } : FAIL; },
     async clear({ provider }, signal) { const r = await run(['clear', ...attr(provider)], undefined, signal); return r.code === 0 || miss(r) ? { ok: true } : FAIL; },
+    async catalog({ provider, key }, signal) {
+      const value = await lookup(provider, signal);
+      return { result: value === key ? await catalog(provider, { provider, host: TARGETS[provider].host, value }, signal) : { error: 'changed' } };
+    },
     async send({ provider, key, path, body }, signal, onSent) {
       if (provider === 'openrouter' && path !== TARGETS.openrouter.path) return { result: { error: { class: 'refused', msg: 'HTTPS request refused' } } };
       const value = await lookup(provider, signal);

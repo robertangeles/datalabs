@@ -102,6 +102,21 @@ test('profile keys distinguish a failed lookup from an empty slot', async t => {
   await assert.rejects(T.profileKeys(r.file).getSecret('ai:openai'));
 });
 
+test('catalog uses only the selected provider key and accepts no route, question or body', async t => {
+  const seen = [], r = await rig(t, { catalog: async (provider, binding) => {
+    seen.push([provider, binding]);
+    return { models: [{ id: 'gpt-5-mini', name: 'gpt-5-mini' }] };
+  } });
+  r.store.set('anthropic', 'other-fixture');
+  const get = () => r.call({ op: 'catalog', provider: 'openai', key: KEY });
+  assert.equal((await get()).result?.error, 'changed');
+  assert.deepEqual(seen, []);
+  r.store.set('openai', KEY);
+  for (const field of ['path', 'body', 'question']) assert.equal((await r.call({ op: 'catalog', provider: 'openai', key: KEY, [field]: 'data' })).error, 'invalid');
+  assert.deepEqual((await get()).result, { models: [{ id: 'gpt-5-mini', name: 'gpt-5-mini' }] });
+  assert.deepEqual(seen, [['openai', { provider: 'openai', host: 'api.openai.com', value: KEY }]]);
+});
+
 test('the profile send forwards hosted calls to the broker and leaves local to the normal transport', async t => {
   const r = await rig(t, { send: async () => ({ status: 200, bodyText: 'broker' }) });
   await r.call({ op: 'set', provider: 'xai', key: KEY });

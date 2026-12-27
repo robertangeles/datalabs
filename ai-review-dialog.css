@@ -16,6 +16,9 @@
 #ai-chat .ai-chat-content{overflow:auto;min-height:0;flex:1}
 #ai-chat textarea{width:100%;box-sizing:border-box}
 #ai-chat :is(select,input){max-width:100%}
+#ai-chat .ai-model-picker :is(select,input){display:block;width:100%;box-sizing:border-box;margin-block:3px}
+#ai-chat .ai-model-picker [hidden],#ai-chat .ai-model-picker p:empty{display:none}
+#ai-chat .ai-model-picker p{margin:4px 0;font-size:12px}
 #main:has(#ai-chat[open]) #explorer{max-width:26vw}
 #main:has(#ai-chat[open]) .ex-tabs button{padding-inline:3px}
 #main:has(#ai-chat[open]) #rdock{max-width:18vw}

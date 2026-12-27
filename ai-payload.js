@@ -581,6 +581,9 @@ function build(M, scope = null, switches = {}) {
     });
   }
   const json = catalogJson(data);
+  // Only the defaults of a new blank model can be omitted without hiding project details.
+  const emptyCatalog = !counts.n_excluded && Object.entries(data).every(([key, value]) =>
+    key === 'target' ? value === 'postgres' : Array.isArray(value) && value.length === 0);
   const ready = sized(OPEN + json + CLOSE, own(switches, 'maxBytes'));
   if (deniedNames.size && turnMentions(ready.payload, nameMatcher(deniedNames))) refuseExcluded();
   for (const entry of unclassified.entities) if (typeof entry.name === 'string') entry.name = escapedName(entry.name);
@@ -588,7 +591,7 @@ function build(M, scope = null, switches = {}) {
   const typed = own(switches, 'typedQuestion');
   const mentionsExcluded = !!typed && nameMatcher(namesOf(rows(M, 'e').flatMap(table => [table, ...rows(table, 'a')])
     .filter(item => withheld.has(item)), 'n', 'pn'))(typed);
-  return { ...ready, aliasMap, sentText, disclosures, unknown: unknown.map(n => escapedName(String(n))), unclassified, overridden, descriptions, withheldNames, deniedNames, sentIds, counts, mentionsExcluded };
+  return { ...ready, emptyCatalog, aliasMap, sentText, disclosures, unknown: unknown.map(n => escapedName(String(n))), unclassified, overridden, descriptions, withheldNames, deniedNames, sentIds, counts, mentionsExcluded };
 }
 
 module.exports = { INSTRUCTIONS, GUIDES, instructionFor, build, checkRequestBody, excludedRefs, REGISTER };
