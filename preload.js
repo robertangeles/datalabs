@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('api', {
     localModels: () => ipcRenderer.invoke('ai:localModels'), localModel: call('ai:localModel'), useLocalModel: call('ai:useLocalModel'),
     cancelLocalCheck: () => ipcRenderer.invoke('ai:cancelLocalCheck'),
     mcpShared: () => ipcRenderer.invoke('ai:mcpShared'), onMcpChanged: cb => { ipcRenderer.on('ai:mcpChanged', () => cb()); },
+    personality: () => ipcRenderer.invoke('ai:personality'), setPersonality: text => ipcRenderer.invoke('ai:setPersonality', text),
     mcpPropose: () => ipcRenderer.invoke('ai:mcpPropose'), onMcpProposal: cb => { ipcRenderer.on('ai:mcpProposal', (_event, review) => cb(review)); },
     exclusions: (docId, exclude) => ipcRenderer.invoke('ai:exclusions', { docId, exclude }),
     preview: request => ipcRenderer.invoke('ai:preview', request), send: (docId, previewId) => ipcRenderer.invoke('ai:send', { docId, previewId }),
