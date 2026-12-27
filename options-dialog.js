@@ -236,10 +236,12 @@ function optMessage(m, back) {
   d.onclose = () => { if (back) back.focus(); }; d.showModal(); $('opt-msg-ok').focus();
 }
 async function optOk() {
-  if (!optCommitVisible()) return;
-  const { live, ...values } = optD, r = await api.optionsSet(values), err = $('opt').querySelector('p.chk-error');
-  if (!r || r.error) { err.textContent = OPT_TEXT.cantSave + ((r && r.error) || ''); return; }
+  if (!optCommitVisible()) return false;
+  const draft = optD, { live, ...values } = draft, r = await api.optionsSet(values).catch(() => null), dialog = $('opt');
+  if (draft !== optD || !dialog.open) return false;
+  if (!r || r.error) { dialog.querySelector('p.chk-error').textContent = OPT_TEXT.cantSave + ((r && r.error) || ''); return false; }
   const before = optLive0; OPTS.cur = OPTS.clean(r); optsApply(); optLiveApply(before, live); $('opt').close(); draw();
+  return true;
 }
 let optLive0 = null;
 CMDS.options = () => {

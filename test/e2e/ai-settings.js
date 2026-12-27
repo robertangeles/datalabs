@@ -4,11 +4,15 @@ const { launch, tmp, until, cmd } = require('../helpers');
 
 module.exports = test => {
   test('ai settings: fresh Local discovery through the pinned demo endpoint', async () => {
-    const requests = []; let models = [], ready = false;
+    const requests = []; let models = [], ready = false, releaseTest, receivedTest;
+    const pendingTest = new Promise(resolve => { receivedTest = resolve; });
     const server = http.createServer(async (req, res) => {
       const chunks = []; for await (const chunk of req) chunks.push(chunk);
       requests.push([req.method, req.url, req.headers.authorization, Buffer.concat(chunks).toString()]);
-      if (req.method === 'POST' && !ready) return res.writeHead(503).end();
+      if (req.method === 'POST' && !ready) {
+        await new Promise(resolve => { releaseTest = resolve; res.once('close', resolve); receivedTest(); });
+        return res.writeHead(503).end();
+      }
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(req.method === 'GET'
         ? { data: models.map(id => ({ id })) } : { choices: [{ message: { reasoning_content: 'Synthetic reasoning', content: '' } }] }));
     });
@@ -22,25 +26,44 @@ module.exports = test => {
       });
       await page.keyboard.press('F1'); await page.click('#ai-open');
       const setup = page.locator('#ai-dlg'), press = name => setup.getByRole('button', { name, exact: true }).click();
+      const focused = locator => locator.evaluate(el => el === document.activeElement);
+      const background = locator => locator.evaluate(el => getComputedStyle(el).backgroundColor);
+      const back = setup.getByRole('button', { name: 'Back', exact: true });
+      const retry = setup.getByRole('button', { name: 'Try again', exact: true });
+      const use = setup.getByRole('button', { name: 'Use this model', exact: true });
       const shot = name => process.env.AI_SHOTS && setup.screenshot({ path: path.join(process.env.AI_SHOTS, `discovery-${name}.png`) });
       const options = () => page.evaluate(() => api.optionsGet());
       assert.equal((await options())['ai.localPort'], 0);
       await press('Local'); await press('Continue');
       await setup.getByText('No local model found', { exact: true }).waitFor({ timeout: 3000 });
+      assert.ok(await focused(retry), 'empty discovery focuses Try again');
+      assert.notEqual(await background(retry), await background(back), 'Try again has primary styling');
       await setup.getByText(/Start your local model app.*load a model/).waitFor();
       assert.equal(await setup.getByLabel('Local port').isVisible(), false);
       await shot('zero');
       models = ['demo/one', 'demo/one', '/bad']; await press('Try again');
       const one = setup.getByRole('radio', { name: 'demo/one', exact: true });
       await one.waitFor(); assert.equal(await one.isChecked(), true);
+      assert.ok(await focused(one), 'one model gets keyboard focus');
+      assert.notEqual(await background(use), await background(back), 'Use this model has primary styling');
+      await setup.getByText('Found 1 model. The test sends no model data.', { exact: true }).waitFor();
       assert.equal(await setup.getByRole('radio').count(), 1);
       assert.ok((await page.evaluate(() => api.ai.useLocalModel('not-advertised'))).error);
       await shot('one');
       await press('Use this model');
+      const testing = setup.getByRole('status').filter({ hasText: 'Testing demo/one…' });
+      await testing.getByText('The test sends no model data.', { exact: true }).waitFor();
+      assert.ok(await focused(testing), 'testing retains focus in setup');
+      await shot('testing');
+      await pendingTest; releaseTest();
       await setup.getByText('demo/one did not answer. Wait for it to finish loading, then try again.', { exact: true }).waitFor();
+      assert.ok(await focused(use), 'failed test returns focus to Use this model');
+      await shot('failed');
       assert.equal((await options())['ai.localPort'], 0);
       assert.equal((await options())['ai.localModel'], '');
       models = ['demo/one', 'demo/two']; ready = true; await press('Find models');
+      await setup.getByText('Found 2 models. The test sends no model data.', { exact: true }).waitFor();
+      assert.ok(await focused(one), 'multiple models focus the first choice');
       const two = setup.getByRole('radio', { name: 'demo/two', exact: true });
       await two.check(); assert.equal(await setup.getByRole('radio').count(), 2);
       await shot('multiple');
@@ -55,6 +78,35 @@ module.exports = test => {
       const probe = model => ({ model, messages: [{ role: 'user', content: 'Reply OK.' }], max_tokens: 16, stream: false });
       assert.deepEqual(requests.map(([method, , , body]) => method === 'POST' ? JSON.parse(body) : body),
         ['', '', probe('demo/one'), '', probe('demo/two')]);
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('F1'); await page.click('#ai-open');
+      await press('Local'); await press('Continue'); await two.waitFor({ timeout: 3000 });
+      await shot('reopened');
+      await press('Close');
+
+      await cmd(page, 'options'); const opt = page.locator('#opt'), cat = opt.locator('#opt-cat');
+      await cat.selectOption('diagram');
+      const warn = opt.getByRole('checkbox', { name: 'Display Partial Layout Warning' });
+      assert.equal((await options())['dg.partialWarn'], true);
+      await warn.uncheck(); await cat.selectOption('ai');
+      const optPress = name => opt.getByRole('button', { name, exact: true }).click();
+      await optPress('Local'); await optPress('Continue');
+      await opt.getByRole('radio', { name: 'demo/two', exact: true }).check({ timeout: 3000 });
+      await app.evaluate(({ ipcMain }) => {
+        const save = ipcMain._invokeHandlers.get('options:set');
+        ipcMain.removeHandler('options:set');
+        ipcMain.handle('options:set', () => {
+          ipcMain.removeHandler('options:set'); ipcMain.handle('options:set', save);
+          return { error: 'Synthetic Options save failure' };
+        });
+      });
+      await optPress('Use this model');
+      await opt.getByText(/Synthetic Options save failure/).waitFor({ timeout: 3000 });
+      assert.ok(await opt.isVisible()); assert.equal(await chat.isVisible(), false);
+      assert.equal((await options())['dg.partialWarn'], true);
+      await optPress('Use this model'); await chat.waitFor();
+      assert.equal(await opt.isVisible(), false);
+      assert.equal((await options())['dg.partialWarn'], false);
     } finally { await app?.close(); await new Promise(resolve => server.close(resolve)); }
   });
   test('ai settings DR-26: Local log disclosure is replaced by Cloud terms', async () => {
@@ -180,12 +232,13 @@ module.exports = test => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     try {
       await cmd(page, 'options'); await press('Local'); await press('Continue');
+      await opt.getByText('No local model found', { exact: true }).waitFor();
       const localPort = opt.getByLabel('Local port'), localModel = opt.getByLabel('Local model name');
       await opt.getByText('Advanced', { exact: true }).click();
-      await localPort.fill(String(server.address().port)); await press('Find models');
+      await localPort.fill(String(server.address().port)); await press('Try again');
       await opt.getByText('Save the local port before checking.').waitFor();
       await press('Save port'); await opt.getByText('Local port saved.').waitFor();
-      await press('Find models'); await opt.getByRole('radio', { name: 'demo/model', exact: true }).waitFor(); await shot('local');
+      await press('Try again'); await opt.getByRole('radio', { name: 'demo/model', exact: true }).waitFor(); await shot('local');
       assert.equal(await opt.getByRole('radio').count(), 1);
       await press('Find models'); await opt.getByText('No local model found', { exact: true }).waitFor();
       await localModel.fill('fallback-model'); await localModel.press('Enter'); await opt.getByText('Local model saved.').waitFor();
