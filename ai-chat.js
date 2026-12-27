@@ -313,6 +313,10 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
         show('idle', text);
       });
   }
+  const applied = 'Changes applied. One Undo restores the model.';
+  window.clearAiUndoHint = () => {
+    if (said.textContent.startsWith(applied)) said.textContent = said.textContent.slice(applied.length).trimStart();
+  };
   // say(text, ok) reports the outcome; model() is what main compares with the model it checked.
   function openReview({ target, before, model, proposalId, groups, provider }, say) {
     const fresh = () => curDoc === target && VIEW === 'logical' && snap() === before;
@@ -328,7 +332,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
         const r = await call(() => api.ai.claim(target.id, proposalId, fresh() ? model() : null));
         if (!r.model || !fresh()) return say(r.error || 'The model changed after this proposal was made. Ask again.');
         applyModel(r.model, { reviewed: true });
-        say(['Changes applied. One Undo restores the model.', r.warning].filter(Boolean).join(' '), true);
+        say([applied, r.warning].filter(Boolean).join(' '), true);
       },
     });
   }
