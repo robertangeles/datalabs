@@ -328,6 +328,11 @@ module.exports = test => {
       await open(); await press('Send'); await card.waitFor(); await press('Cancel');
 
       // A provider without a saved key does not offer a model or a Send action.
+      await app.evaluate(({ safeStorage }) => {
+        process.getBuiltinModule('node:os').networkInterfaces = () => ({ fixture: [{ internal: false }] });
+        safeStorage.isAsyncEncryptionAvailable = async () => true;
+        safeStorage.getSelectedStorageBackend = () => 'gnome_libsecret';
+      });
       await dlg.getByLabel('Provider').selectOption('openai');
       await question.fill('Explain the relationships');
       await says('No OpenAI key saved.');
