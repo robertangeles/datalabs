@@ -13,7 +13,9 @@ module.exports = test => {
     const question = 'What are the primary keys?';
     let app, finish;
     try {
-      fake.script({ kind: action ? 'stream' : 'split', first, last, truncated: action === 'truncate', paused: resume => { finish = resume; } });
+      const prefix = action ? `## Keys\n**Orchid** uses \`id\`.\n${'A row.\n'.repeat(20)}sk-${'synthetic'.repeat(3)}\n${first}` : first;
+      fake.script({ kind: action ? 'stream' : 'split', first: prefix, last, leadingSpace: action === 'stop',
+        truncated: action === 'truncate', paused: resume => { finish = resume; } });
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port, 'ai.localModel': 'synthetic-model' }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
@@ -23,6 +25,9 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => api.ai.enable()), { ok: true });
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
       await page.keyboard.press('F1'); await page.click('#ai-ask');
+      if (action) await app.evaluate(({ BrowserWindow }) => {
+        const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setContentSize(800, 600);
+      });
       const chat = page.locator('#ai-chat'), answers = chat.locator('.ai-answer');
       const button = name => chat.getByRole('button', { name, exact: true });
       await chat.getByLabel('Question').fill(question);
@@ -31,15 +36,37 @@ module.exports = test => {
       assert.ok(finish, 'provider flushed the answer prefix');
       assert.equal(JSON.parse(fake.requests[0].body).stream, true);
       if (action) {
-        const partial = chat.getByText(first, { exact: true });
+        const partial = chat.locator('article').filter({ hasText: first });
         await partial.waitFor();
-        assert.equal(await answers.count(), 0);
-        if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, 'stream.png') });
-        if (action === 'stop') {
-          await button('Stop').click();
-          await chat.getByText('Stopped', { exact: true }).waitFor();
-          assert.ok(await partial.isVisible());
+        const asked = chat.getByText(`You: ${question}`, { exact: true });
+        const checkPartial = async () => {
+          assert.equal(await partial.getByText('[redacted]', { exact: true }).count(), 1);
+          assert.deepEqual(await partial.locator('small,h4,strong,code').allTextContents(),
+            ['AI-generated, unverified · the local model · synthetic-model', 'Keys', 'Orchid', 'id']);
+          assert.equal(await partial.evaluate(a => a.previousElementSibling?.textContent), `You: ${question}`);
+        };
+        if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, `stream-${action}.png`) });
+        if (action === 'complete') {
+          await checkPartial();
           finish();
+          await answers.getByText(first + last).waitFor();
+          assert.equal(await answers.count(), 1);
+          assert.equal(fake.count, 1);
+        } else {
+          if (action === 'stop') await button('Stop').click();
+          finish();
+          await button('Try again').waitFor();
+          if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, `${action}.png`) });
+          const marker = partial.getByText(action === 'stop' ? 'Stopped' : 'Cut off', { exact: true });
+          await marker.waitFor();
+          assert.ok(await marker.evaluate(e => {
+            const pane = e.closest('.ai-chat-content').getBoundingClientRect(), box = e.getBoundingClientRect();
+            return e.closest('.ai-chat-content').scrollTop > 0 && box.top >= pane.top && box.bottom <= pane.bottom;
+          }));
+          await checkPartial();
+          assert.ok(await chat.getByLabel('Question').evaluate(e => e === document.activeElement));
+          if (action === 'truncate') assert.equal(await chat.locator(':scope > [role=status]').textContent(),
+            'The reply was cut off. This partial reply won’t be sent as history.');
           await button('Try again').click();
           assert.equal(fake.count, 1);
           fake.script(answer('Fresh reply only.'));
@@ -48,14 +75,8 @@ module.exports = test => {
           assert.equal(fake.count, 2);
           assert.deepEqual(fake.requests[1].body, fake.requests[0].body);
           assert.ok(!(await chat.innerText()).includes(key));
-        } else {
-          finish();
-          await partial.waitFor({ state: 'detached' });
-          if (action === 'complete') await answers.getByText(first + last).waitFor();
-          else await button('Preview').waitFor();
-          assert.equal(await answers.count(), action === 'complete' ? 1 : 0);
-          assert.equal(fake.count, 1);
         }
+        assert.equal(await asked.count(), 1);
         return;
       }
       // Keep the body open across paints; catch a transient prefix even if later replaced.

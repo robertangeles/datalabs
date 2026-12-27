@@ -161,7 +161,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (!r.previewId) return show('idle', r.error);
     previewId = r.previewId;
     notice.textContent = r.historyDropped ? AI_RESTARTED : '';
-    if (r.historyDropped) chats.get(doc).replaceChildren();
+    if (r.historyDropped) { chats.get(doc).replaceChildren(); retries.delete(doc); }
     destination.textContent = `To: ${modelName}, ${id === 'local' ? 'on this computer' : `${provider.selectedOptions[0].textContent} (external service)`}`;
     intent.textContent = change ? 'You are asking for changes. You review them before anything changes.' : 'You are asking a question. Your model will not change.';
     heading.textContent = 'Check before sending';
@@ -188,18 +188,32 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
 
   const retries = new WeakMap();
   let partial;
+  const replySource = () => `AI-generated, unverified · ${provider.selectedOptions[0].textContent} · ${model.value.trim()}`;
+  function appendReply(article, asked) {
+    if (retries.get(doc) !== asked) chats.get(doc).append(el('p', {}, el('b', { textContent: 'You: ' }), asked));
+    chats.get(doc).append(article);
+  }
+  function interrupt(label) {
+    const marker = el('b', { textContent: label });
+    partial.append(marker);
+    partial = null;
+    stop.textContent = 'Cancel';
+    retries.set(doc, question.value);
+    show('idle', (label === 'Cut off' ? 'The reply was cut off. ' : '') + 'This partial reply won’t be sent as history.');
+    if (dlg.open) { question.focus(); marker.scrollIntoView({ block: 'nearest' }); }
+  }
   api.ai.onPartial((docId, id, text) => {
     if (doc !== curDoc || doc?.id !== docId || !previewId || previewId !== id || !sendIt.disabled || !text.trim()) return;
     const pane = turns.parentElement, follow = !partial || pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24;
-    if (!partial) {
-      partial = el('p', {});
-      partial.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;user-select:text';
+    const article = formatAnswer(text, replySource());
+    if (partial) partial.replaceWith(article);
+    else {
       review.hidden = true;
-      chats.get(doc).append(el('article', {}, el('b', { textContent: 'Assistant · AI-generated, unverified' }), partial));
+      appendReply(article, question.value);
       stop.textContent = 'Stop';
       said.textContent = 'Replying…';
     }
-    partial.textContent = text;
+    partial = article;
     if (follow) pane.scrollTop = pane.scrollHeight;
   });
 
@@ -208,25 +222,32 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const sentDoc = doc, sentView = VIEW, sentRevision = editorRevision, sentModel = snap();
     const unchanged = () => curDoc === sentDoc && VIEW === sentView && editorRevision === sentRevision && snap() === sentModel;
     const stale = () => { void call(() => api.ai.cancel(sentDoc.id)); show('idle', 'The model changed. Preview again.'); };
-    const source = `AI-generated, unverified · ${provider.selectedOptions[0].textContent} · ${model.value.trim()}`;
+    const source = replySource();
     // Main can still require confirmation or refuse the request before transmission.
     heading.textContent = 'Request summary';
     show('busy', `Waiting for ${model.value.trim()}…`);
     stop.focus();
     const r = await call(() => api.ai.send(doc.id, id));
     if (mine !== step) return;
-    partial?.parentElement.remove(); partial = null;
     stop.textContent = 'Cancel';
     previewId = '';
+    if (partial && typeof r.answer !== 'string') return interrupt('Cut off');
     const moved = typeof r.answer === 'string' && aiMovedSince([sentDoc.id, sentView, sentRevision]);
-    if ((r.proposalId || typeof r.answer === 'string' && !moved) && !unchanged()) return stale();
+    if ((r.proposalId || typeof r.answer === 'string' && !moved) && !unchanged()) {
+      if (partial) interrupt('Cut off');
+      return stale();
+    }
     if (r.proposalId) {
       if (dlg.open) return propose(r);
       deferred = () => unchanged() ? propose(r) : stale();
       return show('idle', 'A proposal is ready to review.');
     }
     if (typeof r.answer !== 'string') return show('idle', [r.error, r.warning].filter(Boolean).join(' '));
-    chats.get(doc).append(el('p', {}, el('b', { textContent: 'You: ' }), asked), formatAnswer(r.answer, source));
+    const article = formatAnswer(r.answer, source);
+    if (partial) partial.replaceWith(article);
+    else appendReply(article, asked);
+    partial = null;
+    retries.delete(doc);
     if (moved) chats.get(doc).append(el('p', { textContent: 'The model changed after you asked.' }));
     question.value = '';
     if (!moved) await call(() => api.ai.acknowledge(sentDoc.id, id));
@@ -286,16 +307,10 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
 
   function cancel() {
     const sent = previewId && sendIt.disabled;
-    const stopped = !!partial;
-    if (partial) {
-      partial.parentElement.append(el('b', { textContent: 'Stopped' }));
-      partial = null;
-      stop.textContent = 'Cancel';
-      retries.set(doc, question.value);
-    }
     step++; previewId = '';
     call(() => api.ai.cancel(doc.id));
-    show('idle', stopped ? 'This partial reply won’t be sent as history.' : sent ? 'Cancelled. The request may already have reached the provider.' : 'Cancelled. Nothing was sent.');
+    if (partial) return interrupt('Stopped');
+    show('idle', sent ? 'Cancelled. The request may already have reached the provider.' : 'Cancelled. Nothing was sent.');
     question.focus();
   }
 

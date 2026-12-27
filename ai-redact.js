@@ -26,6 +26,26 @@ const SECRETS = [
 ];
 const redactQuestion = text => redact(text, undefined, SECRETS);
 
+// Progress is cumulative. Hold ambiguous suffixes until the next update supplies a boundary.
+const KEY_START = /(?<![A-Za-z0-9])(?:(?:sk|xai|GOCSPX|glpat|xox[a-z])-|(?:[rs]k|hf|gsk|npm|whsec|gh[pousr]|github_pat)_|ya29\.|SG\.|AIza|AKIA|ASIA|LLM\||eyJ)|:\/\//;
+const VALUE_START = new RegExp(String.raw`(?:${LABEL}|identified\s+by)(?:\s+["']|["'*_\x60\] \t]*(?:is[ \t]+|[:=][:= >*_\x60\t]*(?:\r?\n[ \t]*){0,2}))`, 'gi');
+function redactPartial(text) {
+  const tail = text.match(/(?:^|\s)(\S*)$/)[1];
+  const key = tail.search(KEY_START);
+  let end = key < 0 ? text.length : text.length - tail.length + key;
+  // A quoted SQL password can span words; a labelled value may not match until a digit arrives.
+  const lineStart = text.lastIndexOf('\n') + 1;
+  for (const match of text.matchAll(VALUE_START)) {
+    const value = match.index + match[0].length;
+    if (value < lineStart) continue;
+    if (value >= text.length - tail.length || /["']/.test(text.slice(value - 1, value + 1))) {
+      end = Math.min(end, value);
+      break;
+    }
+  }
+  return redactQuestion(text.slice(0, end));
+}
+
 function redact(text, key, secrets = []) {
   if (typeof text !== 'string') return '';
   let mask = '[redacted]';
@@ -65,4 +85,4 @@ function redact(text, key, secrets = []) {
   return output + text.slice(cursor);
 }
 
-module.exports = { redact, redactQuestion };
+module.exports = { redact, redactQuestion, redactPartial };

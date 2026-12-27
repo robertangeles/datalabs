@@ -48,7 +48,9 @@ async function createProvider({ tls } = {}) {
       case 'stream': {
         const frame = (content, reason = null) => `data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: reason }] })}\r\n\r\n`;
         res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
-        res.write(frame(b.first), () => b.paused(() => res.end(b.truncated ? '' : frame(b.last, 'stop') + 'data: [DONE]\n\n')));
+        const start = () => res.write(frame(b.first), () => b.paused(() => res.end(b.truncated ? '' : frame(b.last, 'stop') + 'data: [DONE]\n\n')));
+        if (b.leadingSpace) res.write(frame(' '), () => later(15, start));
+        else start();
         return;
       }
       case 'split': {

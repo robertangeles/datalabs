@@ -40,7 +40,12 @@ function validPath(target, path) {
 // Local OpenAI-compatible SSE. Only a complete stream goes through the normal answer parser.
 function localStream(partial) {
   const decoder = new TextDecoder('utf-8', { fatal: true });
-  let tail = '', data = '', content = '', stopped = false, ended = false, next = 0;
+  let tail = '', data = '', content = '', stopped = false, ended = false, next = 0, timer;
+  function flush() {
+    timer = undefined;
+    next = Date.now() + 60;
+    partial(content);
+  }
   function event(value) {
     if (ended) throw Error();
     if (value === '[DONE]' && stopped) { ended = true; return; }
@@ -66,8 +71,13 @@ function localStream(partial) {
         else if (!line && data) { event(data.trim()); data = ''; }
         else if (line && !/^(id|event|retry):/.test(line)) throw Error();
       }
-      if (content.length > before && Date.now() >= next) { partial(content); next = Date.now() + 60; }
+      if (content.length > before && !timer) {
+        const delay = next - Date.now();
+        if (delay <= 0) flush();
+        else timer = setTimeout(flush, delay);
+      }
     },
+    close() { clearTimeout(timer); },
     result() {
       if (decoder.decode() || tail.trim() || data || !ended) throw Error();
       return JSON.stringify({ choices: [{ message: { content }, finish_reason: 'stop' }] });
@@ -109,10 +119,11 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
       ...(target.wire === 'anthropic' ? { 'anthropic-version': '2026-10-21' } : {}) };
   } catch { return refused(); }
   return new Promise(resolve => {
-    let done = false, req, socket, response, agent, connectTimer, totalTimer, abortListener;
+    let done = false, req, socket, response, agent, connectTimer, totalTimer, abortListener, stream;
     const finish = result => {
       if (done) return;
       done = true;
+      stream?.close();
       clearTimeout(connectTimer); clearTimeout(totalTimer);
       abortListener?.[Symbol.dispose]();
       response?.destroy(); req?.destroy(); socket?.destroy(); agent?.destroy();
@@ -146,8 +157,10 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
         response.on('error', () => finish(failed()));
         response.on('aborted', () => finish(failed()));
         if (status >= 300 && status < 400) return finish(failure('redirect', `HTTP ${status} redirect refused`));
-        const stream = local && !discovery && status === 200 && wireRequest.partial &&
-          /^text\/event-stream(?:\s*;[^\r\n]*)?$/i.test(response.headers['content-type'] || '') && localStream(wireRequest.partial);
+        if (local && !discovery && status === 200 && wireRequest.partial &&
+          /^text\/event-stream(?:\s*;[^\r\n]*)?$/i.test(response.headers['content-type'] || '')) {
+          stream = localStream(text => { try { wireRequest.partial(text); } catch { finish(failed()); } });
+        }
         if ((!stream && !/^application\/json(?:\s*;[^\r\n]*)?$/i.test(response.headers['content-type'] || ''))
           || (response.headers['content-encoding'] && response.headers['content-encoding'] !== 'identity')) return finish(failed());
         let size = 0; const chunks = [];
