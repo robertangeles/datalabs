@@ -124,7 +124,7 @@ module.exports = test => {
       await button('Send').click();
       await exact('Waiting for synthetic-model…').waitFor();
       // The card closes on Send; the line keeps the count and What was sent reopens the summary.
-      await chat.getByText('On this computer · sent 1 object, 1 unclassified table').waitFor();
+      await chat.getByText('On this computer · last sent 1 object, 1 unclassified table').waitFor();
       assert.equal(await card.count(), 0);
       await button('What was sent').click();
       await exact('Included without classification (1 table): ThemeInventory').waitFor();

@@ -72,9 +72,10 @@ module.exports = test => {
       const sentence = 'Which tables are in the model?', card = chat.getByRole('heading', { name: 'Check before sending' });
       const line = chat.locator('#ai-chat-line'), receipt = line.getByRole('button', { name: 'What was sent' });
       const destination = `${MODEL} · External · OpenAI`;
-      const sentOne = `${destination} · sent 1 object, 1 unclassified table`;
+      const lastSentOne = `${destination} · last sent 1 object, 1 unclassified table`;
+      const cancelled = said('Not sent. Nothing left this computer.');
       const checkLine = async (state, text, hasReceipt) => {
-        const actual = [];
+        const actual = [], gaps = {};
         for (const [w, h] of [[1280, 800], [800, 600]]) {
           await app.evaluate(({ BrowserWindow }, [w, h]) => {
             const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setMinimumSize(w, h); win.setContentSize(w, h);
@@ -82,8 +83,14 @@ module.exports = test => {
           await until(page, ([width, height]) => innerWidth === width && innerHeight === height, [w, h]);
           if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, `hosted-${state}-${w}.png`) });
           actual.push([await line.locator(':scope > span').innerText(), await receipt.isVisible()]);
+          if (state === 'cancelled') {
+            const statusBox = await cancelled.boundingBox(), inputBox = await question.boundingBox();
+            assert.ok(statusBox && inputBox, `status and input visible at ${w}×${h}`);
+            gaps[`${w}×${h}`] = inputBox.y - (statusBox.y + statusBox.height);
+          }
         }
         assert.deepEqual(actual, [[text, hasReceipt], [text, hasReceipt]], `${state}: ${JSON.stringify(actual)}`);
+        if (state === 'cancelled') assert.deepEqual(gaps, { '1280×800': 4, '800×600': 4 }, 'status-to-input gap in CSS px');
       };
 
       // Cancel sends nothing, and the draft comes back. A held Enter opens one dialog and cannot approve it.
@@ -148,15 +155,16 @@ module.exports = test => {
       await said('Waiting for your approval. Nothing has been sent.').waitFor();
       await answerDialog(1); await said('One table.').waitFor();
       assert.equal(hosted.count, 2);
-      await checkLine('table-sent', sentOne, true);
+      await checkLine('table-sent', lastSentOne, true);
 
       await page.evaluate(() => { M.e.push({ id: 't2', n: 'Customers', x: 300, y: 40, a: [] }); commit(); });
       await question.fill(sentence); await question.press('Enter'); await card.waitFor(); await send.click();
       await said('Waiting for your approval. Nothing has been sent.').waitFor();
       assert.equal(hosted.count, 2);
       await checkLine('awaiting-approval', destination, false);
-      await answerDialog(0); await said('Not sent. Nothing left this computer.').waitFor();
-      await checkLine('cancelled', sentOne, true);
+      await answerDialog(0); await cancelled.waitFor();
+      assert.equal(hosted.count, 2, 'Cancel must not send the second table');
+      await checkLine('cancelled', lastSentOne, true);
       await receipt.click();
       assert.equal(await chat.getByLabel('Exact request').textContent(), hosted.requests[1].body.toString());
 
