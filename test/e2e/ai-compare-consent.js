@@ -50,7 +50,9 @@ module.exports = test => {
       await stub(app, 'showMessageBox', { response: 1 });
       assert.deepEqual(await page.evaluate(() => api.ai.enable()), { ok: true });
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
-      const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
+      const chat = page.locator('#ai-chat');
+      // Scenarios from the undocked Assistant still call this action Close.
+      const button = name => chat.getByRole('button', { name: name === 'Close' ? 'Collapse' : name, exact: true });
       const share = chat.getByLabel('Send table and column descriptions typed in DataLabs');
       const openChat = async () => {
         const entities = await page.evaluate(() => M.e);

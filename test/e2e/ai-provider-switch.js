@@ -53,7 +53,8 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
       const open = async id => { await page.keyboard.press('F1'); await page.click(id); };
       const chat = page.locator('#ai-chat'), setup = page.locator('#ai-dlg');
-      const button = (dialog, name) => dialog.getByRole('button', { name, exact: true });
+      // The dock collapses; provider setup still has its own Close button.
+      const button = (dialog, name) => dialog.getByRole('button', { name: dialog === chat && name === 'Close' ? 'Collapse' : name, exact: true });
       const pick = chat.getByLabel('Provider');
       const notice = chat.getByRole('status').filter({ hasText: 'Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.' });
       const audit = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
