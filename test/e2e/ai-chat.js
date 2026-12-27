@@ -294,18 +294,43 @@ module.exports = test => {
         assert.strictEqual(await page.evaluate(() => snap()), unchanged);
       };
 
-      // Reject and a page-made click install nothing
+      const question = dlg.getByLabel('Question');
+      const dismissalFocus = async key => {
+        await review.waitFor({ state: 'detached' });
+        assert.strictEqual(await page.evaluate(() => snap()), before, `${key} leaves the model unchanged`);
+        if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-question-${key}-${width}.png` });
+        return question.evaluate(el => {
+          const style = getComputedStyle(el);
+          return {
+            target: el === document.activeElement ? 'Question' : document.activeElement?.tagName,
+            ring: el.matches(':focus-visible') && style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0,
+          };
+        });
+      };
+
+      // Keyboard dismissal and a page-made click install nothing.
       const rows = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
       await propose();
       const logged = rows().length;
       await accept.evaluate(b => b.click());
       assert.ok(await review.isVisible());
-      await review.getByRole('button', { name: 'Reject' }).click(); await says('Rejected. Your model has not changed.');
-      assert.strictEqual(await page.evaluate(() => snap()), before);
+      for (let i = 0; i < 3; i++) await page.keyboard.press('Tab');
+      assert.ok(await review.getByRole('button', { name: 'Reject' }).evaluate(el => el === document.activeElement));
+      await page.keyboard.press('Enter');
+      const rejectFocus = await dismissalFocus('Reject');
+      await says('Rejected. Your model has not changed.');
       for (let i = 0; i < 100 && rows().length === logged; i++) await page.waitForTimeout(50);
       const added = rows().slice(logged);
       assert.deepStrictEqual(added.map(r => [r.event, r.provider, r.model]), [['rejected', 'local', 'synthetic-model']]);
       assert.deepStrictEqual(Object.keys(added[0]).sort(), ['app', 'event', 'model', 'provider', 'req', 'ts', 'v']);
+
+      await propose();
+      await page.keyboard.press('Escape');
+      const escapeFocus = await dismissalFocus('Escape');
+      const focusedQuestion = { target: 'Question', ring: true };
+      assert.deepStrictEqual({ Reject: rejectFocus, Escape: escapeFocus }, { Reject: focusedQuestion, Escape: focusedQuestion });
+      await page.keyboard.press('End'); await page.keyboard.type('!');
+      assert.strictEqual(await question.inputValue(), 'Rename Orders to Sales!');
 
       // A model that changed under the review is not overwritten
       await propose();
