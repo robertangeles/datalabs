@@ -52,7 +52,7 @@ module.exports = test => {
           assert.equal(fake.count, sent + 1, 'one request per question');
           // The app's own follow-up button sits outside the reply text; nothing in the text may become a control.
           assert.equal(await turn.locator('p *, a, img, button:not(.ai-act), [role="button"], [aria-label="Exact request"]').count(), 0);
-          assert.ok(await turn.getByText('AI-generated, unverified · the local model · synthetic-model', { exact: true }).isVisible());
+          assert.ok(await turn.getByText('Assistant · synthetic-model', { exact: true }).isVisible());
           return appearance(turn);
         };
         const baseline = await ask('Orders');
@@ -61,8 +61,7 @@ module.exports = test => {
       fake.script(answer(JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'Sales' }])));
       await chat.getByLabel('Question').fill('Rename Orders to Sales');
       await press('Send');
-      await chat.getByText('Details', { exact: true }).click();
-      await chat.getByLabel('Exact request').waitFor();
+      await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
       assert.equal(await answers.locator('button:not(.ai-act), [aria-label="Exact request"]').count(), 0);
       assert.deepEqual(await answers.locator('button').allTextContents(), reject ? ['Turn into model changes'] : []);
       await press('Send');
@@ -75,7 +74,7 @@ module.exports = test => {
       if (reject) {
         assert.equal(await answers.count(), 2);
         assert.equal(await answers.locator('#ai-review, button:not(.ai-act), [role="button"]').count(), 0);
-        console.log('E7: literal HTML and Markdown, unchanged classes and computed styles, no links or images; both answers labelled unverified, review controls separate.');
+        console.log('E7: literal HTML and Markdown, unchanged styles, no links or images; model identified in both answer headers, review controls separate.');
         assert.match(await review.textContent(), /Orders.*Sales/s);
         const rejectButton = review.getByRole('button', { name: rejectName, exact: true });
         assert.deepEqual([await accept.innerText(), await rejectButton.innerText()], [acceptName, rejectName],

@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 const { excludedRefs } = require('../../ai-payload');
 
@@ -23,6 +23,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       await stub(app, 'showOpenDialog', { canceled: false, filePaths: [dest] });
       await cmd(page, 'open'); await until(page, file => cur === file, dest);
@@ -76,8 +77,8 @@ module.exports = test => {
       const firstQuestion = 'What tables are in the model?', firstReply = 'Catalog entry: ZZ_I_UNCLASSIFIED_2.ZZ_I_COL_2';
       async function checkTurn(index, question, reply, expected) {
         await chat.getByLabel('Question').fill(question);
-        await button('Send').click(); await button('Send').waitFor();
-        const preview = await chat.getByLabel('Exact request').textContent();
+        await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+        const preview = (await capture()).result.body;
         assert.equal(fake.count, index, 'preview must not send');
         fake.script(answer(reply));
         await button('Send').click(); await chat.getByText(reply, { exact: true }).waitFor();
@@ -107,9 +108,7 @@ module.exports = test => {
         return wire.length;
       }
       const first = await checkTurn(0, firstQuestion, firstReply, owners);
-      await chat.getByText('Table sharing', { exact: true }).click();
-      await chat.getByRole('combobox', { name: 'Table sharing' }).selectOption('u2');
-      await button('Exclude table').click();
+      assert.deepEqual(await page.evaluate(() => api.ai.exclusions(curDoc.id, 'u2')), { ids: ['u2'] });
       const second = await checkTurn(1, 'Which tables remain?', 'Remaining catalog received.', [
         ['ZZ_I_UNCLASSIFIED_1', ['id', 'name', 'ZZ_I_COL_1']], ...owners.slice(2),
       ]);

@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
@@ -19,6 +19,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port, 'ai.localModel': 'synthetic-model' }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       await stub(app, 'showMessageBox', { response: 1 });
       await until(page, () => !!document.getElementById('ai-ask'));
@@ -41,8 +42,8 @@ module.exports = test => {
         const asked = chat.getByText(`You: ${question}`, { exact: true });
         const checkPartial = async () => {
           assert.equal(await partial.getByText('[redacted]', { exact: true }).count(), 1);
-          assert.deepEqual(await partial.locator('small,h4,strong,code').allTextContents(),
-            ['AI-generated, unverified · the local model · synthetic-model', 'Keys', 'Orchid', 'id']);
+          assert.equal(await partial.locator('header').innerText(), 'Assistant · synthetic-model');
+          assert.deepEqual(await partial.locator('h4,strong,code').allTextContents(), ['Keys', 'Orchid', 'id']);
           assert.equal(await partial.evaluate(a => a.previousElementSibling?.textContent), `You: ${question}`);
         };
         if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, `stream-${action}.png`) });
@@ -68,7 +69,7 @@ module.exports = test => {
           const next = 'Which tables have foreign keys?', fresh = 'Fresh reply only.';
           await chat.getByLabel('Question').fill(next);
           await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
-          const bytes = await chat.getByLabel('Exact request').textContent();
+          const bytes = (await capture()).result.body;
           assert.deepEqual(JSON.parse(bytes).messages.map(m => m.role), ['system', 'user']);
           assert.ok(!bytes.includes(question) && !bytes.includes(first));
           fake.script(answer(fresh));
@@ -115,7 +116,7 @@ module.exports = test => {
           await questionBox.fill(draft);
           await act.click();
           await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
-          const request = await chat.getByLabel('Exact request').textContent();
+          const request = (await capture()).result.body;
           assert.ok(request.includes(first + last) && request.includes('Make the change you suggested.'));
           assert.equal(fake.count, 1, 'preview does not send');
           fake.script(answer(JSON.stringify([{ op: 'addEntity', ref: 't', n: 'StreamFollowUp' },
@@ -184,11 +185,7 @@ module.exports = test => {
         fake.script(answer('Fresh reply only.'));
         await button('Send').click(); // approved scope: one press sends
         await answers.getByText('Fresh reply only.', { exact: true }).waitFor();
-        await button('What was sent').click();
-        const request = chat.getByLabel('Exact request');
-        await chat.getByText('Details', { exact: true }).click();
-        await request.waitFor();
-        const preview = await request.textContent();
+        const preview = (await capture()).result.body;
         for (const text of [...markers, question]) assert.ok(!preview.includes(text), `request retained ${text}`);
         const { messages } = JSON.parse(preview);
         assert.deepEqual(messages.map(m => m.role), ['system', 'user']);
@@ -197,7 +194,7 @@ module.exports = test => {
         assert.deepEqual(fake.requests[1].body, Buffer.from(preview));
         assert.equal(await watch.evaluate(stop => stop()), false, 'discarded text appeared in chat');
         assert.deepEqual(await answers.locator('p').allTextContents(), ['Fresh reply only.']);
-        console.log('E9 cancelled before final bytes: no discarded text in chat; shown request = sent bytes, one fresh question, one fresh answer');
+        console.log('E9 cancelled before final bytes: no discarded text in chat; preview matches sent bytes, one fresh question, one fresh answer');
         return;
       }
       assert.equal(await watch.evaluate(stop => stop()), false);

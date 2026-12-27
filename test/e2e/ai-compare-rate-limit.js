@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, status, huge, hang, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
@@ -35,6 +35,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       // Shorten only the local provider deadline in this disposable app.
       if (silent) await app.evaluate(() => {
@@ -67,8 +68,8 @@ module.exports = test => {
       await chat.getByLabel('Model name').fill('synthetic-model');
       const question = 'Describe the compared model';
       await chat.getByLabel('Question').fill(question);
-      await button('Send').click(); await button('Send').waitFor();
-      const preview = await chat.getByLabel('Exact request').textContent();
+      await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+      const preview = (await capture()).result.body;
       assert.ok(preview.includes(copied.n), 'preview includes the Compare copy');
       assert.equal(fake.count, 0, 'preview does not transmit');
       await button('Send').click();
@@ -104,8 +105,7 @@ module.exports = test => {
         await button('Send').click(); // same approved destination and content: one press sends once
         await chat.getByText(retry, { exact: true }).waitFor();
         assert.equal(fake.count, 2);
-        await button('What was sent').click();
-        const second = await chat.getByLabel('Exact request').textContent();
+        const second = (await capture()).result.body;
         if (silent || server) assert.equal(second, preview);
         assert.deepEqual(fake.requests[1].body, Buffer.from(second));
         await button('Collapse').click(); await chat.waitFor({ state: 'hidden' });
@@ -170,8 +170,7 @@ module.exports = test => {
       await button('Send').click(); // one press sends once
       await visibleAnswer.waitFor();
       await button('Send').waitFor();
-      await button('What was sent').click();
-      assert.equal(await chat.getByLabel('Exact request').textContent(), preview);
+      assert.equal((await capture()).result.body, preview);
       assert.equal(await visibleAnswer.count(), 1);
       assert.equal(fake.count, 2, 'one explicit resend');
       assert.deepEqual(fake.requests[1].body, Buffer.from(preview));

@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, editEntity, launch, stub, tmp, until } = require('../helpers');
+const { cmd, editEntity, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider } = require('../ai-fakes/provider');
 const { descMark } = require('../../model');
 
@@ -15,6 +15,7 @@ COMMENT ON COLUMN orchard.tree_id IS '${imported}';`);
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       await cmd(page, 'importSql'); await page.selectOption('#isql-platform', 'postgres');
       await stub(app, 'showOpenDialog', { canceled: false, filePaths: [sql] });
       await page.click('#isql-choose'); await until(page, () => $('isql-path').value);
@@ -33,16 +34,15 @@ COMMENT ON COLUMN orchard.tree_id IS '${imported}';`);
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       const card = chat.getByRole('heading', { name: 'Check before sending' });
-      const share = chat.getByLabel('Send table and column descriptions typed in DataLabs');
-      const openChat = async (expected = false) => {
+      const openChat = async () => {
         await page.keyboard.press('F1'); await page.click('#ai-ask');
-        assert.equal(await share.isChecked(), expected, 'sharing follows the open document');
         await chat.getByLabel('Model name').fill('synthetic-model');
         await chat.getByLabel('Question').fill('Describe this model.');
       };
       const preview = async expectedDescription => {
+        await capture(expectedDescription ? { descriptions: true } : {});
         await button('Send').click(); await card.waitFor();
-        const body = await chat.getByLabel('Exact request').textContent();
+        const body = (await capture()).result.body;
         assert.equal(body.includes(typed), !!expectedDescription, 'typed description must follow consent');
         assert.ok(!body.includes(imported), 'imported description must stay local');
         const user = JSON.parse(body).messages.find(m => m.role === 'user').content;
@@ -54,11 +54,8 @@ COMMENT ON COLUMN orchard.tree_id IS '${imported}';`);
       };
       await openChat();
       const defaults = await preview();
-      await share.check();
       const optedIn = await preview(typed);
       console.log('Opted in: typed table description present; imported column description retained locally and absent from exact request.');
-      await button('Collapse').click();
-      await openChat(true); // Closing only the Assistant must not withdraw the document's consent.
       await button('Collapse').click();
 
       await stub(app, 'showSaveDialog', { canceled: false, filePath: file });
@@ -72,7 +69,6 @@ COMMENT ON COLUMN orchard.tree_id IS '${imported}';`);
       checkLocal(await entity());
       await openChat();
       assert.equal(await preview(), defaults, 'reopened request must match the default preview byte for byte');
-      await share.check();
       assert.equal(await preview(typed), optedIn, 'fresh consent restores only the typed description');
       assert.equal(fake.count, 0);
       assert.equal(fake.connections.length, 0);

@@ -317,7 +317,6 @@ $('doctabs').addEventListener('keydown', ev => { if ((ev.key === 'Enter' || ev.k
 function removeDoc(d) {
   const i = docs.indexOf(d); if (i < 0) return;
   docs.splice(i, 1); const j = mru.indexOf(d); if (j >= 0) mru.splice(j, 1);
-  window.forgetAiReceipts?.(d);
   api.docClosed({ id: d.id }); api.recoveryClear({ id: d.id });
   if (d !== curDoc) { mdiRender(); return shellUpdate(); }
   window.leaveAiChat?.();

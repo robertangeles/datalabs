@@ -5,5 +5,6 @@
 - One box. Enter sends, Shift+Enter adds a line. The message shows in the thread at once; if it gets no answer it goes back in the box.
 - Ordinary or unclear messages are questions, never a mode choice. A plain Local question on a new blank model goes straight through without a check card. A plain hosted question uses the main dialog as its one check. Keep the check for model data, custom instructions, warnings, first edits and changed destinations or disclosures. Within that approval, one press sends; hosted requests still need the main dialog.
 - The line under the box always says where Enter sends.
+- Chat shows the conversation and the destination, nothing about how the request is built.
 - While a request is up, hide settings that cannot be changed. Never hide consent, warnings, review or Undo.
 - A second click or key repeat never confirms or cancels what the first one opened.

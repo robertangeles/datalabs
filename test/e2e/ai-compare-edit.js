@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
@@ -16,6 +16,7 @@ module.exports = test => {
       const channel = 'ai:send';
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud, ER_TEST_IPC_DELAY: JSON.stringify({ [channel]: 'gate' }) } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       await app.evaluate((_, ch) => process.__ipcGate(ch, false), channel);
       page.setDefaultTimeout(8000);
       await stub(app, 'showOpenDialog', { canceled: false, filePaths: [dest] });
@@ -144,8 +145,7 @@ module.exports = test => {
       await chat.getByLabel('Question').fill('What is in the diagram now?'); await button('Send').click();
       await chat.getByText(now, { exact: true }).waitFor();
       assert.equal(fake.count, sent + 1, 'one press, one request');
-      await button('What was sent').click();
-      const newBytes = await chat.getByLabel('Exact request').textContent();
+      const newBytes = (await capture()).result.body;
       assert.deepEqual(fake.requests.at(-1).body, Buffer.from(newBytes));
       assert.match(newBytes, /What is in the diagram now/);
       assert.doesNotMatch(newBytes, /before the layout move|still describes the diagram/);

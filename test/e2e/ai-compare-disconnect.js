@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, dropMidBody, badContentType, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
@@ -21,6 +21,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       await stub(app, 'showOpenDialog', { canceled: false, filePaths: [dest] });
       await cmd(page, 'open'); await until(page, file => cur === file, dest);
@@ -43,13 +44,13 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       const question = chat.getByLabel('Question'), prompt = 'Describe the compared model';
-      const answers = chat.locator('.ai-answer'), preview = chat.getByLabel('Exact request');
+      const answers = chat.locator('.ai-answer');
       const audit = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(JSON.parse).filter(row => row.req);
       const prefix = response.kind === 'drop' ? 'disconnect' : 'content-type';
       const shot = async name => { if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, `e8-${prefix}-${name}.png`) }); };
       await chat.getByLabel('Model name').fill('synthetic-model'); await question.fill(prompt);
-      await button('Send').click(); await button('Send').waitFor();
-      const reviewed = await preview.textContent();
+      await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+      const reviewed = (await capture()).result.body;
       assert.ok(reviewed.includes(copied.n), 'preview includes the Compare copy');
       assert.equal(fake.connections.length, 0, 'preview did not connect');
       await button('Send').click();
@@ -75,8 +76,7 @@ module.exports = test => {
       assert.equal(fake.count, 1, 'no resend before the user presses Send');
       await button('Send').click(); // same approved destination and content: one press sends once
       await answers.getByText(complete, { exact: true }).waitFor();
-      await button('What was sent').click();
-      assert.equal(await preview.textContent(), reviewed, 'failed turn did not enter history');
+      assert.equal((await capture()).result.body, reviewed, 'failed turn did not enter history');
       assert.equal(await answers.count(), 1);
       assert.ok(!(await chat.textContent()).includes(rejected));
       assert.equal(await page.locator('#ai-review').isVisible(), false);

@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { launch, tmp, until } = require('../helpers');
+const { launch, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, assertOnlyModelDiscovery, answer, status } = require('../ai-fakes/provider');
 
 module.exports = test => {
@@ -8,12 +8,13 @@ module.exports = test => {
     const checked = new Date().toISOString().slice(0, 10), sourceUrl = 'https://example.invalid/local-terms';
     const terms = version => ({ version, checked, sourceUrl, text: `Synthetic training rule ${version}.\nSynthetic retention rule ${version}.` });
     const saved = () => JSON.parse(fs.readFileSync(file, 'utf8'))['ai.terms'].local;
-    let app;
+    let app, capture;
     try {
       fs.writeFileSync(file, JSON.stringify({ 'ai.localPort': fake.port, 'ai.localModel': 'synthetic-model' }));
       const start = async version => {
         const { app: launched, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud, ER_TEST_LOCAL_TERMS: JSON.stringify(terms(version)) } });
         app = launched;
+        capture = await trackAiPreviews(app);
         page.setDefaultTimeout(5000);
         await app.evaluate(({ dialog }, hold) => {
           process.__termsPrompts = [];
@@ -44,7 +45,7 @@ module.exports = test => {
       };
       const send = async ({ chat, button, card }, question, reply, count) => {
         await card.waitFor();
-        const exact = await chat.getByLabel('Exact request').textContent();
+        const exact = (await capture()).result.body;
         assert.ok(exact.includes(question));
         expectTraffic(count - 1);
         fake.script(answer(reply));
@@ -62,8 +63,7 @@ module.exports = test => {
         await chat.getByText(reply, { exact: true }).waitFor();
         expectTraffic(count);
         assert.equal(await card.count(), 0);
-        await button('What was sent').click();
-        const exact = await chat.getByLabel('Exact request').textContent();
+        const exact = (await capture()).result.body;
         assert.ok(exact.includes(question));
         assert.deepEqual(fake.requests.at(-1).body, Buffer.from(exact));
       };

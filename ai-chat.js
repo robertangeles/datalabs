@@ -31,7 +31,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     if (code) blocks.push(el('pre', { textContent: code.join('\n') }));
     return el('article', { className: 'ai-answer' },
-      el('header', {}, el('b', { textContent: 'Assistant:' }), ' ', el('small', { textContent: source })), ...blocks);
+      el('header', {}, el('b', { textContent: 'Assistant' }), el('small', { textContent: ` · ${source}` })), ...blocks);
   }
   // shortcut: recognize clear English requests locally; ask rather than guessing at the rest.
   function inferIntent(text) {
@@ -98,7 +98,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     options(hosted, 'Choose a model', catalogModels.map(m => el('option', { value: m.id, textContent: m.name })));
     hosted.value = catalogModels.find(m => m.id === lastModel.get(id))?.id || (catalogModels.length === 1 ? catalogModels[0].id : '');
     hosted.disabled = !stop.hidden; search.hidden = catalogModels.length <= 20;
-    catalogStatus.textContent = `Models listed by ${name}. Not tested until you send.`;
+    catalogStatus.textContent = '';
     modelChanged();
   }
   fixCatalog.onclick = e => { if (e.isTrusted) fixCatalog.textContent === 'Try again' ? void refreshModels() : window.openAiKeySetup(provider.value); };
@@ -113,91 +113,31 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     keys.delete(id); lastModel.delete(id);
     if (doc && provider.value === id) { if (!stop.hidden) cancel(); void refreshModels(); }
   });
-  const question = el('textarea', { ariaLabel: 'Question', placeholder: 'Ask about the model or describe a change', rows: 2 });
+  const question = el('textarea', { ariaLabel: 'Question', placeholder: 'Ask about your project', rows: 2 });
   question.style.cssText = 'field-sizing:content;max-height:9.5em;resize:none';
-  const body = el('pre', { tabIndex: 0, ariaLabel: 'Exact request' }), size = el('p', {}), destination = el('p', { id: 'ai-chat-destination' }), intent = el('p', {});
+  const destination = el('p', { id: 'ai-chat-destination' });
   const unsorted = el('p', { id: 'ai-unclassified' }), held = el('p', { id: 'ai-held' }), described = el('p', { id: 'ai-descriptions' });
   const exception = el('p', {});
-  const heading = el('h4', {}), summary = el('summary', { textContent: 'Details' });
-  const personal = el('pre', {}), personalNote = el('p', { textContent: 'Model Personality, sent before your question:' });
+  const heading = el('h4', { tabIndex: -1 });
+  const personal = el('pre', {}), personalNote = el('p', { textContent: 'Includes Model Personality' });
   const editPersonal = button('Edit Model Personality', () => window.editAiPersonality?.());
   personal.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;user-select:text';
-  const details = el('details', {}, summary, size, personalNote, personal, editPersonal, body);
-  const review = el('div', {}, heading, destination, intent, exception, held, unsorted, described, details);
+  const review = el('div', {}, heading, destination, exception, held, unsorted, described, personalNote, personal, editPersonal);
   review.style.overflowWrap = 'anywhere';
-  // Off by default, kept per open model: a replaced model is a new M.e, so it starts off again.
-  const shared = new WeakSet(), share = el('input', { type: 'checkbox', onchange: () => { shared[share.checked ? 'add' : 'delete'](M.e); } });
-  const shareRow = el('label', { className: 'chk' }, share, ' Send table and column descriptions typed in DataLabs');
-  const table = el('select', { ariaLabel: 'Table sharing' });
-  let excluded = new Set();
-  const exclude = button('Exclude table', async e => {
-    if (!e.isTrusted || !table.value) return;
-    const mine = ++step, target = doc;
-    show('busy');
-    const r = await call(() => api.ai.exclusions(target.id, table.value));
-    if (mine !== step || target !== curDoc) return;
-    if (!r.ids) return show('idle', r.error);
-    refreshTables(r.ids);
-    show('idle', 'Table excluded from Assistant requests until you close this model.');
-  });
-  const once = button('Preview with this table once', e => { if (e.isTrusted) void preview(table.value); });
-  const sharing = el('details', {}, el('summary', { textContent: 'Table sharing' }), table, exclude, once);
-  function tableButtons() {
-    exclude.hidden = !table.value || excluded.has(table.value);
-    once.hidden = !excluded.has(table.value);
-  }
-  table.onchange = tableButtons;
-  function refreshTables(ids) {
-    const value = table.value;
-    excluded = new Set(ids);
-    const eligible = aiView(M).e.filter(e => !e.aiUnknown && !aiMarked(e.sec));
-    table.replaceChildren(el('option', { value: '', textContent: 'Choose a table' }), ...eligible.map(e =>
-      el('option', { value: e.id, textContent: `${e.n}${excluded.has(e.id) ? ' (excluded)' : ''}` })));
-    table.value = eligible.some(e => e.id === value) ? value : '';
-    sharing.hidden = !eligible.length;
-    tableButtons();
-  }
   // A double click must not confirm the card that its first click opened.
   const ask = button('Send', e => e.isTrusted && submit()), sendIt = button('Send', e => e.isTrusted && e.detail < 2 && send()), stop = button('Cancel', e => e.detail < 2 && cancel()); // a double click on Send lands here
-  const submit = () => !ask.hidden && !ask.disabled && preview(undefined, undefined, true);
+  const submit = () => !ask.hidden && !ask.disabled && preview();
   question.onkeydown = e => {
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || !e.isTrusted) return;
     e.preventDefault();
     if (!e.repeat) submit();
   };
-  // Under the box: where Enter sends, and what the last request held.
-  const where = el('span', {}), wasSent = button('What was sent', () => {
-    const receipt = lastSent.get(doc);
-    if (!receipt || receipt.provider !== provider.value || !sendIt.hidden && !sendIt.disabled) return;
-    review.hidden = !review.hidden;
-    if (!review.hidden) { renderCard(receipt, 'Request summary'); review.scrollIntoView({ block: 'nearest' }); }
-  });
-  const line = el('p', { id: 'ai-chat-line' }, where, ' ', wasSent);
+  const line = el('p', { id: 'ai-chat-line' });
   line.style.cssText = 'margin:4px 0 0;font-size:12px';
-  wasSent.style.cssText = 'font-size:12px;padding:0;border:0;background:none;text-decoration:underline';
-  const settings = el('div', {}); // what only matters before sending: out of the way while a request is up
-  const lastSent = new WeakMap(), sending = new Map();
-  window.forgetAiReceipts = target => {
-    lastSent.delete(target);
-    for (const [id, receipt] of sending) if (receipt.doc === target) sending.delete(id);
-  };
-  // Broker cancellation drains for up to one second. Allow late IPC without holding failed previews indefinitely.
-  function expireReceipt(id) { setTimeout(() => sending.delete(id), 2000); }
-  function recordSent(id) {
-    const receipt = sending.get(id);
-    if (!receipt) return;
-    sending.delete(id);
-    if (lastSent.get(receipt.doc)?.order > receipt.order) return;
-    lastSent.set(receipt.doc, receipt);
-    if (stream?.id === id) stream.awaitingApproval = false;
-    if (doc === receipt.doc) { if (!previewId || previewId === id) review.hidden = true; drawLine(); }
-    if (stream?.id === id && !stream.partial) said.textContent = stream.waiting;
-  }
-  api.ai.onSent(recordSent);
+  api.ai.onSent(id => { if (stream && stream.id === id && !stream.partial) said.textContent = stream.waiting; });
   ask.className = sendIt.className = 'primary'; sendIt.setAttribute('aria-describedby', destination.id);
   const reopen = Object.assign(button('AI Assistant', () => open()), { id: 'ai-chat-reopen' });
   const collapse = Object.assign(button('»', () => { dlg.close(); reopen.focus(); }), { ariaLabel: 'Collapse' });
-  body.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;padding:0 4px 4px 0';
 
   // The message shows in the thread at once and leaves the box; anything that ends without an answer puts it back.
   let pending = null; // { node, text, fromBox }
@@ -216,16 +156,13 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   }
   function drawLine() {
     const to = !provider.value ? '' : provider.value === 'local' ? 'On this computer' : `External · ${AI_HOSTED[provider.value]}`;
-    const sent = doc && lastSent.get(doc), awaitingApproval = stream?.awaitingApproval;
-    const receipt = !awaitingApproval && sent?.provider === provider.value ? sent : null;
-    where.textContent = to && [modelName(), to, receipt?.r.objects > 0 ? `last sent ${receipt.text}` : ''].filter(Boolean).join(' · ');
-    wasSent.hidden = !receipt;
+    line.textContent = to && [modelName(), to].filter(Boolean).join(' · ');
   }
   // idle: edit and send. review: the form is locked, so what the card shows is what Send sends. busy: waiting for main.
   function show(state, message = '') {
     if (state === 'idle') { asking = null; restore(); }
     ask.textContent = retries.get(doc)?.text === question.value ? 'Try again' : 'Send';
-    for (const c of [provider, model, search, fixCatalog, share, table, exclude, once, ...turns.querySelectorAll('button')]) c.disabled = state !== 'idle';
+    for (const c of [provider, model, search, fixCatalog, ...turns.querySelectorAll('button')]) c.disabled = state !== 'idle';
     hosted.disabled = state !== 'idle' || !catalogId;
     question.readOnly = state !== 'idle'; // not disabled: focus stays, so a second Enter lands here and does nothing
     ask.hidden = state !== 'idle'; modelChanged();
@@ -233,7 +170,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     review.hidden = state !== 'review';
     // Keep Send in place while waiting so a second click cannot land on Stop or Help.
     sendIt.hidden = state === 'idle'; sendIt.disabled = state !== 'review';
-    settings.hidden = state !== 'idle'; line.hidden = state === 'review'; // the card says it
+    line.hidden = state === 'review'; // the card says it
     stop.hidden = state === 'idle'; stop.textContent = state === 'busy' ? 'Stop' : 'Cancel';
     drawLine();
     reopen.textContent = `AI Assistant${state === 'busy' ? ' · waiting' : state === 'review' || deferred ? ' · review' : ''}`;
@@ -241,8 +178,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   }
   const call = async run => { try { return await run() || {}; } catch { return { error: 'The request failed.' }; } };
 
-  // direct: the user pressed Enter or Send, so an already approved destination and content goes straight out.
-  async function preview(shareOnce, written, direct) {
+  async function preview(written) {
     const mine = ++step, chosen = modelName();
     if (!chosen || cloud() && !catalogId) return show('idle', cloud() ? 'Choose a model first.' : 'Type the model name first.');
     const text = written ?? question.value;
@@ -251,7 +187,6 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const requestMode = (followUp && 'propose') || (text === handed?.text && handed.mode) ||
       (starter && text.startsWith(starter) && starterMode) || inferIntent(text);
     const change = requestMode === 'propose';
-    if (shareOnce && change) return show('idle', 'Only read-only questions can include a table for one request.');
     if (change && !OPTS.cur['undo.max']) return show('idle', 'Turn Undo on in Options first.');
     const id = provider.value, version = window.AI_CARDS[id]?.version;
     previewId = '';
@@ -266,7 +201,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     base = change ? snap() : null; // the model the proposal is made against
     const r = await call(() => api.ai.preview({ docId: doc.id, model: change ? JSON.parse(base) : aiView(M), provider: id, modelName: chosen, mode: requestMode,
-      ...(cloud() && { catalogId }), ...(change && { namespace: VIEW }), question: text, descriptions: share.checked, ...(shareOnce && { shareOnce }) }));
+      ...(cloud() && { catalogId }), ...(change && { namespace: VIEW }), question: text, descriptions: false }));
     if (mine !== step) return;
     if (!r.previewId) { show('idle', r.error); if (r.error?.startsWith('Model list changed')) void refreshModels(); return; }
     notice.textContent = r.historyDropped ? AI_RESTARTED : '';
@@ -280,31 +215,26 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     previewId = r.previewId;
     const n = r.unclassified.length;
-    const to = `To: ${chosen}, ${id === 'local' ? 'on this computer' : `${AI_HOSTED[id]} (external service)`}${r.personality ? ' · Model Personality' : ''}`;
-    asking = { doc, r, change, to, text: `${r.objects} ${r.objects === 1 ? 'object' : 'objects'}${n ? `, ${n} unclassified ${n === 1 ? 'table' : 'tables'}` : ''}${r.personality ? ', Model Personality' : ''}`, provider: id };
+    const to = `To: ${chosen}, ${id === 'local' ? 'on this computer' : `${AI_HOSTED[id]} (external service)`}`;
+    asking = { r, provider: id };
     // A plain hosted question has nothing to check in the panel: main's dialog is the one approval.
     const plainHosted = id !== 'local' && !change && r.modelOmitted && !r.warning && !n && !r.unknown && !r.exception && !r.historyDropped && !r.descriptions && !r.personality;
     const plainLocal = r.firstLocal && !handed && !(starter && text.startsWith(starter));
-    if (direct && (r.approved || plainHosted || plainLocal) && !pending.retry) return send();
-    renderCard(asking, 'Check before sending');
+    if ((r.approved || plainHosted || plainLocal) && !pending.retry) return send();
+    renderCard(r, to);
     show('review', r.warning);
-    body.scrollTop = 0;
     pending.node.scrollIntoView({ block: 'start' });
     review.scrollIntoView({ block: 'nearest' });
-    if (dlg.contains(document.activeElement)) summary.focus({ preventScroll: true }); // a second Enter opens Details, never Send
+    if (dlg.contains(document.activeElement)) heading.focus({ preventScroll: true }); // a second Enter never confirms
   }
 
-  function renderCard({ r, change, to }, title) {
+  function renderCard(r, to) {
     const n = r.unclassified.length;
     destination.textContent = to;
     personal.textContent = r.personality ?? ''; personal.hidden = personalNote.hidden = editPersonal.hidden = !r.personality;
-    intent.textContent = change ? 'You are asking for changes. You review them before anything changes.' : 'You are asking a question. Your model will not change.';
-    heading.textContent = title;
-    details.open = false;
-    size.textContent = `${r.localEndpoint ? `${r.localEndpoint} · ` : ''}${r.bytes} bytes, about ${r.estimatedTokens} tokens.`;
+    heading.textContent = 'Check before sending';
     exception.hidden = !r.exception;
     exception.textContent = r.exception ? `Included for this request only: ${r.exception} (structure only).` : '';
-    body.textContent = r.body;
     unsorted.hidden = !n;
     unsorted.textContent = `Included without classification (${n} ${n === 1 ? 'table' : 'tables'}): ${r.unclassified.join(', ')}`;
     held.hidden = !r.unknown;
@@ -318,7 +248,6 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
 
   const retries = new WeakMap();
   let stream;
-  const replySource = () => `AI-generated, unverified · ${provider.selectedOptions[0].textContent} · ${modelName()}`;
   function interrupt(partial, label) {
     const marker = el('b', { textContent: label });
     partial.append(marker);
@@ -332,7 +261,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (!stream || stream.doc !== doc || doc !== curDoc || doc.id !== docId || stream.id !== id || stream.step !== step || !text.trim()) return;
     const { partial } = stream;
     const pane = turns.parentElement, follow = !partial || pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24;
-    const article = formatAnswer(text, replySource());
+    const article = formatAnswer(text, modelName());
     if (partial) partial.replaceWith(article);
     else {
       review.hidden = true;
@@ -349,22 +278,17 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const mine = ++step, id = previewId;
     const sentDoc = doc, sentView = VIEW, sentRevision = editorRevision, sentModel = snap();
     const chosen = modelName(), waiting = `Waiting for ${chosen}…`, awaitingApproval = asking.provider !== 'local' || !!asking.r.exception;
-    const active = stream = { doc: sentDoc, id, step: mine, partial: null, waiting, awaitingApproval };
+    const active = stream = { doc: sentDoc, id, step: mine, partial: null, waiting };
     const current = () => mine === step && doc === sentDoc && curDoc === sentDoc;
     const unchanged = () => curDoc === sentDoc && VIEW === sentView && editorRevision === sentRevision && snap() === sentModel;
     const stale = () => { void call(() => api.ai.cancel(sentDoc.id)); show('idle', 'The model changed. Send it again.'); };
-    const source = replySource();
+    const source = `AI-generated, unverified · ${provider.selectedOptions[0].textContent} · ${chosen}`;
     // Main can still require confirmation or refuse the request before transmission.
-    sending.set(id, { ...asking, order: mine });
     // Main's dialog comes first for hosted sends and one-time exceptions; onSent says the request has left.
     show('busy', awaitingApproval ? 'Waiting for your approval. Nothing has been sent.' : waiting);
     question.focus();
     const r = await call(() => api.ai.send(sentDoc.id, id));
-    if (typeof r.answer === 'string' || r.proposalId) {
-      if (current() && cloud()) lastModel.set(provider.value, chosen);
-      recordSent(id); // reply IPC can beat the sent notification
-    }
-    else if (sending.has(id)) expireReceipt(id);
+    if ((typeof r.answer === 'string' || r.proposalId) && current() && cloud()) lastModel.set(provider.value, chosen);
     if (stream !== active || !current()) return;
     const { partial } = active;
     stream = null;
@@ -385,10 +309,10 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       return;
     }
     if (typeof r.answer !== 'string') return show('idle', [r.error, r.warning].filter(Boolean).join(' '));
-    const { node: you } = keep(), reply = formatAnswer(r.answer, source);
+    const { node: you } = keep(), reply = formatAnswer(r.answer, chosen);
     const pane = turns.parentElement, follow = !!partial && pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24;
     chats.get(doc).querySelector('.ai-act')?.remove(); // only the latest suggestion can be acted on
-    if (!moved) reply.append(Object.assign(button('Turn into model changes', e => { if (e.isTrusted) void preview(undefined, FOLLOW_UP, true); }), { className: 'ai-act', disabled: true }));
+    if (!moved) reply.append(Object.assign(button('Turn into model changes', e => { if (e.isTrusted) void preview(FOLLOW_UP); }), { className: 'ai-act', disabled: true }));
     if (partial) partial.replaceWith(reply);
     else chats.get(doc).append(reply);
     retries.delete(doc);
@@ -490,8 +414,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   } },
     el('header', {}, el('h3', { textContent: 'AI Assistant' }), Object.assign(button('?', () => openDialogHelp('ai-chat')), { ariaLabel: 'Help' }), collapse), picker,
     el('div', { className: 'ai-chat-content', role: 'region', tabIndex: 0, ariaLabel: 'Assistant conversation' }, notice, turns, review), said,
-    el('footer', {}, question, line, settings, el('menu', {}, ask, sendIt, stop)));
-  settings.append(shareRow, sharing);
+    el('footer', {}, question, line, el('menu', {}, ask, sendIt, stop)));
   $('main').append(dlg, reopen); reopen.setAttribute('aria-controls', dlg.id);
   document.head.append(el('link', { rel: 'stylesheet', href: 'ai-review-dialog.css' }));
 
@@ -530,7 +453,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   window.hasAiChat = () => chats.has(curDoc);
   window.leaveAiChat = (replace = false) => {
     closeChat(false);
-    if (replace) { chats.delete(curDoc); drafts.delete(curDoc); window.forgetAiReceipts(curDoc); }
+    if (replace) { chats.delete(curDoc); drafts.delete(curDoc); }
     else if (doc === curDoc) drafts.set(doc, [question.value, starterMode, starter, seen, own]);
     doc = undefined;
     turns.replaceChildren();
@@ -539,14 +462,14 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
 
   function showChat() {
     dlg.show();
-    (stop.hidden ? (!provider.value ? provider : provider.value === 'local' && !model.value ? model : question) : sendIt.disabled ? question : summary).focus();
+    (stop.hidden ? (!provider.value ? provider : provider.value === 'local' && !model.value ? model : question) : sendIt.disabled ? question : heading).focus();
   }
 
   // start: Guide me's { mode, question, done }. It fills the form and never sends; done runs when the chat closes.
   async function open(start, preferred) {
     if (!docs.includes(curDoc)) return;
     const target = curDoc, mine = step;
-    const [saved, holds] = await Promise.all([api.optionsGet(), call(() => api.ai.exclusions(target.id))]);
+    const saved = await api.optionsGet();
     if (target !== curDoc || mine !== step || (!saved['ai.on'] && (saved['ai.disclosure'] || saved['ai.unsaved']))) return;
     document.documentElement.toggleAttribute('data-ai-on', !!saved['ai.on']);
     const was = provider.value;
@@ -556,9 +479,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (doc === target && !stop.hidden && !replacePreview) { showChat(); return; } // keep a send or an unmodified preview in place
     if (doc !== target) {
       [question.value, starterMode, starter, seen, own] = drafts.get(target) || ['', '', '', '', ''];
-      notice.textContent = table.value = ''; sharing.open = false; doc = target;
+      notice.textContent = ''; doc = target;
     }
-    refreshTables(holds.ids || []);
     if (start) { // swap Guide me's last starter text for the new one, and keep what the user typed
       if (handed && question.value === handed.text) question.value = handed.draft;
       answered = handed = null;
@@ -568,7 +490,6 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     if (!chats.has(doc)) chats.set(doc, el('div', {}));
     turns.replaceChildren(chats.get(doc));
-    share.checked = shared.has(M.e);
     acceptedTerms = { ...(saved['ai.on'] && saved['ai.terms']) };
     const ids = ['local', ...Object.keys(AI_HOSTED)].filter(id => acceptedTerms[id]);
     for (const id of ids) if (id !== 'local' && !keys.has(id)) keys.set(id, await call(() => api.ai.status(id)));

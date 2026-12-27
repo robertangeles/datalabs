@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { launch, tmp, until, cmd } = require('../helpers');
+const { launch, tmp, trackAiPreviews, until, cmd } = require('../helpers');
 const { createBroker } = require('../../ai-install-broker');
 const { PROVIDER_TERMS } = require('../../ai-providers');
 const { disclosureVersion } = require('../../options-store');
@@ -71,6 +71,7 @@ module.exports = test => {
       const legacy = path.join(home, 'secrets.json'), before = fs.readFileSync(legacy);
       const { app: preview, page } = await launch(home, { env: { ...env, ARCHOS_AI_SINGLE_INSTALL: '1', ARCHOS_AI_SINGLE_OPENROUTER: '1' }, msgbox: [1] });
       app = preview;
+      const capture = await trackAiPreviews(app);
       await app.evaluate((_, socket) => {
         const fs = process.getBuiltinModule('node:fs'), net = process.getBuiltinModule('node:net');
         const exists = fs.existsSync, connect = net.createConnection;
@@ -105,9 +106,8 @@ module.exports = test => {
       const chat = page.locator('#ai-chat'), question = chat.getByLabel('Question'), model = chat.getByLabel('Model', { exact: true });
       const picker = chat.getByLabel('Provider');
       assert.equal(await picker.inputValue(), provider);
-      const card = chat.getByRole('heading', { name: 'Check before sending' }), request = chat.getByLabel('Exact request');
-      const review = async text => { await question.fill(text); await question.press('Enter'); await card.waitFor(); return request.textContent(); };
-      const receipt = button(chat, 'What was sent');
+      const card = chat.getByRole('heading', { name: 'Check before sending' });
+      const review = async text => { await question.fill(text); await question.press('Enter'); await card.waitFor(); return (await capture()).result.body; };
       await model.selectOption('fixture/model');
       await app.evaluate(({ dialog }) => {
         globalThis.fixtureConfirmations = [];
@@ -117,7 +117,6 @@ module.exports = test => {
       await question.press('Enter'); assert.equal(requests.length, 0);
       await button(chat, 'Send').click(); await chat.getByText('Not sent. Nothing left this computer.').waitFor();
       assert.equal(requests.length, 0);
-      assert.equal(await receipt.isVisible(), false);
       const body = await review('Describe the schema');
       await button(chat, 'Send').click(); await chat.getByText('Synthetic answer from OpenRouter.').waitFor();
       assert.deepEqual(requests, [{ id: provider, path: '/api/v1/chat/completions', body, host: 'openrouter.ai', correctKey: true }]);
@@ -128,8 +127,6 @@ module.exports = test => {
       await chat.getByText(/provider refused the API key/).waitFor(); assert.equal(requests.length, 2);
       assert.ok(!(await chat.innerText()).includes(brokerKey));
       assert.equal(await question.inputValue(), 'What is a primary key?');
-      await receipt.click();
-      assert.equal(await request.textContent(), refusedBody, 'a written 401 replaces the prior receipt');
       assert.equal(requests[1].body, refusedBody);
       assert.deepEqual(await picker.locator('option:not([value=""])').evaluateAll(nodes => nodes.map(node => node.value)), [provider]);
       for (const id of ['anthropic', 'openai', 'google', 'xai', 'local']) assert.deepEqual(
@@ -137,7 +134,6 @@ module.exports = test => {
       await page.evaluate(() => CMDS.askAssistant());
       for (const id of ['anthropic', 'openai', 'google', 'xai', 'local']) {
         await picker.selectOption(id);
-        assert.equal(await receipt.isVisible(), false);
       }
       assert.equal(requests.length, 2, 'switching does not send or retry');
     } finally { await app?.close(); await broker.close(); }

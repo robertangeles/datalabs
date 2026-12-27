@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { launch, stub, tmp, until } = require('../helpers');
+const { launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
@@ -16,6 +16,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       const command = id => page.evaluate(i => CMDS[i](), id);
       await stub(app, 'showOpenDialog', { canceled: false, filePaths: [dest] });
@@ -53,7 +54,7 @@ module.exports = test => {
         await card.waitFor().catch(async error => {
           throw new Error(`No sendable preview: ${(await chat.getByRole('status').allTextContents()).filter(Boolean).join(' ')}`, { cause: error });
         });
-        return chat.getByLabel('Exact request').textContent();
+        return (await capture()).result.body;
       };
       const firstQuestion = `What are the columns in ${copied}?`;
       const firstAnswer = `${copied} has one column.`;
@@ -87,8 +88,7 @@ module.exports = test => {
       assert.equal(await card.count(), 0);
       assert.equal(await notice.count(), 0);
       assert.equal(fake.count, 2, 'confirmation sends exactly once');
-      await button('What was sent').click();
-      assert.equal(await chat.getByLabel('Exact request').textContent(), second);
+      assert.equal((await capture()).result.body, second);
       const updated = fake.requests[1].body;
       assert.deepEqual(updated, Buffer.from(second));
       const messages = JSON.parse(updated).messages;
