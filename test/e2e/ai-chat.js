@@ -477,7 +477,7 @@ module.exports = test => {
       const focusedQuestion = { target: 'Question', ring: true };
       assert.deepStrictEqual({ Reject: rejectFocus, Escape: escapeFocus }, { Reject: focusedQuestion, Escape: focusedQuestion });
       await page.keyboard.press('End'); await page.keyboard.type('!');
-      assert.strictEqual(await question.inputValue(), `${proposalQuestion}!`);
+      assert.strictEqual(await question.inputValue(), '!'); // the sent question is in the thread, not the box
 
       // A model that changed under the review is not overwritten
       await propose();

@@ -240,7 +240,7 @@ module.exports = test => {
         await chat.getByText('Cancelled. Nothing was sent.', { exact: true }).waitFor();
         assert.equal(await model.inputValue(), localModel);
         assert.equal(await question.inputValue(), nextQuestion);
-        assert.equal(await button(chat, 'Send').isVisible(), false);
+        assert.equal(await card.isVisible(), false);
         assert.deepEqual([local.count, hosted.count], [localTurns + 2, 0], 'only discovery and the fixed Local probe ran');
         assert.deepEqual(JSON.parse(local.requests.at(-1).body).messages, [{ role: 'user', content: 'Reply OK.' }]);
         await shot('after');
