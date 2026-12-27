@@ -81,35 +81,44 @@
   const pCount = el('small'), pStatus = el('p', { role: 'status' }), pOn = el('div'), pOff = el('div', { hidden: true }), pBar = el('div');
   const pButton = (textContent, onclick) => el('button', { type: 'button', textContent, onclick });
   const pSave = pButton('Save', () => pStore(pBox.value, 'Saved.')), pUndo = pButton('Undo save', () => pStore(pUndoTo, 'Save undone.'));
-  const pDiscard = pButton('Discard changes', () => { pBox.value = pSaved ?? ''; pRestored = false; pMsg = ''; paintP(); });
-  const pRestore = pButton('Restore default', () => { pBox.value = ''; pRestored = true; pMsg = 'Default restored in the box. Save to apply.'; paintP(); });
+  const pDiscard = pButton('Discard changes', () => { pBox.value = pSaved ?? ''; pRestored = false; pMsg = ''; paintP(); pBox.focus(); });
+  const pRestore = pButton('Restore default', () => { pBox.value = ''; pRestored = true; pMsg = 'Default restored in the box. Save to apply.'; pError = false; paintP(); });
   pBar.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center'; pBox.style.cssText = 'width:100%;box-sizing:border-box';
   pBar.append(pSave, pDiscard, pRestore, pUndo);
   pOn.append(el('p', { textContent: 'Model Personality' }), el('p', { className: 'hint', textContent: 'Tell the assistant how you work: tone, detail and naming habits. It applies to all your documents. It cannot change what is shared, or skip your approval or Undo.' }),
     pBox, pCount, pStatus, pBar, el('p', { className: 'hint', textContent: 'Saved on this computer. Sent with each question to the model you chose. Do not include passwords or keys.' }));
   pOff.append(...needsAssistant()); personal.append(pOn, pOff);
   let pSaved = '', pReady = false, pBusy = false, pRestored = false, pUndoTo = null, pMsg = '', pAsked = 0; // pSaved null: the stored text is unreadable
+  let pError = false;
   const pDirty = () => pReady && (pBox.value !== (pSaved ?? '') || (pSaved === null && pRestored));
   const paintP = () => {
     const n = pBox.value.length, over = n > MAX, dirty = pDirty();
-    pCount.textContent = `${n} / ${MAX}`; pCount.style.color = over ? 'red' : '';
+    pCount.textContent = `${n} / ${MAX}`; pCount.classList.toggle('err', over);
     pBox.disabled = !pReady || pBusy; pSave.disabled = pBusy || !dirty || over; pDiscard.disabled = pBusy || !dirty; pUndo.hidden = pUndoTo === null || dirty;
     pUndo.disabled = pBusy; pRestore.disabled = pBusy || !pReady;
     pStatus.textContent = !pReady ? 'Loading…' : pMsg || (over ? 'Keep it to 2000 characters or fewer.' : '')
       || (pSaved === null ? 'Your saved Model Personality could not be read. It is not being sent.' : pSaved === '' ? 'Not set. Nothing extra is sent.' : '');
+    pStatus.classList.toggle('err', pReady && (pMsg ? pError : over || pSaved === null));
   };
   pBox.oninput = () => { pMsg = ''; paintP(); };
   const pStore = async (text, msg) => {
     if (pBusy) return;
+    const control = document.activeElement;
     pBusy = true; paintP(); const mine = pAsked;
     try {
       const r = await api.ai.setPersonality(text).catch(() => ({ error: FAILED }));
       if (mine !== pAsked) { if (typeof r.text === 'string') window.aiPersonalityChanged?.(); return; }
-      if (typeof r.text !== 'string') { pMsg = r.error === 'off' ? FAILED : r.error; return; }
+      if (typeof r.text !== 'string') { pMsg = r.error === 'off' ? FAILED : r.error; pError = true; return; }
       const changed = r.text !== pSaved;
       pUndoTo = msg === 'Saved.' ? pSaved : null; pSaved = pBox.value = r.text; pRestored = false; pMsg = msg; // shown from main's reread, not the box
+      pError = false;
       if (changed) window.aiPersonalityChanged?.();
-    } finally { if (mine === pAsked) { pBusy = false; paintP(); } }
+    } finally {
+      if (mine === pAsked) {
+        pBusy = false; paintP();
+        if (document.activeElement === document.body || document.activeElement === control) pBox.focus();
+      }
+    }
   };
   const pLoad = async () => {
     if (pReady) return;
@@ -121,7 +130,7 @@
   // OK, here and in Use local model, may not drop an unsaved draft.
   window.aiDraftBlocks = () => {
     if (!pDirty() && !pBusy) return false;
-    pMsg = 'Save or discard your changes first.';
+    pMsg = 'Save or discard your changes first.'; pError = true;
     if (optPage !== 'ai') { optPage = 'ai'; optRender(); }
     select(3, true); paintP(); return true;
   };
