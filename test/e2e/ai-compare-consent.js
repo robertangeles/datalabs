@@ -6,8 +6,8 @@ const { build } = require('../../ai-payload');
 const { redactQuestion } = require('../../ai-redact');
 
 module.exports = test => {
-  test('ai consent E6: DR-4 private metadata stays local; reopening a compared model resets description sharing; DR-15 switch off clears history; DR-17 protects unsent descriptions', async () => {
-    const ud = tmp(), dest = path.join(ud, 'dest.erm'), source = path.join(ud, 'source.erm');
+  test('ai consent E6: DR-4 private metadata stays local; reopening a compared model resets description sharing; DR-15 switch off clears history only in that chat; DR-17 protects unsent descriptions', async () => {
+    const ud = tmp(), dest = path.join(ud, 'dest.erm'), source = path.join(ud, 'source.erm'), other = path.join(ud, 'other.erm');
     const allowed = 'Orchard harvest schedule', denied = 'Hidden seed schedule', imported = 'Imported crop schedule';
     const entity = (id, cls, d) => {
       const n = `Fixture${id}`, key = `${id}_key`;
@@ -16,6 +16,7 @@ module.exports = test => {
     };
     const base = entity('Harbor', 'public', '');
     const orchard = entity('Orchard', 'public', allowed), vault = entity('Vault', 'restricted', denied);
+    const meadow = entity('Meadow', 'public', 'Meadow planting calendar');
     orchard.a[0].d = imported;
     const write = (file, e) => fs.writeFileSync(file, JSON.stringify({ name: 'Consent fixture', target: 'postgres', e, r: [],
       au: 'P_author', co: 'P_company', cr: 'P_creator', systems: [{ id: 'sys', n: 'Fixture', kind: 'database', conn: { host: 'X_host' } }] }));
@@ -23,7 +24,7 @@ module.exports = test => {
     Object.assign(orchard, { steward: 'P_table', ref: 'G_reference', cmt: [{ t: 'Fixture', u: 'P_owner', d: '2042-07-23' }],
       gr: [{ id: 'grant', to: 'P_grantee', priv: ['SELECT'] }] });
     orchard.a[0].steward = 'P_column';
-    write(dest, [base]); write(source, [base, orchard, vault]);
+    write(dest, [base]); write(source, [base, orchard, vault]); write(other, [meadow]);
     const fake = await createProvider();
     let app;
     try {
@@ -31,9 +32,9 @@ module.exports = test => {
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
       const command = id => page.evaluate(i => CMDS[i](), id);
-      const open = async () => {
-        await stub(app, 'showOpenDialog', { canceled: false, filePaths: [dest] });
-        await command('open'); await until(page, f => cur === f, dest);
+      const open = async (file = dest) => {
+        await stub(app, 'showOpenDialog', { canceled: false, filePaths: [file] });
+        await command('open'); await until(page, f => cur === f, file);
         await page.selectOption('#viewmode', 'logical'); await until(page, () => VIEW === 'logical');
       };
       await open();
@@ -54,6 +55,16 @@ module.exports = test => {
       // Scenarios from the undocked Assistant still call this action Close.
       const button = name => chat.getByRole('button', { name: name === 'Close' ? 'Collapse' : name, exact: true });
       const share = chat.getByLabel('Send table and column descriptions typed in DataLabs');
+      const showChat = async () => {
+        await page.keyboard.press('F1'); await page.click('#ai-ask');
+        await chat.getByLabel('Model name').fill('synthetic-model');
+      };
+      const tabs = page.locator('#doctabs').getByRole('tab');
+      const switchChat = async file => {
+        await tabs.filter({ hasText: path.basename(file) }).locator('.dtl').click();
+        await until(page, f => cur === f, file);
+        await showChat();
+      };
       const openChat = async () => {
         const entities = await page.evaluate(() => M.e);
         for (const expected of [orchard, vault]) {
@@ -62,14 +73,15 @@ module.exports = test => {
           assert.equal(e.d, expected.d); assert.equal(e.dtyp, descMark(e.d));
         }
         assert.equal(entities.find(e => e.n === orchard.n).a[0].d, imported);
-        await page.keyboard.press('F1'); await page.click('#ai-ask');
+        await showChat();
         assert.equal(await share.isChecked(), false, 'sharing starts off on each document open');
-        await chat.getByLabel('Model name').fill('synthetic-model');
       };
       const audit = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
       let sends = 0;
-      const ask = async (optIn, question, reply, outcome = chat.getByText(reply, { exact: true })) => {
-        await share.setChecked(optIn);
+      const ask = async (optIn, question, reply, outcome = chat.getByText(reply, { exact: true }), table = orchard) => {
+        // null means leave the existing consent untouched.
+        if (optIn !== null) await share.setChecked(optIn);
+        const sharing = await share.isChecked();
         await chat.getByLabel('Question').fill(question);
         await button('Preview').click(); await button('Send').waitFor();
         const preview = await chat.getByLabel('Exact request').textContent();
@@ -80,8 +92,8 @@ module.exports = test => {
         assert.equal(fake.count, sends);
         const wire = fake.requests.at(-1).body;
         assert.deepEqual(wire, Buffer.from(preview));
-        assert.ok(wire.includes(question) && wire.includes(orchard.n) && wire.includes(orchard.a[0].n));
-        assert.equal(wire.includes(allowed), optIn, 'typed public description follows consent');
+        assert.ok(wire.includes(question) && wire.includes(table.n) && wire.includes(table.a[0].n));
+        assert.equal(wire.includes(table.d), sharing, 'typed public description follows consent');
         for (const marker of [vault.n, denied, imported]) assert.ok(!wire.includes(marker), `unexpected ${marker}`);
         if (sends === 1) {
           // K-NET-7 / K-UI-6: replay the actual Send before closing chat or changing documents.
@@ -93,7 +105,7 @@ module.exports = test => {
           assert.equal(fake.connections.length, 1);
           console.log(`Compare: ${wire.length} bytes matched preview; replay refused; ${fake.count} request, ${fake.connections.length} connection`);
         }
-        assert.equal(await share.isChecked(), optIn);
+        assert.equal(await share.isChecked(), sharing);
         return wire;
       };
       await openChat();
@@ -109,17 +121,42 @@ module.exports = test => {
       for (const marker of privateMarkers) assert.ok(!wire.includes(marker), `sent: ${marker}`);
       console.log(`DR-4: ${privateMarkers.length} markers present after Compare, zero P/G/X hits in ${wire.length} bytes; ${orchard.n} and typed description present`);
 
-      // DR-15: only change the switch, without closing the panel or changing the document.
+      await button('Close').click();
+      await open(other);
+      assert.equal(await tabs.count(), 2);
+      assert.deepEqual(await page.evaluate(() => [M.e[0].d, M.e[0].dtyp]), [meadow.d, descMark(meadow.d)]);
+      await showChat();
+      const otherFirst = ['Which tables are in the meadow model?', 'Meadow catalog reply.'];
+      const otherWire = await ask(true, ...otherFirst, undefined, meadow);
+      for (const marker of [orchard.n, allowed, ...first]) assert.ok(!otherWire.includes(marker), `B initial request sent A marker: ${marker}`);
+      await button('Close').click();
+      await switchChat(dest);
+      assert.equal(await share.isChecked(), true, 'A is still opted in before revocation');
+
+      // DR-15: revoke only A while B stays open and opted in.
       const notice = chat.getByRole('status').filter({ hasText: 'Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.' });
       const drops = () => audit().filter(row => row.event === 'history_dropped').map(row => row.reason);
       assert.deepEqual(drops(), []);
       const second = ['Which tables are public?', 'The public tables are listed.'];
       const narrow = await ask(false, ...second);
-      for (const marker of first) assert.ok(!narrow.includes(marker), `withdrawn turn: ${marker}`);
+      for (const marker of [...first, meadow.n, meadow.d, ...otherFirst]) assert.ok(!narrow.includes(marker), `A revoked request sent: ${marker}`);
       assert.deepEqual(JSON.parse(narrow).messages.map(m => m.role), ['system', 'user']);
       await notice.waitFor();
       assert.deepEqual(drops(), ['switch_off']);
-      console.log('DR-15 off: no description or earlier turn; restart visible after reply; audit: switch_off');
+      console.log('DR-15 A revoked: exact wire excludes both typed descriptions and earlier turns; restart visible; audit: switch_off');
+      await button('Close').click();
+      await switchChat(other);
+      assert.equal(await share.isChecked(), true, 'B stays opted in without touching its switch');
+      const otherFollowUp = await ask(null, 'What are the meadow keys?', 'Meadow keys reply.', undefined, meadow);
+      assert.deepEqual(JSON.parse(otherFollowUp).messages.map(m => m.role), ['system', 'user', 'assistant', 'user']);
+      for (const marker of otherFirst) assert.ok(otherFollowUp.includes(marker), `B follow-up lost ${marker}`);
+      for (const marker of [orchard.n, allowed, ...first, ...second]) assert.ok(!otherFollowUp.includes(marker), `B follow-up sent A marker: ${marker}`);
+      assert.equal(await notice.count(), 0);
+      assert.deepEqual(drops(), ['switch_off']);
+      console.log('DR-15 B untouched: exact follow-up wire retains its typed description and prior question and answer; no A markers or restart');
+      await button('Close').click();
+      await switchChat(dest);
+      assert.equal(await share.isChecked(), false, 'A remains opted out when revisited');
       const wide = await ask(true, 'What are the keys?', 'Here are the keys.');
       for (const marker of second) assert.ok(wide.includes(marker), `missing permitted turn: ${marker}`);
       for (const marker of first) assert.ok(!wide.includes(marker), `restored withdrawn turn: ${marker}`);
