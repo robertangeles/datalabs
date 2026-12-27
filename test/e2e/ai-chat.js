@@ -486,6 +486,88 @@ module.exports = test => {
     } finally { await app.close(); await fake.close(); }
   });
 
+  for (const [width, height] of [[1280, 800], [800, 600]]) test(`ai chat: a follow-up acts on the earlier suggestion at ${width}x${height}`, async () => {
+    const fake = await createProvider(), ud = tmp();
+    fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
+    const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1' } });
+    try {
+      await stub(app, 'showMessageBox', { response: 1 });
+      await app.evaluate(({ BrowserWindow }, [w, h]) => {
+        const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setMinimumSize(w, h); win.setContentSize(w, h);
+      }, [width, height]);
+      await until(page, () => !!document.getElementById('ai-ask'));
+      await page.evaluate(async () => {
+        await api.ai.enable(); await api.ai.acceptTerms('local');
+        M.e.push({ id: 't1', n: 'Orders', a: [{ id: 'c1', n: 'order_id', t: 'INT', pk: true }], x: 40, y: 40 }); commit();
+      });
+      await page.keyboard.press('F1'); await page.click('#ai-ask');
+      const dlg = page.locator('#ai-chat'), question = dlg.getByLabel('Question'), body = dlg.getByLabel('Exact request');
+      const button = name => dlg.getByRole('button', { name, exact: true }), press = name => button(name).click();
+      const act = button('Turn into model changes'), review = page.locator('#ai-review');
+      const shot = async name => { if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-follow-${name}-${width}.png` }); };
+      await dlg.getByLabel('Model name').fill('synthetic-model');
+      await question.fill('Can you add that for me?'); await press('Preview'); // nothing suggested yet
+      await dlg.getByText('Do you want an answer, or a change to your model?').waitFor();
+
+      const asked = 'How should I model an order with several products?';
+      fake.script(answer(Array(30).fill('Add an OrderLine table between orders and products.').join('\n\n')));
+      await question.fill(asked); await press('Preview'); await press('Send'); await act.waitFor();
+      const said = dlg.locator('p', { hasText: `You: ${asked}` });
+      const [top, box] = await Promise.all([said.boundingBox(), dlg.locator('.ai-chat-content').boundingBox()]);
+      assert.ok(top.y >= box.y - 1 && top.y < box.y + box.height, 'the reader starts at their question');
+      await shot('answer');
+
+      // The button writes the message; the draft in the box is left alone, also after a failure
+      await question.fill('my unfinished draft');
+      fake.script(hang());
+      await act.click(); await button('Send').waitFor();
+      assert.match(await body.textContent(), /How should I model.*Add an OrderLine table.*Make the change you suggested\./);
+      await dlg.getByText('Your message: “Make the change you suggested.”').waitFor();
+      assert.ok(await act.isDisabled());
+      await press('Send');
+      for (let i = 0; i < 160 && fake.count < 2; i++) await page.waitForTimeout(50);
+      await press('Cancel');
+      assert.strictEqual(await question.inputValue(), 'my unfinished draft');
+      assert.ok(await act.isEnabled(), 'the follow-up can be asked again');
+      assert.strictEqual(fake.count, 2, 'no resend by itself');
+
+      const add = answer(JSON.stringify([{ op: 'addEntity', ref: 'l', n: 'OrderLine' }, { op: 'addAttr', e: 'l', ref: 'id', n: 'line_id', t: 'INT', pk: true }]));
+      fake.script(add);
+      await act.click(); await press('Send');
+      await review.getByRole('button', { name: 'Accept all (one undo step)' }).click();
+      await dlg.getByText('Changes applied.').waitFor();
+      await dlg.getByText('Proposed changes: applied.').waitFor();
+      assert.strictEqual(await question.inputValue(), 'my unfinished draft');
+      assert.strictEqual(await act.count(), 0, 'an applied suggestion is not offered again');
+      assert.strictEqual(await said.count(), 1); await dlg.getByText('You: Make the change you suggested.').waitFor();
+      assert.deepStrictEqual(await page.evaluate(() => M.e.map(e => e.n)), ['Orders', 'OrderLine']);
+      await shot('applied');
+
+      // Typed follow-up, the same way
+      fake.script(answer('You could also add a Product table.'));
+      await question.fill('What else is missing?'); await press('Preview'); await press('Send'); await act.waitFor();
+      await question.fill('Can you add that for me?'); await press('Preview');
+      await dlg.getByText('You are asking for changes. You review them before anything changes.').waitFor();
+      assert.match(await body.textContent(), /also add a Product table.*Can you add that for me\?/);
+      await press('Cancel');
+      assert.strictEqual(await question.inputValue(), 'Can you add that for me?');
+
+      // The model moves while advice is pending: that advice is not in history, so "that" has nothing to point at
+      fake.pause(); fake.script(answer('Add an Invoice table.'));
+      await question.fill('What about billing?'); await press('Preview'); await press('Send');
+      for (let i = 0; i < 160 && fake.count < 5; i++) await page.waitForTimeout(50);
+      const at = await page.locator('#cv g[data-e]').first().boundingBox();
+      await page.mouse.move(at.x + 18, at.y + 12); await page.mouse.down();
+      await page.mouse.move(at.x + 58, at.y + 43, { steps: 5 }); await page.mouse.up();
+      fake.resume();
+      await dlg.getByText('The model changed after you asked.').waitFor();
+      assert.strictEqual(await act.count(), 0);
+      await question.fill('Can you add that for me?'); await press('Preview');
+      await dlg.getByText('Do you want an answer, or a change to your model?').waitFor();
+      assert.ok(await button('Send').isHidden());
+    } finally { await app.close(); await fake.close(); }
+  });
+
   test('ai chat: an accepted new table lands in free space and existing tables stay put', async () => {
     const fake = await createProvider(), ud = tmp();
     fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));

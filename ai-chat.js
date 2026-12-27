@@ -5,7 +5,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
   const button = (textContent, onclick) => el('button', { type: 'button', textContent, onclick });
   const inline = text => text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__)/).map((s, i) => i % 2
-    ? s.startsWith('`') ? el('code', { textContent: s.slice(1, -1) }) : el('strong', { textContent: s.slice(2, -2) }) : s);
+    ? s.startsWith('`') ? el('code', { textContent: s.slice(1, -1) }) : el('strong', {}, ...inline(s.slice(2, -2))) : s);
   // shortcut: render basic answer markup only; unsupported Markdown stays literal.
   function formatAnswer(text, source) {
     const blocks = [];
@@ -51,6 +51,10 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     return /^(?:(?:what|why|how|which|where|when|who|is|are|do|does|did|should|can|could|would|will|explain|describe|list|show|review|compare|summari[sz]e|tell|suggest|recommend)\s+\p{L}|make sense of\s+\p{L})/iu.test(words) ? 'ask' : '';
   }
+  const FOLLOW_UP = 'Make the change you suggested.';
+  // "Can you add that for me?" means the last suggestion, but only when there is one to point at.
+  const meansSuggestion = text => /^(?:(?:can|could|would|will) you\s+)?(?:please\s+)?(?:add|apply|create|make|do)\s+(?:that|those|it|them|this|(?:that|those|the suggested|your suggested) changes?|what you suggested|the changes? you suggested)(?:\s+(?:for me|to (?:the|my) model|please))*[\s.?!]*$/i.test(text.trim());
+  let asking = null; // what the previewed request says; the box keeps the draft when a button wrote the message
   const chats = new WeakMap(), drafts = new WeakMap(); // per open document, for this run only
   let doc, base = null, starter = '', previewId = '', step = 0, answered = null, handed = null; // handed: a panel's unsent question and the draft it covered. answered: who else gets the next answer. step: a reply from an earlier step (closed, cancelled) is ignored
   let guideDone, deferred, starterMode, localDefault = '', acceptedTerms = {};
@@ -121,7 +125,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   function show(state, message = '') {
     ask.textContent = retries.has(doc) && retries.get(doc) === question.value ? 'Try again' : 'Preview';
     clarify.hidden = true;
-    for (const c of [provider, model, question, share, table, exclude, once]) c.disabled = state !== 'idle';
+    for (const c of [provider, model, question, share, table, exclude, once, ...turns.querySelectorAll('button')]) c.disabled = state !== 'idle';
     ask.hidden = state !== 'idle'; ask.disabled = !provider.value;
     review.hidden = !previewId;
     // Keep Send in place while waiting so a second click cannot land on Help.
@@ -132,12 +136,13 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   }
   const call = async run => { try { return await run() || {}; } catch { return { error: 'The request failed.' }; } };
 
-  async function preview(shareOnce, clarifiedMode) {
+  async function preview(shareOnce, clarifiedMode, written) {
     const mine = ++step, modelName = model.value.trim();
     if (!modelName) return show('idle', 'Type the model name first.');
-    if (!question.value.trim()) return show('idle', 'Type a question first.');
-    const text = question.value;
-    const requestMode = clarifiedMode || (text === handed?.text && handed.mode) ||
+    const text = written ?? question.value;
+    if (!text.trim()) return show('idle', 'Type a question first.');
+    const followUp = written !== undefined || chats.get(doc).querySelector('.ai-act') && meansSuggestion(text); // no button: nothing to point at
+    const requestMode = clarifiedMode || (followUp && 'propose') || (text === handed?.text && handed.mode) ||
       (starter && text.startsWith(starter) && starterMode) || inferIntent(text);
     if (!requestMode) {
       show('idle');
@@ -159,15 +164,21 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     base = change ? snap() : null; // the model the proposal is made against
     const r = await call(() => api.ai.preview({ docId: doc.id, model: change ? JSON.parse(base) : aiView(M), provider: id, modelName, mode: requestMode,
-      ...(change && { namespace: VIEW }), question: question.value, descriptions: share.checked, ...(shareOnce && { shareOnce }) }));
+      ...(change && { namespace: VIEW }), question: text, descriptions: share.checked, ...(shareOnce && { shareOnce }) }));
     if (mine !== step) return;
     if (!r.previewId) return show('idle', r.error);
-    previewId = r.previewId;
     notice.textContent = r.historyDropped ? AI_RESTARTED : '';
-    if (r.historyDropped) { chats.get(doc).replaceChildren(); retries.delete(doc); }
+    if (r.historyDropped) {
+      chats.get(doc).replaceChildren();
+      retries.delete(doc);
+      // "That" would now point at nothing.
+      if (followUp) { void call(() => api.ai.cancel(doc.id)); return show('idle', 'The earlier suggestion can no longer be sent. Ask again.'); }
+    }
+    previewId = r.previewId; asking = { text, fromBox: written === undefined };
     destination.textContent = `To: ${modelName}, ${id === 'local' ? 'on this computer' : `${provider.selectedOptions[0].textContent} (external service)`}${r.personality ? ' · Model Personality' : ''}`;
     personal.textContent = r.personality ?? ''; personal.hidden = personalNote.hidden = editPersonal.hidden = !r.personality;
     intent.textContent = change ? 'You are asking for changes. You review them before anything changes.' : 'You are asking a question. Your model will not change.';
+    if (written !== undefined) intent.textContent += ` Your message: “${written}”`;
     heading.textContent = 'Check before sending';
     details.open = false;
     size.textContent = `${r.localEndpoint ? `${r.localEndpoint} · ` : ''}${r.bytes} bytes, about ${r.estimatedTokens} tokens.`;
@@ -191,39 +202,43 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   }
 
   const retries = new WeakMap();
-  let partial;
+  let stream;
   const replySource = () => `AI-generated, unverified · ${provider.selectedOptions[0].textContent} · ${model.value.trim()}`;
   function appendReply(article, asked) {
-    if (retries.get(doc) !== asked) chats.get(doc).append(el('p', {}, el('b', { textContent: 'You: ' }), asked));
+    const you = retries.get(doc) !== asked ? youSaid(asked) : null;
+    if (you) chats.get(doc).append(you);
     chats.get(doc).append(article);
+    return you;
   }
-  function interrupt(label) {
+  function interrupt(partial, label) {
     const marker = el('b', { textContent: label });
     partial.append(marker);
-    partial = null;
     stop.textContent = 'Cancel';
-    retries.set(doc, question.value);
+    retries.set(doc, asking.text);
     show('idle', (label === 'Cut off' ? 'The reply was cut off. ' : '') + 'This partial reply won’t be sent as history.');
     if (dlg.open) { question.focus(); marker.scrollIntoView({ block: 'nearest' }); }
   }
   api.ai.onPartial((docId, id, text) => {
-    if (doc !== curDoc || doc?.id !== docId || !previewId || previewId !== id || !sendIt.disabled || !text.trim()) return;
+    if (!stream || stream.doc !== doc || doc !== curDoc || doc.id !== docId || stream.id !== id || stream.step !== step || !text.trim()) return;
+    const { partial } = stream;
     const pane = turns.parentElement, follow = !partial || pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24;
     const article = formatAnswer(text, replySource());
     if (partial) partial.replaceWith(article);
     else {
       review.hidden = true;
-      appendReply(article, question.value);
+      appendReply(article, asking.text);
       stop.textContent = 'Stop';
       said.textContent = 'Replying…';
     }
-    partial = article;
+    stream.partial = article;
     if (follow) pane.scrollTop = pane.scrollHeight;
   });
 
   async function send() {
-    const mine = ++step, id = previewId, asked = question.value;
+    const mine = ++step, id = previewId, { text: asked, fromBox } = asking;
     const sentDoc = doc, sentView = VIEW, sentRevision = editorRevision, sentModel = snap();
+    const pending = stream = { doc: sentDoc, id, step: mine, partial: null };
+    const current = () => mine === step && doc === sentDoc && curDoc === sentDoc;
     const unchanged = () => curDoc === sentDoc && VIEW === sentView && editorRevision === sentRevision && snap() === sentModel;
     const stale = () => { void call(() => api.ai.cancel(sentDoc.id)); show('idle', 'The model changed. Preview again.'); };
     const source = replySource();
@@ -231,32 +246,37 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     heading.textContent = 'Request summary';
     show('busy', `Waiting for ${model.value.trim()}…`);
     stop.focus();
-    const r = await call(() => api.ai.send(doc.id, id));
-    if (mine !== step) return;
+    const r = await call(() => api.ai.send(sentDoc.id, id));
+    if (stream !== pending || !current()) return;
+    const { partial } = pending;
+    stream = null;
     stop.textContent = 'Cancel';
     previewId = '';
-    if (partial && typeof r.answer !== 'string') return interrupt('Cut off');
+    if (partial && typeof r.answer !== 'string') return interrupt(partial, 'Cut off');
     const moved = typeof r.answer === 'string' && aiMovedSince([sentDoc.id, sentView, sentRevision]);
     if ((r.proposalId || typeof r.answer === 'string' && !moved) && !unchanged()) {
-      if (partial) interrupt('Cut off');
+      if (partial) interrupt(partial, 'Cut off');
       return stale();
     }
     if (r.proposalId) {
-      if (dlg.open) return propose(r);
-      deferred = () => unchanged() ? propose(r) : stale();
+      if (dlg.open) return propose(r, asked, fromBox);
+      deferred = () => unchanged() ? propose(r, asked, fromBox) : stale();
       return show('idle', 'A proposal is ready to review.');
     }
     if (typeof r.answer !== 'string') return show('idle', [r.error, r.warning].filter(Boolean).join(' '));
-    const article = formatAnswer(r.answer, source);
-    if (partial) partial.replaceWith(article);
-    else appendReply(article, asked);
-    partial = null;
+    const reply = formatAnswer(r.answer, source);
+    const pane = turns.parentElement, follow = !!partial && pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24;
+    chats.get(doc).querySelector('.ai-act')?.remove(); // only the latest suggestion can be acted on
+    if (!moved) reply.append(Object.assign(button('Turn into model changes', e => { if (e.isTrusted) void preview(undefined, undefined, FOLLOW_UP); }), { className: 'ai-act', disabled: true }));
+    let you;
+    if (partial) partial.replaceWith(reply);
+    else you = appendReply(reply, asked);
     retries.delete(doc);
     if (moved) chats.get(doc).append(el('p', { textContent: 'The model changed after you asked.' }));
     question.value = '';
     if (!moved) await call(() => api.ai.acknowledge(sentDoc.id, id));
     else if (!r.moved) await call(() => api.ai.cancel(sentDoc.id)); // a drag after main replied must not retain its pending turn
-    if (mine !== step) return;
+    if (!current()) return;
     const focused = dlg.contains(document.activeElement);
     show('idle', r.warning);
     if (!dlg.open) reopen.textContent = 'AI Assistant · reply ready';
@@ -266,18 +286,32 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       if (dlg.open) return deliver();
       deferred = deliver;
     }
-    turns.parentElement.scrollTop = turns.scrollHeight; if (focused) question.focus();
+    if (follow) pane.scrollTop = pane.scrollHeight;
+    you?.scrollIntoView({ block: 'start' }); if (focused) question.focus(); // a non-streamed answer starts at its question
   }
+  const youSaid = text => el('p', {}, el('b', { textContent: 'You: ' }), text);
 
   // The review is the only way in: Accept claims main's copy once, and installs it only over the unchanged model.
-  function propose({ proposalId, groups, warning }) {
+  function propose({ proposalId, groups, warning }, asked, fromBox) {
     const focused = dlg.contains(document.activeElement);
     show('idle', warning);
     if (focused) question.focus();
     if (!groups.some(g => g.rows.length)) return show('idle', 'The assistant proposed no changes. Treat that fix as advice only.');
+    // The request and what became of it stay readable in the conversation.
+    const outcome = el('p', { textContent: 'Proposed changes: waiting for your review.' }), chat = chats.get(doc);
+    const you = youSaid(asked);
+    chat.append(you, outcome);
+    you.scrollIntoView({ block: 'start' });
     const before = base;
     openReview({ target: doc, before, model: () => JSON.parse(before), proposalId, groups, provider: provider.selectedOptions[0].textContent },
-      (text, ok) => { if (!dlg.open) return toast(text); if (ok) question.value = ''; show('idle', text); });
+      (text, ok) => {
+        // The status line says why; the conversation keeps the short record.
+        outcome.textContent = `Proposed changes: ${ok ? 'applied' : text.startsWith('Rejected') ? 'rejected' : 'not applied'}.`;
+        if (ok) chat.querySelector('.ai-act')?.remove(); // applied: do not offer the same change again
+        if (!dlg.open) return toast(text);
+        if (ok && fromBox) question.value = '';
+        show('idle', text);
+      });
   }
   const applied = 'Changes applied. One Undo restores the model.';
   window.clearAiUndoHint = () => {
@@ -315,9 +349,11 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
 
   function cancel() {
     const sent = previewId && sendIt.disabled;
+    const partial = stream?.partial;
+    stream = null;
     step++; previewId = '';
     call(() => api.ai.cancel(doc.id));
-    if (partial) return interrupt('Stopped');
+    if (partial) return interrupt(partial, 'Stopped');
     show('idle', sent ? 'Cancelled. The request may already have reached the provider.' : 'Cancelled. Nothing was sent.');
     question.focus();
   }
@@ -366,7 +402,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
 
   // The saved Model Personality changed (main already dropped every preview and history): retire ours, keep the thread and the question.
   window.aiPersonalityChanged = () => {
-    step++; previewId = ''; deferred = null;
+    step++; previewId = ''; deferred = stream = null;
+    stop.textContent = 'Cancel';
     for (const d of docs) if (chats.get(d)?.children.length) chats.get(d).append(el('p', { textContent: 'Model Personality changed. The next question starts fresh; earlier messages are not sent.' }));
     if (doc) show('idle');
   };

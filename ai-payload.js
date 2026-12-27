@@ -352,11 +352,14 @@ function mentions(text, matches) {
 
 // Text we write ourselves is not a mention. Only canonical JSON.stringify output is taken
 // apart; anything else (duplicate keys, odd escapes) is scanned whole.
-const PROPOSE = `Propose model changes for review. Reply with only a JSON array of at most 500 operations, no Markdown and no other text.
+const PROPOSE = `Propose model changes for review. Reply with only a JSON array of at most 500 operations, no Markdown and no other text. Put nothing before or after the array, even if your earlier replies were prose.
 Name existing objects by their aliases: E1 is an entity, E1.1 a column, R1 a relationship. A new object gets your own unique ref, which later operations may use.
 Operations (? marks an optional field): {"op":"addEntity","ref","n":name,"d"?:description}, {"op":"renameEntity","e","n"}, {"op":"setEntityDesc","e","d"}, {"op":"delEntity","e"},
 {"op":"addAttr","e","ref","n","t":type,"pk"?:bool,"nn"?:bool,"d"?}, {"op":"renameAttr","a","n"}, {"op":"setAttrType","a","t"}, {"op":"setAttrNull","a","nn":true for NOT NULL}, {"op":"setAttrDesc","a","d"}, {"op":"delAttr","a"},
-{"op":"addRel","p":parent,"c":child,"ident"?:bool,"card"?:"1:N"|"1:1"|"N:M","opt"?:bool}, {"op":"delRel","r"}. Foreign key columns are created from relationships; do not add them. Give every new entity its columns, and a primary key column (pk true) before a relationship starts from it. addRel takes no description ("d").
+{"op":"addRel","p":parent,"c":child,"ident"?:bool,"card"?:"1:N"|"1:1"|"N:M","opt"?:bool}, {"op":"delRel","r"}. Foreign key columns are created from relationships; do not add them. Give every new entity its columns, and a primary key column (pk true) before a relationship starts from it.
+Use only the fields listed for an operation: one extra field makes the whole reply unusable. Leave out every "d" unless the user asked for descriptions. addRel never has "d".
+Each ref is unique in the whole reply and never looks like an alias. Entity names are unique, ignoring case. delEntity and delRel already remove their links and foreign key columns; do not delete those again. Do not link an entity to itself, or link two entities that are already linked: leave that out.
+In addRel, p is the one side, whose key is copied, and c is the many side, which receives the foreign key: order lines need p=Order, c=OrderLine and p=Product, c=OrderLine. ident adds the key of p to the primary key of c, so set it only when c is an entity you add in this reply.
 Unique and alternate keys, indexes and check rules cannot be set here: never write a description saying one exists. If that is the whole fix, reply [].
 Never replace or widen the primary key of an existing entity. When a fix offers choices, take one that deletes nothing.
 You see an existing description only where an entity or column has field d. A missing d does not prove that no description exists: do not set a description on an existing object unless the user asks for that.`;
