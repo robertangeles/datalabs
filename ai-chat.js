@@ -348,7 +348,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const was = provider.value;
     closeHelp();
     if (deferred) { const resume = deferred; deferred = null; showChat(); resume(); return; }
-    if (doc === target && !stop.hidden) { showChat(); return; } // keep a pending preview or send in place
+    const replacePreview = doc === target && !sendIt.disabled && preferred && preferred !== was && saved['ai.terms']?.[preferred];
+    if (doc === target && !stop.hidden && !replacePreview) { showChat(); return; } // keep a send or an unmodified preview in place
     if (doc !== target) {
       [question.value, starterMode, starter, seen, own] = drafts.get(target) || ['', '', '', '', ''];
       notice.textContent = table.value = ''; sharing.open = false; doc = target;
@@ -372,7 +373,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       model.value = provider.value === 'local' ? nextLocal : '';
     }
     localDefault = nextLocal;
-    show('idle', provider.value ? '' : 'Set up a provider first: Help, then AI Assistant setup.');
+    if (replacePreview) cancel();
+    else show('idle', provider.value ? '' : 'Set up a provider first: Help, then AI Assistant setup.');
     showChat();
     if (start) { guideDone = start.done; question.focus(); }
     return true;

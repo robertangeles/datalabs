@@ -95,7 +95,7 @@ function diffList(got, want) {
 }
 
 // Every way a run can be incomplete, against the pinned contract. Shared by the gate and approve.js.
-function contractErrors(sizes, profile, spec = require('./coverage.json'), contract = CONTRACT) {
+function contractErrors(sizes, profile, spec = CONTRACT.spec(profile), contract = CONTRACT.forProfile(profile)) {
   const errors = [], add = (where, d) => { if (d) errors.push(`${where}: ${d}`); };
   if (!contract.PROFILES.includes(profile)) return [`unknown profile ${profile}`];
   const ids = contract.SCENARIOS.map(s => s.id);
