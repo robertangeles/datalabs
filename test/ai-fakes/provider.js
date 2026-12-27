@@ -1,7 +1,7 @@
 // Controllable fake AI provider (QA plan section 2, E10 option A): plain http on 127.0.0.1:0, three wire shapes picked by path
 // (anthropic /v1/messages, OpenAI chat /v1/chat/completions, gemini /v1beta/models/<m>:generateContent). Test code only; the app has no seam for it.
 // Script behaviours per request: p.script(answer('hi'), status(429), ...); p.fallback(b) serves every request after the queue is empty.
-const http = require('http'), https = require('https');
+const assert = require('node:assert/strict'), http = require('http'), https = require('https');
 
 const answer = text => ({ kind: 'answer', text });
 const proposal = ops => ({ kind: 'answer', text: JSON.stringify({ proposal: { ops } }) });   // a proposal is JSON in the answer text
@@ -86,4 +86,11 @@ async function createProvider({ tls } = {}) {
     close: () => new Promise(r => { timers.forEach(clearTimeout); timers.clear(); paused = null; sockets.forEach(s => s.destroy()); server.close(() => r()); }),
   };
 }
-module.exports = { createProvider, answer, proposal, status, redirect, echoHeaders, echoKeyInBody, echoKeyUrlEncoded, huge, slow, hang, malformed, badContentType, dropMidBody, wireOf };
+function assertOnlyModelDiscovery(fake) {
+  assert.equal(fake.connections.length, 1, 'only the discovery connection was opened');
+  assert.deepEqual(fake.requests.map(({ method, url, headers, body }) =>
+    [method, url, headers.authorization, headers['x-api-key'], body]),
+  [['GET', '/v1/models', undefined, undefined, Buffer.alloc(0)]], 'only a credential-free, bodyless model lookup is allowed');
+}
+
+module.exports = { createProvider, assertOnlyModelDiscovery, answer, proposal, status, redirect, echoHeaders, echoKeyInBody, echoKeyUrlEncoded, huge, slow, hang, malformed, badContentType, dropMidBody, wireOf };

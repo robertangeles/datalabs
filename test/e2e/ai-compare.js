@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const { spawn } = require('node:child_process'), readline = require('node:readline');
 const { launch, stub, tmp, until } = require('../helpers');
-const { createProvider, answer } = require('../ai-fakes/provider');
+const { createProvider, assertOnlyModelDiscovery, answer, status } = require('../ai-fakes/provider');
 const { addRel, syncFks } = require('../../model');
 const { materialize } = require('../../ddl');
 
@@ -116,30 +116,37 @@ async function checkKeyringRefusal({ app, page, ud, fake }) {
   if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, 'e3-keyring-refusal.png') });
   await press('Back');
   await setup.getByText('Use a local model server without an API key.', { exact: true }).waitFor();
+  assert.equal(fake.connections.length, 0, 'no connection before Local consent');
+  fake.script(status(200, { data: [] }));
   await press('Local'); await press('Continue');
   await setup.getByText('Data terms accepted for the local model.', { exact: true }).waitFor();
+  await setup.getByText('No local model found', { exact: true }).waitFor();
   assert.equal(await key.count(), 0);
   await setup.getByText('Advanced', { exact: true }).click();
   await setup.getByLabel('Local port').fill(String(fake.port)); await press('Save port');
   await setup.getByText('Local port saved.', { exact: true }).waitFor();
   await setup.getByLabel('Local model name').fill('synthetic-model'); await press('Save model');
   await setup.getByText('Local model saved.', { exact: true }).waitFor();
-  assert.equal(fake.connections.length, 0, 'Local setup does not connect');
   await press('Close'); await openHelp('ai-ask');
   const chat = page.locator('#ai-chat');
   await chat.getByLabel('Provider', { exact: true }).selectOption('local');
   assert.equal(await chat.getByLabel('Model name').inputValue(), 'synthetic-model');
   await chat.getByLabel('Question').fill('List the tables.');
   await button(chat, 'Preview').click();
+  await button(chat, 'Send').waitFor();
+  assertOnlyModelDiscovery(fake);
+  const exact = await chat.getByLabel('Exact request').textContent();
   fake.script(answer('The compared model describes a ward.'));
   await button(chat, 'Send').click();
   await chat.getByText('The compared model describes a ward.', { exact: true }).waitFor();
-  assert.equal(fake.count, 1);
-  assert.equal(fake.connections.length, 1);
-  for (const header of ['authorization', 'x-api-key']) assert.equal(fake.requests[0].headers[header], undefined);
-  assert.equal(fake.requests[0].body.includes(marker), false);
+  assert.equal(fake.count, 2);
+  assert.equal(fake.connections.length, 2);
+  const { method, url, headers, body } = fake.requests[1];
+  assert.deepEqual([method, url, body], ['POST', '/v1/chat/completions', Buffer.from(exact)]);
+  for (const header of ['authorization', 'x-api-key']) assert.equal(headers[header], undefined);
+  assert.equal(body.includes(marker), false);
   assert.deepEqual(fs.readFileSync(secrets), saved);
-  console.log('E3 Local: accepted after refusal with no key, then one unauthenticated loopback request and a visible answer; secret store unchanged.');
+  console.log('E3 Local: one unauthenticated, bodyless lookup, then one exact explicit Send and a visible answer; secret store unchanged.');
 }
 
 module.exports = test => {
