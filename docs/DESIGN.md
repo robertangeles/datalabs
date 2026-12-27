@@ -45,3 +45,4 @@ existing patterns in context.
 
 **Assistant pane.** Docked right, collapses to a labelled tab. One primary action. No mode pickers.
 Addresses, ports, byte counts and JSON stay under Details or Advanced. Never show pre-send and sent wording together.
+The latest advice offers the next step in the conversation. A button that writes a message never overwrites the draft in the box.
