@@ -241,6 +241,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       onReject: async () => {
         const said = 'Rejected. Your model has not changed.';
         say(said);
+        if (dlg.open && doc === target && curDoc === target) question.focus();
         const r = await call(() => api.ai.reject(target.id, proposalId));
         if (r.warning) say(`${said} ${r.warning}`);
       },
