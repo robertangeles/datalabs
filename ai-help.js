@@ -1,4 +1,5 @@
 // AI Assistant Help articles, in help.js's shape. Dormant: no page loads it; wiring adds them to HELP with the assistant.
+const aiHelpOpenRouter = typeof window === 'undefined' || window.AI_CARDS?.openrouter;
 const AI_HELP = [
   { id: 'guide-me', cat: 'ai', level: 'Beginner', title: 'Guide me, step by step', summary: 'From a business need to a finished model.',
     body: [['p', 'Seven steps: entities, keys, relationships, normalising, naming, physical design and a last check. Each one says why, where to click, and what to check. It works beside the diagram.'],
@@ -9,7 +10,7 @@ const AI_HELP = [
     body: [['p', 'In **Help → Options → AI Assistant**, choose **Local** (a server on this computer) or **Cloud** (a provider over the internet). Read the terms and choose **Continue**. Confirm with **Turn on**, then **Accept** the provider’s terms. **Cancel** on the terms screen changes nothing.'],
       ['warn', 'If you choose **Turn on** and then decline the terms, the assistant stays on but the terms are not accepted.'],
       ['p', '**Local:** enter the server port, choose **Save port**, then **Find models**. This checks only your configured loopback server and sends no question or model data. Pick a discovered model or type its name manually, then choose **Save model** to use it in chat.'],
-      ['p', '**Cloud:** select your provider, including OpenRouter, and save its API key. A saved key is never shown again. Setup reports whether a key exists; it does not contact the Cloud provider. With OpenRouter, enter the exact provider/model ID in chat. **Clear log** asks before it removes the AI log.']],
+      ['p', `**Cloud:** select your provider${aiHelpOpenRouter ? ', including OpenRouter,' : ''} and save its API key. A saved key is never shown again. Setup reports whether a key exists; it does not contact the Cloud provider.${aiHelpOpenRouter ? ' With OpenRouter, enter the exact provider/model ID in chat.' : ''} **Clear log** asks before it removes the AI log.`]],
     see: ['ai-scope', 'ai-trouble'] },
   { id: 'ai-scope', cat: 'ai', level: 'Beginner', title: 'AI Assistant: what it sends', summary: 'Data scope, exclusions and local servers.',
     body: [['p', 'By default the assistant sends your question and the model structure in scope, excluding restricted classifications. If you tick **Send table and column descriptions**, it also sends the descriptions you typed in DataLabs, including those of tables with no classification. It is off until you tick it. It does not extract database rows or sample values, saved credentials, governance or security records, or local paths and connection details.'],
