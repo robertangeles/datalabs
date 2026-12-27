@@ -2,7 +2,7 @@
 // Main only; ai-main.js wires it for the preview launch. Closing the app forgets every conversation.
 const { createHash, randomUUID } = require('node:crypto');
 const { build, checkRequestBody } = require('./ai-payload.js');
-const { TARGETS, WIRES } = require('./ai-providers.js');
+const { TARGETS, WIRES, profileBlocked } = require('./ai-providers.js');
 const { redactQuestion } = require('./ai-redact.js');
 const { propose, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED } = require('./ai-worker.js');
 const { HAS_DESCRIPTION } = require('./ai-invariant.js');
@@ -94,7 +94,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
       try {
         if (typeof typed !== 'string' || !typed.trim()) return { error: 'Type a question first.' };
         const question = redactQuestion(typed); // only the masked text reaches the preview, the sent bytes and the history
-        const wire = Object.hasOwn(TARGETS, provider) && WIRES[TARGETS[provider].wire];
+        const wire = Object.hasOwn(TARGETS, provider) && !profileBlocked(provider) && WIRES[TARGETS[provider].wire];
         if (!wire) return { error: 'Choose a provider first.' };
         const proposing = mode === 'propose';
         if (proposing && namespace !== 'logical') return { error: 'Changes can be proposed only for the logical model.' };

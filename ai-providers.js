@@ -185,8 +185,13 @@ const PROVIDER_TERMS = Object.freeze({
     'That local server may log them or forward them elsewhere. Check its settings.', 'https://docs.ollama.com/faq', { version: 2 }),
 });
 
+// Linux single-install profile (unpackaged preview only): OpenRouter is not offered or accepted anywhere.
+const profileBlocked = provider => provider === 'openrouter' && process.platform === 'linux' && process.env.ARCHOS_AI_SINGLE_INSTALL === '1';
+const pageCards = () => Object.fromEntries(Object.entries(PROVIDER_TERMS).filter(([id]) => !profileBlocked(id)));
+const pageOptions = options => options?.['ai.terms'] ? { ...options, 'ai.terms': Object.fromEntries(Object.entries(options['ai.terms']).filter(([id]) => !profileBlocked(id))) } : options;
+
 function isProviderSelectable(provider, route = provider) {
-  if (typeof provider !== 'string' || typeof route !== 'string' || TARGETS[provider]?.enabled !== true) return false;
+  if (typeof provider !== 'string' || typeof route !== 'string' || TARGETS[provider]?.enabled !== true || profileBlocked(provider)) return false;
   const row = PROVIDER_TERMS[route];
   return row?.provider === provider && row.verified === true;
 }
@@ -200,4 +205,4 @@ function isTermsDateCurrent(checked, nowMs) {
   return age >= 0 && age <= 90;
 }
 
-module.exports = { WIRES, TARGETS, PROVIDER_TERMS, isProviderSelectable, isTermsDateCurrent, selectableModel };
+module.exports = { WIRES, TARGETS, PROVIDER_TERMS, profileBlocked, pageCards, pageOptions, isProviderSelectable, isTermsDateCurrent, selectableModel };

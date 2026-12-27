@@ -152,4 +152,47 @@ async function localModels(config, signal) {
     return { models: [...new Set(data.map(row => row?.id).filter(selectableModel))].slice(0, 100) };
   } catch { return { error: 'The local server did not return an OpenAI-compatible model list.' }; }
 }
-module.exports = { send, localModels };
+
+// Single-install profile client. The app may only reach the host broker's fixed Unix socket: one JSON line each way,
+// explicit operations, a provider ID and (for send) the wire path and body. The file argument is for synthetic fixtures.
+const BROKER_SOCKET = '/run/adl/host', BROKER_REPLY_MAX = RESPONSE_MAX * 6 + 64 * 1024; // JSON envelope may escape each byte
+const profileAvailable = () => require('node:fs').existsSync(BROKER_SOCKET);
+function brokerCall(request, signal, file = BROKER_SOCKET) {
+  return new Promise(resolve => {
+    let done = false, size = 0, abortListener;
+    const chunks = [], socket = net.createConnection({ path: file });
+    const finish = reply => {
+      if (done) return;
+      done = true; clearTimeout(timer); abortListener?.[Symbol.dispose](); socket.destroy(); resolve(reply);
+    };
+    const timer = setTimeout(() => finish({ error: 'timeout' }), request?.op === 'send' ? TOTAL_MS + 10_000 : 15_000);
+    if (signal) abortListener = addAbortListener(signal, () => finish({ error: 'cancelled' }));
+    socket.on('error', () => finish({ error: 'unreachable' }));
+    socket.on('close', () => finish({ error: 'failed' }));
+    socket.on('data', chunk => {
+      size += chunk.length; chunks.push(chunk);
+      if (size > BROKER_REPLY_MAX) return finish({ error: 'toolarge' });
+      if (chunk.includes(10)) { try { finish(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { finish({ error: 'failed' }); } }
+    });
+    socket.on('connect', () => socket.write(`${JSON.stringify(request)}\n`));
+  });
+}
+const BROKER_FAILURE = { unreachable: ['offline', 'Provider is unreachable'], cancelled: ['cancelled', 'HTTPS request cancelled'], timeout: ['timeout', 'HTTPS request timed out. Preview and send again.'] };
+// A hosted send goes to the broker (which holds the key and the real transport); local keeps the normal transport.
+const profileSend = (file) => async (targetId, wireRequest, binding, signal, localConfig, discovery) => {
+  if (targetId === 'local') return send(targetId, wireRequest, binding, signal, localConfig, discovery);
+  const reply = await brokerCall({ op: 'send', provider: targetId, key: binding?.value, path: wireRequest?.path, body: wireRequest?.body }, signal, file);
+  const [kind, msg] = BROKER_FAILURE[reply.error] || ['server', 'HTTPS request failed'];
+  return reply.result ?? failure(kind, msg);
+};
+// Credential slots ('ai:<provider>') as the main-process hooks ai-credentials expects.
+const profileKeys = file => {
+  const ask = (op, slot, key) => brokerCall({ op, provider: slot.slice(3), ...(key && { key }) }, undefined, file);
+  return {
+    keyring: async () => (await brokerCall({ op: 'available' }, undefined, file)).available === true,
+    getSecret: async slot => (await ask('get', slot)).value ?? null,
+    setSecret: async (slot, key) => { const r = await ask('set', slot, key); return r.ok === true ? { ok: true } : { error: 'failed' }; },
+    revokeSecret: async slot => { const r = await ask('clear', slot); return r.ok === true ? { ok: true } : { error: 'failed' }; },
+  };
+};
+module.exports = { send, localModels, brokerCall, profileAvailable, profileSend, profileKeys };

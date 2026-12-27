@@ -10,12 +10,12 @@ const { createAiAdmission } = require('./ai-admission.js');
 const { createAiSessions } = require('./ai-sessions.js');
 const { createAudit } = require('./ai-audit.js');
 const { createAiMcp } = require('./ai-mcp.js');
-const { send, localModels } = require('./ai-transport.js');
-const { PROVIDER_TERMS, TARGETS, selectableModel } = require('./ai-providers.js');
+const transport = require('./ai-transport.js'), { localModels } = transport;
+const { TARGETS, selectableModel, profileBlocked, pageCards, pageOptions } = require('./ai-providers.js');
 
 // Adds the setup dialog and Help articles to the first window (the app's own).
 const loadPage = app => app.once('browser-window-created', (_event, win) => win.webContents.on('did-finish-load', () => win.webContents.executeJavaScript(`
-  window.AI_CARDS = ${JSON.stringify({ ...PROVIDER_TERMS })};
+  window.AI_CARDS = ${JSON.stringify(pageCards())};
   for (const src of ['ai-first-run.js', 'ai-help.js', 'ai-ui.js', 'ai-guide.js', 'ai-review-dialog.js', 'ai-chat.js', 'model-review.js']) document.body.append(Object.assign(document.createElement('script'), { src, async: false }));
 `)));
 
@@ -29,18 +29,21 @@ function salt(userData) {
 // openDocs is main's own map of the window's open documents: docId -> { path, dir }.
 function createAiHandlers({ app, dialog, window, safeStorage, userData, read, write, getSecret, setSecret, revokeSecret, openDocs }) {
   loadPage(app);
+  // Single-install profile: keys and hosted sends use the host broker's fixed socket, not the in-app keyring or network.
+  const profile = profileBlocked('openrouter'), keys = profile && transport.profileKeys(), send = profile ? transport.profileSend() : transport.send;
+  if (profile) ({ getSecret, setSecret, revokeSecret } = keys);
   // A Turn off that could not be saved still counts as off until a later save works.
   let latched = false, finding;
   const current = () => latched ? { ...read(), 'ai.on': false } : read();
   const save = next => { write(next); latched = false; };
-  const keyring = async () => await safeStorage.isAsyncEncryptionAvailable() && safeStorage.getSelectedStorageBackend?.() !== 'basic_text';
+  const keyring = profile ? keys.keyring : async () => await safeStorage.isAsyncEncryptionAvailable() && safeStorage.getSelectedStorageBackend?.() !== 'basic_text';
 
   const audit = createAudit({ userData, salt: salt(userData) });
   audit.prune(); // Retention (90 days, 10 MB). Never throws; an unusable log already refuses every send.
   // No AI listener runs in this app yet, so there is no own port to refuse.
   const localServer = () => ({ host: '127.0.0.1', port: current()['ai.localPort'], listenerPorts: [] });
   // A loopback-only launch cannot reach Cloud. An interface is not a connection test.
-  const cloudAvailable = () => Object.values(os.networkInterfaces()).flat().some(address => !address.internal);
+  const cloudAvailable = profile ? transport.profileAvailable : () => Object.values(os.networkInterfaces()).flat().some(address => !address.internal);
   const credentials = createAiCredentials({ read: current, cloudAvailable, keyring, getSecret, setSecret, revokeSecret, localServer });
   const version = app.getVersion();
   const confirm = async ({ message, detail, button, signal }) => (await dialog.showMessageBox(window(), {
@@ -102,7 +105,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     'ai:reject': forDoc((docId, { proposalId }) => sessions.reject(docId, { proposalId })),
     'ai:cancel': forDoc(docId => { sessions.cancel(docId); return { ok: true }; }),
     // The page must see an unsaved Turn off as off, and still offer it so the save can be retried.
-    'options:get': async () => latched ? { ...current(), 'ai.unsaved': true } : current(),
+    'options:get': async () => pageOptions(latched ? { ...current(), 'ai.unsaved': true } : current()),
     'ai:enable': () => setup.enable(),
     'ai:acceptTerms': provider => setup.acceptTerms(provider),
     'ai:turnOff': async () => {
