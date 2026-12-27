@@ -44,7 +44,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
   async function confirmed(turn) {
     if (asking) return false;
     asking = true;
-    try { return await confirmSend({ provider: turn.provider, ...turn.shown }) === true; } catch { return false; } finally { asking = false; }
+    try { return await confirmSend({ provider: turn.provider, model: turn.modelName, proposing: turn.proposing, ...turn.shown }) === true; } catch { return false; } finally { asking = false; }
   }
   const session = docId => {
     if (!sessions.has(docId)) sessions.set(docId, { history: [] });
@@ -86,7 +86,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
 
   return {
     // Only these fields are read. In particular overrideIds and excludeLaw are never taken from the request.
-    async preview(docId, { personality = '', model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed, descriptions: share, shareOnce, readLive }) {
+    async preview(docId, { personality = '', model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed, descriptions: share, shareOnce, readLive, catalogValid }) {
       const s = session(docId);
       if (s.inflight) return { error: 'busy' };
       s.pending = s.proposal = s.unacknowledged = null;
@@ -107,7 +107,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
           if (flight.signal.aborted) return { error: 'Cancelled.' };
         }
         // The selection is applied first; the size limit then measures only what would be sent.
-        const { payload, blank, deniedNames, sentIds, disclosures, counts, aliasMap, sentText, unclassified, descriptions, unknown, overridden, mentionsExcluded } = build(model, scope, {
+        const { payload, emptyCatalog, deniedNames, sentIds, disclosures, counts, aliasMap, sentText, unclassified, descriptions, unknown, overridden, mentionsExcluded } = build(model, scope, {
           excludedIds, descriptions: share === true, redact: redactQuestion, typedQuestion: typed, ...(shareOnce && { overrideIds: new Set([shareOnce]) }),
         });
         if (descriptions.blocked !== undefined) return { error: `Not sent. Remove credential-like text from the description of ${descriptions.blocked} and send it again.` };
@@ -115,26 +115,28 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         const exception = shareOnce && model.e.find(e => e.id === shareOnce).n;
         const reason = dropReason(s, provider, sentIds, scope, share === true);
         const logged = reason ? dropHistory(s, reason) : true;
-        const request = wire.request(`${payload}\n\n${personality ? `Model Personality:\n\n${personality}\n\n` : ''}${question}`, s.history, modelName, mode, question, model.target);
+        const modelOmitted = provider !== 'local' && mode === 'ask' && emptyCatalog;
+        const request = wire.request(`${modelOmitted ? '' : `${payload}\n\n`}${personality ? `Model Personality:\n\n${personality}\n\n` : ''}${question}`, s.history, modelName, mode, question, modelOmitted ? undefined : model.target);
         const { payload: body, bytes, estimatedTokens } = checkRequestBody(request.body, deniedNames);
         const doc = docPath(docId);
-        const { previewId, localEndpoint, error } = admission.preview(docId, { provider, model: modelName, path: request.path, body, parse: (status, bodyText, key) => wire.parse(status, bodyText, key, mode),
+        const { previewId, localEndpoint, error } = admission.preview(docId, { provider, model: modelName, path: request.path, body, catalogValid, parse: (status, bodyText, key) => wire.parse(status, bodyText, key, mode),
           meta: { ...(doc && { doc }), ...counts, turns: s.history.length, sw: { ...SW, text: descriptions.sent > 0 } } });
         if (!previewId) return { error };
         s.pending = { previewId, provider, sentIds, question, modelName, expectedState,
-          shown: { personality: personality.length, bytes, objects: counts.n_sent, descriptions: descriptions.sent, turns: s.history.length, ...(localEndpoint && { localEndpoint }), ...(shareOnce && { exception }) },
+          shown: { personality: personality.length, bytes, objects: counts.n_sent, modelOmitted, descriptions: descriptions.sent, turns: s.history.length, ...(localEndpoint && { localEndpoint }), ...(shareOnce && { exception }) },
           ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question } }) };
         // One-step send: only the destination and the model objects the user last sent, never more.
         const approval = JSON.stringify([provider, modelName, localEndpoint ?? '', share === true, [...excludedIds ?? []].sort(), personality]);
-        Object.assign(s.pending, { approval, proposing, disclosures, blank });
+        Object.assign(s.pending, { approval, proposing, disclosures, blank: emptyCatalog });
         const ok = await logged;
         const warning = [mentionsExcluded && 'Your question mentions a name used by an excluded object. Check the preview before sending.',
           question !== typed && MASK_WARNING, !ok && AUDIT_WARNING].filter(Boolean).join(' ');
         const firstLocal = provider === 'local' && mode === 'ask' && !s.approved && !s.history.length && !personality && !share && !s.dropped && !shareOnce && !warning
-          && blank && !counts.n_sent && !counts.n_excluded && !unknown.length && !unclassified.count;
-        const approved = s.approved?.key === approval && !s.dropped && !shareOnce && !warning && (!s.approved.blank || blank)
+          && emptyCatalog && !counts.n_sent && !unknown.length && !unclassified.count;
+        const approved = (provider === 'local' || modelOmitted || counts.n_sent > 0) && s.approved?.key === approval && !s.dropped && !shareOnce && !warning
+          && (!s.approved.blank || emptyCatalog)
           && (!proposing || s.approved.proposing) && sentIds.isSubsetOf(s.approved.ids) && disclosures.isSubsetOf(s.approved.disclosures);
-        return { previewId, approved, firstLocal, objects: counts.n_sent, body, bytes, ...(personality && { personality }), estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(shareOnce && { exception }), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
+        return { previewId, approved, firstLocal, modelOmitted, objects: counts.n_sent, body, bytes, ...(personality && { personality }), estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(shareOnce && { exception }), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
       } catch (e) { return { error: SHOWN.has(e?.code) ? e.message : 'The request could not be prepared.' }; }
     },
     async send(docId, previewId, editorState, movedSince, progress) {

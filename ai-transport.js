@@ -5,11 +5,14 @@ const dns = require('node:dns/promises');
 const net = require('node:net');
 const { addAbortListener } = require('node:events');
 const { TARGETS, selectableModel } = require('./ai-providers');
+const { redactQuestion } = require('./ai-redact');
 const failure = (kind, msg) => ({ error: { class: kind, msg } });
 const tlsFailed = () => failure('tls', 'Provider TLS verification failed');
 const CONNECT_MS = 10_000, TOTAL_MS = 120_000, LOCAL_TOTAL_MS = 600_000;
 const REQUEST_MAX = 600 * 1024, RESPONSE_MAX = 4 * 1024 * 1024;
 const validPort = port => Number.isInteger(port) && port >= 1024 && port <= 65535;
+const CATALOG = { __proto__: null, anthropic: '/v1/models?limit=100', openai: '/v1/models', google: '/v1beta/models?pageSize=100',
+  xai: '/v1/language-models', openrouter: '/api/v1/models/user', local: '/v1/models' };
 
 // Special-use, non-unicast, transition and cloud platform addresses are not hosted destinations.
 const blocked = new net.BlockList(), globalV6 = new net.BlockList();
@@ -97,7 +100,7 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
     path = wireRequest?.path; body = wireRequest?.body;
     target = typeof targetId === 'string' && TARGETS[targetId];
     if (!target?.enabled || (signal != null && !(signal instanceof AbortSignal))
-      || process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0' || !(discovery ? local && path === '/v1/models' : validPath(target, path))
+      || process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0' || !(discovery ? CATALOG[targetId] === path && body === '' : validPath(target, path))
       || typeof body !== 'string') return refused();
     let auth;
     if (local) {
@@ -115,8 +118,9 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
     }
     const bytes = Buffer.byteLength(body);
     if (bytes > REQUEST_MAX) return failure('toolarge', `Request is ${bytes} bytes (${Math.ceil(bytes / 3.5)} tokens [estimated]); limit is 600 KiB`);
-    headers = discovery ? { accept: 'application/json' } : { 'content-type': 'application/json', 'content-length': bytes, ...auth,
-      ...(target.wire === 'anthropic' ? { 'anthropic-version': '2026-10-21' } : {}) };
+    headers = discovery ? { accept: 'application/json', ...auth } : { 'content-type': 'application/json', 'content-length': bytes, ...auth };
+    if (target.wire === 'anthropic') headers['anthropic-version'] = discovery ? '2023-06-01' : '2026-10-21';
+    if (discovery && targetId === 'anthropic') { delete headers.authorization; headers['x-api-key'] = binding.value; }
   } catch { return refused(); }
   return new Promise(resolve => {
     let done = false, req, socket, response, agent, connectTimer, totalTimer, abortListener, stream;
@@ -148,7 +152,7 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
           if (local ? socket.remoteAddress !== host : !socket.authorized) return finish(local ? refused() : tlsFailed());
           clearTimeout(connectTimer);
           if (wireRequest.onSent) req.once('finish', wireRequest.onSent);
-          req.end(body);
+          req.end(discovery ? undefined : body);
         });
       });
       req.on('response', incoming => {
@@ -168,7 +172,7 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
         response.on('data', chunk => {
           if (done) return;
           size += chunk.length;
-          if (size > (discovery ? 256 * 1024 : RESPONSE_MAX)) return finish(failure('toolarge',
+          if (size > (discovery ? (local ? 256 : 2048) * 1024 : RESPONSE_MAX)) return finish(failure('toolarge',
             discovery ? 'Model list too large' : 'Response exceeds 4 MiB. Ask for a shorter answer and send it again.'));
           if (!stream) chunks.push(chunk);
           else try { stream.push(chunk); } catch { finish(failed()); }
@@ -220,10 +224,38 @@ async function testLocalModel(config, model, signal) {
   } catch { return false; }
 }
 
+async function hostedModels(provider, binding, signal) {
+  if (provider === 'local' || !CATALOG[provider]) return { error: 'refused' };
+  const reply = await send(provider, { path: CATALOG[provider], body: '' }, binding, signal, undefined, true);
+  if (reply.error) return { error: reply.error.class };
+  if (reply.status === 401 || reply.status === 403) return { error: 'auth' };
+  if (reply.status !== 200) return { error: 'server' };
+  try {
+    const data = JSON.parse(reply.bodyText), rows = data.data ?? data.models, result = new Map();
+    if (!Array.isArray(rows) || rows.length > 2048) return { error: 'server' };
+    // shortcut: one bounded catalog page, add cursor support when a supported provider outgrows it.
+    for (const m of rows) {
+      const id = provider === 'google' && typeof m?.name === 'string' ? m.name.replace(/^models\//, '') : m?.id;
+      if (!selectableModel(id) || id.includes(binding.value) || (provider !== 'openrouter' && id.includes('/'))) continue;
+      if (provider === 'openai' && (!/^(?:gpt-(?:4o|[345])|o[134])(?:\b|_)/.test(id) || /(?:audio|realtime|transcribe|tts|image|search|instruct|sora|deep-research|codex|moderation|embedding|-pro(?:-|$))/i.test(id))) continue;
+      if (provider === 'google' && (!Array.isArray(m.supportedGenerationMethods) || !m.supportedGenerationMethods.includes('generateContent') || /(?:image|tts|audio|robotics|computer-use)/i.test(id))) continue;
+      if (provider === 'openrouter' && (!Array.isArray(m.architecture?.input_modalities) || !m.architecture.input_modalities.includes('text') ||
+          !Array.isArray(m.architecture.output_modalities) || !m.architecture.output_modalities.includes('text'))) continue;
+      const name = provider === 'openrouter' ? m.name : m.display_name ?? m.displayName;
+      result.set(id, { id, name: typeof name === 'string' && /^[^\p{C}]{1,100}$/u.test(name) && !name.includes(binding.value) && redactQuestion(name) === name ? name : id });
+    }
+    return { models: [...result.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)) };
+  } catch { return { error: 'server' }; }
+}
+
 // Single-install profile client. The app may only reach the host broker's fixed Unix socket: one request per connection,
 // explicit operations, a provider ID and (for send) the wire path and body. The file argument is for synthetic fixtures.
 const BROKER_SOCKET = '/run/adl/host', BROKER_REPLY_MAX = RESPONSE_MAX * 6 + 64 * 1024; // JSON envelope may escape each byte
 const profileAvailable = () => require('node:fs').existsSync(BROKER_SOCKET);
+const profileCatalog = file => async (provider, binding, signal) => {
+  const reply = await brokerCall({ op: 'catalog', provider, key: binding.value }, signal, file);
+  return reply.result ?? { error: reply.error === 'unreachable' ? 'offline' : 'server' };
+};
 function brokerCall(request, signal, file = BROKER_SOCKET, onSent) {
   return new Promise(resolve => {
     let done = false, cancelled = false, size = 0, abortListener;
@@ -274,9 +306,13 @@ const profileKeys = file => {
   const ask = (op, slot, key) => brokerCall({ op, provider: slot.slice(3), ...(key && { key }) }, undefined, file);
   return {
     keyring: async () => (await brokerCall({ op: 'available' }, undefined, file)).available === true,
-    getSecret: async slot => (await ask('get', slot)).value ?? null,
+    getSecret: async slot => {
+      const { value } = await ask('get', slot);
+      if (value !== null && typeof value !== 'string') throw Error('Could not read secure storage');
+      return value;
+    },
     setSecret: async (slot, key) => { const r = await ask('set', slot, key); return r.ok === true ? { ok: true } : { error: 'failed' }; },
     revokeSecret: async slot => { const r = await ask('clear', slot); return r.ok === true ? { ok: true } : { error: 'failed' }; },
   };
 };
-module.exports = { send, localModels, testLocalModel, brokerCall, profileAvailable, profileSend, profileKeys };
+module.exports = { send, localModels, hostedModels, testLocalModel, brokerCall, profileAvailable, profileSend, profileKeys, profileCatalog };

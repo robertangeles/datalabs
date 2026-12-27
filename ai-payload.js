@@ -556,8 +556,6 @@ function build(M, scope = null, switches = {}) {
     return out;
   }
   const data = project('M', M, 'M');
-  // Zero tables can still disclose a model name, domain or glossary. Only allow the blank catalog.
-  const blank = Object.entries(data).every(([key, v]) => key === 'target' ? v === 'postgres' : Array.isArray(v) && !v.length);
   const descriptions = { sent: 0, notTyped: 0, omitted: [] };
   const redact = own(switches, 'redact'); // without the credential check, nothing is sent
   if (own(switches, 'descriptions') === true && typeof redact === 'function') {
@@ -583,6 +581,9 @@ function build(M, scope = null, switches = {}) {
     });
   }
   const json = catalogJson(data);
+  // Only the defaults of a new blank model can be omitted without hiding project details.
+  const emptyCatalog = !counts.n_excluded && Object.entries(data).every(([key, value]) =>
+    key === 'target' ? value === 'postgres' : Array.isArray(value) && value.length === 0);
   const ready = sized(OPEN + json + CLOSE, own(switches, 'maxBytes'));
   if (deniedNames.size && turnMentions(ready.payload, nameMatcher(deniedNames))) refuseExcluded();
   for (const entry of unclassified.entities) if (typeof entry.name === 'string') entry.name = escapedName(entry.name);
@@ -590,7 +591,7 @@ function build(M, scope = null, switches = {}) {
   const typed = own(switches, 'typedQuestion');
   const mentionsExcluded = !!typed && nameMatcher(namesOf(rows(M, 'e').flatMap(table => [table, ...rows(table, 'a')])
     .filter(item => withheld.has(item)), 'n', 'pn'))(typed);
-  return { ...ready, blank, aliasMap, sentText, disclosures, unknown: unknown.map(n => escapedName(String(n))), unclassified, overridden, descriptions, withheldNames, deniedNames, sentIds, counts, mentionsExcluded };
+  return { ...ready, emptyCatalog, aliasMap, sentText, disclosures, unknown: unknown.map(n => escapedName(String(n))), unclassified, overridden, descriptions, withheldNames, deniedNames, sentIds, counts, mentionsExcluded };
 }
 
 module.exports = { INSTRUCTIONS, GUIDES, instructionFor, build, checkRequestBody, excludedRefs, REGISTER };

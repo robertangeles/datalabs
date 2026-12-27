@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('api', {
     revokeKey: provider => ipcRenderer.invoke('ai:revokeKey', { provider }), clearLog: () => ipcRenderer.invoke('ai:clearLog'),
     port: port => ipcRenderer.invoke('ai:port', { port }), mcp: () => ipcRenderer.invoke('ai:mcp'),
     localModels: () => ipcRenderer.invoke('ai:localModels'), localModel: call('ai:localModel'), useLocalModel: call('ai:useLocalModel'),
+    hostedModels: call('ai:hostedModels'), onKeyChanged: cb => { ipcRenderer.on('ai:keyChanged', (_event, provider) => cb(provider)); },
     cancelLocalCheck: () => ipcRenderer.invoke('ai:cancelLocalCheck'),
     mcpShared: () => ipcRenderer.invoke('ai:mcpShared'), onMcpChanged: cb => { ipcRenderer.on('ai:mcpChanged', () => cb()); },
     personality: () => ipcRenderer.invoke('ai:personality'), setPersonality: text => ipcRenderer.invoke('ai:setPersonality', text),

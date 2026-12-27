@@ -354,13 +354,17 @@ module.exports = test => {
       await page.evaluate(() => M.e.push({ id: 't6', n: 'Shipments', a: [], x: 0, y: 0 }));
       await open(); await press('Send'); await card.waitFor(); await press('Cancel');
 
-      // Another provider: the page says the conversation restarted; with no key main refuses the send
+      // A provider without a saved key does not offer a model or a Send action.
+      await app.evaluate(({ safeStorage }) => {
+        process.getBuiltinModule('node:os').networkInterfaces = () => ({ fixture: [{ internal: false }] });
+        safeStorage.isAsyncEncryptionAvailable = async () => true;
+        safeStorage.getSelectedStorageBackend = () => 'gnome_libsecret';
+      });
       await dlg.getByLabel('Provider').selectOption('openai');
-      await question.fill('Explain the relationships'); await press('Send'); await card.waitFor();
-      await says('Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.');
-      assert.doesNotMatch(await body.textContent(), /What tables are in the model|<\/b> answer/);
-      await shot('restart');
-      await press('Send'); await says('Not sent. No API key is saved for this provider.');
+      await question.fill('Explain the relationships');
+      await says('No OpenAI key saved.');
+      assert.equal(await button('Send').isDisabled(), true);
+      assert.equal(await card.isVisible(), false);
       assert.strictEqual(await question.inputValue(), 'Explain the relationships');
       assert.strictEqual(fake.count, 1);
     } finally { await app.close(); await fake.close(); }

@@ -1,7 +1,7 @@
 // AI Assistant preview, send and cancel through the real main handlers. Synthetic loopback servers only.
 const assert = require('assert'), fs = require('fs'), path = require('path');
 const { launch, stub, tmp, until } = require('../helpers');
-const { createProvider, answer, hang, echoKeyInBody } = require('../ai-fakes/provider');
+const { createProvider, answer, hang, echoKeyInBody, status } = require('../ai-fakes/provider');
 const { createTlsProvider } = require('../ai-fakes/tls-provider');
 
 const { syncFks, syncConcepts, syncPhysical, descMark } = require('../../model');
@@ -439,28 +439,44 @@ module.exports = test => {
 
   round(test, 'T-29: a mocked OpenRouter answer is redacted and shown despite an audit failure', () => createTlsProvider('trusted'), async fake => {
     const s = await start(fake, { provider: 'openrouter' }), modelName = 'fixture/assistant:free';
-    const preview = extra => s.preview({ modelName, ...extra });
     // Only the destination changes; ai-transport.js still uses a real verified TLS socket.
     await s.app.evaluate((_, { port, ca }) => {
       const dns = process.getBuiltinModule('node:dns/promises'), https = process.getBuiltinModule('node:https'), request = https.request;
       dns.lookup = async () => [{ address: '93.184.216.34', family: 4 }];
       https.request = o => {
-        if (o.hostname !== 'openrouter.ai' || o.path !== '/api/v1/chat/completions') throw new Error('Unexpected Cloud destination');
+        if (o.hostname !== 'openrouter.ai' || !['/api/v1/models/user', '/api/v1/chat/completions'].includes(o.path)) throw new Error('Unexpected Cloud destination');
         return request({ ...o, lookup: undefined, hostname: '127.0.0.1', servername: 'localhost', port, ca });
       };
     }, { port: fake.port, ca: String(fake.ca) });
     assert.deepStrictEqual(await s.page.evaluate(k => api.ai.setKey('openrouter', k), KEY), { ok: true });
+    fake.script(status(200, { data: [{ id: modelName, architecture: { input_modalities: ['text'], output_modalities: ['text'] } }] }));
+    const { catalogId, models } = await s.page.evaluate(() => api.ai.hostedModels('openrouter'));
+    assert.deepStrictEqual(models, [{ id: modelName, name: modelName }]);
+    assert.deepStrictEqual(fake.requests.map(({ method, url, body }) => [method, url, body.length]), [['GET', '/api/v1/models/user', 0]]);
+    const discoveryConnections = fake.connections.length;
+    fake.reset();
+    assert.deepStrictEqual(await s.preview({ modelName }), { error: 'Model list changed. Choose the provider and model again.' });
+    const preview = async extra => {
+      const p = await s.preview({ modelName, catalogId, ...extra });
+      assert.ok(p.previewId, p.error);
+      return p;
+    };
     await stub(s.app, 'showMessageBox', { response: 0 }); // Cancel in main's dialog
     assert.deepStrictEqual(await s.send(await preview()), { error: 'Not sent. Nothing left this computer.' });
-    assert.strictEqual(fake.connections.length, 0);
+    assert.strictEqual(fake.connections.length, discoveryConnections);
+    assert.strictEqual(fake.count, 0);
     // The dialog says how many descriptions leave.
     await s.app.evaluate(({ dialog }) => { dialog.showMessageBox = async (_win, o) => { globalThis.hostedDialog = o; return { response: o.cancelId }; }; });
     const m = model(); m.e[0].d = 'Sales orders'; m.e[0].dtyp = descMark(m.e[0].d);
     await s.send(await preview({ model: m, descriptions: true }));
     const confirmation = await s.app.evaluate(() => globalThis.hostedDialog);
-    assert.equal(confirmation.message, 'Send this request to openrouter.ai?');
-    assert.match(confirmation.detail, /^\d+ bytes leave this computer: your question, names and structure of 2 model objects, 1 description, and 0 earlier turns\.$/);
-    assert.strictEqual(fake.connections.length, 0);
+    assert.equal(confirmation.message, 'Send this request to openrouter.ai?\nModel: fixture/assistant:free. Your model will not change.');
+    assert.strictEqual(confirmation.detail, [
+      'This leaves your computer:', '• your question', '• DataLabs’ instructions to the model',
+      '• project details, such as the model name and database type', '• names and structure of 2 model objects', '• 1 description',
+    ].join('\n'));
+    assert.strictEqual(fake.connections.length, discoveryConnections);
+    assert.strictEqual(fake.count, 0);
     await stub(s.app, 'showMessageBox', { response: 1 });
     fake.script(echoKeyInBody()); fake.pause();
     const p = await preview(), flight = s.send(p);

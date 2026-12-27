@@ -149,7 +149,7 @@ test('dormant: no page or main script loads it, and it has no generic write or s
 test('Cloud credential entry is locked until a successful availability check', async () => {
   for (const [reply, expected, enabled] of [
     [{ configured: false, unavailable: true }, /^Secure storage is unavailable\. Unlock your OS keyring and reopen Options, or press Back and choose Local\. Connection not tested\.$/m, false],
-    [{ configured: false, cloudUnavailable: true }, /^Cloud is unavailable: DataLabs has no network access\. Choose Local \(press Back\), or reopen DataLabs with network access\. Connection not tested\.$/m, false],
+    [{ configured: false, cloudUnavailable: true }, /^Cloud is unavailable in this session\. Check your network, then close and reopen DataLabs, or press Back and choose Local\. Connection not tested\.$/m, false],
     [{ error: 'AI key operation failed' }, /Could not check/, false],
     [{ configured: false }, /No saved API key/, true],
   ]) {
@@ -169,6 +169,16 @@ test('Cloud credential entry is locked until a successful availability check', a
       assert.equal(writes, 0);
     }
   }
+});
+
+test('a saved Cloud key is offered for replacement, not called connected', async () => {
+  const r = rig({ ai: { enable: async () => ({ ok: true }), acceptTerms: async () => ({ ok: true }), status: async () => ({ configured: true }) } });
+  r.click('Cloud'); r.pick('openrouter'); await r.click('Continue');
+  await new Promise(setImmediate);
+  assert.ok(!r.find('Replace key').disabled);
+  assert.equal(all(r.root).find(el => el.type === 'password').placeholder, 'New key (replaces the saved key)');
+  assert.doesNotMatch(r.text(), /\bConnected\b/);
+  assert.match(r.text(), /^API key saved\. Connection not tested\.$/m);
 });
 
 test('the Cloud chooser starts on the provider in use', () => {

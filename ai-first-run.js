@@ -3,7 +3,7 @@ const AI_HOSTED = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google', 
 const AI_UNSAVED = 'AI Assistant is off until you close DataLabs, but that could not be saved. Choose Turn off to try again.';
 const AI_RESTARTED = 'Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.';
 
-function createAiFirstRun(root, { ai, cards, previous = '', using = '', localModel = '', on = false, unsaved = false, done = () => {}, useLocal = () => {} }) {
+function createAiFirstRun(root, { ai, cards, previous = '', using = '', manage = '', localModel = '', on = false, unsaved = false, done = () => {}, useLocal = () => {} }) {
   const node = (tag, text = '', props = {}) => Object.assign(root.ownerDocument.createElement(tag), { textContent: text }, props);
   const status = node('p', '', { tabIndex: -1 }), notice = node('p'), body = node('div');
   for (const el of [status, notice]) el.setAttribute('role', 'status');
@@ -142,10 +142,13 @@ function createAiFirstRun(root, { ai, cards, previous = '', using = '', localMod
     storage.setAttribute('role', 'status');
     const refresh = async () => {
       const r = await call(() => ai.status(id));
-      const message = r.cloudUnavailable ? 'Cloud is unavailable: DataLabs has no network access. Choose Local (press Back), or reopen DataLabs with network access.'
+      const message = r.cloudUnavailable ? 'Cloud is unavailable in this session. Check your network, then close and reopen DataLabs, or press Back and choose Local.'
         : r.unavailable ? 'Secure storage is unavailable. Unlock your OS keyring and reopen Options, or press Back and choose Local.'
           : r.configured === true ? 'API key saved.' : r.configured === false ? 'No saved API key.' : 'Could not check secure storage. Reopen Options to try again, or choose Local.';
       storage.textContent = `${message} Connection not tested.`;
+      const saved = r.configured === true && !r.unavailable && !r.cloudUnavailable && !r.error;
+      saveButton.textContent = saved ? 'Replace key' : 'Save key';
+      key.placeholder = saved ? 'New key (replaces the saved key)' : 'API key';
       key.disabled = saveButton.disabled = typeof r.configured !== 'boolean' || !!(r.unavailable || r.cloudUnavailable || r.error);
       remove.disabled = false;
     };
@@ -201,7 +204,8 @@ function createAiFirstRun(root, { ai, cards, previous = '', using = '', localMod
   }
 
   root.replaceChildren(status, notice, body);
-  start(unsaved ? AI_UNSAVED : '');
+  if (on && manage && AI_HOSTED[manage]) body.replaceChildren(cloudSettings(manage), button('Back', () => start()));
+  else start(unsaved ? AI_UNSAVED : '');
 }
 
 if (typeof module !== 'undefined') module.exports = { createAiFirstRun, AI_RESTARTED };
