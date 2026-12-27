@@ -66,6 +66,8 @@ module.exports = test => {
       await mine('What is in the model?').waitFor();
       assert.strictEqual(await question.inputValue(), '');
       await question.press('Enter');
+      await send.evaluate(b => b.click());
+      assert.ok(await card.isVisible());
       assert.strictEqual(fake.connections.length, 0);
       await dlg.getByRole('button', { name: 'Cancel', exact: true }).click();
       assert.deepStrictEqual([await question.inputValue(), await mine('What is in the model?').count()], ['What is in the model?', 0]);
@@ -79,6 +81,14 @@ module.exports = test => {
       fake.resume(); await dlg.getByText('Because orders repeat.').waitFor();
       assert.strictEqual(fake.count, 2);
       await dlg.getByText(/On this computer · sent \d+ objects?/).waitFor();
+
+      await page.evaluate(() => { M.e[0].n = 'Sales'; M.e[0].a[0].n = 'sale_id'; commit(); });
+      await question.fill('Which columns changed?'); await question.press('Enter'); await card.waitFor();
+      await dlg.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await dlg.getByRole('button', { name: 'What was sent' }).click();
+      assert.strictEqual(await dlg.getByLabel('Exact request').textContent(), fake.requests[1].body.toString());
+      assert.strictEqual(fake.count, 2);
+      await page.evaluate(() => { M.e[0].n = 'Orders'; M.e[0].a[0].n = 'order_id'; commit(); });
 
       // Stop puts the message back
       fake.script(hang());

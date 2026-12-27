@@ -387,6 +387,18 @@ test('one-step send is approved only for the destination and objects last sent',
   assert.equal(await approved(), false); // a preview alone approves nothing
   await r.turn(local());
   assert.equal(await approved(), true);
+  for (const field of [m => m.e[0], m => m.e[0].a[0]]) {
+    const model = M();
+    field(model).n = 'Renamed';
+    assert.equal(await approved({ model }), false);
+    const typed = d => Object.assign(field(model), { d, dtyp: descMark(d) });
+    typed('First description');
+    await r.turn({ model, descriptions: true });
+    assert.equal(await approved({ model, descriptions: true }), true);
+    typed('Revised description');
+    assert.equal(await approved({ model, descriptions: true }), false);
+    await r.turn(local());
+  }
   assert.equal(await approved({ model: add('t3') }), false); // new content
   assert.equal(await approved({ modelName: 'other-model' }), false);
   assert.equal(await approved({ provider: 'anthropic' }), false);

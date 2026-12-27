@@ -7,7 +7,7 @@ const sameEndpoint = (a, b) => !!a && !!b && a.host === b.host && a.port === b.p
 
 // binding(provider) is ai-credentials' guard: null unless ai.on, current terms and a keyring key (Local: server settings, no key).
 // audit is the ai-audit writer; send is ai-transport's send. app is the version for audit rows.
-function createAiAdmission({ binding, localServer, audit, send, app }) {
+function createAiAdmission({ binding, localServer, audit, send, app, onSent }) {
   const reviewed = new Map(); // docId -> the only admissible preview
   const refused = () => ({ error: 'Not sent. Send it again.' });
 
@@ -48,7 +48,7 @@ function createAiAdmission({ binding, localServer, audit, send, app }) {
           return refused();
         }
         // A throwing transport still closes the send row.
-        const reply = await send(provider, { path, body }, local ? undefined : current, signal, local ? current : undefined)
+        const reply = await send(provider, { path, body, ...(onSent && { onSent: () => onSent(previewId) }) }, local ? undefined : current, signal, local ? current : undefined)
           .catch(() => ({ error: { class: 'server', msg: 'The AI request failed.' } }));
         const bodyText = reply.bodyText === undefined ? undefined : redact(reply.bodyText, current.value);
         const parsed = reply.error || !parse ? {} : parse(reply.status, reply.bodyText, current.value);

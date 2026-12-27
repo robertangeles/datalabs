@@ -116,12 +116,25 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (!e.repeat) submit();
   };
   // Under the box: where Enter sends, and what the last request held.
-  const where = el('span', {}), wasSent = button('What was sent', () => { review.hidden = !review.hidden; if (!review.hidden) review.scrollIntoView({ block: 'nearest' }); });
+  const where = el('span', {}), wasSent = button('What was sent', () => {
+    const receipt = lastSent.get(doc);
+    if (!receipt || receipt.provider !== provider.value || !sendIt.hidden && !sendIt.disabled) return;
+    review.hidden = !review.hidden;
+    if (!review.hidden) { renderCard(receipt, 'Request summary'); review.scrollIntoView({ block: 'nearest' }); }
+  });
   const line = el('p', { id: 'ai-chat-line' }, where, ' ', wasSent);
   line.style.cssText = 'margin:4px 0 0;font-size:12px';
   wasSent.style.cssText = 'font-size:12px;padding:0;border:0;background:none;text-decoration:underline';
   const settings = el('div', {}); // what only matters before sending: out of the way while a request is up
-  const lastSent = new WeakMap(); // per open document: { provider, text }
+  const lastSent = new WeakMap(), sending = new Map();
+  function recordSent(id) {
+    const receipt = sending.get(id);
+    if (!receipt) return;
+    sending.delete(id);
+    lastSent.set(receipt.doc, receipt);
+    if (doc === receipt.doc) { review.hidden = true; drawLine(); }
+  }
+  api.ai.onSent(recordSent);
   const justAnswer = button('Just answer', e => { if (e.isTrusted && !clarify.hidden) void preview(undefined, 'ask', undefined, true); });
   justAnswer.setAttribute('aria-describedby', 'ai-intent-question');
   const clarify = el('article', { hidden: true },
@@ -218,11 +231,23 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     previewId = r.previewId;
     const n = r.unclassified.length;
-    asking = { sent: `${r.objects} ${r.objects === 1 ? 'object' : 'objects'}${n ? `, ${n} unclassified ${n === 1 ? 'table' : 'tables'}` : ''}${r.personality ? ', Model Personality' : ''}`, provider: id };
-    destination.textContent = `To: ${modelName}, ${id === 'local' ? 'on this computer' : `${provider.selectedOptions[0].textContent} (external service)`}${r.personality ? ' · Model Personality' : ''}`;
+    const to = `To: ${modelName}, ${id === 'local' ? 'on this computer' : `${provider.selectedOptions[0].textContent} (external service)`}${r.personality ? ' · Model Personality' : ''}`;
+    asking = { doc, r, change, to, text: `${r.objects} ${r.objects === 1 ? 'object' : 'objects'}${n ? `, ${n} unclassified ${n === 1 ? 'table' : 'tables'}` : ''}${r.personality ? ', Model Personality' : ''}`, provider: id };
+    if (direct && r.approved) return send();
+    renderCard(asking, 'Check before sending');
+    show('review', r.warning);
+    body.scrollTop = 0;
+    pending.node.scrollIntoView({ block: 'start' });
+    review.scrollIntoView({ block: 'nearest' });
+    if (dlg.contains(document.activeElement)) summary.focus({ preventScroll: true }); // a second Enter opens Details, never Send
+  }
+
+  function renderCard({ r, change, to }, title) {
+    const n = r.unclassified.length;
+    destination.textContent = to;
     personal.textContent = r.personality ?? ''; personal.hidden = personalNote.hidden = editPersonal.hidden = !r.personality;
     intent.textContent = change ? 'You are asking for changes. You review them before anything changes.' : 'You are asking a question. Your model will not change.';
-    heading.textContent = 'Check before sending';
+    heading.textContent = title;
     details.open = false;
     size.textContent = `${r.localEndpoint ? `${r.localEndpoint} · ` : ''}${r.bytes} bytes, about ${r.estimatedTokens} tokens.`;
     exception.hidden = !r.exception;
@@ -237,12 +262,6 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (ds) described.textContent = [`Descriptions included: ${ds.sent}, including those of unclassified tables.`,
       ds.notTyped && `${ds.notTyped} not sent: not typed in DataLabs (edit one to send it).`,
       ds.omitted.length && `${ds.omitted.length} not sent: excluded name in ${ds.omitted.join(', ')}.`].filter(Boolean).join(' ');
-    if (direct && r.approved) return send();
-    show('review', r.warning);
-    body.scrollTop = 0;
-    pending.node.scrollIntoView({ block: 'start' });
-    review.scrollIntoView({ block: 'nearest' }); // the whole card, or as much of it as fits
-    if (dlg.contains(document.activeElement)) summary.focus({ preventScroll: true }); // a second Enter opens Details, never Send
   }
 
   async function send() {
@@ -253,11 +272,12 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const stale = () => { void call(() => api.ai.cancel(sentDoc.id)); show('idle', 'The model changed. Send it again.'); };
     const source = `AI-generated, unverified · ${provider.selectedOptions[0].textContent} · ${model.value.trim()}`;
     // Main can still require confirmation or refuse the request before transmission.
-    heading.textContent = 'Request summary';
-    lastSent.set(doc, { provider: asking.provider, text: asking.sent });
+    sending.set(id, asking);
     show('busy', `Waiting for ${model.value.trim()}…`);
     question.focus();
     const r = await call(() => api.ai.send(doc.id, id));
+    if (typeof r.answer === 'string' || r.proposalId) recordSent(id); // reply IPC can beat the sent notification
+    sending.delete(id);
     if (mine !== step) return;
     previewId = '';
     const moved = typeof r.answer === 'string' && aiMovedSince([sentDoc.id, sentView, sentRevision]);

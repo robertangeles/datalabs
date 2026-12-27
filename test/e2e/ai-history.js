@@ -81,14 +81,14 @@ module.exports = test => {
       }, copy.id), [copy.a[0].id, renamed, 'public']);
 
       await openChat();
-      // A renamed column is within the approved scope: one press sends.
-      await chat.getByLabel('Question').fill(nextQuestion);
+      const second = await preview(nextQuestion);
+      assert.equal(fake.count, 1, 'the same column ID does not approve a new name');
       await button('Send').click(); await chat.getByText(nextAnswer, { exact: true }).waitFor();
       assert.equal(await card.count(), 0);
       assert.equal(await notice.count(), 0);
-      assert.equal(fake.count, 2, 'one press sends exactly once');
+      assert.equal(fake.count, 2, 'confirmation sends exactly once');
       await button('What was sent').click();
-      const second = await chat.getByLabel('Exact request').textContent();
+      assert.equal(await chat.getByLabel('Exact request').textContent(), second);
       const updated = fake.requests[1].body;
       assert.deepEqual(updated, Buffer.from(second));
       const messages = JSON.parse(updated).messages;

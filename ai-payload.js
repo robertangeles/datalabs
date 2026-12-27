@@ -513,7 +513,7 @@ function build(M, scope = null, switches = {}) {
   const objects = rows(M, 'e').length + rows(M, 'views').length, n_sent = e.length + views.length;
   const counts = { n_sent, n_excluded: objects - n_sent, n_unclassified: unclassified.count, n_overridden: overridden.size };
   const aliasMap = new Map([E, A, maps.R].flatMap(m => [...m].map(([id, alias]) => [alias, id])));
-  const sentText = new Set(), descriptionPaths = new WeakMap();
+  const sentText = new Set(), descriptionPaths = new WeakMap(), disclosures = new Set();
   // Walk original positions so excluded rows do not shift local field paths.
   function project(kind, data, path, view) {
     if (!object(data) || withheld.has(data)) return;
@@ -545,6 +545,7 @@ function build(M, scope = null, switches = {}) {
           out[key] = placeholder;
           continue;
         }
+        disclosures.add(JSON.stringify([kind, own(data, 'id') ?? path, key, projected]));
       }
       if (projected !== undefined) out[key] = projected;
     }
@@ -565,6 +566,7 @@ function build(M, scope = null, switches = {}) {
       else if (denied && mentions(d, denied)) descriptions.omitted.push(escapedName(label));
       else {
         out.d = d; descriptions.sent++; sentIds.add(`d:${alias}`);
+        disclosures.add(JSON.stringify(['description', alias, d]));
         sentText.add(descriptionPaths.get(out));
       }
     };
@@ -584,7 +586,7 @@ function build(M, scope = null, switches = {}) {
   const typed = own(switches, 'typedQuestion');
   const mentionsExcluded = !!typed && nameMatcher(namesOf(rows(M, 'e').flatMap(table => [table, ...rows(table, 'a')])
     .filter(item => withheld.has(item)), 'n', 'pn'))(typed);
-  return { ...ready, aliasMap, sentText, unknown: unknown.map(n => escapedName(String(n))), unclassified, overridden, descriptions, withheldNames, deniedNames, sentIds, counts, mentionsExcluded };
+  return { ...ready, aliasMap, sentText, disclosures, unknown: unknown.map(n => escapedName(String(n))), unclassified, overridden, descriptions, withheldNames, deniedNames, sentIds, counts, mentionsExcluded };
 }
 
 module.exports = { INSTRUCTIONS, GUIDES, instructionFor, build, checkRequestBody, excludedRefs, REGISTER };

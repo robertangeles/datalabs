@@ -98,6 +98,7 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
           if (done) return;
           if (local ? socket.remoteAddress !== host : !socket.authorized) return finish(local ? refused() : tlsFailed());
           clearTimeout(connectTimer);
+          if (wireRequest.onSent) req.once('finish', wireRequest.onSent);
           req.end(body);
         });
       });
@@ -191,6 +192,7 @@ const BROKER_FAILURE = { unreachable: ['offline', 'Provider is unreachable'], ca
 const profileSend = (file) => async (targetId, wireRequest, binding, signal, localConfig, discovery) => {
   if (targetId === 'local') return send(targetId, wireRequest, binding, signal, localConfig, discovery);
   const reply = await brokerCall({ op: 'send', provider: targetId, key: binding?.value, path: wireRequest?.path, body: wireRequest?.body }, signal, file);
+  if (reply.result?.status) wireRequest.onSent?.();
   const [kind, msg] = BROKER_FAILURE[reply.error] || ['server', 'HTTPS request failed'];
   return reply.result ?? failure(kind, msg);
 };

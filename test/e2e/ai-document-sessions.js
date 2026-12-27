@@ -121,6 +121,9 @@ module.exports = test => {
       for (const [i, file] of files.entries()) {
         await switchTo(file);
         await openChat();
+        await button('What was sent').click();
+        assert.equal(await chat.getByLabel('Exact request').textContent(), fake.requests[i].body.toString());
+        await button('What was sent').click();
         const shown = await chat.innerText();
         for (const own of [questions[i], answers[i]]) assert.ok(shown.includes(own), `${file} retains ${own}`);
         for (const other of [questions[1 - i], answers[1 - i]]) assert.ok(!shown.includes(other), `${file} must not display ${other}`);
@@ -151,7 +154,7 @@ module.exports = test => {
       await page.locator('#ee').waitFor({ state: 'hidden' });
       assert.deepEqual(await page.evaluate(() => [M.e[0].id, M.e[0].n]), ['t1', renamed]);
       await openChat();
-      const edited = await send(editedQuestion, editedAnswer, models[0], { doubleSend: true, direct: true });
+      const edited = await send(editedQuestion, editedAnswer, models[0], { doubleSend: true });
       assert.ok(catalog(edited).includes(renamed), 'A follow-up catalog contains the committed name');
       for (const marker of [names[0], names[1], questions[1], answers[1]]) {
         assert.ok(!edited.includes(marker), `A follow-up must not send ${marker}`);

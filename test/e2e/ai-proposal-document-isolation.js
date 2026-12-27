@@ -102,7 +102,7 @@ module.exports = test => {
       }
 
       await page.keyboard.press('F1'); await page.click('#ai-ask');
-      await requestRename(false); await accept.click(); // within the approved scope: one press sends
+      await requestRename(editOriginal); await accept.click(); // only the manual rename needs renewed consent
       await chat.getByText('Changes applied. One Undo restores the model.', { exact: true }).waitFor();
       assert.equal(await page.evaluate(() => M.e[0].n), 'FixtureSales');
       assert.equal(fake.count, 2);
