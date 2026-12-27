@@ -40,8 +40,8 @@ module.exports = test => {
       for (const [i, doc] of docs.entries()) {
         await open(doc);
         await chat.getByLabel('Question').fill(doc.question);
-        await button('Preview').click();
-        await button('Send').waitFor();
+        await button('Send').click();
+        await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
         fake.pause();
         await button('Send').click();
         for (let n = 0; n < 160 && !fake.requests[i]?.body; n++) await page.waitForTimeout(50);
@@ -58,7 +58,7 @@ module.exports = test => {
           assert.throws(() => fs.accessSync(log, fs.constants.W_OK), { code: 'EACCES' });
           fake.resume();
           await replyText(doc.reply).waitFor();
-          await button('Preview').waitFor();
+          await button('Send').waitFor();
           assert.equal(await warning.isVisible(), true, `${doc.name} shows the audit failure warning`);
           assert.equal(await replyText(docs[1 - i].reply).count(), 0, `${doc.name} must not display the other reply`);
           assert.deepEqual(readLog(), before, `${doc.name} read-only audit bytes are unchanged`);

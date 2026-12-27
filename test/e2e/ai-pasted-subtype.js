@@ -47,6 +47,7 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
+      const card = chat.getByRole('heading', { name: 'Check before sending' });
       const share = chat.getByLabel('Send table and column descriptions typed in DataLabs');
       assert.equal(await share.isChecked(), false);
       await chat.getByLabel('Model name').fill('synthetic-model');
@@ -54,7 +55,7 @@ module.exports = test => {
       for (const optIn of [false, true]) {
         await share.setChecked(optIn);
         assert.equal(await page.evaluate(() => curDoc.id), destination);
-        await button('Preview').click(); await button('Send').waitFor();
+        await button('Send').click(); await card.waitFor();
         const bytes = Buffer.from(await chat.getByLabel('Exact request').textContent());
         assert.ok(!bytes.includes(definition) && !bytes.includes(note), `pasted subtype text leaked with descriptions ${optIn}`);
         const user = JSON.parse(bytes).messages.find(m => m.role === 'user').content;
@@ -66,7 +67,7 @@ module.exports = test => {
         assert.deepEqual(catalog.sc.map(({ p, type, mem }) => [p, type, mem]), [['E1', 'i', 'x']]);
         assert.equal(catalog.e[0].d, optIn ? typed : undefined);
         assert.equal(bytes.includes(typed), optIn);
-        await button('Cancel').click(); await button('Send').waitFor({ state: 'hidden' });
+        await button('Cancel').click(); await card.waitFor({ state: 'hidden' });
         console.log(`Descriptions ${optIn ? 'on' : 'off'}: ${bytes.length} exact request bytes; 0/2 pasted markers; both entities, PK/FK and subtype retained; typed control ${optIn ? 'present' : 'absent'}`);
       }
       assert.equal(fake.count, 0);

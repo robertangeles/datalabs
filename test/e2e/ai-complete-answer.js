@@ -25,7 +25,7 @@ module.exports = test => {
       const chat = page.locator('#ai-chat'), answers = chat.locator('.ai-answer');
       const button = name => chat.getByRole('button', { name, exact: true });
       await chat.getByLabel('Question').fill(question);
-      await button('Preview').click(); await button('Send').click();
+      await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor(); await button('Send').click();
       for (let i = 0; i < 160 && !finish; i++) await new Promise(r => setTimeout(r, 50));
       assert.ok(finish, 'provider flushed the answer prefix');
       assert.equal(JSON.parse(fake.requests[0].body).stream, false);
@@ -46,29 +46,29 @@ module.exports = test => {
       assert.match(await chat.innerText(), /Waiting for synthetic-model…/);
       console.log('L4 paused: stream=false, waiting, no answer or prefix');
       if (cancel) {
-        await button('Cancel').click();
-        await chat.getByText(/Cancelled\. The request may already have reached the provider/).waitFor();
+        await button('Stop').click();
+        await chat.getByText(/Stopped\. The request may already have reached the provider/).waitFor();
         finish();
         assert.equal(await answers.count(), 0);
         const next = 'What tables have foreign keys?';
         await chat.getByLabel('Question').fill(next);
-        await button('Preview').click();
+        fake.script(answer('Fresh reply only.'));
+        await button('Send').click(); // approved scope: one press sends
+        await answers.getByText('Fresh reply only.', { exact: true }).waitFor();
+        await button('What was sent').click();
         const request = chat.getByLabel('Exact request');
         await chat.getByText('Details', { exact: true }).click();
         await request.waitFor();
         const preview = await request.textContent();
-        for (const text of [...markers, question]) assert.ok(!preview.includes(text), `preview retained ${text}`);
+        for (const text of [...markers, question]) assert.ok(!preview.includes(text), `request retained ${text}`);
         const { messages } = JSON.parse(preview);
         assert.deepEqual(messages.map(m => m.role), ['system', 'user']);
         assert.equal(messages[1].content.split(next).length - 1, 1);
-        fake.script(answer('Fresh reply only.'));
-        await button('Send').click();
-        await answers.getByText('Fresh reply only.', { exact: true }).waitFor();
         assert.equal(fake.count, 2);
         assert.deepEqual(fake.requests[1].body, Buffer.from(preview));
         assert.equal(await watch.evaluate(stop => stop()), false, 'discarded text appeared in chat');
         assert.deepEqual(await answers.locator('p').allTextContents(), ['Fresh reply only.']);
-        console.log('E9 cancelled before final bytes: no discarded text in chat; preview = request, one fresh question, one fresh answer');
+        console.log('E9 cancelled before final bytes: no discarded text in chat; shown request = sent bytes, one fresh question, one fresh answer');
         return;
       }
       assert.equal(await watch.evaluate(stop => stop()), false);

@@ -70,14 +70,15 @@ module.exports = test => {
       await page.evaluate(() => { M.e.push({ id: 't1', n: 'ThemeInventory', x: 0, y: 0, a: [] }); });
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.getByRole('dialog', { name: 'AI Assistant' });
+      const card = chat.getByRole('heading', { name: 'Check before sending' });
       const exact = text => chat.getByText(text, { exact: true });
       const button = name => chat.getByRole('button', { name, exact: true });
       const question = chat.getByLabel('Question'), body = chat.getByLabel('Exact request');
       const cancelledQuestion = 'What is in the synthetic inventory?';
       await chat.getByLabel('Model name').fill('synthetic-model');
       await question.fill(cancelledQuestion);
-      await button('Preview').click();
-      await button('Send').waitFor();
+      await button('Send').click();
+      await card.waitFor();
       await page.mouse.move(0, 0);
       const surface = await chat.evaluate(el => getComputedStyle(el).backgroundColor);
       assert.ok(luminance(surface) >= 0.5, `${theme}: preview must match the app’s light surface (${surface})`);
@@ -106,7 +107,7 @@ module.exports = test => {
       assert.equal(fake.connections.length, 0, 'opening preview must not connect');
       await button('Cancel').click();
       await exact('Cancelled. Nothing was sent.').waitFor();
-      assert.equal(await button('Send').count(), 0);
+      assert.equal(await card.count(), 0);
       assert.equal(await body.isVisible(), false);
       assert.equal(fake.connections.length, 0, 'Cancel must not connect');
       assert.equal(fake.count, 0, 'Cancel must not send');
@@ -115,13 +116,17 @@ module.exports = test => {
       // and receive only the new preview, not a delayed/cancelled request.
       fake.script(answer('Synthetic control reply.'));
       await question.fill('Which tables should I review?');
-      await button('Preview').click();
-      await button('Send').waitFor();
+      await button('Send').click();
+      await card.waitFor();
       assert.equal(await body.isVisible(), false, 'new review resets Details');
       const shown = await body.textContent();
       fake.pause();
       await button('Send').click();
       await exact('Waiting for synthetic-model…').waitFor();
+      // The card closes on Send; the line keeps the count and What was sent reopens the summary.
+      await chat.getByText('On this computer · sent 1 object, 1 unclassified table').waitFor();
+      assert.equal(await card.count(), 0);
+      await button('What was sent').click();
       await exact('Included without classification (1 table): ThemeInventory').waitFor();
       if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, `sent-${theme}.png`) });
       await details.click();

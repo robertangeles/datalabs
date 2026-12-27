@@ -115,7 +115,7 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
           if (done) return;
           size += chunk.length;
           if (size > (discovery ? 256 * 1024 : RESPONSE_MAX)) return finish(failure('toolarge',
-            discovery ? 'Model list too large' : 'Response exceeds 4 MiB. Ask for a shorter answer and preview again.'));
+            discovery ? 'Model list too large' : 'Response exceeds 4 MiB. Ask for a shorter answer and send it again.'));
           chunks.push(chunk);
         });
         response.on('end', () => finish({ status, bodyText: Buffer.concat(chunks).toString('utf8') }));

@@ -76,7 +76,7 @@ module.exports = test => {
       const firstQuestion = 'What tables are in the model?', firstReply = 'Catalog entry: ZZ_I_UNCLASSIFIED_2.ZZ_I_COL_2';
       async function checkTurn(index, question, reply, expected) {
         await chat.getByLabel('Question').fill(question);
-        await button('Preview').click(); await button('Send').waitFor();
+        await button('Send').click(); await button('Send').waitFor();
         const preview = await chat.getByLabel('Exact request').textContent();
         assert.equal(fake.count, index, 'preview must not send');
         fake.script(answer(reply));

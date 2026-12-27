@@ -63,20 +63,31 @@ module.exports = test => {
         await page.evaluate(() => CMDS.askAssistant());
         await chat.getByLabel('Model name').fill('synthetic-model');
       };
-      const send = async (question, reply) => {
+      const card = chat.getByRole('heading', { name: 'Check before sending' });
+      // approved: the destination and content were sent before, so one press sends and the request is read afterwards.
+      const send = async (question, reply, approved) => {
         const index = fake.count;
         await chat.getByLabel('Question').fill(question);
-        await click('Preview');
-        const exact = chat.getByLabel('Exact request');
-        await chat.getByText('Details', { exact: true }).click(); await exact.waitFor();
-        const preview = await exact.textContent();
-        assert.ok(preview.includes(question));
         await click('Send');
+        const exact = chat.getByLabel('Exact request');
+        let preview;
+        if (!approved) {
+          await chat.getByText('Details', { exact: true }).click(); await exact.waitFor();
+          preview = await exact.textContent();
+          await click('Send');
+        }
         if (reply) {
           await chat.getByText(reply, { exact: true }).waitFor();
           assert.equal(fake.count, index + 1);
+          if (approved) {
+            assert.equal(await card.count(), 0);
+            await click('What was sent');
+            preview = await exact.textContent();
+            await click('What was sent');
+          }
           assert.deepStrictEqual(fake.requests[index].body, Buffer.from(preview));
         }
+        assert.ok(preview.includes(question));
         return preview;
       };
       const maple = 'List Maple tables.', reply = 'Maple has two tables.';
@@ -99,8 +110,8 @@ module.exports = test => {
       await send('List Orchid tables.');
       const finish = await paused.promise;
       await chat.getByText('Waiting for synthetic-model…', { exact: true }).waitFor();
-      await click('Cancel');
-      await chat.getByText(/Cancelled\. The request may already have reached the provider/).waitFor();
+      await click('Stop');
+      await chat.getByText(/Stopped\. The request may already have reached the provider/).waitFor();
       assert.doesNotMatch(await chat.innerText(), /Orchid prefix|GardenId|Maple/);
       await click('Collapse');
 
@@ -108,7 +119,7 @@ module.exports = test => {
       finish(); // Release A's final bytes with B active.
       await chat.getByText(`You: ${maple}`, { exact: true }).waitFor();
       await chat.getByText(reply, { exact: true }).waitFor();
-      const b = await send('List Maple keys.', 'Maple keys.');
+      const b = await send('List Maple keys.', 'Maple keys.', true);
       assert.doesNotMatch(b, /Orchid|GardenId|A_Table_/);
       assert.deepStrictEqual(JSON.parse(b).messages.slice(1, -1), [
         { role: 'user', content: maple }, { role: 'assistant', content: reply },
@@ -117,7 +128,7 @@ module.exports = test => {
       await click('Collapse');
       await open('A');
       assert.doesNotMatch(await chat.innerText(), /Orchid prefix|GardenId|Maple/);
-      const a = await send('List Cedar keys.', 'Cedar keys.');
+      const a = await send('List Cedar keys.', 'Cedar keys.', true);
       assert.doesNotMatch(a, /Orchid|GardenId|Maple|B_Table_/);
       assert.deepStrictEqual(JSON.parse(a).messages.map(m => m.role), ['system', 'user']);
       assert.doesNotMatch(await chat.innerText(), /Orchid prefix|GardenId|Maple/);
@@ -145,9 +156,16 @@ module.exports = test => {
           await click('Exclude table');
         }
         await chat.getByLabel('Question').fill(questions[i]);
-        await click('Preview');
+        await click('Send');
         const request = chat.getByLabel('Exact request');
-        await chat.getByText('Details', { exact: true }).click(); await request.waitFor();
+        const approved = i === 3; // B's destination and content were already sent: one press sends
+        if (approved) {
+          await chat.getByText(replies[i], { exact: true }).waitFor();
+          assert.equal(await chat.getByRole('heading', { name: 'Check before sending' }).count(), 0);
+          assert.equal(fake.count, i + 1);
+          await click('What was sent');
+        } else await chat.getByText('Details', { exact: true }).click();
+        if (!approved) await request.waitFor();
         const preview = await request.textContent();
         assert.ok(preview.includes(questions[i]) && preview.includes(`${doc}_Table_t2`));
         if (i < 2) assert.ok(preview.includes(`${doc}_Table_t1`));
@@ -162,8 +180,10 @@ module.exports = test => {
             { role: 'user', content: questions[1] }, { role: 'assistant', content: replies[1] },
           ]);
         }
-        assert.equal(fake.count, i);
-        await click('Send'); await chat.getByText(replies[i], { exact: true }).waitFor();
+        if (!approved) {
+          assert.equal(fake.count, i);
+          await click('Send'); await chat.getByText(replies[i], { exact: true }).waitFor();
+        }
         assert.equal(fake.count, i + 1);
         assert.deepStrictEqual(fake.requests[i].body, Buffer.from(preview));
         await click('Collapse');
@@ -189,7 +209,7 @@ module.exports = test => {
           await chat.getByText('Table sharing', { exact: true }).click();
           await chat.getByLabel('Table sharing').selectOption('t1');
           await click('Preview with this table once');
-        } else await click('Preview');
+        } else await click('Send');
         const request = chat.getByLabel('Exact request');
         await chat.getByText('Details', { exact: true }).click(); await request.waitFor();
         const preview = await request.textContent();
@@ -284,7 +304,7 @@ module.exports = test => {
       await click('Send'); await chat.getByText('First synthetic reply: Table_t1', { exact: true }).waitFor();
       assert.deepEqual(s.rows().filter(r => r.event === 'send').map(r => r.n_overridden), [1]);
       assert.deepEqual(saved(), before, 'send does not persist the override');
-      await ask.fill('List the second set of tables.'); await click('Preview'); await chat.getByText('Details', { exact: true }).click(); await request.waitFor();
+      await ask.fill('List the second set of tables.'); await click('Send'); await chat.getByText('Details', { exact: true }).click(); await request.waitFor();
       const second = await request.textContent();
       assert.doesNotMatch(second, /Table_t[123]|col_t[123]|first set|First synthetic reply/);
       assert.deepEqual(JSON.parse(second).messages.map(m => m.role), ['system', 'user']);

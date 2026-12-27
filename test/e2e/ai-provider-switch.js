@@ -58,12 +58,13 @@ module.exports = test => {
       // The dock collapses; provider setup still has its own Close button.
       const button = (dialog, name) => dialog.getByRole('button', { name: dialog === chat && name === 'Close' ? 'Collapse' : name, exact: true });
       const pick = chat.getByLabel('Provider');
+      const card = chat.getByRole('heading', { name: 'Check before sending' });
       const notice = chat.getByRole('status').filter({ hasText: 'Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.' });
       const audit = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
       const preview = async question => {
         await chat.getByLabel('Question').fill(question);
-        await button(chat, 'Preview').click();
-        await button(chat, 'Send').waitFor();
+        await button(chat, 'Send').click();
+        await card.waitFor();
         return chat.getByLabel('Exact request').textContent();
       };
       const firstQuestion = 'What does the Spring Orchard model represent?';
@@ -149,10 +150,14 @@ module.exports = test => {
         assert.deepEqual(audit().map(r => r.event), local.requests.flatMap(() => ['send', 'answer']), 'no history_dropped audit entry');
         return;
       }
+      // Another model name on the same provider needs the check card, and keeps the history.
+      await chat.getByLabel('Model name').fill('synthetic-alternate');
       const replay = await preview(nextQuestion);
       for (const turn of [firstQuestion, firstAnswer]) assert.ok(replay.includes(turn), `same provider retains: ${turn}`);
       assert.equal(await notice.count(), 0);
-      await button(chat, 'Cancel').click(); await button(chat, 'Collapse').click();
+      await button(chat, 'Cancel').click();
+      await chat.getByLabel('Model name').fill('synthetic-model');
+      await button(chat, 'Collapse').click();
 
       const terms = setup.getByText('OpenAI does not train on API inputs or outputs', { exact: false });
       const reviewTerms = async () => {

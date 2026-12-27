@@ -63,8 +63,8 @@ module.exports = test => {
       await page.locator('#ai-chat-reopen').click();
       assert.strictEqual(await question.inputValue(), draft);
       await chat.getByLabel('Model name').fill('synthetic-model');
-      await press(chat, 'Preview');
-      await chat.getByRole('button', { name: 'Send', exact: true }).waitFor();
+      await press(chat, 'Send');
+      await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
       assert.strictEqual(fake.requests.length, 0); // shown before anything is sent
       // One opinion per problem, also when the AI puts Why and Fix on lines of their own
       fake.script(answer('Stuff is a vague name.\nWhy: nobody knows what it holds.\nFix: rename it to Note.\n\n2. **Orders has no date**\n\n   - **Why:** nobody can sort them.\n   - **Fix**:\n     add a date.\nOrders has no customer. Why: nobody knows who paid. Fix: add one.'));
@@ -79,7 +79,7 @@ module.exports = test => {
       await review.getByRole('button', { name: 'Fix this one' }).first().click();
       assert.match(await chat.getByLabel('Question').inputValue(), /: Stuff is a vague name\. Why: nobody knows what it holds\. Fix: rename it to Note\.$/);
       fake.script(answer(JSON.stringify([{ op: 'renameEntity', e: 'E2', n: 'Note' }])));
-      await press(chat, 'Preview'); await press(chat, 'Send');
+      await press(chat, 'Send'); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor(); await press(chat, 'Send');
       await page.locator('#ai-review').getByRole('button', { name: 'Accept all (one undo step)' }).click();
       await chat.getByText('Changes applied.').waitFor();
       assert.deepStrictEqual(await names(), ['Orders', 'Note']);

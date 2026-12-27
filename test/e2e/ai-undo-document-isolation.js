@@ -67,7 +67,7 @@ module.exports = test => {
       const closeChat = async () => { await press('Collapse'); await chat.waitFor({ state: 'hidden' }); };
       await openChat();
       await chat.getByLabel('Question').fill('Rename FixtureCurrentOrders to FixtureSales and add the integer column fixture_quantity.');
-      await press('Preview'); await press('Send');
+      await press('Send'); await press('Send');
       const accept = review.getByRole('button', { name: 'Accept all (one undo step)', exact: true });
       await accept.waitFor();
       assert.match(await review.locator('#ai-review-counts').innerText(), /1 rename · 0 changes · 1 addition/);

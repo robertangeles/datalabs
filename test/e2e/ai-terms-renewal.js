@@ -33,15 +33,16 @@ module.exports = test => {
         await page.keyboard.press('F1'); await page.click('#ai-ask');
         const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
         const question = chat.getByLabel('Question');
+        const card = chat.getByRole('heading', { name: 'Check before sending' });
         await chat.getByLabel('Model name').fill('synthetic-model');
-        return { chat, button, question };
+        return { chat, button, question, card };
       };
       const noSend = count => {
         assert.equal(fake.count, count, 'requests at loopback provider');
         assert.equal(fake.connections.length, count, 'connections to loopback provider');
       };
-      const send = async ({ chat, button }, question, reply, count) => {
-        await button('Send').waitFor();
+      const send = async ({ chat, button, card }, question, reply, count) => {
+        await card.waitFor();
         const exact = await chat.getByLabel('Exact request').textContent();
         assert.ok(exact.includes(question));
         noSend(count - 1);
@@ -49,6 +50,19 @@ module.exports = test => {
         await button('Send').click();
         await chat.getByText(reply, { exact: true }).waitFor();
         noSend(count);
+        assert.deepEqual(fake.requests.at(-1).body, Buffer.from(exact));
+      };
+      // Within the approved scope one press sends; the exact request is read afterwards.
+      const sendApproved = async ({ chat, button, card }, question, reply, count) => {
+        noSend(count - 1);
+        fake.script(answer(reply));
+        await button('Send').click();
+        await chat.getByText(reply, { exact: true }).waitFor();
+        noSend(count);
+        assert.equal(await card.count(), 0);
+        await button('What was sent').click();
+        const exact = await chat.getByLabel('Exact request').textContent();
+        assert.ok(exact.includes(question));
         assert.deepEqual(fake.requests.at(-1).body, Buffer.from(exact));
       };
       let page = await start(41);
@@ -65,8 +79,12 @@ module.exports = test => {
       expectCard((await prompts())[0], 41);
       const original = await openChat(page);
       for (const [index, question] of ['What is in this model?', 'Which entities are listed?'].entries()) {
-        await original.question.fill(question); await original.button('Preview').click();
-        await send(original, question, `Synthetic answer ${index}.`, index + 1);
+        await original.question.fill(question);
+        if (index) await sendApproved(original, question, `Synthetic answer ${index}.`, index + 1);
+        else {
+          await original.button('Send').click();
+          await send(original, question, `Synthetic answer ${index}.`, index + 1);
+        }
         assert.equal((await prompts()).length, 1, 'acknowledged version does not prompt again');
         assert.deepEqual(saved(), initial);
       }
@@ -85,22 +103,23 @@ module.exports = test => {
         assert.fail(`Expected v42 terms card ${n}; chat said: ${await updated.chat.getByRole('status').allTextContents()}`);
       };
       const confirm = response => app.evaluate((_electron, reply) => process.__resolveTerms(reply), response);
-      await updated.button('Preview').click();
+      await updated.button('Send').click();
       expectCard(await waitForCard(1), 42);
       noSend(2);
-      assert.equal(await updated.button('Send').isVisible(), false);
+      assert.equal(await updated.card.count(), 0);
+      assert.equal(await updated.button('Send').isEnabled(), false, 'nothing to press while the terms card is open');
       assert.deepEqual(saved(), initial);
       await confirm(0);
       await updated.chat.getByText('Not confirmed.', { exact: true }).waitFor();
       assert.equal(await updated.question.inputValue(), next);
-      assert.equal(await updated.button('Send').isVisible(), false);
+      assert.equal(await updated.card.count(), 0);
       assert.deepEqual(saved(), initial);
       noSend(2);
-      await updated.button('Preview').click();
+      await updated.button('Send').click();
       expectCard(await waitForCard(2), 42);
       noSend(2);
       await confirm(1);
-      await updated.button('Send').waitFor();
+      await updated.card.waitFor();
       const renewed = saved();
       assert.deepEqual(renewed, { version: 42, ts: new Date(renewed.ts).toISOString() });
       await send(updated, next, 'Synthetic answer after renewal.', 3);

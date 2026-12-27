@@ -9,7 +9,7 @@ const sameEndpoint = (a, b) => !!a && !!b && a.host === b.host && a.port === b.p
 // audit is the ai-audit writer; send is ai-transport's send. app is the version for audit rows.
 function createAiAdmission({ binding, localServer, audit, send, app }) {
   const reviewed = new Map(); // docId -> the only admissible preview
-  const refused = () => ({ error: 'Not sent. Preview the request again.' });
+  const refused = () => ({ error: 'Not sent. Send it again.' });
 
   return {
     // The caller has already run the payload checks on body; these exact bytes are what may leave.

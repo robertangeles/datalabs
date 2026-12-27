@@ -92,6 +92,7 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
+      const card = chat.getByRole('heading', { name: 'Check before sending' });
       const share = chat.getByLabel('Send table and column descriptions typed in DataLabs');
       assert.equal(await share.isChecked(), false);
       await chat.getByLabel('Model name').fill('synthetic-model');
@@ -99,7 +100,7 @@ module.exports = test => {
       const local = 'Locally entered replenishment notes.';
       const preview = async (optIn, typed) => {
         await share.setChecked(optIn);
-        await button('Preview').click(); await button('Send').waitFor();
+        await button('Send').click(); await card.waitFor();
         const bytes = Buffer.from(await chat.getByLabel('Exact request').textContent());
         assert.doesNotMatch(bytes.toString(), marker);
         assert.equal(bytes.includes(local), typed === local);
@@ -116,7 +117,7 @@ module.exports = test => {
         assert.equal(product.d, undefined);
         assert.equal(product.a[1].d, undefined);
         assert.equal(fake.connections.length, 0);
-        await button('Cancel').click(); await button('Send').waitFor({ state: 'hidden' });
+        await button('Cancel').click(); await card.waitFor({ state: 'hidden' });
         return bytes;
       };
       const off = await preview(false);

@@ -37,7 +37,7 @@ module.exports = test => {
       for (const [question, reply] of [['What tables are in the model?', answer('Late answer')], [change, rename]]) {
         fake.reset(); fake.pause(); fake.script(reply);
         await chat.getByLabel('Question').fill(question);
-        await press('Preview');
+        await press('Send');
         // Wait for the actual Send handler to finish, not an arbitrary delay after Cancel.
         const send = await chat.getByRole('button', { name: 'Send', exact: true }).elementHandle();
         await send.evaluate(button => {
@@ -48,7 +48,7 @@ module.exports = test => {
         for (let i = 0; i < 160 && !fake.requests[0]?.body; i++) await page.waitForTimeout(50);
         assert.ok(fake.requests[0]?.body);
         assert.equal(fake.requests[0].behaviour, null);
-        await press('Cancel');
+        await press('Stop');
         fake.resume();
         assert.equal(fake.requests[0].behaviour, 'answer');
         await send.evaluate(button => button.pending.then(() => true));
@@ -61,9 +61,10 @@ module.exports = test => {
       }
       fake.script(rename);
       await chat.getByLabel('Question').fill(change);
-      await press('Preview'); await press('Send');
+      await press('Send'); // this change request was approved above: one press sends once
       const accept = review.getByRole('button', { name: 'Accept all (one undo step)' });
       await accept.waitFor();
+      assert.equal(fake.count, 2, 'one request for this press, after the cancelled one');
       await accept.dispatchEvent('click');
       assert.equal(await snapshot(), before);
       assert.equal(await page.evaluate(() => hi), steps);

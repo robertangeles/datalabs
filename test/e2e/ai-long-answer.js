@@ -42,7 +42,8 @@ module.exports = test => {
       const chat = page.getByRole('dialog', { name: 'AI Assistant' });
       const question = chat.getByRole('textbox', { name: 'Question' });
       const button = name => chat.getByRole('button', { name, exact: true });
-      const send = async () => { await button('Preview').click(); await button('Send').click(); };
+      // The first send of a document shows the card; later ones in the same scope go on one press.
+      const send = async () => { await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor(); await button('Send').click(); };
       const open = async name => {
         if (name) await page.locator('#doctabs [role=tab]').filter({ hasText: `${name}.erm` }).locator('.dtl').click();
         await page.keyboard.press('F1'); await page.click('#ai-ask');
@@ -62,7 +63,7 @@ module.exports = test => {
         await button('Collapse').click();
       }
       await open(switchDocs ? 'Orchid' : null);
-      await button('Preview').click();
+      await button('Send').click();
       await chat.getByText('Type a question first.', { exact: true }).waitFor();
       assert.equal(fake.count, switchDocs ? 1 : 0, 'an empty composer must not send');
       await question.fill(ask);
@@ -78,7 +79,7 @@ module.exports = test => {
           for (const token of ['OrchidTable', ask, 'Synthetic finding', end]) assert.ok(!text.includes(token), `unexpected ${token} in Maple`);
         };
         onlyMaple(await chat.innerText());
-        await question.fill(keys); await send();
+        await question.fill(keys); await button('Send').click();
         await chat.getByText('Maple has one key.', { exact: true }).waitFor();
         const wire = fake.requests.at(-1).body.toString();
         onlyMaple(wire);
@@ -121,7 +122,7 @@ module.exports = test => {
       const pinned = async text => chat.getByText(text, { exact: false }).evaluate(el => {
         const r = el.getBoundingClientRect(); return !el.closest('.ai-chat-content') && r.top >= 0 && r.bottom <= innerHeight;
       });
-      await question.fill('fix it'); await button('Preview').click();
+      await question.fill('fix it'); await button('Send').click();
       assert.ok(await pinned('Do you want an answer, or a change to your model?'), 'clarification stays outside the long transcript'); await question.fill('');
       const followUp = 'Which finding should I review first?';
       if (keyboard) await tabTo(question, 'Tab');
@@ -131,9 +132,8 @@ module.exports = test => {
       const index = fake.count;
       fake.pause();
       if (keyboard) {
-        await tabTo(button('Preview'), 'Tab'); await press('Enter');
         await tabTo(button('Send'), 'Tab'); await press('Enter');
-      } else await send();
+      } else await button('Send').click();
       const followUpReply = chat.getByText(reply, { exact: true });
       assert.ok(await pinned('Waiting for synthetic-model…'), 'waiting stays outside the long transcript');
       for (let i = 0; i < 100 && !fake.requests[index]?.body; i++) await page.waitForTimeout(50);
@@ -145,13 +145,13 @@ module.exports = test => {
         console.log('L4 Orchid: follow-up contains the original question and final marker, not Maple');
       }
       assert.equal(request.behaviour, null, 'the provider has not served the held reply');
-      assert.equal(await question.isDisabled(), true);
+      assert.equal(await question.isEditable(), false);
       assert.equal(await followUpReply.count(), 0, 'the held reply must not be visible yet');
       fake.resume();
       await followUpReply.waitFor();
       await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Question');
       assert.equal(await followUpReply.evaluate(readable), true, 'the follow-up reply must be readable without extra scrolling');
-      assert.equal(await question.isEnabled(), true);
+      assert.equal(await question.isEditable(), true);
       assert.equal(await question.inputValue(), '');
       assert.equal(fake.count, switchDocs ? 4 : 2);
       await shot('follow-up');

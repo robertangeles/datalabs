@@ -54,7 +54,7 @@ module.exports = test => {
       await chat.getByLabel('Question').fill('List the tables and their relationships.');
       for (const descriptions of [false, true]) {
         await share.setChecked(descriptions);
-        await button('Preview').click(); await button('Send').waitFor();
+        await button('Send').click(); await button('Send').waitFor();
         const bytes = await chat.getByLabel('Exact request').textContent();
         const mode = `descriptions ${descriptions ? 'on' : 'off'}`;
         for (const marker of [bn, d]) assert.ok(!bytes.includes(marker), `${mode} leaked ${marker}`);

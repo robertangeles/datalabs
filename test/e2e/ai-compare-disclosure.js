@@ -87,7 +87,7 @@ module.exports = test => {
       } else {
         await openHelp('ai-ask');
         await chat.getByText('Set up a provider first: Help, then AI Assistant setup.', { exact: true }).waitFor();
-        assert.equal(await chat.getByRole('button', { name: 'Preview', exact: true }).isDisabled(), true);
+        assert.equal(await chat.getByRole('button', { name: 'Send', exact: true }).isDisabled(), true);
         await chat.getByRole('button', { name: 'Collapse', exact: true }).click();
       }
       assert.deepEqual(await page.evaluate(() => api.ai.preview({ docId: curDoc.id, model: M, provider: 'local', modelName: 'synthetic-model', question: 'List the tables.' })), { error: 'off' });

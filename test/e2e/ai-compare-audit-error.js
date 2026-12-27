@@ -43,7 +43,7 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       const preview = async () => {
-        await button('Preview').click(); await button('Send').waitFor();
+        await button('Send').click(); await button('Send').waitFor();
         return chat.getByLabel('Exact request').textContent();
       };
       await chat.getByLabel('Model name').fill(providerModel);
@@ -119,11 +119,12 @@ module.exports = test => {
       assert.deepEqual(detail, { error: 'server', http: 500, bytes_in: Buffer.byteLength(JSON.stringify(body)) });
       console.log(`E8 audit before retry: send → error; class=${detail.error}, HTTP=${detail.http}, bytes_in=${detail.bytes_in}; no content markers.`);
 
-      assert.equal(await preview(), reviewed, 'retry preview contains the same model and prompt');
-      assert.equal(fake.count, 1, 'retry Preview did not transmit');
-      await button('Send').click();
+      assert.equal(fake.count, 1, 'no resend before the user presses Send');
+      await button('Send').click(); // same approved destination and content: one press sends once
       await chat.getByText(reply, { exact: true }).waitFor();
       assert.equal(fake.count, 2);
+      await button('What was sent').click();
+      assert.equal(await chat.getByLabel('Exact request').textContent(), reviewed, 'retry holds the same model and prompt');
       assert.equal(fake.requests[1].body.toString(), reviewed);
       const finalAudit = readAudit();
       assertNoContent(finalAudit);
@@ -162,7 +163,7 @@ module.exports = test => {
         try {
           fake.resume();
           await chat.getByText(reply, { exact: true }).waitFor();
-          await button('Preview').waitFor(); // Send has finished updating its status.
+          await button('Send').waitFor(); // Send has finished updating its status.
           const warning = chat.getByRole('status').filter({ hasText: /log could not be updated/i });
           const after = fs.readFileSync(log);
           if (readOnly) {
