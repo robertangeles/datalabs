@@ -42,7 +42,9 @@ module.exports = test => {
   });
 
   test('ai chat: an independent physical model takes the logical classification', async () => {
-    const { app, page } = await launch(tmp(), { env: { ARCHOS_AI_PREVIEW: '1' } });
+    const ud = tmp();
+    fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': 8888 }));
+    const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1' } });
     try {
       await stub(app, 'showMessageBox', { response: 1 });
       await until(page, () => !!document.getElementById('ai-ask'));
@@ -70,7 +72,9 @@ module.exports = test => {
   });
 
   test('ai chat: Turn off from Help closes the chat, says the question is kept, and leaves Guide me usable', async () => {
-    const { app, page } = await launch(tmp(), { env: { ARCHOS_AI_PREVIEW: '1' } });
+    const fake = await createProvider(), ud = tmp();
+    fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
+    const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1' } });
     try {
       await stub(app, 'showMessageBox', { response: 1 });
       await until(page, () => !!document.getElementById('ai-ask'));
@@ -108,7 +112,7 @@ module.exports = test => {
       await question.fill(''); // nothing typed: nothing to report
       await turnOff();
       assert.doesNotMatch(await setup.textContent(), /unsent question/);
-    } finally { await app.close(); }
+    } finally { await app.close(); await fake.close(); }
   });
 
   for (const [width, height] of [[1280, 800], [800, 600]]) test(`ai chat: preview, send, cancel, refusal and restart at ${width}x${height}`, async () => {
@@ -493,6 +497,11 @@ module.exports = test => {
         await api.ai.enable(); await api.ai.acceptTerms('local');
         M.e.push({ id: 't1', n: 'Customer', a: [{ id: 'c1', n: 'customer_id', t: 'INT', pk: true }], x: 60, y: 40 }); commit();
       });
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.evaluate(() => {
+        if ($('ctxbar').hasAttribute('data-off')) CMDS.toggleCtxBar();
+        sel = 't1'; fit(); V.tx += 240; draw(); // The dock clips the proposed table at 150%.
+      });
       const before = await page.evaluate(() => snap()), steps = await page.evaluate(() => hi);
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const dlg = page.locator('#ai-chat'), press = name => dlg.getByRole('button', { name, exact: true }).click();
@@ -509,9 +518,21 @@ module.exports = test => {
       }));
       assert.ok(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top, 'Product overlaps Customer');
       assert.deepStrictEqual(await page.evaluate(() => [M.e[0].x, M.e[0].y, hi]), [60, 40, steps + 1]);
-      await press('Collapse'); await page.keyboard.press('Control+z');
+      const canvas = await page.evaluate(() => cv.getBoundingClientRect().toJSON());
+      assert.ok(b.left >= canvas.left && b.right <= canvas.right && b.top >= canvas.top && b.bottom <= canvas.bottom, 'Product clipped by the docked canvas');
+      assert.strictEqual(canvas.right - b.right, 24, 'pan just enough to clear the dock');
+      assert.strictEqual(await page.evaluate(() => sel), 't1');
+      assert.ok(await page.locator('#ctxbar').isVisible(), 'selection toolbar follows Customer after the pan');
+      assert.strictEqual(await page.evaluate(() => V.s), 1.5);
+      if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/accepted.png` });
+      await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+      if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/undone.png` });
+      assert.doesNotMatch(await dlg.innerText(), /Changes applied|One Undo restores/);
       const model = s => ({ ...JSON.parse(s), seq: 0 }); // undo never hands an id out again
       assert.deepStrictEqual(model(await page.evaluate(() => snap())), model(before));
+      await page.locator('#qat').getByRole('button', { name: 'Redo' }).click();
+      assert.strictEqual(await page.evaluate(() => M.e[1].n), 'Product');
+      assert.doesNotMatch(await dlg.innerText(), /Changes applied|One Undo restores/);
     } finally { await app.close(); await fake.close(); }
   });
 };

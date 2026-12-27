@@ -125,7 +125,10 @@ const world = ev => { const p = screen(ev); return { x: (p.x - V.tx) / V.s, y: (
 // ---------- history / dirty / files ----------
 const snap = () => JSON.stringify(rootOf(M)); // (the file's model: an independent physical model's lists are part of it)
 let editorRevision = 0, contentRevision = 0; // Undo can restore the bytes, but not the revision.
-const revise = (dragOnly = false) => { editorRevision++; if (!dragOnly) contentRevision = editorRevision; };
+const revise = (dragOnly = false) => {
+  editorRevision++; if (!dragOnly) contentRevision = editorRevision;
+  window.clearAiUndoHint?.();
+};
 const aiMovedSince = ([id, view, revision]) => curDoc.id === id && VIEW === view &&
   editorRevision > revision && contentRevision <= revision && snap() === hist[hi];
 function resetHistory() { revise(); hist = [snap()]; hi = 0; lastKey = ''; }
@@ -1129,6 +1132,18 @@ function placeReviewedTables(existing) {
     if (x - box.x <= y - box.y) box.x = e.x = x;
     else box.y = e.y = y;
     occupied.push(box);
+  }
+  if (!curDg && $('ai-chat')?.open) {
+    // Pan only the clipped axes; keep the user's zoom and the reviewed layout.
+    const box = DG.boxOf(c, added[0], added[0]);
+    const reveal = (start, size, limit) => {
+      if (start >= 0 && start + size <= limit) return 0;
+      if (size > limit) return 24 - start;
+      const margin = Math.min(24, (limit - size) / 2);
+      return (start < 0 ? margin : limit - margin - size) - start;
+    };
+    V.tx += reveal(V.tx + box.x * V.s, box.w * V.s, cv.clientWidth);
+    V.ty += reveal(V.ty + box.y * V.s, box.h * V.s, cv.clientHeight);
   }
 }
 // A macro's result replaces the model; a macro run cannot be undone, so macRun clears the undo history.
