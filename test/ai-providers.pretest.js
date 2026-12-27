@@ -169,9 +169,13 @@ for (const [name, { answer, empty, refusal, blocked }] of Object.entries(replies
     if (name === 'gemini') assert.equal(parse(200, { candidates: [{ ...answer.candidates[0], finishReason: 'SAFETY' }] }).error.class, 'refused');
   });
   test(`${name} classifies HTTP and malformed responses without reflecting raw bodies`, () => {
-    for (const [status, kind] of [[302, 'redirect'], [400, 'server'], [401, 'auth'], [403, 'auth'], [413, 'toolarge'], [429, 'rate'], [500, 'server']]) {
-      const msg = status === 401 ? 'HTTP 401: the provider refused the API key. Check the key in AI Assistant setup.'
-        : status === 500 ? 'HTTP 500: Server error. Wait a moment and preview again.' : `HTTP ${status}`;
+    for (const status of [500, 502, 503, 504]) {
+      const msg = `HTTP ${status}: Server error. Wait a moment and preview again.`;
+      assert.deepEqual(wire(name).parse(status, '<html>raw body</html>'), { error: { class: 'server', msg } });
+      assert.deepEqual(parse(status, answer), { error: { class: 'server', msg } });
+    }
+    for (const [status, kind] of [[302, 'redirect'], [400, 'server'], [401, 'auth'], [403, 'auth'], [413, 'toolarge'], [429, 'rate'], [501, 'server']]) {
+      const msg = status === 401 ? 'HTTP 401: the provider refused the API key. Check the key in AI Assistant setup.' : `HTTP ${status}`;
       assert.deepEqual(wire(name).parse(status, '<html>raw body</html>'), { error: { class: kind, msg } });
       assert.equal(parse(status, answer).error.class, kind);
     }
