@@ -74,6 +74,27 @@ test('send: the broker checks the bound key and supplies the fixed host', async 
   assert.equal(seen.length, 1);
 });
 
+test('private broker: uses only the OpenRouter slot and exact completion route', async t => {
+  const seen = [], r = await rig(t, { openRouter: true, send: async (...args) => { seen.push(args); return { status: 200, bodyText: '{}' }; } });
+  const keys = T.profileKeys(r.file), slot = 'ai:openrouter', send = T.profileSend(r.file);
+  assert.equal(await keys.getSecret(slot), null);
+  assert.deepEqual(await keys.setSecret(slot, KEY), { ok: true });
+  assert.deepEqual(r.calls[1][0].slice(-4), [...ATTR, 'provider', 'openrouter']);
+  const binding = { provider: 'openrouter', host: 'openrouter.ai', value: await keys.getSecret(slot) };
+  const path = '/api/v1/chat/completions', body = '{"q":1}';
+  assert.equal((await send('openrouter', { path: `${path}?extra=1`, body }, binding)).error?.class, 'refused');
+  assert.equal(seen.length, 0);
+  assert.equal((await send('openrouter', { path, body }, binding)).status, 200);
+  assert.deepEqual(seen.map(args => args.slice(0, 3)), [['openrouter', { path, body }, binding]]);
+  assert.equal(await keys.getSecret('ai:openai'), null);
+  assert.ok((await r.call({ op: 'get', provider: 'meta' })).error);
+});
+
+test('profile keys distinguish a failed lookup from an empty slot', async t => {
+  const r = await rig(t, { run: async () => ({ code: 1, stderr: 'unavailable' }) });
+  await assert.rejects(T.profileKeys(r.file).getSecret('ai:openai'));
+});
+
 test('the profile send forwards hosted calls to the broker and leaves local to the normal transport', async t => {
   const r = await rig(t, { send: async () => ({ status: 200, bodyText: 'broker' }) });
   await r.call({ op: 'set', provider: 'xai', key: KEY });

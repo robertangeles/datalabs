@@ -256,7 +256,11 @@ const profileKeys = file => {
   const ask = (op, slot, key) => brokerCall({ op, provider: slot.slice(3), ...(key && { key }) }, undefined, file);
   return {
     keyring: async () => (await brokerCall({ op: 'available' }, undefined, file)).available === true,
-    getSecret: async slot => (await ask('get', slot)).value ?? null,
+    getSecret: async slot => {
+      const { value } = await ask('get', slot);
+      if (value !== null && typeof value !== 'string') throw Error('Could not read secure storage');
+      return value;
+    },
     setSecret: async (slot, key) => { const r = await ask('set', slot, key); return r.ok === true ? { ok: true } : { error: 'failed' }; },
     revokeSecret: async slot => { const r = await ask('clear', slot); return r.ok === true ? { ok: true } : { error: 'failed' }; },
   };

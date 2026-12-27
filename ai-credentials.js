@@ -30,7 +30,7 @@ function createAiCredentials({ read, keyring, getSecret, setSecret, revokeSecret
   };
 
   return {
-    // Renderer-safe: no reply carries the key, only its last four characters.
+    // OpenRouter Options receives only a presence flag; leave the existing status shape for other providers.
     handlers: {
       'ai:status': handler(['provider'], async ({ provider }) => {
         if (!cloudAvailable()) return { configured: false, cloudUnavailable: true };
@@ -38,7 +38,8 @@ function createAiCredentials({ read, keyring, getSecret, setSecret, revokeSecret
         if (!on()) return { error: 'off' };
         const key = await getSecret(slot(provider));
         if (!on()) return { error: 'off' };
-        return keyOK(key) ? { configured: true, lastFour: key.slice(-4) } : { configured: false };
+        const configured = keyOK(key);
+        return configured && provider !== 'openrouter' ? { configured, lastFour: key.slice(-4) } : { configured };
       }),
       'ai:setKey': handler(['provider', 'key'], async ({ provider, key }) => {
         if (!isProviderSelectable(provider)) return { error: 'This provider is not available.' };
