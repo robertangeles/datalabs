@@ -36,6 +36,11 @@ scripts selectable and scrollable in the SQL pane.
 Follow the existing ribbon, explorer, diagram and inspector arrangement.
 Keep object edits in the relevant existing editor or wizard.
 
+AI settings live in **Options > AI Assistant**, as sub-tabs in this order:
+Assistant, MCP Server, Shared with your AI client, Model Personality (only once it
+works). They have no ribbon buttons; Ctrl+K keeps the commands. Opening or leaving a
+sub-tab turns nothing on.
+
 ## Components
 
 Match the native dialogs and labelled tab lists in [`index.html`](../index.html).
