@@ -27,7 +27,7 @@ module.exports = test => {
       await page.getByRole('searchbox', { name: 'Search the help' }).fill('set up a provider');
       await page.locator('#help .hc-row').filter({ hasText: 'AI Assistant: set up a provider' }).click();
       const cloudHelp = await page.locator('#hc-body p').filter({ hasText: /^Cloud:/ }).innerText();
-      assert.match(cloudHelp, /Choose a provider, then a model/);
+      assert.match(cloudHelp, /choose a provider, then a model/i);
       await page.keyboard.press('Escape');
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const picker = page.locator('#ai-chat').getByLabel('Provider');
@@ -45,7 +45,7 @@ module.exports = test => {
       if (locked || (readFailed && id === provider)) return { code: 1, stderr: 'fixture failure' };
       if (args[0] === 'store') { slots.set(id, input); return { code: 0 }; }
       return slots.has(id) ? { code: 0, stdout: slots.get(id) } : { code: 1 };
-    }, send: async (id, { path, body, onSent }, binding) => {
+    }, catalog: async id => ({ models: id === provider ? ['fixture/model', 'fixture/other-model'].map(id => ({ id, name: id })) : [] }), send: async (id, { path, body, onSent }, binding) => {
       requests.push({ id, path, body, host: binding.host, correctKey: binding.value === brokerKey });
       onSent();
       return refused ? { status: 401, bodyText: JSON.stringify({ error: { message: brokerKey } }) }
@@ -101,13 +101,14 @@ module.exports = test => {
         await options.screenshot({ path: path.join(process.env.AI_SHOTS, `openrouter-options-${w}.png`) });
       }
       await close(); await page.keyboard.press('F1'); await page.click('#ai-ask');
-      const chat = page.locator('#ai-chat'), question = chat.getByLabel('Question'), model = chat.getByLabel('Model name');
+      await page.evaluate(() => { M.e.push({ id: 'fixture', n: 'FixtureTable', x: 0, y: 0, a: [] }); commit(); });
+      const chat = page.locator('#ai-chat'), question = chat.getByLabel('Question'), model = chat.getByLabel('Model', { exact: true });
       const picker = chat.getByLabel('Provider');
       assert.equal(await picker.inputValue(), provider);
       const card = chat.getByRole('heading', { name: 'Check before sending' }), request = chat.getByLabel('Exact request');
       const review = async text => { await question.fill(text); await question.press('Enter'); await card.waitFor(); return request.textContent(); };
       const receipt = button(chat, 'What was sent');
-      await model.fill('fixture/model');
+      await model.selectOption('fixture/model');
       await app.evaluate(({ dialog }) => {
         globalThis.fixtureConfirmations = [];
         dialog.showMessageBox = async (_win, { message }) => ({ response: globalThis.fixtureConfirmations.push(message) === 1 ? 0 : 1 });
@@ -120,9 +121,9 @@ module.exports = test => {
       const body = await review('Describe the schema');
       await button(chat, 'Send').click(); await chat.getByText('Synthetic answer from OpenRouter.').waitFor();
       assert.deepEqual(requests, [{ id: provider, path: '/api/v1/chat/completions', body, host: 'openrouter.ai', correctKey: true }]);
-      assert.deepEqual(await app.evaluate(() => globalThis.fixtureConfirmations), ['Send this request to openrouter.ai?', 'Send this request to openrouter.ai?']);
+      assert.deepEqual(await app.evaluate(() => globalThis.fixtureConfirmations.map(s => s.split('\n')[0])), ['Send this request to openrouter.ai?', 'Send this request to openrouter.ai?']);
       refused = true;
-      await model.fill('fixture/other-model'); // A new destination scope needs another check card.
+      await model.selectOption('fixture/other-model'); // A new destination scope needs another check card.
       const refusedBody = await review('What is a primary key?'); await button(chat, 'Send').click();
       await chat.getByText(/provider refused the API key/).waitFor(); assert.equal(requests.length, 2);
       assert.ok(!(await chat.innerText()).includes(brokerKey));
@@ -130,7 +131,7 @@ module.exports = test => {
       await receipt.click();
       assert.equal(await request.textContent(), refusedBody, 'a written 401 replaces the prior receipt');
       assert.equal(requests[1].body, refusedBody);
-      assert.deepEqual(await picker.locator('option').evaluateAll(nodes => nodes.map(node => node.value)), [provider]);
+      assert.deepEqual(await picker.locator('option:not([value=""])').evaluateAll(nodes => nodes.map(node => node.value)), [provider]);
       for (const id of ['anthropic', 'openai', 'google', 'xai', 'local']) assert.deepEqual(
         await page.evaluate(id => api.ai.acceptTerms(id), id), { ok: true });
       await page.evaluate(() => CMDS.askAssistant());

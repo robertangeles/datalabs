@@ -458,7 +458,7 @@ module.exports = test => {
     const m = model(); m.e[0].d = 'Sales orders'; m.e[0].dtyp = descMark(m.e[0].d);
     await s.send(await preview({ model: m, descriptions: true }));
     const confirmation = await s.app.evaluate(() => globalThis.hostedDialog);
-    assert.equal(confirmation.message, 'Send this request to openrouter.ai?');
+    assert.equal(confirmation.message, 'Send this request to openrouter.ai?\nModel: fixture/assistant:free. Your model will not change.');
     assert.match(confirmation.detail, /^\d+ bytes leave this computer: your question, names and structure of 2 model objects, 1 description, and 0 earlier turns\.$/);
     assert.strictEqual(fake.connections.length, 0);
     await stub(s.app, 'showMessageBox', { response: 1 });

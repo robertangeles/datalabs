@@ -56,10 +56,11 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => api.ai.enable()), { ok: true });
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('openai')), { ok: true });
       assert.deepEqual(await page.evaluate(k => api.ai.setKey('openai', k), key), { ok: true });
+      fake.catalog('gpt-5-mini');
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       await chat.getByLabel('Provider').selectOption('openai');
-      await chat.getByLabel('Model name').fill('synthetic-model');
+      await chat.getByLabel('Model', { exact: true }).selectOption('gpt-5-mini');
       await chat.getByLabel('Question').fill('Describe the compared model');
       await button('Send').click(); await button('Send').waitFor();
       assert.equal(fake.count, 0, 'preview is offline');

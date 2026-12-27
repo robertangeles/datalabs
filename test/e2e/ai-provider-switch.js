@@ -17,6 +17,7 @@ module.exports = test => {
     let hosted, app;
     try {
       hosted = await createTlsProvider('trusted');
+      hosted.catalog('gpt-5-mini');
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': local.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app;
@@ -216,7 +217,7 @@ module.exports = test => {
       else await pick.selectOption('openai');
       const second = await preview(nextQuestion);
       await notice.waitFor();
-      await chat.getByText('To: synthetic-model, OpenAI (external service)', { exact: true }).waitFor();
+      await chat.getByText('To: gpt-5-mini, OpenAI (external service)', { exact: true }).waitFor();
       assert.deepEqual([local.count, hosted.count], [localTurns, 0], 'preview and consent send nothing');
       if (localChoice) {
         const localModel = 'demo/chosen', question = chat.getByLabel('Question'), model = chat.getByLabel('Model name');
@@ -246,14 +247,14 @@ module.exports = test => {
         await shot('after');
 
         await pick.selectOption('openai');
-        await model.fill('synthetic-model');
+        await chat.getByLabel('Model', { exact: true }).selectOption('gpt-5-mini');
         await preview(nextQuestion);
         hosted.pause();
         await button(chat, 'Send').click();
-        await chat.getByText('Waiting for synthetic-model…', { exact: true }).waitFor();
+        await chat.getByText('Waiting for gpt-5-mini…', { exact: true }).waitFor();
         await useLocal();
         assert.equal(await pick.inputValue(), 'openai', 'the in-flight request still belongs to OpenAI');
-        await chat.getByText('Waiting for synthetic-model…', { exact: true }).waitFor();
+        await chat.getByText('Waiting for gpt-5-mini…', { exact: true }).waitFor();
         assert.equal(hosted.count, 1);
         hosted.resume();
         await chat.getByText(nextAnswer, { exact: true }).waitFor();

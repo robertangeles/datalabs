@@ -3,7 +3,7 @@ const AI_HOSTED = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google', 
 const AI_UNSAVED = 'AI Assistant is off until you close DataLabs, but that could not be saved. Choose Turn off to try again.';
 const AI_RESTARTED = 'Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.';
 
-function createAiFirstRun(root, { ai, cards, previous = '', using = '', localModel = '', on = false, unsaved = false, done = () => {}, useLocal = () => {} }) {
+function createAiFirstRun(root, { ai, cards, previous = '', using = '', manage = '', localModel = '', on = false, unsaved = false, done = () => {}, useLocal = () => {} }) {
   const node = (tag, text = '', props = {}) => Object.assign(root.ownerDocument.createElement(tag), { textContent: text }, props);
   const status = node('p', '', { tabIndex: -1 }), notice = node('p'), body = node('div');
   for (const el of [status, notice]) el.setAttribute('role', 'status');
@@ -204,7 +204,8 @@ function createAiFirstRun(root, { ai, cards, previous = '', using = '', localMod
   }
 
   root.replaceChildren(status, notice, body);
-  start(unsaved ? AI_UNSAVED : '');
+  if (on && manage && AI_HOSTED[manage]) body.replaceChildren(cloudSettings(manage), button('Back', () => start()));
+  else start(unsaved ? AI_UNSAVED : '');
 }
 
 if (typeof module !== 'undefined') module.exports = { createAiFirstRun, AI_RESTARTED };

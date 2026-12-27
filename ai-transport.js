@@ -5,6 +5,7 @@ const dns = require('node:dns/promises');
 const net = require('node:net');
 const { addAbortListener } = require('node:events');
 const { TARGETS, selectableModel } = require('./ai-providers');
+const { redactQuestion } = require('./ai-redact');
 const failure = (kind, msg) => ({ error: { class: kind, msg } });
 const tlsFailed = () => failure('tls', 'Provider TLS verification failed');
 const CONNECT_MS = 10_000, TOTAL_MS = 120_000, LOCAL_TOTAL_MS = 600_000;
@@ -171,7 +172,7 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
         response.on('data', chunk => {
           if (done) return;
           size += chunk.length;
-          if (size > (discovery ? 256 * 1024 : RESPONSE_MAX)) return finish(failure('toolarge',
+          if (size > (discovery ? (local ? 256 : 2048) * 1024 : RESPONSE_MAX)) return finish(failure('toolarge',
             discovery ? 'Model list too large' : 'Response exceeds 4 MiB. Ask for a shorter answer and send it again.'));
           if (!stream) chunks.push(chunk);
           else try { stream.push(chunk); } catch { finish(failed()); }
@@ -230,16 +231,18 @@ async function hostedModels(provider, binding, signal) {
   if (reply.status === 401 || reply.status === 403) return { error: 'auth' };
   if (reply.status !== 200) return { error: 'server' };
   try {
-    const data = JSON.parse(reply.bodyText), result = new Map();
+    const data = JSON.parse(reply.bodyText), rows = data.data ?? data.models, result = new Map();
+    if (!Array.isArray(rows) || rows.length > 2048) return { error: 'server' };
     // shortcut: one bounded catalog page, add cursor support when a supported provider outgrows it.
-    for (const m of data.data ?? data.models ?? []) {
+    for (const m of rows) {
       const id = provider === 'google' && typeof m?.name === 'string' ? m.name.replace(/^models\//, '') : m?.id;
       if (!selectableModel(id) || id.includes(binding.value) || (provider !== 'openrouter' && id.includes('/'))) continue;
-      if (provider === 'openai' && (!/^(?:gpt-[345]|o[134])(?:\b|_)/.test(id) || /(?:audio|realtime|transcribe|tts|image|search|instruct|sora|deep-research|codex|moderation|embedding)/i.test(id))) continue;
+      if (provider === 'openai' && (!/^(?:gpt-[345]|o[134])(?:\b|_)/.test(id) || /(?:audio|realtime|transcribe|tts|image|search|instruct|sora|deep-research|codex|moderation|embedding|-pro(?:-|$))/i.test(id))) continue;
       if (provider === 'google' && (!Array.isArray(m.supportedGenerationMethods) || !m.supportedGenerationMethods.includes('generateContent') || /(?:image|tts|audio|robotics|computer-use)/i.test(id))) continue;
-      if (provider === 'openrouter' && (!Array.isArray(m.architecture?.output_modalities) || !m.architecture.output_modalities.includes('text'))) continue;
+      if (provider === 'openrouter' && (!Array.isArray(m.architecture?.input_modalities) || !m.architecture.input_modalities.includes('text') ||
+          !Array.isArray(m.architecture.output_modalities) || !m.architecture.output_modalities.includes('text'))) continue;
       const name = provider === 'openrouter' ? m.name : m.display_name ?? m.displayName;
-      result.set(id, { id, name: typeof name === 'string' && /^[^\p{C}]{1,100}$/u.test(name) && !name.includes(binding.value) && require('./ai-redact').redactQuestion(name) === name ? name : id });
+      result.set(id, { id, name: typeof name === 'string' && /^[^\p{C}]{1,100}$/u.test(name) && !name.includes(binding.value) && redactQuestion(name) === name ? name : id });
     }
     return { models: [...result.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)) };
   } catch { return { error: 'server' }; }

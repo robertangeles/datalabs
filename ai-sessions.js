@@ -44,7 +44,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
   async function confirmed(turn) {
     if (asking) return false;
     asking = true;
-    try { return await confirmSend({ provider: turn.provider, model: turn.modelName, ...turn.shown }) === true; } catch { return false; } finally { asking = false; }
+    try { return await confirmSend({ provider: turn.provider, model: turn.modelName, proposing: turn.proposing, ...turn.shown }) === true; } catch { return false; } finally { asking = false; }
   }
   const session = docId => {
     if (!sessions.has(docId)) sessions.set(docId, { history: [] });

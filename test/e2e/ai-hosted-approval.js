@@ -1,0 +1,103 @@
+// #2172: an ordinary hosted question has one approval, main's dialog. Synthetic TLS fake only; the dialog is the stand-in for the user.
+const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
+const { launch, tmp, until } = require('../helpers');
+const { answer, status } = require('../ai-fakes/provider');
+const { createTlsProvider } = require('../ai-fakes/tls-provider');
+
+module.exports = test => {
+  test('ai chat: an ordinary hosted question asks once, in main\'s dialog (#2172)', async () => {
+    const ud = tmp(), hosted = await createTlsProvider('trusted'), MODEL = 'gpt-5.4-mini';
+    let app;
+    try {
+      fs.writeFileSync(path.join(ud, 'options.json'), '{}');
+      const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
+      app = started.app;
+      const { page } = started;
+      page.setDefaultTimeout(8000);
+      await app.evaluate(({ dialog, safeStorage }, { port, ca }) => {
+        process.__dialogs = [];
+        // Only the send dialog waits for the test; terms and setup dialogs are accepted.
+        dialog.showMessageBox = (_w, o) => o.message.startsWith('Send this request') ? new Promise(resolve => process.__dialogs.push({ o, resolve })) : { response: 1 };
+        Object.assign(safeStorage, {
+          isAsyncEncryptionAvailable: async () => true, getSelectedStorageBackend: () => 'gnome_libsecret',
+          encryptStringAsync: async t => Buffer.from(t), decryptStringAsync: async b => ({ result: String(b) }),
+        });
+        // Only the destination changes; the request still crosses the real TLS transport.
+        const dns = process.getBuiltinModule('node:dns/promises'), https = process.getBuiltinModule('node:https'), request = https.request;
+        dns.lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+        https.request = o => {
+          if (o.hostname !== 'api.openai.com') throw new Error('Unexpected hosted destination');
+          return request({ ...o, lookup: undefined, hostname: '127.0.0.1', servername: 'localhost', port, ca });
+        };
+      }, { port: hosted.port, ca: String(hosted.ca) });
+      await until(page, () => !!document.getElementById('ai-ask'));
+      assert.deepEqual(await page.evaluate(() => api.ai.enable()), { ok: true });
+      assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('openai')), { ok: true });
+      assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('anthropic')), { ok: true });
+      assert.deepEqual(await page.evaluate(k => api.ai.setKey('openai', k), 'k'.repeat(16)), { ok: true });
+      hosted.script(status(401), status(200, { data: [{ id: 'text-embedding-3-small' }] }), status(200, { data: [{ id: MODEL }] }));
+      await page.keyboard.press('F1'); await page.click('#ai-ask');
+      const chat = page.locator('#ai-chat'), question = chat.getByLabel('Question'), said = text => chat.getByText(text, { exact: true });
+      const provider = chat.getByLabel('Provider');
+      const model = chat.getByLabel('Model', { exact: true });
+      await said('OpenAI refused the saved key.').waitFor();
+      assert.equal(await chat.getByRole('button', { name: 'Replace key' }).isVisible(), true);
+      await provider.selectOption('anthropic');
+      await said('No Anthropic key saved.').waitFor();
+      assert.equal(await provider.locator('option:checked').textContent(), 'Anthropic (no key)');
+      assert.equal(hosted.count, 1, 'missing key never probes with another provider key');
+      await provider.selectOption('openai');
+      await said('OpenAI listed no models that DataLabs can use.').waitFor();
+      await chat.getByRole('button', { name: 'Try again', exact: true }).click();
+      await chat.getByText('Models listed by OpenAI. Not tested until you send.').waitFor();
+      assert.equal(await model.inputValue(), MODEL);
+      assert.deepEqual(await model.locator('option').evaluateAll(options => options.map(o => o.value)), ['', MODEL]);
+      assert.deepEqual(hosted.requests.map(({ method, url, body }) => [method, url, body.length]), Array(3).fill(['GET', '/v1/models', 0]));
+      hosted.reset();
+      const dialogs = () => app.evaluate(() => process.__dialogs.map(d => d.o));
+      const answerDialog = response => app.evaluate((_e, r) => process.__dialogs.shift().resolve({ response: r }), response);
+      const sentence = 'Which tables are in the model?', card = chat.getByRole('heading', { name: 'Check before sending' });
+
+      // Cancel sends nothing, and the draft comes back. A held Enter opens one dialog and cannot approve it.
+      await question.fill(sentence);
+      await page.keyboard.down('Enter'); await page.keyboard.down('Enter'); await page.keyboard.up('Enter');
+      await said('Waiting for your approval. Nothing has been sent.').waitFor();
+      assert.equal(await card.count(), 0, 'no panel card before main\'s dialog');
+      const [asked, ...extra] = await dialogs();
+      assert.equal(extra.length, 0, 'one dialog');
+      assert.equal(asked.message, `Send this request to api.openai.com?\nModel: ${MODEL}. Your model will not change.`);
+      assert.deepEqual([asked.buttons, asked.defaultId, asked.cancelId], [['Cancel', 'Send'], 0, 0]);
+      await answerDialog(0);
+      await said('Not sent. Nothing left this computer.').waitFor();
+      assert.equal(await question.inputValue(), sentence);
+      assert.equal(hosted.count, 0);
+
+      // One approval sends once; the panel says it is waiting for the model only after the request left.
+      hosted.script(answer('Synthetic answer.')); hosted.pause();
+      await question.press('Enter');
+      await said('Waiting for your approval. Nothing has been sent.').waitFor();
+      assert.equal(hosted.count, 0);
+      await answerDialog(1);
+      await said(`Waiting for ${MODEL}…`).waitFor();
+      for (let i = 0; i < 100 && !hosted.count; i++) await new Promise(r => setTimeout(r, 50));
+      assert.equal(hosted.count, 1);
+      hosted.resume();
+      await said('Synthetic answer.').waitFor();
+      assert.equal(hosted.count, 1);
+      assert.equal(JSON.parse(hosted.requests[0].body).model, MODEL);
+      assert.equal(await card.count(), 0);
+      assert.equal((await dialogs()).length, 0);
+      await provider.selectOption('anthropic'); await said('No Anthropic key saved.').waitFor();
+      hosted.script(status(200, { data: [{ id: 'gpt-stale' }] })); hosted.pause();
+      await provider.selectOption('openai'); await said('Getting models from OpenAI…').waitFor();
+      for (let i = 0; i < 100 && hosted.count < 2; i++) await new Promise(r => setTimeout(r, 50));
+      assert.equal(hosted.count, 2);
+      assert.deepEqual(await page.evaluate(() => api.ai.revokeKey('openai')), { ok: true });
+      hosted.resume(); await said('No OpenAI key saved.').waitFor();
+      assert.equal(await model.inputValue(), '');
+      assert.equal(await chat.getByRole('button', { name: 'Send', exact: true }).isDisabled(), true);
+    } finally {
+      try { await app?.close(); } finally { await hosted.close(); }
+    }
+  });
+};

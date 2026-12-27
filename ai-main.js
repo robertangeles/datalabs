@@ -12,7 +12,7 @@ const { createAiSessions } = require('./ai-sessions.js');
 const { createAudit } = require('./ai-audit.js');
 const { createAiMcp } = require('./ai-mcp.js');
 const transport = require('./ai-transport.js'), { localModels, testLocalModel } = transport;
-const { PROVIDER_TERMS, TARGETS, selectableModel, singleInstall, pageCards, pageOptions } = require('./ai-providers.js');
+const { PROVIDER_TERMS, TARGETS, selectableModel, singleInstall, profileBlocked, pageCards, pageOptions } = require('./ai-providers.js');
 // Preview Live's pinned relay and Ollama's default API. Never enumerate ports.
 const LOCAL_DISCOVERY_PORTS = [8888, 11434];
 
@@ -74,8 +74,8 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     type: 'question', buttons: ['Cancel', button], defaultId: 0, cancelId: 0, noLink: true, message, detail, signal,
   })).response === 1;
   // Main supplies the destination, counts and the checked table name, not the request's labels.
-  const confirmSend = ({ provider, model, localEndpoint, bytes, objects, descriptions, turns, exception, personality }) => confirm({
-    message: `Send this request to ${provider === 'local' ? localEndpoint : TARGETS[provider].host}?\nModel: ${model}. Your model will not change.`,
+  const confirmSend = ({ provider, model, proposing, localEndpoint, bytes, objects, descriptions, turns, exception, personality }) => confirm({
+    message: `Send this request to ${provider === 'local' ? localEndpoint : TARGETS[provider].host}?${provider === 'local' ? '' : `\nModel: ${model}. ${proposing ? 'You review changes before anything is applied.' : 'Your model will not change.'}`}`,
     detail: `${bytes} bytes ${provider === 'local' ? 'go to the local server on this computer' : 'leave this computer'}: your question, names and structure of ${objects} model objects, ${descriptions ? `${descriptions} ${descriptions === 1 ? 'description' : 'descriptions'}, ` : ''}${personality ? `your Model Personality (${personality} characters), ` : ''}and ${turns} earlier turns.${exception ? `\n\nInclude the excluded table “${exception}” for this request only (structure only).` : ''}`, button: 'Send' });
   const onSent = id => { const win = window(); if (win && !win.isDestroyed()) win.webContents.send('ai:sent', id); };
   const sessions = createAiSessions({ confirmSend, noKey: credentials.noKey, admission: createAiAdmission({ binding: credentials.binding, localServer, audit, send, app: version, onSent }), audit, app: version,
