@@ -83,7 +83,7 @@ module.exports = test => {
           }, [w, h]);
           await until(page, ([width, height]) => innerWidth === width && innerHeight === height, [w, h]);
           if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, `hosted-${state}-${w}.png`) });
-          actual.push([await line.locator(':scope > span').innerText(), await receipt.count()]);
+          actual.push([await line.innerText(), await receipt.count()]);
           assert.equal(await chat.getByLabel('Exact request').count(), 0);
           assert.equal(await said('Details').count(), 0);
           assert.doesNotMatch(await chat.innerText(), /last sent|You are asking/);
