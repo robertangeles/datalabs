@@ -108,7 +108,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     tableButtons();
   }
   // A double click must not confirm the card that its first click opened.
-  const ask = button('Send', e => e.isTrusted && submit()), sendIt = button('Send', e => e.detail < 2 && send()), stop = button('Cancel', e => e.detail < 2 && cancel()); // a double click on Send lands here
+  const ask = button('Send', e => e.isTrusted && submit()), sendIt = button('Send', e => e.isTrusted && e.detail < 2 && send()), stop = button('Cancel', e => e.detail < 2 && cancel()); // a double click on Send lands here
   const submit = () => !ask.hidden && !ask.disabled && preview(undefined, undefined, undefined, true);
   question.onkeydown = e => {
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || !e.isTrusted) return;
