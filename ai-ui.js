@@ -65,8 +65,8 @@
   const serverButton = el('button', { type: 'button', onclick: async () => {
     serverError.textContent = '';
     const r = await api.ai.mcp();
-    serverError.textContent = r.error || '';
     await paintTab();
+    serverError.textContent = r.error || '';
   } });
   const serverOn = el('div'), serverOff = el('div'), sharingOn = el('div'), sharingOff = el('div');
   const needsAssistant = () => [el('p', { textContent: 'Turn on the AI Assistant first.' }), el('button', { type: 'button', textContent: 'Go to Assistant', onclick: () => select(0, true) })];
@@ -77,6 +77,7 @@
     const mine = ++tabAsked;
     const on = !!(await api.optionsGet())['ai.on'], { running } = await api.ai.mcpShared();
     if (mine !== tabAsked) return;
+    if (running) serverError.textContent = ''; // a start that failed earlier is no longer true
     serverOn.hidden = sharingOn.hidden = !on; serverOff.hidden = sharingOff.hidden = on;
     serverState.textContent = running ? 'On for this run' : 'Off';
     serverReads.textContent = !linux ? 'The MCP server is available on Linux only.' : running ? 'An approved client can read the open model, without excluded objects.' : 'No AI client can read your model.';
@@ -141,7 +142,7 @@
     $('opt').querySelector('#opt-page').replaceChildren(page);
     setup(host);
     select(aiTab);
-    $('opt').onclose = () => { wipe(host); forget(); aiTab = 0; };
+    $('opt').onclose = () => { wipe(host); forget(); aiTab = 0; serverError.textContent = ''; };
   };
   $('hc-actions').append(el('button', { type: 'button', id: 'ai-open', textContent: 'AI Assistant setup', onclick: open }));
 })();
