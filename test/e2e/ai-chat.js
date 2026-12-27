@@ -105,7 +105,9 @@ module.exports = test => {
   });
 
   test('ai chat: an independent physical model takes the logical classification', async () => {
-    const { app, page } = await launch(tmp(), { env: { ARCHOS_AI_PREVIEW: '1' } });
+    const ud = tmp();
+    fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': 8888 }));
+    const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1' } });
     try {
       await stub(app, 'showMessageBox', { response: 1 });
       await until(page, () => !!document.getElementById('ai-ask'));
@@ -133,7 +135,9 @@ module.exports = test => {
   });
 
   test('ai chat: Turn off from Help closes the chat, says the question is kept, and leaves Guide me usable', async () => {
-    const { app, page } = await launch(tmp(), { env: { ARCHOS_AI_PREVIEW: '1' } });
+    const fake = await createProvider(), ud = tmp();
+    fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
+    const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1' } });
     try {
       await stub(app, 'showMessageBox', { response: 1 });
       await until(page, () => !!document.getElementById('ai-ask'));
@@ -172,7 +176,7 @@ module.exports = test => {
       await question.fill(''); // nothing typed: nothing to report
       await turnOff();
       assert.doesNotMatch(await setup.textContent(), /unsent question/);
-    } finally { await app.close(); }
+    } finally { await app.close(); await fake.close(); }
   });
 
   for (const [width, height] of [[1280, 800], [800, 600]]) test(`ai chat: preview, send, cancel, refusal and restart at ${width}x${height}`, async () => {
