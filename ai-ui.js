@@ -9,7 +9,10 @@
   dlg.append(el('h3', { textContent: 'AI Assistant' }), root, menu);
   document.body.append(dlg);
   // A key typed but not saved must not stay in the page once its window closes.
-  const wipe = box => box.querySelectorAll('input[type=password]').forEach(i => { i.value = ''; });
+  const wipe = box => {
+    if (box.querySelector('[aria-label="Local port"]')) void api.ai.cancelLocalCheck();
+    box.querySelectorAll('input[type=password]').forEach(i => { i.value = ''; });
+  };
   dlg.onclose = () => wipe(root);
   // MCP Server and Shared with your AI client live in Options > AI Assistant. Ctrl+K keeps them, only while the assistant is on.
   const items = [{ cmd: 'mcp', label: 'MCP Server', where: 'Help > Options', tip: 'Start or stop the local MCP server for this run' },
@@ -120,7 +123,13 @@
     const saved = await api.optionsGet();
     // The chat's provider, or before the chat has one, the first accepted: the one the chat will start on.
     const using = $('ai-chat')?.querySelector('[aria-label=Provider]').value || Object.keys(AI_HOSTED).find(id => saved['ai.terms']?.[id]);
-    createAiFirstRun(host, { ai, using, cards: window.AI_CARDS, localModel: saved['ai.localModel'], on: saved['ai.on'], unsaved: saved['ai.unsaved'] });
+    createAiFirstRun(host, { ai, using, cards: window.AI_CARDS, localModel: saved['ai.localModel'], on: saved['ai.on'], unsaved: saved['ai.unsaved'],
+      useLocal: async () => {
+        const dialog = host.closest('dialog');
+        if (dialog.id === 'opt') { if (!await optOk()) return; }
+        else dialog.close();
+        void CMDS.askAssistant(undefined, 'local');
+      } });
   };
   // Rebuilt on each opening, so Turn off follows the saved setting.
   const open = async () => {
