@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const { launch, tmp, until } = require('../helpers');
-const { createProvider, answer } = require('../ai-fakes/provider');
+const { createProvider, assertOnlyModelDiscovery, answer, status } = require('../ai-fakes/provider');
 
 module.exports = test => {
   test('ai terms renewal T-20: same version stays accepted, updated terms block the next question', async () => {
@@ -37,7 +37,7 @@ module.exports = test => {
         await chat.getByLabel('Model name').fill('synthetic-model');
         return { chat, button, question, card };
       };
-      const noSend = count => {
+      const expectTraffic = count => {
         assert.equal(fake.count, count, 'requests at loopback provider');
         assert.equal(fake.connections.length, count, 'connections to loopback provider');
       };
@@ -45,20 +45,21 @@ module.exports = test => {
         await card.waitFor();
         const exact = await chat.getByLabel('Exact request').textContent();
         assert.ok(exact.includes(question));
-        noSend(count - 1);
+        expectTraffic(count - 1);
         fake.script(answer(reply));
         await button('Send').click();
         await chat.getByText(reply, { exact: true }).waitFor();
-        noSend(count);
-        assert.deepEqual(fake.requests.at(-1).body, Buffer.from(exact));
+        expectTraffic(count);
+        const { method, url, body } = fake.requests.at(-1);
+        assert.deepEqual([method, url, body], ['POST', '/v1/chat/completions', Buffer.from(exact)]);
       };
       // Within the approved scope one press sends; the exact request is read afterwards.
       const sendApproved = async ({ chat, button, card }, question, reply, count) => {
-        noSend(count - 1);
+        expectTraffic(count - 1);
         fake.script(answer(reply));
         await button('Send').click();
         await chat.getByText(reply, { exact: true }).waitFor();
-        noSend(count);
+        expectTraffic(count);
         assert.equal(await card.count(), 0);
         await button('What was sent').click();
         const exact = await chat.getByLabel('Exact request').textContent();
@@ -70,9 +71,12 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-open');
       await setup.getByRole('button', { name: 'Local', exact: true }).click();
       await setup.getByText(terms(41).text, { exact: true }).waitFor();
-      noSend(0);
+      expectTraffic(0);
+      fake.script(status(200, { data: [] }));
       await setup.getByRole('button', { name: 'Continue', exact: true }).click();
-      await setup.getByText('Data terms accepted for the local model. No connection was made.').waitFor();
+      await setup.getByText('Data terms accepted for the local model.', { exact: true }).waitFor();
+      await setup.getByText('No local model found', { exact: true }).waitFor();
+      assertOnlyModelDiscovery(fake);
       await setup.getByRole('button', { name: 'Close', exact: true }).click();
       const initial = saved();
       assert.deepEqual(initial, { version: 41, ts: new Date(initial.ts).toISOString() });
@@ -80,15 +84,15 @@ module.exports = test => {
       const original = await openChat(page);
       for (const [index, question] of ['What is in this model?', 'Which entities are listed?'].entries()) {
         await original.question.fill(question);
-        if (index) await sendApproved(original, question, `Synthetic answer ${index}.`, index + 1);
+        if (index) await sendApproved(original, question, `Synthetic answer ${index}.`, index + 2);
         else {
           await original.button('Send').click();
-          await send(original, question, `Synthetic answer ${index}.`, index + 1);
+          await send(original, question, `Synthetic answer ${index}.`, index + 2);
         }
         assert.equal((await prompts()).length, 1, 'acknowledged version does not prompt again');
         assert.deepEqual(saved(), initial);
       }
-      console.log('T-20 unchanged: v41 card shown once; 2 explicit Sends matched 2 loopback requests; acknowledgement unchanged.');
+      console.log('T-20 unchanged: v41 card shown once, one bodyless lookup, two exact explicit Sends; acknowledgement unchanged.');
       await app.close(); app = undefined;
 
       page = await start(42);
@@ -105,7 +109,7 @@ module.exports = test => {
       const confirm = response => app.evaluate((_electron, reply) => process.__resolveTerms(reply), response);
       await updated.button('Send').click();
       expectCard(await waitForCard(1), 42);
-      noSend(2);
+      expectTraffic(3);
       assert.equal(await updated.card.count(), 0);
       assert.equal(await updated.button('Send').isEnabled(), false, 'nothing to press while the terms card is open');
       assert.deepEqual(saved(), initial);
@@ -114,16 +118,16 @@ module.exports = test => {
       assert.equal(await updated.question.inputValue(), next);
       assert.equal(await updated.card.count(), 0);
       assert.deepEqual(saved(), initial);
-      noSend(2);
+      expectTraffic(3);
       await updated.button('Send').click();
       expectCard(await waitForCard(2), 42);
-      noSend(2);
+      expectTraffic(3);
       await confirm(1);
       await updated.card.waitFor();
       const renewed = saved();
       assert.deepEqual(renewed, { version: 42, ts: new Date(renewed.ts).toISOString() });
-      await send(updated, next, 'Synthetic answer after renewal.', 3);
-      console.log('T-20 changed: v42 card showed new training, retention, source and date; 0 new connections while pending, after Cancel, or after Accept until explicit Send; v42 saved, third request matched preview.');
+      await send(updated, next, 'Synthetic answer after renewal.', 4);
+      console.log('T-20 changed: v42 card showed new training, retention, source and date; 0 new connections while pending, after Cancel, or after Accept until explicit Send; v42 saved, third Send matched preview.');
     } finally {
       try { await app?.close(); } finally { await fake.close(); }
     }

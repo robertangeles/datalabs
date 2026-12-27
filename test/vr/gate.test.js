@@ -48,6 +48,7 @@ test('run.js never writes baselines', () => {
 const CONTRACT = require('./contract');
 const realSpec = require('./coverage.json');
 function complete(profile, { approved = false } = {}) {
+  const realSpec = CONTRACT.spec(profile);
   return CONTRACT.VIEWPORTS.map(size => ({
     size,
     coverage: realSpec.map(s => ({ id: s.id, status: s[profile] === 'required' ? 'PASS' : 'ABSENT' })),

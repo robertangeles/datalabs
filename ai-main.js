@@ -4,18 +4,21 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { randomBytes } = require('node:crypto');
+const { redactQuestion } = require('./ai-redact.js');
 const { createAiSetup } = require('./ai-setup.js');
 const { createAiCredentials } = require('./ai-credentials.js');
 const { createAiAdmission } = require('./ai-admission.js');
 const { createAiSessions } = require('./ai-sessions.js');
 const { createAudit } = require('./ai-audit.js');
 const { createAiMcp } = require('./ai-mcp.js');
-const { send, localModels } = require('./ai-transport.js');
-const { PROVIDER_TERMS, TARGETS, selectableModel } = require('./ai-providers.js');
+const transport = require('./ai-transport.js'), { localModels, testLocalModel } = transport;
+const { PROVIDER_TERMS, TARGETS, selectableModel, profileBlocked, pageCards, pageOptions } = require('./ai-providers.js');
+// Preview Live's pinned relay and Ollama's default API. Never enumerate ports.
+const LOCAL_DISCOVERY_PORTS = [8888, 11434];
 
 // Adds the setup dialog and Help articles to the first window (the app's own).
 const loadPage = app => app.once('browser-window-created', (_event, win) => win.webContents.on('did-finish-load', () => win.webContents.executeJavaScript(`
-  window.AI_CARDS = ${JSON.stringify({ ...PROVIDER_TERMS })};
+  window.AI_CARDS = ${JSON.stringify(pageCards(PROVIDER_TERMS))};
   for (const src of ['ai-first-run.js', 'ai-help.js', 'ai-ui.js', 'ai-guide.js', 'ai-review-dialog.js', 'ai-chat.js', 'model-review.js']) document.body.append(Object.assign(document.createElement('script'), { src, async: false }));
 `)));
 
@@ -29,27 +32,40 @@ function salt(userData) {
 // openDocs is main's own map of the window's open documents: docId -> { path, dir }.
 function createAiHandlers({ app, dialog, window, safeStorage, userData, read, write, getSecret, setSecret, revokeSecret, openDocs }) {
   loadPage(app);
+  // Single-install profile: keys and hosted sends use the host broker's fixed socket, not the in-app keyring or network.
+  const profile = profileBlocked('openrouter'), keys = profile && transport.profileKeys(), send = profile ? transport.profileSend() : transport.send;
+  if (profile) ({ getSecret, setSecret, revokeSecret } = keys);
   // A Turn off that could not be saved still counts as off until a later save works.
-  let latched = false, finding;
+  let latched = false, finding, discovered;
+  const cancelLocal = () => { finding?.abort(); discovered = undefined; };
   const current = () => latched ? { ...read(), 'ai.on': false } : read();
   const save = next => { write(next); latched = false; };
-  const keyring = async () => await safeStorage.isAsyncEncryptionAvailable() && safeStorage.getSelectedStorageBackend?.() !== 'basic_text';
+  const keyring = profile ? keys.keyring : async () => await safeStorage.isAsyncEncryptionAvailable() && safeStorage.getSelectedStorageBackend?.() !== 'basic_text';
+
+  // Model Personality: main alone reads and writes it. Text that fails the checks is never returned, logged or sent.
+  const PERSONALITY_MAX = 2000, personalityFile = path.join(userData, 'ai-personality.json');
+  const validText = text => typeof text === 'string' && text.length <= PERSONALITY_MAX && text.isWellFormed() && !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(text);
+  let savedPersonality;
+  try {
+    const text = JSON.parse(fs.readFileSync(personalityFile, 'utf8'));
+    if (validText(text) && redactQuestion(text) === text) savedPersonality = text;
+  } catch (e) { if (e.code === 'ENOENT') savedPersonality = ''; }
 
   const audit = createAudit({ userData, salt: salt(userData) });
   audit.prune(); // Retention (90 days, 10 MB). Never throws; an unusable log already refuses every send.
   // No AI listener runs in this app yet, so there is no own port to refuse.
   const localServer = () => ({ host: '127.0.0.1', port: current()['ai.localPort'], listenerPorts: [] });
   // A loopback-only launch cannot reach Cloud. An interface is not a connection test.
-  const cloudAvailable = () => Object.values(os.networkInterfaces()).flat().some(address => !address.internal);
+  const cloudAvailable = profile ? transport.profileAvailable : () => Object.values(os.networkInterfaces()).flat().some(address => !address.internal);
   const credentials = createAiCredentials({ read: current, cloudAvailable, keyring, getSecret, setSecret, revokeSecret, localServer });
   const version = app.getVersion();
   const confirm = async ({ message, detail, button, signal }) => (await dialog.showMessageBox(window(), {
     type: 'question', buttons: ['Cancel', button], defaultId: 0, cancelId: 0, noLink: true, message, detail, signal,
   })).response === 1;
   // Main supplies the destination, counts and the checked table name, not the request's labels.
-  const confirmSend = ({ provider, localEndpoint, bytes, objects, descriptions, turns, exception }) => confirm({
+  const confirmSend = ({ provider, localEndpoint, bytes, objects, descriptions, turns, exception, personality }) => confirm({
     message: `Send this request to ${provider === 'local' ? localEndpoint : TARGETS[provider].host}?`,
-    detail: `${bytes} bytes ${provider === 'local' ? 'go to the local server on this computer' : 'leave this computer'}: your question, names and structure of ${objects} model objects, ${descriptions ? `${descriptions} ${descriptions === 1 ? 'description' : 'descriptions'}, ` : ''}and ${turns} earlier turns.${exception ? `\n\nInclude the excluded table “${exception}” for this request only (structure only).` : ''}`, button: 'Send' });
+    detail: `${bytes} bytes ${provider === 'local' ? 'go to the local server on this computer' : 'leave this computer'}: your question, names and structure of ${objects} model objects, ${descriptions ? `${descriptions} ${descriptions === 1 ? 'description' : 'descriptions'}, ` : ''}${personality ? `your Model Personality (${personality} characters), ` : ''}and ${turns} earlier turns.${exception ? `\n\nInclude the excluded table “${exception}” for this request only (structure only).` : ''}`, button: 'Send' });
   const sessions = createAiSessions({ confirmSend, noKey: credentials.noKey, admission: createAiAdmission({ binding: credentials.binding, localServer, audit, send, app: version }), audit, app: version,
     docPath: id => openDocs.get(id)?.path ?? openDocs.get(id)?.dir ?? undefined });
   const mcp = createAiMcp({ on: () => current()['ai.on'], confirm, window, openDocs, propose: sessions.offer,
@@ -93,7 +109,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     // Raw overrideIds and policy switches remain ignored. A one-request candidate is checked against the live model.
     'ai:preview': forDoc((docId, { model, scope, provider, modelName, mode, namespace, question, descriptions, shareOnce }) => {
       const excludedIds = exclusions.get(docId);
-      return sessions.preview(docId, { model, scope: Array.isArray(scope) ? new Set(scope) : scope, provider, modelName, mode, namespace, question, descriptions,
+      return sessions.preview(docId, { personality: savedPersonality ?? '', model, scope: Array.isArray(scope) ? new Set(scope) : scope, provider, modelName, mode, namespace, question, descriptions,
         excludedIds, shareOnce, readLive: excludedIds && (() => liveModel(docId, mode === 'propose')) });
     }),
     'ai:send': forDoc((docId, { previewId }) => sessions.send(docId, previewId, editorState, movedSince)),
@@ -102,11 +118,27 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     'ai:reject': forDoc((docId, { proposalId }) => sessions.reject(docId, { proposalId })),
     'ai:cancel': forDoc(docId => { sessions.cancel(docId); return { ok: true }; }),
     // The page must see an unsaved Turn off as off, and still offer it so the save can be retried.
-    'options:get': async () => latched ? { ...current(), 'ai.unsaved': true } : current(),
+    'options:get': async () => pageOptions(latched ? { ...current(), 'ai.unsaved': true } : current()),
+    'ai:personality': async () => !current()['ai.on'] ? { error: 'off' } : savedPersonality === undefined ? { error: 'unreadable' } : { text: savedPersonality },
+    'ai:setPersonality': async text => {
+      if (!current()['ai.on']) return { error: 'off' };
+      if (typeof text !== 'string' || text.length > PERSONALITY_MAX) return { error: 'Keep it to 2000 characters or fewer.' };
+      if (!validText(text)) return { error: 'Enter plain text, then save.' };
+      if (redactQuestion(text) !== text) return { error: 'Remove the key or password, then save.' };
+      if (savedPersonality === text) return { text };
+      try {
+        const temp = `${personalityFile}.${randomBytes(8).toString('hex')}.tmp`;
+        fs.writeFileSync(temp, JSON.stringify(text), { mode: 0o600, flag: 'wx' });
+        try { fs.renameSync(temp, personalityFile); } catch (e) { fs.rmSync(temp, { force: true }); throw e; }
+      } catch { return { error: 'Could not save. Your last saved version is still in use.' }; }
+      savedPersonality = text;
+      void sessions.restart(); // invalidates synchronously, writes the metadata-only audit rows asynchronously
+      return { text };
+    },
     'ai:enable': () => setup.enable(),
     'ai:acceptTerms': provider => setup.acceptTerms(provider),
     'ai:turnOff': async () => {
-      finding?.abort();
+      cancelLocal();
       const reply = await setup.turnOff();
       if (reply.error) latched = true;
       return reply;
@@ -118,23 +150,43 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
       if (!Number.isInteger(port) || port < 1 || port > 65535) return { error: 'Enter a port from 1 to 65535.' };
       const saved = current();
       if (port === saved['ai.localPort']) return { ok: true };
-      try { save({ ...saved, 'ai.localPort': port, 'ai.localModel': '' }); finding?.abort(); return { ok: true }; } catch { return { error: 'Cannot save the options.' }; }
+      try { save({ ...saved, 'ai.localPort': port, 'ai.localModel': '' }); cancelLocal(); return { ok: true }; } catch { return { error: 'Cannot save the options.' }; }
     },
+    'ai:cancelLocalCheck': cancelLocal,
     'ai:localModels': async () => {
       const endpoint = await credentials.binding('local');
-      if (!endpoint?.port) return { error: 'Accept Local terms and save the local port first.' };
+      if (!endpoint) return { error: 'Accept Local terms first.' };
       if (finding) return { error: 'A local connection check is already running.' };
       const check = finding = new AbortController();
+      discovered = undefined;
       try {
-        const result = await localModels(endpoint, check.signal);
-        return !check.signal.aborted && endpoint.port === localServer().port && await credentials.binding('local')
-          ? result : { error: 'Local settings changed. Check the connection again.' };
+        for (const port of endpoint.port ? [endpoint.port] : LOCAL_DISCOVERY_PORTS) {
+          const target = { ...endpoint, port }, result = await localModels(target, check.signal);
+          if (!await credentials.binding('local') || check.signal.aborted || endpoint.port !== localServer().port)
+            return { error: 'Local settings changed. Check the connection again.' };
+          if (result.models?.length) { discovered = { target, models: result.models }; return result; }
+        }
+        return { models: [] };
       } finally { finding = undefined; }
+    },
+    'ai:useLocalModel': async model => {
+      const endpoint = await credentials.binding('local'), selection = discovered;
+      if (!endpoint || finding || !selection?.models.includes(model) || (endpoint.port && endpoint.port !== selection.target.port))
+        return { error: 'Find the model again before testing it.' };
+      const check = finding = new AbortController();
+      const signal = AbortSignal.any([check.signal, AbortSignal.timeout(60_000)]);
+      try {
+        if (!await testLocalModel(selection.target, model, signal)) return { error: 'The local model did not answer.' };
+        if (!await credentials.binding('local') || signal.aborted || endpoint.port !== localServer().port)
+          return { error: 'Local settings changed. Find models again.' };
+        save({ ...current(), 'ai.localPort': selection.target.port, 'ai.localModel': model });
+        return { ok: true };
+      } catch { return { error: 'Cannot save the options.' }; } finally { finding = undefined; }
     },
     'ai:localModel': async model => {
       const endpoint = await credentials.binding('local');
       if (!endpoint?.port || !selectableModel(model)) return { error: 'Save the local port and enter a valid model name.' };
-      try { save({ ...current(), 'ai.localModel': model }); return { ok: true }; } catch { return { error: 'Cannot save the options.' }; }
+      try { save({ ...current(), 'ai.localModel': model }); cancelLocal(); return { ok: true }; } catch { return { error: 'Cannot save the options.' }; }
     },
     'ai:mcp': () => mcp.configure(),
     'ai:mcpPropose': () => mcp.allowProposals(),

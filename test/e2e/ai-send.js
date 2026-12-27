@@ -279,8 +279,9 @@ module.exports = test => {
       await ask.fill('List the first set of tables.');
       await click('Preview with this table once');
       await chat.getByText('Included for this request only: Table_t1 (structure only).', { exact: true }).waitFor();
-      await until(page, () => document.querySelector('#ai-chat pre').textContent.includes('Table_t1'));
-      assert.doesNotMatch(await request.textContent(), /Table_t2|col_t2/);
+      const firstPreview = await request.textContent();
+      assert.match(firstPreview, /Table_t1/);
+      assert.doesNotMatch(firstPreview, /Table_t2|col_t2/);
       const endpoint = `127.0.0.1:${fake.port}`;
       assert.ok((await chat.getByText(/bytes, about .* tokens/).textContent()).startsWith(`${endpoint} · `));
       if (process.env.AI_SHARE_ONCE_SCREENSHOT) await page.screenshot({ path: process.env.AI_SHARE_ONCE_SCREENSHOT });

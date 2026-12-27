@@ -41,7 +41,7 @@ module.exports = test => {
     await press('Turn off');
     await says('AI Assistant is off.');
     await press('Local'); await press('Continue');
-    await says('Data terms accepted for the local model. No connection was made.');
+    await says('Data terms accepted for the local model.');
     await dlg.getByRole('button', { name: 'Turn off', exact: true }).waitFor();
     assert.strictEqual(await dlg.getByRole('button', { name: 'Save key', exact: true }).count(), 0, 'Local setup must not show Cloud keys');
     await press('Close'); await page.keyboard.press('Escape');

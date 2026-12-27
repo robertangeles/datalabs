@@ -27,7 +27,29 @@ module.exports = test => {
     assert.ok((await page.evaluate(() => api.ai.mcp())).error);
     await answer(1); await setup('Local', 'Continue');
     await page.locator('#ai-dlg').getByText('Data terms accepted').waitFor(); await page.click('#ai-dlg menu button:last-child');
-    assert.deepStrictEqual(await listed(), [1, 1]);
+    assert.deepStrictEqual(await listed(), [1, 0]);
+    // Options > AI Assistant holds all three; visiting and leaving starts, shares and changes nothing.
+    const opt = page.locator('#opt'), settings = () => page.evaluate(() => api.optionsGet().then(JSON.stringify));
+    const tab = name => opt.getByRole('tab', { name, exact: true });
+    const openOpt = async () => { await cmd(page, 'options'); await opt.locator('[data-page=ai]').click(); };
+    const shot = async name => { if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/${name}.png` }); };
+    const kept = await settings();
+    await openOpt(); await shot('tab-assistant');
+    await tab('Assistant').press('ArrowRight'); await opt.getByText('No AI client can read your model.').waitFor(); await shot('tab-server-off');
+    await tab('MCP Server').press('ArrowRight'); await opt.getByText('The MCP server is off.').waitFor(); await shot('tab-shared-off');
+    await opt.locator('[data-page=app]').click(); await opt.locator('[data-page=ai]').click(); await opt.locator('#opt-cancel').click();
+    assert.ok(!fs.existsSync(socket)); assert.strictEqual(await settings(), kept);
+    await openOpt(); await tab('MCP Server').click();
+    await answer(0); await opt.getByRole('button', { name: 'Start MCP server…' }).click(); assert.ok(!fs.existsSync(socket), 'Cancel starts nothing');
+    await answer(1); await opt.getByRole('button', { name: 'Start MCP server…' }).click(); await listening(true);
+    await opt.getByText('On for this run').waitFor(); await shot('tab-server-on');
+    await tab('Shared with your AI client').click(); await opt.getByText('Waiting for a client.').waitFor();
+    await opt.getByText('Proposals are not shown while Options is open.').waitFor();
+    const size = (w, h) => app.evaluate(({ BrowserWindow }, s) => BrowserWindow.getAllWindows()[0].setSize(...s), [w, h]);
+    for (const [w, h] of [[1280, 800], [800, 600]]) { await size(w, h); await new Promise(r => setTimeout(r, 300)); await shot(`tab-shared-${w}`); }
+    await size(1280, 1000);
+    await tab('MCP Server').click(); await opt.getByRole('button', { name: 'Stop MCP server…' }).click(); await listening(false);
+    await opt.getByText('No AI client can read your model.').waitFor(); await opt.locator('#opt-cancel').click();
     await answer(0); await cmd(page, 'mcp'); assert.ok(!fs.existsSync(socket), 'Cancel starts nothing');
     await answer(1); await cmd(page, 'mcp'); await listening(true);
     if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-mcp.png` });
@@ -42,7 +64,7 @@ module.exports = test => {
     const shows = async want => { await page.waitForFunction(w => JSON.stringify([...document.querySelectorAll('#mcp-shared pre')].map(p => p.textContent)) === w, JSON.stringify(want)); assert.deepStrictEqual(await bodies(), want); };
     await page.evaluate(() => applyModel({ ...M, e: [{ id: 'x1', n: '<img src=x onerror=alert(1)> Étage', x: 0, y: 0, a: [{ id: 'x2', n: 'code', t: 'INT', k: 'pk' }] }], r: [] }));
     send({ method: 'notifications/initialized' });
-    await cmd(page, 'mcpShared'); await view.getByText('Connected. Nothing shared yet.').waitFor();
+    await cmd(page, 'mcpShared'); await view.getByText('Connected. Nothing shared yet.').waitFor(); assert.strictEqual(await view.locator('pre').count(), 0);
     const got = [];
     for (const [name, args] of [['get_model_summary'], ['list_entities'], ['get_entity_structure', { entity: 'E1' }], ['get_relationships'], ['lint_report'], ['list_entities']]) {
       const line = await read(name, args), start = '{"jsonrpc":"2.0","id":7,"result":';

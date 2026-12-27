@@ -2,7 +2,7 @@
 // Main only; ai-main.js wires it for the preview launch. Closing the app forgets every conversation.
 const { createHash, randomUUID } = require('node:crypto');
 const { build, checkRequestBody } = require('./ai-payload.js');
-const { TARGETS, WIRES } = require('./ai-providers.js');
+const { TARGETS, WIRES, profileBlocked } = require('./ai-providers.js');
 const { redactQuestion } = require('./ai-redact.js');
 const { propose, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED } = require('./ai-worker.js');
 const { HAS_DESCRIPTION } = require('./ai-invariant.js');
@@ -86,7 +86,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
 
   return {
     // Only these fields are read. In particular overrideIds and excludeLaw are never taken from the request.
-    async preview(docId, { model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed, descriptions: share, shareOnce, readLive }) {
+    async preview(docId, { personality = '', model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed, descriptions: share, shareOnce, readLive }) {
       const s = session(docId);
       if (s.inflight) return { error: 'busy' };
       s.pending = s.proposal = s.unacknowledged = null;
@@ -94,7 +94,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
       try {
         if (typeof typed !== 'string' || !typed.trim()) return { error: 'Type a question first.' };
         const question = redactQuestion(typed); // only the masked text reaches the preview, the sent bytes and the history
-        const wire = Object.hasOwn(TARGETS, provider) && WIRES[TARGETS[provider].wire];
+        const wire = Object.hasOwn(TARGETS, provider) && !profileBlocked(provider) && WIRES[TARGETS[provider].wire];
         if (!wire) return { error: 'Choose a provider first.' };
         const proposing = mode === 'propose';
         if (proposing && namespace !== 'logical') return { error: 'Changes can be proposed only for the logical model.' };
@@ -115,24 +115,24 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         const exception = shareOnce && model.e.find(e => e.id === shareOnce).n;
         const reason = dropReason(s, provider, sentIds, scope, share === true);
         const logged = reason ? dropHistory(s, reason) : true;
-        const request = wire.request(`${payload}\n\n${question}`, s.history, modelName, mode, question, model.target);
+        const request = wire.request(`${payload}\n\n${personality ? `Model Personality:\n\n${personality}\n\n` : ''}${question}`, s.history, modelName, mode, question, model.target);
         const { payload: body, bytes, estimatedTokens } = checkRequestBody(request.body, deniedNames);
         const doc = docPath(docId);
         const { previewId, localEndpoint, error } = admission.preview(docId, { provider, model: modelName, path: request.path, body, parse: (status, bodyText, key) => wire.parse(status, bodyText, key, mode),
           meta: { ...(doc && { doc }), ...counts, turns: s.history.length, sw: { ...SW, text: descriptions.sent > 0 } } });
         if (!previewId) return { error };
         s.pending = { previewId, provider, sentIds, question, modelName, expectedState,
-          shown: { bytes, objects: counts.n_sent, descriptions: descriptions.sent, turns: s.history.length, ...(localEndpoint && { localEndpoint }), ...(shareOnce && { exception }) },
+          shown: { personality: personality.length, bytes, objects: counts.n_sent, descriptions: descriptions.sent, turns: s.history.length, ...(localEndpoint && { localEndpoint }), ...(shareOnce && { exception }) },
           ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question } }) };
         // One-step send: only the destination and the model objects the user last sent, never more.
-        const approval = JSON.stringify([provider, modelName, localEndpoint ?? '', share === true, [...excludedIds ?? []].sort()]);
+        const approval = JSON.stringify([provider, modelName, localEndpoint ?? '', share === true, [...excludedIds ?? []].sort(), personality]);
         Object.assign(s.pending, { approval, proposing });
         const ok = await logged;
         const warning = [mentionsExcluded && 'Your question mentions a name used by an excluded object. Check the preview before sending.',
           question !== typed && MASK_WARNING, !ok && AUDIT_WARNING].filter(Boolean).join(' ');
         const approved = s.approved?.key === approval && !s.dropped && !shareOnce && !warning
           && (!proposing || s.approved.proposing) && [...sentIds].every(id => s.approved.ids.has(id));
-        return { previewId, approved, objects: counts.n_sent, body, bytes, estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(shareOnce && { exception }), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
+        return { previewId, approved, objects: counts.n_sent, body, bytes, ...(personality && { personality }), estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(shareOnce && { exception }), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
       } catch (e) { return { error: SHOWN.has(e?.code) ? e.message : 'The request could not be prepared.' }; }
     },
     async send(docId, previewId, editorState, movedSince) {
@@ -224,6 +224,12 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
       return { ok: true, ...(!ok && { warning: AUDIT_WARNING }) };
     },
     cancel,
+    // The saved Model Personality changed: every session drops what it prepared and its history in one synchronous pass.
+    async restart() {
+      const had = [];
+      for (const [docId, s] of sessions) { cancel(docId); if (s.history.length) had.push(s.history.length); s.history = []; s.dropped = undefined; }
+      await Promise.all(had.map(turns => log({ event: 'history_dropped', reason: 'personality_changed', turns })));
+    },
     // The document closed: forget it. A late answer finds no session to write to.
     close(docId) { cancel(docId); sessions.delete(docId); },
     // The assistant was switched off: stop every send and forget every conversation.

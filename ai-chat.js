@@ -69,7 +69,10 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const unsorted = el('p', { id: 'ai-unclassified' }), held = el('p', { id: 'ai-held' }), described = el('p', { id: 'ai-descriptions' });
   const exception = el('p', {});
   const heading = el('h4', {}), summary = el('summary', { textContent: 'Details' });
-  const details = el('details', {}, summary, size, body);
+  const personal = el('pre', {}), personalNote = el('p', { textContent: 'Model Personality, sent before your question:' });
+  const editPersonal = button('Edit Model Personality', () => window.editAiPersonality?.());
+  personal.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;user-select:text';
+  const details = el('details', {}, summary, size, personalNote, personal, editPersonal, body);
   const review = el('div', {}, heading, destination, intent, exception, held, unsorted, described, details);
   review.style.overflowWrap = 'anywhere';
   // Off by default, kept per open model: a replaced model is a new M.e, so it starts off again.
@@ -215,8 +218,9 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     previewId = r.previewId;
     const n = r.unclassified.length;
-    asking = { sent: `${r.objects} ${r.objects === 1 ? 'object' : 'objects'}${n ? `, ${n} unclassified ${n === 1 ? 'table' : 'tables'}` : ''}`, provider: id };
-    destination.textContent = `To: ${modelName}, ${id === 'local' ? 'on this computer' : `${provider.selectedOptions[0].textContent} (external service)`}`;
+    asking = { sent: `${r.objects} ${r.objects === 1 ? 'object' : 'objects'}${n ? `, ${n} unclassified ${n === 1 ? 'table' : 'tables'}` : ''}${r.personality ? ', Model Personality' : ''}`, provider: id };
+    destination.textContent = `To: ${modelName}, ${id === 'local' ? 'on this computer' : `${provider.selectedOptions[0].textContent} (external service)`}${r.personality ? ' · Model Personality' : ''}`;
+    personal.textContent = r.personality ?? ''; personal.hidden = personalNote.hidden = editPersonal.hidden = !r.personality;
     intent.textContent = change ? 'You are asking for changes. You review them before anything changes.' : 'You are asking a question. Your model will not change.';
     heading.textContent = 'Check before sending';
     details.open = false;
@@ -316,6 +320,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       onReject: async () => {
         const said = 'Rejected. Your model has not changed.';
         say(said);
+        if (dlg.open && doc === target && curDoc === target) question.focus();
         const r = await call(() => api.ai.reject(target.id, proposalId));
         if (r.warning) say(`${said} ${r.warning}`);
       },
@@ -388,6 +393,12 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const typedText = () => (question.value !== seen || own.split('s').length - 1 !== starter.length ? question.value
     : seen.replace(/[^]/g, (c, i) => (own[i] === 's' ? '\0' : c)).replace(/^\0+|\0+$/g, '').replace(/(\s?)\0+/g, (_, space) => space || ' '));
 
+  // The saved Model Personality changed (main already dropped every preview and history): retire ours, keep the thread and the question.
+  window.aiPersonalityChanged = () => {
+    step++; previewId = ''; deferred = null;
+    for (const d of docs) if (chats.get(d)?.children.length) chats.get(d).append(el('p', { textContent: 'Model Personality changed. The next question starts fresh; earlier messages are not sent.' }));
+    if (doc) show('idle');
+  };
   window.hasAiChat = () => chats.has(curDoc);
   window.leaveAiChat = (replace = false) => {
     closeChat(false);
@@ -404,7 +415,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   }
 
   // start: Guide me's { mode, question, done }. It fills the form and never sends; done runs when the chat closes.
-  async function open(start) {
+  async function open(start, preferred) {
     if (!docs.includes(curDoc)) return;
     const target = curDoc, mine = step;
     const [saved, holds] = await Promise.all([api.optionsGet(), call(() => api.ai.exclusions(target.id))]);
@@ -413,7 +424,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const was = provider.value;
     closeHelp();
     if (deferred) { const resume = deferred; deferred = null; showChat(); resume(); return; }
-    if (doc === target && !stop.hidden) { showChat(); return; } // keep a pending preview or send in place
+    const replacePreview = doc === target && !sendIt.disabled && preferred && preferred !== was && saved['ai.terms']?.[preferred];
+    if (doc === target && !stop.hidden && !replacePreview) { showChat(); return; } // keep a send or an unmodified preview in place
     if (doc !== target) {
       [question.value, starterMode, starter, seen, own] = drafts.get(target) || ['', '', '', '', ''];
       notice.textContent = table.value = ''; sharing.open = false; doc = target;
@@ -431,13 +443,14 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     share.checked = shared.has(M.e);
     acceptedTerms = { ...(saved['ai.on'] && saved['ai.terms']) };
     provider.replaceChildren(...Object.entries({ local: 'the local model', ...AI_HOSTED }).filter(([id]) => acceptedTerms[id]).map(([value, textContent]) => el('option', { value, textContent })));
-    if (acceptedTerms[was]) provider.value = was;
+    if (acceptedTerms[preferred || was]) provider.value = preferred || was;
     const nextLocal = saved['ai.localModel'] || '';
     if (provider.value !== was || (provider.value === 'local' && localDefault !== nextLocal)) {
       model.value = provider.value === 'local' ? nextLocal : '';
     }
     localDefault = nextLocal;
-    show('idle', provider.value ? '' : 'Set up a provider first: Help, then AI Assistant setup.');
+    if (replacePreview) cancel();
+    else show('idle', provider.value ? '' : 'Set up a provider first: Help, then AI Assistant setup.');
     showChat();
     if (start) { guideDone = start.done; question.focus(); }
     return true;

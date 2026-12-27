@@ -15,13 +15,14 @@ const png = (size, red) => cache[`${size}/${red}`] ??= (() => {
   const [w, h] = size.split('x').map(Number), px = Buffer.alloc(w * h * 4);
   px[0] = red; return encode({ w, h, px });
 })();
-const names = profile => spec.filter(s => s[profile] === 'required').flatMap(s => s.shots);
+const names = profile => CONTRACT.spec(profile).filter(s => s[profile] === 'required').flatMap(s => s.shots);
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'ap-'));
 const tree = dir => !fs.existsSync(dir) ? 'none' : fs.readdirSync(dir, { recursive: true }).sort()
   .map(f => { const p = path.join(dir, f); return `${f}:${fs.statSync(p).isFile() ? gate.sha(fs.readFileSync(p)) : 'dir'}`; }).join('\n');
 
 // A run produced by the real gate functions from synthetic captures.
 function makeRun(profile = 'main', { red = 2, baselines = path.join(tmp(), 'none') } = {}) {
+  const spec = CONTRACT.spec(profile);
   const out = tmp();
   const sizes = SIZES.map(size => {
     const cap = path.join(out, 'captures', profile, size);
@@ -65,6 +66,12 @@ for (const profile of CONTRACT.PROFILES) test(`control: clean ${profile} run is 
   for (const size of SIZES) assert.equal(fs.readdirSync(path.join(dir, profile, size)).length, names(profile).length);
   assert.deepEqual(fs.readdirSync(path.join(dir, profile)).sort(), [...SIZES, 'APPROVED.json'].sort());
   assert.deepEqual(fs.readdirSync(dir), [profile], 'staging left behind');
+  if (profile === 'demo') {
+    assert.equal(makeRun(profile, { baselines: dir }).results.exit, 0);
+    assert.equal(makeRun(profile, { baselines: dir, red: 3 }).results.exit, 1);
+    fs.unlinkSync(path.join(dir, profile, SIZES[0], '11-ask-preview.png'));
+    assert.equal(makeRun(profile, { baselines: dir }).results.exit, 1);
+  }
 });
 
 const flags = (file, base, reviewer) => [...reviewer, '--results', file, '--baselines', base];
