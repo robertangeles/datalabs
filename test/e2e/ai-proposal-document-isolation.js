@@ -59,7 +59,6 @@ module.exports = test => {
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       const review = page.locator('#ai-review'), accept = review.getByRole('button', { name: 'Accept all (one undo step)', exact: true });
       const requestRename = async () => {
-        await chat.getByLabel('Mode', { exact: true }).selectOption('propose');
         const currentName = await page.evaluate(() => M.e[0].n);
         await chat.getByLabel('Question').fill(`Rename ${currentName} to FixtureSales`);
         await button('Preview').click(); await button('Send').click();
@@ -85,11 +84,10 @@ module.exports = test => {
         assert.deepEqual(await state(), copy, 'the matching copy is active before the click');
       }
       await accept.click();
-      const outcome = chat.getByText(/The model changed after this proposal was made|Changes applied/);
+      const outcome = editOriginal ? chat.getByText(/The model changed after this proposal was made|Changes applied/) : page.locator('#toast');
       await outcome.waitFor();
       assert.deepEqual(await state(), unchanged, 'active snapshot, undo and redo are unchanged after refusal');
       assert.equal(await outcome.textContent(), 'The model changed after this proposal was made. Ask again.');
-      await button('Close').click();
       await switchTo(files[editOriginal ? 1 : 0]);
       assert.deepEqual(await state(), editOriginal ? copy : original, 'inactive snapshot, undo and redo are unchanged');
       if (editOriginal) {

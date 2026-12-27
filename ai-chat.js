@@ -35,24 +35,30 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   }
   // shortcut: recognize clear English requests locally; ask rather than guessing at the rest.
   function inferIntent(text) {
-    const words = text.trim().replace(/^please\s+/i, '');
-    if (/^(?:add|create|rename|remove|delete|drop|move|split|merge|replace|change|convert|update|propose)\s+\p{L}/iu.test(words)) {
-      if (/\?$|\bor\b|^\S+\s+(?:it|this|that|something)\b/i.test(words)
-        || /^\S+\s+(?:(?:the|a)\s+)?(?:model|table|column|key|relationship)(?:\s+please)?[.!\s]*$/i.test(words)) return '';
-      if (/^rename\b/i.test(words) && !/^rename\s+.+\s+to\s+\S/i.test(words)) return '';
+    const typed = text.trim().replace(/^please[, ]+\s*/i, '');
+    const polite = /^(?:can|could|would|will) you\s+(?:please\s+)?(.+?)\s*\??$/is.exec(typed);
+    const words = polite ? polite[1] : typed;
+    // A constraint can qualify a concrete edit without turning it into a feasibility question.
+    const [edit, constraint] = words.split(/\s+without\s+/i, 2);
+    if (polite && /\b(?:if|whether|possible|safely)\b/i.test(edit)) return 'ask';
+    if (/^(?:add|create|rename|remove|delete|drop|move|split|merge|replace|change|convert|update|propose)\s+\p{L}/iu.test(edit)) {
+      if (polite && constraint && /^\S+\s+(?:a|an)\s+(?:(?:primary|foreign)\s+)?(?:model|table|column|key|relationship|entity|attribute)$/i.test(edit)) return 'ask';
+      if (words.endsWith('?') || /\bor\b|^\S+\s+(?:it|this|that|something|(?:one|any) of)\b|\b(?:to|with)\s+(?:something|anything)\b/i.test(edit)
+        || /^\S+\s+(?:(?:the|a|an)\s+)?(?:model|table|column|key|relationship|entity|attribute)(?:\s+please)?[.!\s]*$/i.test(edit)) return '';
+      if (/^rename\b/i.test(edit) && !/^rename\s+.+\s+to\s+\S/i.test(edit)) return '';
+      if (/^(?:change|update|convert|replace)\b/i.test(edit) && !/\b(?:to|with|by|from)\s+\p{L}/iu.test(edit)) return '';
       return 'propose';
     }
     return /^(?:(?:what|why|how|which|where|when|who|is|are|do|does|did|should|can|could|would|will|explain|describe|list|show|review|compare|summari[sz]e|tell|suggest|recommend)\s+\p{L}|make sense of\s+\p{L})/iu.test(words) ? 'ask' : '';
   }
-  const chats = new WeakMap(); // document -> its answered turns, for this run only
+  const chats = new WeakMap(), drafts = new WeakMap(); // per open document, for this run only
   let doc, base = null, starter = '', previewId = '', step = 0, answered = null, handed = null; // handed: a panel's unsent question and the draft it covered. answered: who else gets the next answer. step: a reply from an earlier step (closed, cancelled) is ignored
-  let guideDone, localDefault = '', acceptedTerms = {};
+  let guideDone, deferred, starterMode, localDefault = '', acceptedTerms = {};
 
   const notice = el('p', { role: 'status' }), said = el('p', { role: 'status' }), turns = el('div', {});
   const provider = el('select', { ariaLabel: 'Provider' }), model = el('input', { ariaLabel: 'Model name', placeholder: 'Model name' });
   provider.onchange = () => { model.value = provider.value === 'local' && localDefault ? localDefault : model.value === localDefault ? '' : model.value; };
-  const mode = el('select', { ariaLabel: 'Mode' }, el('option', { value: 'auto', textContent: 'Detect intent' }), el('option', { value: 'ask', textContent: 'Ask' }), el('option', { value: 'propose', textContent: 'Change model' }));
-  const question = el('textarea', { ariaLabel: 'Question', placeholder: 'Ask about the model or describe a change', rows: 6 });
+  const question = el('textarea', { ariaLabel: 'Question', placeholder: 'Ask about the model or describe a change', rows: 3 });
   const body = el('pre', { tabIndex: 0, ariaLabel: 'Exact request' }), size = el('p', {}), destination = el('p', { id: 'ai-chat-destination' }), intent = el('p', {});
   const unsorted = el('p', { id: 'ai-unclassified' }), held = el('p', { id: 'ai-held' }), described = el('p', { id: 'ai-descriptions' });
   const exception = el('p', {});
@@ -70,7 +76,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const mine = ++step, target = doc;
     show('busy');
     const r = await call(() => api.ai.exclusions(target.id, table.value));
-    if (mine !== step || target !== curDoc || !dlg.open) return;
+    if (mine !== step || target !== curDoc) return;
     if (!r.ids) return show('idle', r.error);
     refreshTables(r.ids);
     show('idle', 'Table excluded from Assistant requests until you close this model.');
@@ -93,41 +99,57 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     tableButtons();
   }
   const ask = button('Preview', () => preview()), sendIt = button('Send', send), stop = button('Cancel', cancel);
-  sendIt.setAttribute('aria-describedby', destination.id);
-  const reopen = button('Reopen AI Assistant', () => doc === curDoc ? open() : toast('Return to the original model to reopen its Assistant draft.'));
-  reopen.id = 'ai-chat-reopen'; reopen.hidden = true;
-  const collapse = button('Collapse', () => { reopen.hidden = false; dlg.close(); reopen.focus(); });
-  question.style.cssText = 'width:100%;box-sizing:border-box;margin-top:6px';
-  body.style.cssText = turns.style.cssText = 'max-height:28vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text';
-  unsorted.style.cssText = 'max-height:10vh;overflow:auto;overflow-wrap:anywhere;user-select:text';
+  const justAnswer = button('Just answer', e => { if (e.isTrusted && !clarify.hidden) void preview(undefined, 'ask'); });
+  justAnswer.setAttribute('aria-describedby', 'ai-intent-question');
+  const clarify = el('article', { hidden: true },
+    el('header', {}, el('b', { textContent: 'Assistant:' })),
+    el('p', { id: 'ai-intent-question', textContent: 'Do you want an answer, or a change to your model? Name the change, for example “Rename Sales Order to Order”.' }),
+    justAnswer, ' ', button('Suggest changes', e => {
+      if (!e.isTrusted || clarify.hidden) return;
+      show('idle', 'Name the change you want to make, including which table or column to change.');
+      question.focus();
+    }));
+  ask.className = sendIt.className = 'primary'; sendIt.setAttribute('aria-describedby', destination.id);
+  const reopen = Object.assign(button('AI Assistant', () => open()), { id: 'ai-chat-reopen' });
+  const collapse = Object.assign(button('»', () => { dlg.close(); reopen.focus(); }), { ariaLabel: 'Collapse' });
+  body.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;padding:0 4px 4px 0';
 
   // idle: edit and preview. review: the form is locked, so what is shown is what Send sends. busy: waiting for main.
   function show(state, message = '') {
-    for (const c of [provider, model, mode, question, share, table, exclude, once]) c.disabled = state !== 'idle';
+    clarify.hidden = true;
+    for (const c of [provider, model, question, share, table, exclude, once]) c.disabled = state !== 'idle';
     ask.hidden = state !== 'idle'; ask.disabled = !provider.value;
     review.hidden = !previewId;
     // Keep Send in place while waiting so a second click cannot land on Help.
     sendIt.hidden = !previewId; sendIt.disabled = state !== 'review';
     stop.hidden = state === 'idle';
-    collapse.disabled = state !== 'idle';
+    reopen.textContent = `AI Assistant${state === 'busy' ? ' · waiting' : state === 'review' || deferred ? ' · review' : ''}`;
     said.textContent = message;
   }
   const call = async run => { try { return await run() || {}; } catch { return { error: 'The request failed.' }; } };
 
-  async function preview(shareOnce) {
+  async function preview(shareOnce, clarifiedMode) {
     const mine = ++step, modelName = model.value.trim();
     if (!modelName) return show('idle', 'Type the model name first.');
     if (!question.value.trim()) return show('idle', 'Type a question first.');
-    const requestMode = mode.value === 'auto' ? inferIntent(question.value) : mode.value;
-    if (!requestMode) return show('idle', 'Could you clarify? Ask a specific question or name the model change you want. You can also choose Ask or Change model.');
+    const text = question.value;
+    const requestMode = clarifiedMode || (text === handed?.text && handed.mode) ||
+      (starter && text.startsWith(starter) && starterMode) || inferIntent(text);
+    if (!requestMode) {
+      show('idle');
+      clarify.hidden = false;
+      justAnswer.focus();
+      return;
+    }
     const change = requestMode === 'propose';
-    if (shareOnce && change) return show('idle', 'Choose Ask to include a table for one request.');
+    if (shareOnce && change) return show('idle', 'Only read-only questions can include a table for one request.');
     if (change && !OPTS.cur['undo.max']) return show('idle', 'Turn Undo on in Options first.');
     const id = provider.value, version = window.AI_CARDS[id]?.version;
     show('busy', 'Preparing the preview…');
+    stop.focus();
     if (version !== undefined && acceptedTerms[id]?.version !== version) {
       const consent = await call(() => api.ai.acceptTerms(id));
-      if (mine !== step || !dlg.open) return;
+      if (mine !== step) return;
       if (!consent.ok) return show('idle', consent.error);
       acceptedTerms[id] = { version };
     }
@@ -160,12 +182,14 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     show('review', r.warning);
     body.scrollTop = 0;
     review.scrollIntoView({ block: 'start' });
-    summary.focus({ preventScroll: true }); // a second Enter opens Details, never Send
+    if (dlg.contains(document.activeElement)) summary.focus({ preventScroll: true }); // a second Enter opens Details, never Send
   }
 
   async function send() {
     const mine = ++step, id = previewId, asked = question.value;
     const sentDoc = doc, sentView = VIEW, sentRevision = editorRevision, sentModel = snap();
+    const unchanged = () => curDoc === sentDoc && VIEW === sentView && editorRevision === sentRevision && snap() === sentModel;
+    const stale = () => { void call(() => api.ai.cancel(sentDoc.id)); show('idle', 'The model changed. Preview again.'); };
     const source = `AI-generated, unverified · ${provider.selectedOptions[0].textContent} · ${model.value.trim()}`;
     // Main can still require confirmation or refuse the request before transmission.
     heading.textContent = 'Request summary';
@@ -174,28 +198,41 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const r = await call(() => api.ai.send(doc.id, id));
     if (mine !== step) return;
     previewId = '';
-    if ((r.proposalId || typeof r.answer === 'string') && (curDoc !== sentDoc || VIEW !== sentView || editorRevision !== sentRevision || snap() !== sentModel)) {
-      void call(() => api.ai.cancel(sentDoc.id));
-      return show('idle', 'The model changed. Preview again.');
+    const moved = typeof r.answer === 'string' && aiMovedSince([sentDoc.id, sentView, sentRevision]);
+    if ((r.proposalId || typeof r.answer === 'string' && !moved) && !unchanged()) return stale();
+    if (r.proposalId) {
+      if (dlg.open) return propose(r);
+      deferred = () => unchanged() ? propose(r) : stale();
+      return show('idle', 'A proposal is ready to review.');
     }
-    if (r.proposalId) return propose(r);
     if (typeof r.answer !== 'string') return show('idle', [r.error, r.warning].filter(Boolean).join(' '));
     chats.get(doc).append(el('p', {}, el('b', { textContent: 'You: ' }), asked), formatAnswer(r.answer, source));
-    question.value = ''; mode.value = 'auto';
-    await call(() => api.ai.acknowledge(sentDoc.id, id));
+    if (moved) chats.get(doc).append(el('p', { textContent: 'The model changed after you asked.' }));
+    question.value = '';
+    if (!moved) await call(() => api.ai.acknowledge(sentDoc.id, id));
+    else if (!r.moved) await call(() => api.ai.cancel(sentDoc.id)); // a drag after main replied must not retain its pending turn
     if (mine !== step) return;
+    const focused = dlg.contains(document.activeElement);
     show('idle', r.warning);
-    if (answered) { const to = answered; answered = null; dlg.close(); return to(r.answer, source); }
-    turns.scrollTop = turns.scrollHeight; question.focus();
+    if (!dlg.open) reopen.textContent = 'AI Assistant · reply ready';
+    if (answered) {
+      const to = answered;
+      const deliver = () => { closeChat(); to(r.answer, source); };
+      if (dlg.open) return deliver();
+      deferred = deliver;
+    }
+    turns.parentElement.scrollTop = turns.scrollHeight; if (focused) question.focus();
   }
 
   // The review is the only way in: Accept claims main's copy once, and installs it only over the unchanged model.
   function propose({ proposalId, groups, warning }) {
+    const focused = dlg.contains(document.activeElement);
     show('idle', warning);
+    if (focused) question.focus();
     if (!groups.some(g => g.rows.length)) return show('idle', 'The assistant proposed no changes. Treat that fix as advice only.');
     const before = base;
     openReview({ target: doc, before, model: () => JSON.parse(before), proposalId, groups, provider: provider.selectedOptions[0].textContent },
-      (text, ok) => { if (ok) { question.value = ''; mode.value = 'auto'; } show('idle', text); });
+      (text, ok) => { if (!dlg.open) return toast(text); if (ok) question.value = ''; show('idle', text); });
   }
   // say(text, ok) reports the outcome; model() is what main compares with the model it checked.
   function openReview({ target, before, model, proposalId, groups, provider }, say) {
@@ -234,32 +271,38 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     question.focus();
   }
 
-  function finishClose() {
-    if (!stop.hidden) cancel();
-    if (handed && question.value === handed.text) { question.value = handed.draft; mode.value = handed.mode; }
+  function closeChat(restoreGuide = true) {
+    dlg.close();
+    if (!stop.hidden || deferred) cancel(); else step++;
+    deferred = null;
+    if (handed && question.value === handed.text) question.value = handed.draft;
     answered = handed = null;
-    const done = guideDone; guideDone = null; done?.();
+    const done = guideDone; guideDone = null; if (restoreGuide) done?.();
   }
-  const dlg = el('dialog', { id: 'ai-chat', className: 'wide', ariaLabel: 'AI Assistant', onclose: () => { if (reopen.hidden) finishClose(); } },
-    el('h3', { textContent: 'AI Assistant' }), el('div', { className: 'ai-chat-content' }, notice, turns, provider, model, mode, question, shareRow, sharing, review), said,
-    el('menu', {}, button('Help', () => openDialogHelp('ai-chat')), ask, sendIt, stop, collapse, button('Close', () => dlg.close())));
-  document.body.append(dlg, reopen);
+  const dlg = el('dialog', { id: 'ai-chat', ariaLabel: 'AI Assistant', onkeydown: ev => {
+    if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); collapse.click(); }
+  } },
+    el('header', {}, el('h3', { textContent: 'AI Assistant' }), Object.assign(button('?', () => openDialogHelp('ai-chat')), { ariaLabel: 'Help' }), collapse), el('div', {}, provider, model),
+    el('div', { className: 'ai-chat-content', role: 'region', tabIndex: 0, ariaLabel: 'Assistant conversation' }, notice, turns, review), said, clarify,
+    el('footer', {}, question, shareRow, sharing, el('menu', {}, ask, sendIt, stop)));
+  $('main').append(dlg, reopen); reopen.setAttribute('aria-controls', dlg.id);
   document.head.append(el('link', { rel: 'stylesheet', href: 'ai-review-dialog.css' }));
 
   // Other panels fill in the question; the user still previews and sends it here.
-  openAiChat = async (text, how, to) => { if (await open() && stop.hidden) { handed = { text, draft: question.value, mode: mode.value }; question.value = text; mode.value = how; answered = to; } };
+  openAiChat = async (text, mode, to) => { if (await open() && stop.hidden) { handed = { text, draft: question.value, mode }; question.value = text; answered = to; } };
 
   // Turn off closes the chat. The question stays in it; true says there is one, so the user can be told.
   closeAiChat = () => {
-    const kept = handed && question.value === handed.text ? handed.draft : question.value;
-    if (!reopen.hidden) { reopen.hidden = true; finishClose(); } else dlg.close();
-    return !!kept.trim();
+    const kept = doc === curDoc ? (handed && question.value === handed.text ? handed.draft : question.value) : drafts.get(curDoc)?.[0];
+    closeChat();
+    return !!kept?.trim();
   };
 
   // Which characters are Guide me's starter (s) and which the user's (u), kept per edit: comparing texts cannot tell equal words apart.
   let seen = '', own = '', from = 0;
   question.onbeforeinput = () => { from = question.selectionStart; if (question.value !== seen) { seen = question.value; own = 'u'.repeat(seen.length); } };
   question.oninput = () => {
+    clarify.hidden = true;
     const now = question.value, end = now.length - question.selectionEnd, at = Math.min(from, question.selectionEnd), tail = seen.length - end;
     const same = at <= tail && now.slice(0, at) === seen.slice(0, at) && now.slice(now.length - end) === seen.slice(tail); // else unclear, such as an undo: all the user's
     own = same ? own.slice(0, at) + 'u'.repeat(now.length - end - at) + own.slice(tail) : 'u'.repeat(now.length);
@@ -269,20 +312,42 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const typedText = () => (question.value !== seen || own.split('s').length - 1 !== starter.length ? question.value
     : seen.replace(/[^]/g, (c, i) => (own[i] === 's' ? '\0' : c)).replace(/^\0+|\0+$/g, '').replace(/(\s?)\0+/g, (_, space) => space || ' '));
 
+  window.hasAiChat = () => chats.has(curDoc);
+  window.leaveAiChat = (replace = false) => {
+    closeChat(false);
+    if (replace) { chats.delete(curDoc); drafts.delete(curDoc); }
+    else if (doc === curDoc) drafts.set(doc, [question.value, starterMode, starter, seen, own]);
+    doc = undefined;
+    turns.replaceChildren();
+    reopen.textContent = 'AI Assistant';
+  };
+
+  function showChat() {
+    dlg.show();
+    (stop.hidden ? (provider.value && !model.value ? model : question) : sendIt.disabled ? stop : summary).focus();
+  }
+
   // start: Guide me's { mode, question, done }. It fills the form and never sends; done runs when the chat closes.
   async function open(start, preferred) {
-    const target = curDoc;
+    if (!docs.includes(curDoc)) return;
+    const target = curDoc, mine = step;
     const [saved, holds] = await Promise.all([api.optionsGet(), call(() => api.ai.exclusions(target.id))]);
-    if (target !== curDoc || (!saved['ai.on'] && (saved['ai.disclosure'] || saved['ai.unsaved']))) return;
+    if (target !== curDoc || mine !== step || (!saved['ai.on'] && (saved['ai.disclosure'] || saved['ai.unsaved']))) return;
+    document.documentElement.toggleAttribute('data-ai-on', !!saved['ai.on']);
     const was = provider.value;
     closeHelp();
-    if (dlg.open && !stop.hidden) return; // back from the chat's own Help: keep the review or the request in flight
-    reopen.hidden = true;
-    if (doc !== curDoc) { question.value = notice.textContent = table.value = ''; sharing.open = false; mode.value = 'auto'; guideDone = answered = handed = null; doc = curDoc; }
+    if (deferred) { const resume = deferred; deferred = null; showChat(); resume(); return; }
+    if (doc === target && !stop.hidden) { showChat(); return; } // keep a pending preview or send in place
+    if (doc !== target) {
+      [question.value, starterMode, starter, seen, own] = drafts.get(target) || ['', '', '', '', ''];
+      notice.textContent = table.value = ''; sharing.open = false; doc = target;
+    }
     refreshTables(holds.ids || []);
     if (start) { // swap Guide me's last starter text for the new one, and keep what the user typed
+      if (handed && question.value === handed.text) question.value = handed.draft;
+      answered = handed = null;
       const typed = typedText();
-      mode.value = start.mode; starter = start.question; question.value = starter + typed;
+      starterMode = start.mode; starter = start.question; question.value = starter + typed;
       seen = question.value; own = 's'.repeat(starter.length) + 'u'.repeat(seen.length - starter.length);
     }
     if (!chats.has(doc)) chats.set(doc, el('div', {}));
@@ -297,7 +362,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     localDefault = nextLocal;
     show('idle', provider.value ? '' : 'Set up a provider first: Help, then AI Assistant setup.');
-    dlg.showModal();
+    showChat();
     if (start) { guideDone = start.done; question.focus(); }
     return true;
   }

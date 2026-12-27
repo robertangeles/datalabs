@@ -122,6 +122,24 @@ module.exports = test => {
       assert.match(await review.innerText(), /FixtureOrders.*FixtureSales/s);
       assert.deepEqual(await state(), edited, 'review must not apply the rename or change undo history');
       console.log('K-APPLY-4: no intervening edit; identical rename reached review with Accept enabled, model and undo history unchanged');
+
+      await review.getByRole('button', { name: 'Reject', exact: true }).click();
+      const movedReply = 'The answer still describes the diagram before the move.';
+      await sendPaused('Describe the diagram before the layout move', movedReply);
+      const box = await page.locator('#cv g[data-e]').first().boundingBox(), beforeMove = await state();
+      await page.mouse.move(box.x + 18, box.y + 12); await page.mouse.down();
+      await page.mouse.move(box.x + 58, box.y + 43, { steps: 5 }); await page.mouse.up();
+      assert.notEqual((await state()).bytes, beforeMove.bytes, 'the drag committed a movement');
+      await button('Collapse').click(); fake.resume();
+      const tab = page.getByRole('button', { name: 'AI Assistant · reply ready', exact: true });
+      await tab.click(); await chat.getByText(movedReply, { exact: true }).waitFor();
+      await chat.getByText('The model changed after you asked.', { exact: true }).waitFor();
+      await chat.getByLabel('Question').fill('What is in the diagram now?'); await button('Preview').click();
+      await button('Send').waitFor();
+      const newBytes = await chat.getByLabel('Exact request').textContent();
+      assert.match(newBytes, /What is in the diagram now/);
+      assert.doesNotMatch(newBytes, /before the layout move|still describes the diagram/);
+      console.log('Dock: a real drag kept its warned reply on screen only; it was not replayed into the next request.');
     } finally {
       try { await app?.close(); } finally { await fake.close(); }
     }

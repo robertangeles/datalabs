@@ -68,13 +68,13 @@ module.exports = test => {
           fs.chmodSync(log, 0o600);
         }
         previous = before;
-        await button('Close').click();
+        await button('Collapse').click();
       }
       for (const [i, doc] of docs.entries()) {
         await open(doc);
         await replyText(doc.reply).waitFor();
         assert.equal(await replyText(docs[1 - i].reply).count(), 0, `${doc.name} must not restore the other reply`);
-        await button('Close').click();
+        await button('Collapse').click();
       }
       assert.deepEqual(readLog(), previous, 'switching tabs does not change the audit');
       assert.equal(fake.count, 2);

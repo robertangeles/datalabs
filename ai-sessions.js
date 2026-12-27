@@ -130,7 +130,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         return { previewId, body, bytes, estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(shareOnce && { exception }), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
       } catch (e) { return { error: SHOWN.has(e?.code) ? e.message : 'The request could not be prepared.' }; }
     },
-    async send(docId, previewId, editorState) {
+    async send(docId, previewId, editorState, movedSince) {
       const s = sessions.get(docId);
       if (s?.inflight) return { error: 'busy' };
       const turn = s?.pending;
@@ -147,7 +147,10 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         const reply = await admission.send(docId, previewId, flight.signal);
         const stale = !flight.signal.aborted && typeof reply.answer === 'string' && editorState && (before === null || before !== await editorState());
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // a late answer is not shown or remembered
-        if (stale) return { error: 'The model changed. Preview again.' };
+        if (stale) {
+          if (!turn.job && before && await movedSince?.(before) && !flight.signal.aborted) return { ...reply, moved: true }; // display only, never history
+          return { error: 'The model changed. Preview again.' };
+        }
         // A proposal is not remembered as a turn: its aliases belong to this preview only.
         if (turn.job && typeof reply.answer === 'string') {
           const reviewed = await review(s, turn, reply.answer, flight.signal);

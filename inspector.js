@@ -48,7 +48,7 @@ const INSP = (() => {
     if (conOf(M, id)) return [['entity', 'Logical', pickLbl(all, /^(Show in Logical Model|Create Logical Entity)$/)], ['delete', 'Delete', pickLbl(all, /^Delete$/)]];
     return [];
   }
-  const busyNow = () => !!(mode || drag || pan || marquee || bend || resz || amove) || !!document.querySelector('#inl') || document.querySelector('dialog[open]');
+  const busyNow = () => !!(mode || drag || pan || marquee || bend || resz || amove) || !!document.querySelector('#inl') || document.querySelector('dialog[open]:not(#ai-chat)');
   function placeBar() {
     const b = $b(), s = ids();
     if (!show() || !s.length || busyNow() || document.body.classList.contains('nodoc')) { b.hidden = true; return; }

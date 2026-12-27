@@ -47,14 +47,13 @@ module.exports = test => {
       const chat = page.locator('#ai-chat'), review = page.locator('#ai-review');
       const press = name => chat.getByRole('button', { name, exact: true }).click();
       const openChat = async () => { await page.keyboard.press('F1'); await page.click('#ai-ask'); await chat.waitFor(); };
-      const closeChat = async () => { await press('Close'); await chat.waitFor({ state: 'hidden' }); };
-      const send = async (mode, question) => {
-        await chat.getByLabel('Mode', { exact: true }).selectOption(mode);
+      const closeChat = async () => { await press('Collapse'); await chat.waitFor({ state: 'hidden' }); };
+      const send = async question => {
         await chat.getByLabel('Question').fill(question);
         await press('Preview'); await press('Send');
       };
       const conversation = () => chat.locator('p').filter({ hasText: /^You: / }).or(chat.locator('article.ai-answer')).allTextContents();
-      await openChat(); await send('ask', bQuestion);
+      await openChat(); await send(bQuestion);
       await chat.getByText(bAnswer, { exact: true }).waitFor();
       const bConversation = await conversation();
       assert.equal(bConversation.length, 2);
@@ -62,7 +61,7 @@ module.exports = test => {
       assert.ok(bConversation[1].includes(bAnswer));
       await closeChat();
 
-      await switchTo(0); await openChat(); await send('propose', aQuestion);
+      await switchTo(0); await openChat(); await send(aQuestion);
       await review.waitFor();
       assert.match(await review.innerText(), /FixtureOrders.*FixtureSales/s);
       await review.getByRole('button', { name: 'Reject', exact: true }).click();

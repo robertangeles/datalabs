@@ -44,7 +44,7 @@ module.exports = test => {
         fake.script(answer(reply));
         await openChat(); await preview(maple); await button('Send').click();
         await chat.getByText(reply, { exact: true }).waitFor();
-        await button('Close').click();
+        await button('Collapse').click();
         await page.locator('#doctabs .dtl').filter({ hasText: 'reopen.erm' }).click();
         await until(page, oldId => curDoc.id === oldId, id);
         await stub(app, 'showOpenDialog', { canceled: false, filePaths: [file] });
@@ -83,7 +83,7 @@ module.exports = test => {
       await send.evaluate(el => el.pending.then(() => true));
       assert.equal(await answers.count(), 0, 'no late answer while closed');
       assert.equal(await review.isVisible(), false, 'no late proposal while closed');
-      await button('Close').click();
+      assert.equal(await chat.isVisible(), false, 'closing the document also closes its dock');
       if (!queued) {
         assert.equal(await page.evaluate(() => cur), other);
         await openChat();
@@ -104,7 +104,7 @@ module.exports = test => {
         assert.ok(wire.includes(followUp));
         checkMaple(wire);
         console.log('L4 paused close: Maple retained its turn on screen and in the exact follow-up request; neither contained the closed question or late answer');
-        await button('Close').click();
+        await button('Collapse').click();
         fake.script(answer(fresh));
       }
       await openFile();

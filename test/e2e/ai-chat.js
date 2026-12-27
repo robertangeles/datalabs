@@ -11,6 +11,36 @@ module.exports = test => {
     await app.close();
   });
 
+  test('ai chat: Model name and Database remain clickable with the dock open', async () => {
+    const { app, page } = await launch(tmp(), { env: { ARCHOS_AI_PREVIEW: '1' } });
+    try {
+      await stub(app, 'showMessageBox', { response: 1 });
+      await until(page, () => !!document.getElementById('ai-ask'));
+      await page.evaluate(async () => { await api.ai.enable(); await api.ai.acceptTerms('local'); CMDS.askAssistant(); });
+      const model = page.locator('#ai-chat').getByLabel('Model name'), database = page.locator('#docbar #target');
+      await model.waitFor();
+      for (const [width, height] of [[640, 480], [800, 600], [1024, 700], [1280, 800]]) {
+        await app.evaluate(({ BrowserWindow }, [w, h]) => {
+          const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setMinimumSize(w, h); win.setContentSize(w, h);
+        }, [width, height]);
+        await until(page, ([w, h]) => innerWidth === w && innerHeight === h, [width, height]);
+        if (process.env.AI_SHOTS) await page.locator('#main').screenshot({ path: `${process.env.AI_SHOTS}/ai-dock-${width}.png` });
+        for (const control of [model, database]) {
+          const [x, y, hit] = await control.evaluate(el => {
+            const r = el.getBoundingClientRect(), target = document.elementFromPoint(r.left + 12, r.top + r.height / 2);
+            return [r.left + 12, r.top + r.height / 2, target === el ? '' : target?.id || target?.tagName || 'outside viewport'];
+          });
+          assert.strictEqual(hit, '', `${control} at ${width}×${height} is covered by ${hit}`);
+          if (control === model) {
+            await page.mouse.click(x, y);
+            assert.ok(await model.evaluate(el => el === document.activeElement));
+          } else await database.click({ trial: true });
+        }
+        assert.ok(await database.evaluate(el => el.getBoundingClientRect().right <= el.closest('#stage').getBoundingClientRect().right));
+      }
+    } finally { await app.close(); }
+  });
+
   test('ai chat: an independent physical model takes the logical classification', async () => {
     const { app, page } = await launch(tmp(), { env: { ARCHOS_AI_PREVIEW: '1' } });
     try {
@@ -28,7 +58,7 @@ module.exports = test => {
       const sent = await dlg.getByLabel('Exact request').textContent();
       assert.match(sent, /Room/); assert.doesNotMatch(sent, /HealthRecord/);
       // Made independent by an older build, with a column that names no source: the table is held back and the dialog says so.
-      await page.keyboard.press('Escape');
+      await dlg.getByRole('button', { name: 'Cancel', exact: true }).click();
       await page.evaluate(() => { delete rootOf(M).physical.find(p => p.id === M.pm).aiOrigins; M.e.find(e => e.n === 'Room').a.push({ id: 'c1', n: 'HealthCopy', t: 'INT', sourceId: null }); });
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       await dlg.getByLabel('Model name').fill('synthetic-model'); await dlg.getByLabel('Question').fill('Describe the model');
@@ -97,8 +127,9 @@ module.exports = test => {
       await until(page, () => !!document.getElementById('ai-ask'));
 
       await open(); await says('Set up a provider first');
+      assert.equal(await button('Close').count(), 0, 'the dock only collapses');
       assert.ok(await button('Preview').isDisabled());
-      await press('Close');
+      await press('Collapse');
       await page.evaluate(async () => {
         await api.ai.enable(); await api.ai.acceptTerms('local'); await api.ai.acceptTerms('openai');
         M.e.push({ id: 't1', n: 'Orders', a: [{ id: 'c1', n: 'order_id', pk: true }], x: 0, y: 0 });
@@ -109,14 +140,19 @@ module.exports = test => {
       await press('Preview'); await says('Type the model name first.');
       await dlg.getByLabel('Model name').fill('synthetic-model');
       await press('Preview'); await says('Type a question first.');
-      assert.strictEqual(await question.getAttribute('rows'), '6');
-      for (const text of ['fix it', 'asdf qwer ???', 'Rename Orders', 'Change it please', 'Rename it to Sales', 'Add asdf ???']) {
-        await question.fill(text); await press('Preview'); await dlg.getByText('Could you clarify').waitFor({ timeout: 3000 });
+      assert.strictEqual(await dlg.getByLabel('Mode', { exact: true }).count(), 0);
+      for (const text of ['Fix the order table', 'asdf qwer ???', 'Rename Orders', 'Change it please', 'Rename it to Sales', 'Add asdf ???', 'Could you update Orders?']) {
+        await question.fill(text); await press('Preview'); await dlg.getByText('Do you want an answer, or a change to your model?').waitFor({ timeout: 3000 });
         assert.strictEqual(await button('Send').count(), 0);
       }
       await question.fill('What tables are in the model?');
-      await press('Collapse'); await dlg.waitFor({ state: 'hidden' });
-      await page.getByRole('button', { name: 'Reopen AI Assistant' }).click();
+      const [canvas, dock] = await Promise.all([page.locator('#cv').boundingBox(), dlg.boundingBox()]);
+      assert.ok(canvas.width >= 200 && canvas.x + canvas.width <= dock.x && dock.width === (width <= 1100 ? 320 : 360), 'chat fits beside, not over, the usable canvas');
+      await page.locator('#cv').click({ position: { x: 10, y: 10 } });
+      const tab = page.getByRole('button', { name: /^AI Assistant(?: ·|$)/ });
+      await button('Collapse').press('Enter');
+      assert.ok(await tab.evaluate(el => el === document.activeElement), 'Collapse focuses the tab');
+      await page.keyboard.press('Enter'); await dlg.waitFor();
       assert.strictEqual(await question.inputValue(), 'What tables are in the model?');
 
       // Preview shows the request and sends nothing, even on Enter; Cancel and closing drop it
@@ -132,10 +168,10 @@ module.exports = test => {
       await page.keyboard.press('Enter'); await shot('preview');
       await press('Cancel'); await says('Cancelled. Nothing was sent.');
       await press('Preview'); await button('Send').waitFor(); await page.keyboard.press('Escape');
-      await open(); assert.strictEqual(await button('Send').count(), 0);
+      await open(); await press('Cancel'); assert.strictEqual(await button('Send').count(), 0);
 
       // Descriptions: off by default; on sends the one typed in the Dictionary table, not the imported one
-      await press('Close');
+      await press('Collapse');
       await page.evaluate(() => {
         M.e[1].d = 'Imported text';
         $('doc-table').innerHTML = '<input data-did="e:t1">';
@@ -168,7 +204,10 @@ module.exports = test => {
       assert.ok(await button('Send').isDisabled());
       assert.strictEqual(await dlg.locator('.ai-answer').count(), 0);
       await shot('double-send');
-      fake.resume();
+      await page.keyboard.press('Escape'); await tab.getByText(/waiting/).waitFor(); fake.resume();
+      await tab.getByText(/reply ready/).waitFor();
+      assert.ok(await tab.evaluate(el => el === document.activeElement), 'reply does not steal focus');
+      await page.keyboard.press('Enter');
       await says('<b id="bad">First</b> answer');
       assert.strictEqual(await dlg.locator('.ai-answer').count(), 1);
       await dlg.getByRole('heading', { name: 'Summary' }).waitFor();
@@ -184,6 +223,14 @@ module.exports = test => {
       assert.strictEqual(fake.count, 1, 'no duplicate after the reply');
       console.log(`Rapid double Send at ${width}x${height}: one request, one answer, next question entered`);
 
+      await page.evaluate(() => { markSaved(); intoDoc(blank(), null); });
+      await tab.click(); await dlg.waitFor();
+      assert.deepStrictEqual([await question.inputValue(), await dlg.locator('.ai-answer').count()], ['', 0]);
+      await page.getByRole('tab', { name: /Model1 -/ }).click(); await tab.click(); await dlg.waitFor();
+      assert.strictEqual(await question.inputValue(), 'How do keys work?');
+      await says('<b id="bad">First</b> answer');
+      assert.strictEqual(fake.count, 1, 'switching documents and reopening draft never resends');
+
       // Cancel while waiting
       fake.reset(); fake.script(hang());
       await press('Preview'); await press('Send');
@@ -191,7 +238,7 @@ module.exports = test => {
       assert.strictEqual(fake.count, 1);
       await press('Cancel'); await says('may already have reached the provider');
 
-      // Back from the chat's own Help: a review keeps Send, a request in flight keeps Cancel, and Close still stops it
+      // Back from the chat's own Help: a review keeps Send, and a request in flight keeps Cancel.
       const viaHelp = async () => { await press('Help'); await page.click('#ai-ask'); await page.locator('#hc').waitFor({ state: 'hidden' }); };
       const errors = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').filter(line => JSON.parse(line).event === 'error').length;
       fake.reset(); fake.script(hang());
@@ -203,7 +250,7 @@ module.exports = test => {
       await viaHelp(); await shot('help-in-flight');
       assert.ok(await button('Cancel').isVisible() && await question.isDisabled());
       const before = errors();
-      await press('Close');
+      await press('Cancel'); await press('Collapse');
       for (let i = 0; i < 100 && errors() === before; i++) await new Promise(r => setTimeout(r, 50));
       assert.strictEqual(errors(), before + 1);
       await open(); await press('Preview'); await button('Send').waitFor(); await press('Cancel');
@@ -271,23 +318,56 @@ module.exports = test => {
       await until(page, () => !!document.getElementById('ai-ask'));
       await page.evaluate(async () => {
         await api.ai.enable(); await api.ai.acceptTerms('local');
-        M.e.push({ id: 't1', n: 'Orders', a: [{ id: 'c1', n: 'order_id', t: 'INT', pk: true }], x: 0, y: 0 }); commit();
+        M.e.push({ id: 't1', n: 'Orders', a: [{ id: 'c1', n: 'order_id', t: 'INT', pk: true }], x: 0, y: 0 },
+          { id: 't2', n: 'Customers', a: [{ id: 'c2', n: 'customer_id', t: 'INT', pk: true }], x: 350, y: 0 }); commit();
       });
       const before = await page.evaluate(() => snap());
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       await dlg.getByLabel('Model name').fill('synthetic-model');
+      assert.strictEqual(await dlg.getByRole('combobox', { name: 'Mode', exact: true }).count(), 0);
+      const send = dlg.getByRole('button', { name: 'Send', exact: true });
+      const clarify = dlg.getByRole('button', { name: 'Just answer', exact: true });
+      const routes = {};
+      for (const text of ['Delete one of the tables', 'Change Orders to something else',
+        'Could you rename Orders to Sales without changing its columns?']) {
+        await dlg.getByLabel('Question').fill(text);
+        await press('Preview'); await send.or(clarify).waitFor();
+        routes[text] = await send.isVisible() ? await dlg.getByText(/^You are asking /).textContent() : 'Clarify';
+        if (await send.isVisible()) await press('Cancel');
+        assert.strictEqual(fake.connections.length, 0);
+        assert.strictEqual(await page.evaluate(() => snap()), before);
+      }
+      assert.deepStrictEqual(routes, {
+        'Delete one of the tables': 'Clarify',
+        'Change Orders to something else': 'Clarify',
+        'Could you rename Orders to Sales without changing its columns?': 'You are asking for changes. You review them before anything changes.',
+      });
+      await dlg.getByLabel('Question').fill('Change the table');
+      await press('Preview'); await says('Do you want an answer, or a change to your model?');
+      assert.strictEqual(await dlg.getByRole('button', { name: 'Send', exact: true }).count(), 0);
+      assert.strictEqual(fake.connections.length, 0);
+      assert.strictEqual(await page.evaluate(() => snap()), before);
+      if (process.env.AI_SHOTS) await dlg.screenshot({ path: `${process.env.AI_SHOTS}/ai-intent-clarify-${width}.png` });
+      await press('Suggest changes'); await says('Name the change you want to make, including which table or column to change.');
+      assert.strictEqual(await dlg.getByRole('button', { name: 'Send', exact: true }).count(), 0);
+      await press('Preview'); await press('Just answer'); await says('You are asking a question. Your model will not change.');
+      assert.strictEqual(fake.connections.length, 0);
+      assert.strictEqual(await page.evaluate(() => snap()), before);
+      await press('Cancel');
       const advice = 'Can you change a primary key without breaking foreign keys?';
       const rename = JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'Sales' }]);
       await dlg.getByLabel('Question').fill(advice);
       await press('Preview'); await dlg.getByRole('button', { name: 'Send', exact: true }).waitFor();
       assert.match(await dlg.textContent(), /You are asking a question\. Your model will not change\./);
+      assert.strictEqual(fake.connections.length, 0);
+      if (process.env.AI_SHOTS) await dlg.screenshot({ path: `${process.env.AI_SHOTS}/ai-intent-question-${width}.png` });
       fake.script(answer(rename)); // even valid proposal JSON is only answer text in Ask
       await press('Send'); await says(rename);
       assert.strictEqual(await review.isVisible(), false);
       assert.strictEqual(await page.evaluate(() => snap()), before);
       const propose = async () => {
         fake.script(answer(rename));
-        await dlg.getByLabel('Question').fill('Rename Orders to Sales');
+        await dlg.getByLabel('Question').fill('Could you rename Orders to Sales without changing its columns?');
         const unchanged = await page.evaluate(() => snap());
         await press('Preview'); await says('You are asking for changes. You review them before anything changes.');
         await press('Send'); await accept.waitFor();
@@ -311,18 +391,18 @@ module.exports = test => {
       await propose();
       await page.evaluate(() => { M.e[0].n = 'Edited'; commit(); });
       await accept.click(); await says('The model changed after this proposal was made. Ask again.');
-      assert.deepStrictEqual(await names(), ['Edited']);
-      await press('Close'); await page.keyboard.press('Control+z'); await page.keyboard.press('F1'); await page.click('#ai-ask');
+      assert.deepStrictEqual(await names(), ['Edited', 'Customers']);
+      await press('Collapse'); await page.keyboard.press('Control+z'); await page.keyboard.press('F1'); await page.click('#ai-ask');
 
       // Accept installs what was reviewed, as one undo step, and is logged
       await propose();
       if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-review-${width}.png` });
       const steps = await page.evaluate(() => hi);
       await accept.click(); await says('Changes applied.');
-      assert.deepStrictEqual(await names(), ['Sales']);
+      assert.deepStrictEqual(await names(), ['Sales', 'Customers']);
       assert.strictEqual(await page.evaluate(() => snap()), before.replace('"Orders"', '"Sales"'));
       assert.strictEqual(await page.evaluate(() => hi), steps + 1);
-      await press('Close'); await page.keyboard.press('Control+z');
+      await press('Collapse'); await page.keyboard.press('Control+z');
       assert.strictEqual(await page.evaluate(() => snap()), before);
       const events = fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line).event);
       assert.strictEqual(events.filter(e => e === 'accepted').length, 1);
@@ -392,7 +472,6 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const dlg = page.locator('#ai-chat'), press = name => dlg.getByRole('button', { name, exact: true }).click();
       await dlg.getByLabel('Model name').fill('synthetic-model');
-      await dlg.getByLabel('Mode', { exact: true }).selectOption('propose');
       fake.script(answer(JSON.stringify([{ op: 'addEntity', ref: 'p', n: 'Product' },
         { op: 'addAttr', e: 'p', ref: 'id', n: 'product_id', t: 'INT', pk: true }])));
       await dlg.getByLabel('Question').fill('Add Product');
@@ -405,7 +484,7 @@ module.exports = test => {
       }));
       assert.ok(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top, 'Product overlaps Customer');
       assert.deepStrictEqual(await page.evaluate(() => [M.e[0].x, M.e[0].y, hi]), [60, 40, steps + 1]);
-      await press('Close'); await page.keyboard.press('Control+z');
+      await press('Collapse'); await page.keyboard.press('Control+z');
       const model = s => ({ ...JSON.parse(s), seq: 0 }); // undo never hands an id out again
       assert.deepStrictEqual(model(await page.evaluate(() => snap())), model(before));
     } finally { await app.close(); await fake.close(); }
