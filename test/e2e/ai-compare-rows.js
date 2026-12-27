@@ -87,7 +87,7 @@ module.exports = test => {
         console.log(`Turn ${sends}: descriptions=${optIn}, ${names.join(', ')}, zero row markers, zero driver calls`);
         previous = [question, reply];
       }
-      await button('Close').click();
+      await button('Collapse').click();
       assert.deepEqual(await calls(), []);
     } finally {
       try { if (app) await app.close(); } finally { await fake.close(); }

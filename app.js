@@ -124,8 +124,11 @@ const world = ev => { const p = screen(ev); return { x: (p.x - V.tx) / V.s, y: (
 
 // ---------- history / dirty / files ----------
 const snap = () => JSON.stringify(rootOf(M)); // (the file's model: an independent physical model's lists are part of it)
-let editorRevision = 0; // An edit followed by Undo can restore the bytes, but not the revision.
-function resetHistory() { editorRevision++; hist = [snap()]; hi = 0; lastKey = ''; }
+let editorRevision = 0, contentRevision = 0; // Undo can restore the bytes, but not the revision.
+const revise = (dragOnly = false) => { editorRevision++; if (!dragOnly) contentRevision = editorRevision; };
+const aiMovedSince = ([id, view, revision]) => curDoc.id === id && VIEW === view &&
+  editorRevision > revision && contentRevision <= revision && snap() === hist[hi];
+function resetHistory() { revise(); hist = [snap()]; hi = 0; lastKey = ''; }
 // Consecutive commits with the same key (typing in one field) collapse into one undo step.
 function commit(key = '', { reviewed = false } = {}) {
   if (!isMounted(M)) syncMount(); // (an edit that assigned a copy of the file's model leaves the working model of an independent physical model to be mounted again)
@@ -140,7 +143,7 @@ function commit(key = '', { reviewed = false } = {}) {
   }
   const s = snap();
   if (s !== hist[hi]) {
-    editorRevision++;
+    revise(key === 'drag');
     if (key && key === lastKey && Date.now() - lastT < 1200 && hi === hist.length - 1 && hi > 0) hist[hi] = s;
     else { hist.splice(hi + 1); hist.push(s); hi++; if (hist.length > OPTS.cur['undo.max'] + 1) { hist.shift(); hi--; } }
   }
@@ -159,7 +162,7 @@ function refresh() { // dirty = differs from what was last saved, so undoing bac
 function title() { if (typeof shellUpdate === 'function') shellUpdate(); document.title = !docs.length ? 'Archos DataLabs' : `${repo ? `${M.name || base(repo.dir)} [${repo.branch || 'no branch'}]` : cur ? (OPTS.cur['app.fullPath'] ? cur : base(cur)) : 'Untitled'}${dirty ? ' *' : ''} – Archos DataLabs`; }
 function go(i) {
   if (i < 0 || i >= hist.length) return;
-  if (i !== hi) editorRevision++;
+  if (i !== hi) revise();
   hi = i; restoreM(hist[hi]); lastKey = ''; mode = pend = null;
   if (curDg && !dgObj()) curDg = null;
   if (!ent(M, sel) && !relOf(sel) && !viewOf(sel)) sel = null;
@@ -183,6 +186,7 @@ function boxesOverlap(d, detail) { // do any two boxes of this diagram (null = t
   return b.some((p, i) => b.slice(i + 1).some(q => Math.min(p.x + p.w, q.x + q.w) > Math.max(p.x, q.x) && Math.min(p.y + p.h, q.y + q.h) > Math.max(p.y, q.y)));
 }
 function load(model, path, restored, importNotes = [], repoInfo = null) {
+  window.leaveAiChat?.(true);
   syncFks(model); // models from before role names keep their foreign key names as role names
   if (repo && !repoInfo) api.repoClose(); // leaving the repository: the main process forgets it too
   repo = repoInfo && { ...repoInfo, opened: repoInfo.opened || ++repoOpens }; M = mountFor(model); GLO.sync(M); syncConcepts(M); cur = path; notes = importNotes; sel = mode = pend = null; curDg = null; PANES[1].dg = null; multi.clear(); resetHistory();
@@ -199,6 +203,7 @@ const DOCS = DOCST.bind({
   recTimer: acc(() => recTimer, v => (recTimer = v), () => 0), repo: acc(() => repo, v => (repo = v), () => null), dirty: acc(() => dirty, v => (dirty = v), () => false),
   hist: acc(() => hist, v => (hist = v), () => []), hi: acc(() => hi, v => (hi = v), () => 0), saved: acc(() => saved, v => (saved = v), () => ''), lastKey: acc(() => lastKey, v => (lastKey = v), () => ''),
   editorRevision: acc(() => editorRevision, v => (editorRevision = v), () => 0),
+  contentRevision: acc(() => contentRevision, v => (contentRevision = v), () => 0),
   lastT: acc(() => lastT, v => (lastT = v), () => 0), notes: acc(() => notes, v => (notes = v), () => []), VIEW: acc(() => VIEW, v => (VIEW = v), () => 'logical'),
   V: acc(() => ({ ...V }), v => Object.assign(V, v), () => ({ s: 1, tx: 0, ty: 0 })), // (V is one object the drawing code holds: its values are copied, never replaced)
   active: acc(() => active, v => { active = v; cv = PANES[v].el; }, () => 0), paneLayout: acc(() => paneLayout, v => (paneLayout = v), () => 'single'),
@@ -221,9 +226,9 @@ let busy = 0; // async commands in flight (save, open, macro, every menu command
 const track = r => { if (r && typeof r.then === 'function') { busy++; r.then(() => busy--, () => busy--); } return r; }; // r: whatever a command returned
 const tracked = fn => async (...a) => { busy++; try { return await fn(...a); } finally { busy--; } };
 // Why the active document cannot change right now ('' = it can). own: the caller IS the command in flight (it opens or focuses a document as its last step).
-const switchBlock = own => (document.querySelector('dialog[open]') ? 'Close the open dialog first.' : busy && !own ? 'Wait for the running command to finish.' : '');
+const switchBlock = own => (document.querySelector('dialog[open]:not(#ai-chat)') ? 'Close the open dialog first.' : busy && !own ? 'Wait for the running command to finish.' : '');
 const recoveryData = () => ({ id: curDoc.id, path: cur, model: rootOf(M) });
-function leave() { clearTimeout(recTimer); recTimer = 0; if (dirty) api.recoverySave(recoveryData()); curDoc.state = docState(); } // (a pending recovery write would read the NEXT document's globals)
+function leave() { window.leaveAiChat?.(); clearTimeout(recTimer); recTimer = 0; if (dirty) api.recoverySave(recoveryData()); curDoc.state = docState(); } // (a pending recovery write would read the NEXT document's globals)
 const syncRepo = () => api.repoActivate(repo ? repo.dir : null); // the main process keeps one repository folder: the active document's
 const touch = d => { const i = mru.indexOf(d); if (i !== 0) { if (i > 0) mru.splice(i, 1); mru.unshift(d); } };
 function enter(to) { // `to` becomes the active document (the one that was active has been put away or closed)
@@ -243,9 +248,9 @@ function openDoc(model, path, restored, importNotes = [], repoInfo = null, id = 
   load(model, path, restored, importNotes, repoInfo); syncRepo();
   return to;
 }
-// A model from a file, a project, an import or a reverse engineering: shown in a new document, or in the active one when that is still an unnamed, untouched blank (nothing is replaced).
+// Reuse an untouched blank tab only when it has no Assistant session to carry into the incoming model.
 const pristine = () => docs.includes(curDoc) && !dirty && !cur && !repo && !notes.length;
-function intoDoc(model, path, restored, importNotes = [], repoInfo = null) { if (pristine()) { load(model, path, restored, importNotes, repoInfo); return curDoc; } return openDoc(model, path, restored, importNotes, repoInfo); }
+function intoDoc(model, path, restored, importNotes = [], repoInfo = null) { if (pristine() && !window.hasAiChat?.()) { load(model, path, restored, importNotes, repoInfo); return curDoc; } return openDoc(model, path, restored, importNotes, repoInfo); }
 const markSaved = (snapshot = hist[hi]) => { saved = snapshot; refresh(); };
 async function recents() {
   const list = await api.recents();
@@ -311,6 +316,7 @@ function removeDoc(d) {
   docs.splice(i, 1); const j = mru.indexOf(d); if (j >= 0) mru.splice(j, 1);
   api.docClosed({ id: d.id }); api.recoveryClear({ id: d.id });
   if (d !== curDoc) { mdiRender(); return shellUpdate(); }
+  window.leaveAiChat?.();
   clearTimeout(recTimer); recTimer = 0; // (this document's pending recovery write)
   if (mru[0]) return enter(mru[0]);
   mdi.on = false; curDoc = { id: newDocId(), state: null }; applyDoc(DOCS.fresh()); load(blank(), null); syncRepo(); // the last one: an empty frame; the globals hold an unused blank model nothing can reach (see EMPTY_OK)

@@ -59,7 +59,7 @@ module.exports = test => {
         await open('Maple');
         await question.fill(maple); await send();
         await chat.getByText(mapleReply, { exact: true }).waitFor();
-        await button('Close').click();
+        await button('Collapse').click();
       }
       await open(switchDocs ? 'Orchid' : null);
       await button('Preview').click();
@@ -72,7 +72,7 @@ module.exports = test => {
       await marker.waitFor();
       await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Question');
       if (switchDocs) {
-        await button('Close').click(); await open('Maple');
+        await button('Collapse').click(); await open('Maple');
         const onlyMaple = text => {
           assert.ok(text.includes(maple) && text.includes(mapleReply));
           for (const token of ['OrchidTable', ask, 'Synthetic finding', end]) assert.ok(!text.includes(token), `unexpected ${token} in Maple`);
@@ -84,11 +84,11 @@ module.exports = test => {
         onlyMaple(wire);
         assert.ok(wire.includes(keys) && wire.includes('MapleTable'));
         console.log('L4 Maple: original turn retained on screen and in follow-up request; no Orchid question, findings or final marker');
-        await button('Close').click(); await open('Orchid');
+        await button('Collapse').click(); await open('Orchid');
         await marker.waitFor();
         assert.doesNotMatch(await chat.innerText(), /Maple/);
       }
-      const transcript = chat.locator('article.ai-answer').locator('..').locator('..');
+      const transcript = chat.getByLabel('Assistant conversation');
       assert.equal(await transcript.locator('article p').count(), lines.length + 1);
       const keyboard = width === 1024, press = key => page.keyboard.press(key);
       const tabTo = async (locator, key) => {
@@ -118,6 +118,11 @@ module.exports = test => {
       await shot('end');
       console.log(`L4 ${width}x${height}: ${lines.length + 1} lines / ${Buffer.byteLength(long)} bytes; ${keyboard ? 'keyboard' : 'wheel'} scrolling revealed the complete final marker`);
 
+      const pinned = async text => chat.getByText(text, { exact: false }).evaluate(el => {
+        const r = el.getBoundingClientRect(); return !el.closest('.ai-chat-content') && r.top >= 0 && r.bottom <= innerHeight;
+      });
+      await question.fill('fix it'); await button('Preview').click();
+      assert.ok(await pinned('Do you want an answer, or a change to your model?'), 'clarification stays outside the long transcript'); await question.fill('');
       const followUp = 'Which finding should I review first?';
       if (keyboard) await tabTo(question, 'Tab');
       else await question.click();
@@ -130,7 +135,7 @@ module.exports = test => {
         await tabTo(button('Send'), 'Tab'); await press('Enter');
       } else await send();
       const followUpReply = chat.getByText(reply, { exact: true });
-      await chat.getByText('Waiting for synthetic-model…', { exact: true }).waitFor();
+      assert.ok(await pinned('Waiting for synthetic-model…'), 'waiting stays outside the long transcript');
       for (let i = 0; i < 100 && !fake.requests[index]?.body; i++) await page.waitForTimeout(50);
       const request = fake.requests[index];
       assert.ok(request?.body?.includes(followUp), 'the provider received the follow-up');

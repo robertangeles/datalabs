@@ -60,7 +60,7 @@ module.exports = test => {
       await press(review, 'Ask the AI');
       const question = chat.getByLabel('Question'), draft = await question.inputValue();
       await press(chat, 'Collapse'); await chat.waitFor({ state: 'hidden' });
-      await page.getByRole('button', { name: 'Reopen AI Assistant' }).click();
+      await page.locator('#ai-chat-reopen').click();
       assert.strictEqual(await question.inputValue(), draft);
       await chat.getByLabel('Model name').fill('synthetic-model');
       await press(chat, 'Preview');
@@ -83,7 +83,7 @@ module.exports = test => {
       await page.locator('#ai-review').getByRole('button', { name: 'Accept all (one undo step)' }).click();
       await chat.getByText('Changes applied.').waitFor();
       assert.deepStrictEqual(await names(), ['Orders', 'Note']);
-      await press(chat, 'Close');
+      await press(chat, 'Collapse');
       await page.evaluate(() => CMDS.undo());
       assert.deepStrictEqual(await names(), ['Orders', 'Stuff']);
     } finally {

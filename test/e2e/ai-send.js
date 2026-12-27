@@ -85,7 +85,7 @@ module.exports = test => {
         answer('Maple keys.'), answer('Cedar keys.'));
       await open('B');
       await send(maple, reply);
-      await click('Close');
+      await click('Collapse');
       await open('A');
       // The same dialog renders both chats. Remember even a transient leak across switches.
       const watch = await chat.evaluateHandle(panel => {
@@ -102,7 +102,7 @@ module.exports = test => {
       await click('Cancel');
       await chat.getByText(/Cancelled\. The request may already have reached the provider/).waitFor();
       assert.doesNotMatch(await chat.innerText(), /Orchid prefix|GardenId|Maple/);
-      await click('Close');
+      await click('Collapse');
 
       await open('B');
       finish(); // Release A's final bytes with B active.
@@ -114,7 +114,7 @@ module.exports = test => {
         { role: 'user', content: maple }, { role: 'assistant', content: reply },
       ]);
       assert.doesNotMatch(await chat.innerText(), /Orchid|GardenId/);
-      await click('Close');
+      await click('Collapse');
       await open('A');
       assert.doesNotMatch(await chat.innerText(), /Orchid prefix|GardenId|Maple/);
       const a = await send('List Cedar keys.', 'Cedar keys.');
@@ -166,7 +166,7 @@ module.exports = test => {
         await click('Send'); await chat.getByText(replies[i], { exact: true }).waitFor();
         assert.equal(fake.count, i + 1);
         assert.deepStrictEqual(fake.requests[i].body, Buffer.from(preview));
-        await click('Close');
+        await click('Collapse');
       }
       assert.deepStrictEqual(s.rows().filter(r => r.event === 'history_dropped').map(r => r.reason), ['excluded_changed']);
       console.log('E5/L4: A reported restart, omitted t1 and both old turns; B retained only Maple. All four requests matched preview bytes.');
@@ -207,7 +207,7 @@ module.exports = test => {
         await click('Send'); await chat.getByText(replies[i], { exact: true }).waitFor();
         assert.equal(fake.count, i + 1);
         assert.deepStrictEqual(fake.requests[i].body, Buffer.from(preview));
-        await click('Close');
+        await click('Collapse');
       }
       const counts = s.rows().filter(r => r.event === 'send').map(r => r.n_overridden);
       assert.deepStrictEqual(counts, [1, 0, 0]);
@@ -301,7 +301,7 @@ module.exports = test => {
         assert.ok(r.error && !r.previewId && !r.body);
       }
       assert.equal(fake.connections.length, 2);
-      await click('Close'); await save();
+      await click('Collapse'); await save();
       assert.deepEqual(saved(), before, 'resaving the compared project does not persist the override');
       console.log('T-7a after Compare: preview marked structure-only sharing; both sends matched preview; overrides [1, 0]; excluded_changed reset with no earlier turn; saved project and options unchanged.');
     } finally { await s.app.close(); }

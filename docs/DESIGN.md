@@ -47,3 +47,6 @@ Match the native dialogs and labelled tab lists in [`index.html`](../index.html)
 Use the filled primary button for confirmation and retain the visible keyboard
 focus treatment. [Screenshots in the README](../README.md#features) show the
 existing patterns in context.
+
+**Assistant pane.** Docked right, collapses to a labelled tab. One primary action. No mode pickers.
+Addresses, ports, byte counts and JSON stay under Details or Advanced. Never show pre-send and sent wording together.

@@ -56,9 +56,9 @@ COMMENT ON COLUMN orchard.tree_id IS '${imported}';`);
       await share.check();
       const optedIn = await preview(typed);
       console.log('Opted in: typed table description present; imported column description retained locally and absent from exact request.');
-      await button('Close').click();
+      await button('Collapse').click();
       await openChat(true); // Closing only the Assistant must not withdraw the document's consent.
-      await button('Close').click();
+      await button('Collapse').click();
 
       await stub(app, 'showSaveDialog', { canceled: false, filePath: file });
       await page.keyboard.press('Control+s'); await until(page, f => cur === f && !dirty, file);

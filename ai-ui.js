@@ -103,6 +103,7 @@
   document.documentElement.setAttribute('data-ai-chat-off', ''); // wait for the saved preference before showing chat entry points
   const showAiControls = async reply => {
     const saved = await api.optionsGet(), on = saved['ai.on'];
+    document.documentElement.toggleAttribute('data-ai-on', !!on);
     // Keep first-run discovery; a previously enabled Assistant that is now off leaves only setup.
     document.documentElement.toggleAttribute('data-ai-chat-off', !on && !!(saved['ai.disclosure'] || saved['ai.unsaved']));
     SH.EXTRA.splice(0, SH.EXTRA.length, ...(on ? items : []));
@@ -112,7 +113,7 @@
   };
   showAiControls();
   const ai = { ...api.ai, enable: () => api.ai.enable().then(showAiControls), turnOff: () => api.ai.turnOff().then(reply => {
-    if (closeAiChat() && reply.ok) reply.warning = [reply.warning, 'Your unsent question stays in the chat until you close DataLabs or open the chat on another model.'].filter(Boolean).join(' ');
+    if (closeAiChat() && reply.ok) reply.warning = [reply.warning, 'Your unsent question stays in the chat for this open model.'].filter(Boolean).join(' ');
     return showAiControls(reply);
   }) };
   const setup = async host => {
