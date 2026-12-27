@@ -70,7 +70,7 @@ module.exports = test => {
       await question.fill('Describe this model');
       const before = requests.length;
       await manual.getByRole('button', { name: 'Preview', exact: true }).click();
-      await manual.getByText(/Use this model.*Advanced.*Save port/).waitFor({ timeout: 2000 });
+      await manual.getByText(/Connect a local model before sending.*Local → Continue.*Use this model.*Advanced.*Save port/).waitFor({ timeout: 2000 });
       assert.equal(await manual.getByRole('button', { name: 'Send', exact: true }).count(), 0);
       assert.equal(await question.inputValue(), 'Describe this model');
       assert.equal(requests.length, before);
