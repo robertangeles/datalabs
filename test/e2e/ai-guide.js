@@ -93,7 +93,6 @@ module.exports = test => {
       // Ask: the question names the step, the user adds the need, and the bytes shown are the bytes sent
       await guide('Ask about this step');
       assert.match(await question.inputValue(), /Find the entities/);
-      assert.strictEqual(await dlg.getByLabel('Mode', { exact: true }).inputValue(), 'ask');
       await question.press('Control+End'); await question.pressSequentially('We sell books to customers.');
       const draft = await question.inputValue();
       await press('Collapse'); await dlg.waitFor({ state: 'hidden' });
@@ -102,6 +101,7 @@ module.exports = test => {
       assert.strictEqual(await question.inputValue(), draft);
       await dlg.getByLabel('Model name').fill('synthetic-model');
       await press('Preview'); await dlg.getByRole('button', { name: 'Send', exact: true }).waitFor();
+      await dlg.getByText('You are asking a question. Your model will not change.', { exact: true }).waitFor();
       const shown = await dlg.getByLabel('Exact request').textContent();
       assert.match(shown, /Find the entities.*We sell books to customers\./);
       assert.strictEqual(fake.connections.length, 0); await shot('ask');
@@ -112,10 +112,9 @@ module.exports = test => {
 
       // Suggest changes: reviewed, accepted, checked by Next, then undone in one step
       await guide('Suggest changes');
-      assert.strictEqual(await dlg.getByLabel('Mode', { exact: true }).inputValue(), 'propose');
       fake.script(answer(JSON.stringify([{ op: 'addEntity', ref: 'c', n: 'Customer' }, { op: 'addAttr', e: 'c', ref: 'c1', n: 'Name', t: 'VARCHAR(80)' },
         { op: 'addEntity', ref: 'b', n: 'Book' }, { op: 'addAttr', e: 'b', ref: 'b1', n: 'Title', t: 'VARCHAR(200)' }])));
-      await press('Preview'); await press('Send');
+      await press('Preview'); await dlg.getByText('You are asking for changes. You review them before anything changes.', { exact: true }).waitFor(); await press('Send');
       const accept = page.locator('#ai-review').getByRole('button', { name: 'Accept all (one undo step)' });
       await accept.waitFor(); await shot('review');
       assert.strictEqual(await page.evaluate(() => snap()), before);
