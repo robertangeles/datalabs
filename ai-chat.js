@@ -218,7 +218,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const to = !provider.value ? '' : provider.value === 'local' ? 'On this computer' : `External · ${AI_HOSTED[provider.value]}`;
     const sent = doc && lastSent.get(doc), awaitingApproval = stream?.awaitingApproval;
     const receipt = !awaitingApproval && sent?.provider === provider.value ? sent : null;
-    where.textContent = to && [modelName(), to, receipt?.r.objects > 0 ? `sent ${receipt.text}` : ''].filter(Boolean).join(' · ');
+    where.textContent = to && [modelName(), to, receipt?.r.objects > 0 ? `last sent ${receipt.text}` : ''].filter(Boolean).join(' · ');
     wasSent.hidden = !receipt;
   }
   // idle: edit and send. review: the form is locked, so what the card shows is what Send sends. busy: waiting for main.

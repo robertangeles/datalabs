@@ -107,7 +107,7 @@ module.exports = test => {
       assert.strictEqual(await card.isVisible(), false);
       fake.resume(); await dlg.getByText('Because orders repeat.').waitFor();
       assert.strictEqual(fake.count, 2);
-      await dlg.getByText(/On this computer · sent \d+ objects?/).waitFor();
+      await dlg.getByText('synthetic-model · On this computer · last sent 1 object, 1 unclassified table', { exact: true }).waitFor();
 
       await page.evaluate(() => { M.e[0].n = 'Sales'; M.e[0].a[0].n = 'sale_id'; commit(); });
       await question.fill('Which columns changed?'); await question.press('Enter'); await card.waitFor();
