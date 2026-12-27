@@ -27,7 +27,6 @@ module.exports = test => {
       await page.click('#ai-ask');
       const chat = page.locator('#ai-chat');
       await chat.getByLabel('Model name').fill('synthetic-model');
-      await chat.getByLabel('Mode', { exact: true }).selectOption('propose');
       await chat.getByLabel('Question').fill('Rename Room to Chamber');
       await chat.getByRole('button', { name: 'Preview', exact: true }).click();
       await chat.getByText('Changes can be proposed only for the logical model.', { exact: true }).waitFor();

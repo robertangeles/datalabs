@@ -59,7 +59,6 @@ module.exports = test => {
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       const review = page.locator('#ai-review'), accept = review.getByRole('button', { name: 'Accept all (one undo step)', exact: true });
       const requestRename = async () => {
-        await chat.getByLabel('Mode', { exact: true }).selectOption('propose');
         const currentName = await page.evaluate(() => M.e[0].n);
         await chat.getByLabel('Question').fill(`Rename ${currentName} to FixtureSales`);
         await button('Preview').click(); await button('Send').click();

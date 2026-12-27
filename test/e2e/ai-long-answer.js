@@ -119,10 +119,10 @@ module.exports = test => {
       console.log(`L4 ${width}x${height}: ${lines.length + 1} lines / ${Buffer.byteLength(long)} bytes; ${keyboard ? 'keyboard' : 'wheel'} scrolling revealed the complete final marker`);
 
       const pinned = async text => chat.getByText(text, { exact: false }).evaluate(el => {
-        const r = el.getBoundingClientRect(); return el.closest('dialog') === el.parentElement && r.top >= 0 && r.bottom <= innerHeight;
+        const r = el.getBoundingClientRect(); return !el.closest('.ai-chat-content') && r.top >= 0 && r.bottom <= innerHeight;
       });
       await question.fill('fix it'); await button('Preview').click();
-      assert.ok(await pinned('Could you clarify'), 'clarification stays outside the long transcript'); await question.fill('');
+      assert.ok(await pinned('Do you want an answer, or a change to your model?'), 'clarification stays outside the long transcript'); await question.fill('');
       const followUp = 'Which finding should I review first?';
       if (keyboard) await tabTo(question, 'Tab');
       else await question.click();
