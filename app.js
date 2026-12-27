@@ -1133,6 +1133,18 @@ function placeReviewedTables(existing) {
     else box.y = e.y = y;
     occupied.push(box);
   }
+  if (!curDg && $('ai-chat')?.open) {
+    // Pan only the clipped axes; keep the user's zoom and the reviewed layout.
+    const box = DG.boxOf(c, added[0], added[0]);
+    const reveal = (start, size, limit) => {
+      if (start >= 0 && start + size <= limit) return 0;
+      if (size > limit) return 24 - start;
+      const margin = Math.min(24, (limit - size) / 2);
+      return (start < 0 ? margin : limit - margin - size) - start;
+    };
+    V.tx += reveal(V.tx + box.x * V.s, box.w * V.s, cv.clientWidth);
+    V.ty += reveal(V.ty + box.y * V.s, box.h * V.s, cv.clientHeight);
+  }
 }
 // A macro's result replaces the model; a macro run cannot be undone, so macRun clears the undo history.
 function applyModel(next, options) {
@@ -1142,21 +1154,6 @@ function applyModel(next, options) {
   if (curDg && !dgObj()) curDg = null;
   if (!ent(M, sel) && !relOf(sel) && !viewOf(sel)) sel = null;
   commit('', options); syncBar(); hint(); panel();
-  if (existing && !curDg && $('ai-chat')?.open) {
-    const first = M.e.find(e => !existing.has(e.id));
-    if (!first) return;
-    // Pan only the clipped axes; keep the user's zoom and the reviewed layout.
-    const box = DG.boxOf(ctx(), first, first);
-    const reveal = (start, size, limit) => {
-      if (start >= 0 && start + size <= limit) return 0;
-      if (size > limit) return 24 - start;
-      const margin = Math.min(24, (limit - size) / 2);
-      return (start < 0 ? margin : limit - margin - size) - start;
-    };
-    V.tx += reveal(V.tx + box.x * V.s, box.w * V.s, cv.clientWidth);
-    V.ty += reveal(V.ty + box.y * V.s, box.h * V.s, cv.clientHeight);
-    applyView();
-  }
 }
 const macRun = tracked(async () => {
   if (macBusy) return;
