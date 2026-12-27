@@ -1,18 +1,20 @@
 'use strict';
-// Offline visual regression + demo rehearsal against the PACKAGED Electron app. Run through ci.sh (network namespace, clean env).
-// Env: REPO (checkout with playwright-core), EXE, PROFILE=main|preview, OUT, BASELINES, SEED_DEFECT=1 (negative control).
+// Offline visual regression against packaged Electron or the single-app demo. Run through runner.sh.
+// Env: REPO, EXE, PROFILE=main|preview|demo, OUT, BASELINES, VR_HEAD (demo), SEED_DEFECT=1 (negative control).
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), http = require('node:http');
 const { spawn, execFileSync } = require('node:child_process');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const gate = require('./gate');
-const spec = require('./coverage.json');
 const contract = require('./contract');
 const { REPO, EXE, PROFILE, OUT, BASELINES, SEED_DEFECT } = process.env;
 const sqlTimeoutProbe = process.env.VR_SQL_TIMEOUT_PROBE;
 for (const [k, v] of Object.entries({ REPO, EXE, PROFILE, OUT, BASELINES })) assert.ok(v, `${k} is required`);
-assert.ok(['main', 'preview'].includes(PROFILE), 'PROFILE must be main or preview');
+assert.ok(contract.PROFILES.includes(PROFILE), 'unknown profile');
+const spec = contract.spec(PROFILE);
+const demo = PROFILE === 'demo';
+if (demo) assert.match(process.env.VR_HEAD, /^[0-9a-f]{40}$/);
 const { chromium } = require(path.resolve(REPO, 'node_modules/playwright-core'));
 const SIZES = contract.VIEWPORTS.map(v => v.split('x').map(Number));
 const PORT = 45117; // fixed so the provider form renders identically; the run is inside its own network namespace
@@ -53,8 +55,8 @@ async function runSize(W, H, outRoot) {
     app = spawn(EXE, ['--no-sandbox', '--ozone-platform=x11', '--force-device-scale-factor=1', '--force-color-profile=srgb', '--disable-gpu', '--font-render-hinting=none',
       // repeatable pixels: no partial repaint or parallel raster, which leave run-dependent anti-aliasing behind
       '--disable-partial-raster', '--num-raster-threads=1', '--disable-skia-runtime-opts', '--disable-threaded-animation', '--disable-checker-imaging', '--disable-lcd-antialiasing',
-      '--remote-debugging-port=0', `--window-size=${W},${H}`],
-      { env: { ...process.env, ER_USER_DATA: profile }, stdio: ['ignore', fd, fd] });
+      '--remote-debugging-port=0', `--window-size=${W},${H}`, ...(demo ? ['-r', '/stub-dialogs.js', '/candidate'] : [])],
+      { env: { ...process.env, ER_USER_DATA: profile, ...(demo && { ARCHOS_AI_PREVIEW: '1', ER_TEST_MSGBOX: '[1]' }) }, stdio: ['ignore', fd, fd] });
     fs.closeSync(fd);
     app.on('error', e => errors.push(`launch: ${e.message}`)); // the missing port file below then fails the run
     for (let i = 0; i < 300 && !fs.existsSync(portFile); i++) await delay(100);
@@ -101,6 +103,7 @@ async function runSize(W, H, outRoot) {
 
   // present(): false means the feature is not in this build. It is recorded as ABSENT and judged against coverage.json.
   async function scenario(id, fn, present) {
+    if (demo && present === hasPaste && !(await hasPaste())) return;
     try {
       if (present && !(await present())) { ran[id] = { status: 'ABSENT', detail: 'feature not in this build' }; return; }
       await fn(); ran[id] = { status: 'PASS' };
@@ -163,16 +166,17 @@ async function runSize(W, H, outRoot) {
   // preload always exposes api.ai; the Assistant exists only where main registered its handlers.
   const hasAI = () => page.evaluate(() => !!api.ai && api.ai.status().then(() => true, e => !/No handler registered/.test(e.message)));
   const hasPaste = async () => { await tab('Home'); return (await page.getByRole('tabpanel').getByRole('button', { name: 'Import', exact: true }).count()) > 0; };
-  const launcher = () => page.getByRole('button', { name: 'AI Assistant', exact: true });
-  const el = id => page.locator(`#ai-${id}`);
+  const launcher = () => page.locator('#ai-open');
+  const chat = () => page.locator('#ai-chat');
+  const button = name => chat().getByRole('button', { name, exact: true });
+  const wire = () => chat().getByLabel('Exact request');
   const review = () => page.locator('#ai-review[open]');
-  const ask = async q => { await el('question').fill(q); await el('see').click(); await page.waitForFunction(() => !$('ai-confirm').disabled || $('ai-preview-error')?.textContent); };
-  const send = async () => {
-    await el('confirm').click(); await delay(300);
-    const t = el('provider-terms');
-    if (await t.isVisible()) { await t.getByRole('checkbox').check(); await t.getByRole('button', { name: 'Acknowledge and send' }).click(); }
+  const preview = async q => { await chat().getByLabel('Question').fill(q); await button('Preview').click(); };
+  const ask = async q => { await preview(q); await button('Send').waitFor(); };
+  const send = () => button('Send').click();
+  const openPanel = async () => {
+    if (!await chat().isVisible()) { await page.keyboard.press('F1'); await page.click('#ai-ask'); await chat().waitFor(); }
   };
-  const openPanel = async () => { if (!(await el('question').isVisible())) await launcher().click(); await el('question').waitFor(); };
   // Real keyboard discovery: Tab (then Shift+Tab) from the selected ribbon tab until the control has focus.
   const tabTo = async loc => {
     await page.locator('#rtabs [aria-selected=true]').focus();
@@ -182,8 +186,7 @@ async function runSize(W, H, outRoot) {
     }
     throw new Error('control is not reachable with the keyboard');
   };
-  const closePreview = async () => { if (await el('back').isVisible()) await el('back').click(); };
-  const askMode = async () => { await openPanel(); await el('mode').press('Home'); assert.equal(await el('mode').inputValue(), 'ask'); };
+  const closePreview = () => button('Cancel').click();
   const at = async n => { const b = await page.locator('svg').getByText(n, { exact: true }).first().boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
   const undo = async () => { await page.keyboard.press('Control+z'); await delay(400); };
 
@@ -326,92 +329,72 @@ async function runSize(W, H, outRoot) {
       assert.deepEqual(await opts(), before);
     });
     await scenario('assistant-discovery', async () => {
-      const box = await launcher().boundingBox();
-      assert.ok(box && box.x >= 0 && box.x + box.width <= W && box.y >= 0, 'Assistant button clipped');
-      assert.equal((await opts())['ai.on'], false, 'AI is not off by default');
-      assert.deepEqual(await page.evaluate(() => api.ai.preview({})), { error: 'off' });
       const before = await opts();
-      const setup = page.getByRole('button', { name: 'Set up provider', exact: true });
-      await tabTo(launcher()); await page.keyboard.press('Enter');
-      await setup.waitFor();
+      assert.equal(before['ai.on'], false, 'AI is not off by default');
+      assert.deepEqual(await page.evaluate(() => api.ai.preview({})), { error: 'off' });
+      await page.keyboard.press('F1'); await launcher().waitFor();
+      await launcher().press('Enter');
+      await page.locator('#ai-dlg').waitFor();
       await park(); await shot('08-assistant-setup-entry');
-      await page.keyboard.press('Escape'); await setup.waitFor({ state: 'hidden' });
+      await page.keyboard.press('Escape'); await page.locator('#ai-dlg').waitFor({ state: 'hidden' });
       assert.deepEqual(await opts(), before, 'Escape changed settings');
     }, hasAI);
     await scenario('provider-setup-cancel', async () => {
-      const setup = () => page.getByRole('button', { name: 'Set up provider', exact: true });
-      const d = page.getByRole('dialog', { name: 'Turn on AI Assistant', exact: true });
-      if (!(await setup().isVisible())) await launcher().click();
+      const d = page.locator('#ai-dlg');
+      const press = name => d.getByRole('button', { name, exact: true }).click();
       const before = await opts();
-      await setup().click();
-      assert.ok(await d.getByRole('button', { name: 'Turn on', exact: true }).isDisabled(), 'Turn on enabled before consent');
+      if (!await launcher().isVisible()) await page.keyboard.press('F1');
+      await launcher().click(); await press('Local');
       await park(); await shot('09-disclosure');
-      // F1 over the disclosure (known minor: Help opens behind it). Escape must get back out without changing settings.
-      await page.keyboard.press('F1'); await delay(400);
-      const help = page.getByRole('searchbox', { name: 'Search the help' });
-      console.log(tag, 'NOTE F1 on disclosure: help visible =', await help.isVisible());
-      if (await help.isVisible()) await page.keyboard.press('Escape');
-      if (await d.isVisible()) await page.keyboard.press('Escape');
-      await d.waitFor({ state: 'hidden' });
-      // Options is modal above the Help Centre, so it has to close first.
-      if (await page.locator('#opt-cancel').isVisible()) await page.locator('#opt-cancel').click();
-      const closeHelp = page.getByRole('button', { name: 'Close the Help Centre' });
-      if (await closeHelp.isVisible()) await closeHelp.click();
-      assert.deepEqual(await opts(), before, 'F1 and Escape on the disclosure changed settings');
-      // and the Cancel button path
-      if (!(await setup().isVisible())) await launcher().click();
-      await setup().click();
-      await d.getByRole('button', { name: 'Cancel', exact: true }).click(); await d.waitFor({ state: 'hidden' });
-      if (await page.locator('#opt-cancel').isVisible()) await page.locator('#opt-cancel').click();
-      assert.deepEqual(await opts(), before, 'cancel changed settings');
-      if (!(await setup().isVisible())) await launcher().click();
-      await setup().click();
-      await d.getByRole('checkbox').check(); await d.getByRole('button', { name: 'Turn on', exact: true }).click();
-      const form = page.getByRole('group', { name: 'Provider setup' });
-      await form.getByRole('button', { name: 'Use a local model' }).click();
-      for (const [m, port] of [['', String(PORT)], ['fixture-model', '']]) {
-        await form.getByLabel('Local model').fill(m); await form.getByLabel('Local port').fill(port);
-        await form.getByRole('button', { name: 'Save provider' }).click(); await delay(300);
-        assert.doesNotMatch(await form.innerText(), /Settings saved/, `saved with model "${m}" port "${port}"`);
+      await press('Cancel'); assert.deepEqual(await opts(), before, 'cancel changed settings');
+      await press('Local'); await press('Continue');
+      await d.getByText('No local model found', { exact: true }).waitFor();
+      await d.getByText('Advanced', { exact: true }).click();
+      const port = d.getByLabel('Local port');
+      for (const value of ['', '70000']) {
+        await port.fill(value); await press('Save port');
+        await d.getByText('Enter a port from 1 to 65535.').waitFor();
+        assert.equal((await opts())['ai.localPort'], 0);
       }
-      await form.getByLabel('Local model').fill('fixture-model');
-      await form.getByLabel('Local port').fill('70000');
-      await form.getByRole('button', { name: 'Save provider' }).click(); await delay(300);
-      assert.notEqual((await opts())['ai.localPort'], 70000, 'invalid port stored');
-      await form.getByLabel('Local port').fill(String(PORT));
-      await form.getByRole('button', { name: 'Save provider' }).click();
-      await form.getByText(/Settings saved.*Connection not checked/).waitFor();
+      await port.fill(String(PORT)); await press('Save port'); await d.getByText('Local port saved.').waitFor();
+      await press('Save model'); await d.getByText(/enter a valid model name/).waitFor();
+      await d.getByLabel('Local model name').fill('fixture-model'); await press('Save model');
+      await d.getByText('Local model saved.').waitFor();
       await park(); await shot('10-provider-saved');
-      assert.equal(fake.count, 0, 'setup contacted the provider');
-      await page.locator('#opt-cancel').click();
+      assert.equal(fake.count, 0, 'setup sent a question');
+      await press('Close');
+      if (await launcher().isVisible()) await page.keyboard.press('Escape');
     }, hasAI);
     await scenario('ask-preview', async () => {
       await openPanel();
+      const before = await snap();
+      await preview('Change something');
+      await button('Just answer').waitFor(); await button('Suggest changes').waitFor();
+      assert.equal(await button('Send').count(), 0);
       fake.script('Alpha synthetic answer');
       await ask('Describe the model');
-      const body = await el('wire').textContent();
+      await chat().getByText(/Your model will not change/).waitFor();
+      const body = await wire().textContent();
       assert.match(body, /customer/);
       assert.equal(fake.count, 0, 'sent before confirmation');
       await park(); await shot('11-ask-preview');
-      await send(); await el('panel').getByText('Alpha synthetic answer', { exact: true }).waitFor();
-      assert.equal(fake.count, 1);
+      await send(); await chat().getByText('Alpha synthetic answer', { exact: true }).waitFor();
+      assert.equal(fake.count, 1); assert.deepEqual(await snap(), before);
       assert.ok(fake.requests[0].equals(Buffer.from(body)), 'preview differs from wire bytes');
       await park(); await shot('12-ask-answer');
     }, hasAI);
     const propose = async () => {
       await openPanel();
-      await el('mode').press('End'); // the app only honours trusted input, so no selectOption
-      assert.equal(await el('mode').inputValue(), 'propose');
       fake.script(PROPOSAL);
-      await ask('Add an invoice entity'); await send();
+      await ask('Add an invoice entity'); await chat().getByText(/You are asking for changes/).waitFor(); await send();
       await review().waitFor();
     };
     await scenario('proposal-reject', async () => {
       const before = await snap();
       await propose();
       const text = await review().innerText();
-      assert.match(text, /invoice_id[\s\S]*Datatype: INTEGER/); assert.match(text, /Primary key/);
-      assert.match(text, /Accept all can apply incorrect changes/);
+      assert.match(text, /invoice_id[\s\S]*type: INTEGER/); assert.match(text, /primary key: true/);
+      assert.match(text, /AI-generated, unverified/);
       await park(); await shot('13-proposal-review');
       await review().getByRole('button', { name: 'Reject', exact: true }).click(); await review().waitFor({ state: 'detached' });
       assert.deepEqual(await snap(), before, 'reject changed the model');
@@ -423,7 +406,9 @@ async function runSize(W, H, outRoot) {
       await page.waitForFunction(() => M.e.length === 3);
       assert.deepEqual(await names(), ['customer', 'invoice', 'orders']);
       await park(); await shot('14-proposal-accepted');
-      await undo();
+      // The chat textarea owns Ctrl+Z. Click the model's Undo, not text undo.
+      await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+      await page.waitForFunction(() => M.e.length === 2);
       // By design the object-number counters (seq) never go down on Undo; everything else must be identical.
       const { seq: was, ...old } = JSON.parse(before), { seq: now, ...undone } = JSON.parse(await page.evaluate(() => snap()));
       assert.deepEqual(undone, old, 'one Undo did not restore the model');
@@ -438,68 +423,64 @@ async function runSize(W, H, outRoot) {
         commit();
       }, cases);
       await openPanel();
-      await el('mode').press('Home');
       const n = fake.count;
-      await ask('Explain ZzVr_restricted_tbl');
-      assert.match(await el('preview-error').textContent(), /excluded object/);
-      assert.ok(await el('confirm').isDisabled()); assert.equal(fake.count, n);
+      await preview('Explain ZzVr_restricted_tbl');
+      await chat().getByRole('status').filter({ hasText: /excluded object/ }).waitFor();
+      assert.equal(await button('Send').count(), 0); assert.equal(fake.count, n);
       await park(); await shot('16-excluded-name-refused');
-      await el('back').click();
       // Panel Ask with the classified objects in the model: absent from what is shown AND from what reaches the provider.
       // The session object carries no classification and no session exclusion is set here, so it is the positive control.
       const hidden = /ZzVr_(confidential|restricted|pii|law)_tbl|zzvr_(confidential|restricted|pii|law)_col/;
       fake.script('Exclusion synthetic answer');
       await ask('Describe the model');
-      const body = await el('wire').textContent();
+      const body = await wire().textContent();
       assert.match(body, /customer/); assert.match(body, /ZzVr_session_tbl/, 'positive control: fixture objects not in scope');
       assert.doesNotMatch(body, hidden, 'classified object in the panel preview');
-      await send(); await el('panel').getByText('Exclusion synthetic answer', { exact: true }).waitFor();
+      await send(); await chat().getByText('Exclusion synthetic answer', { exact: true }).waitFor();
       assert.equal(fake.count, n + 1);
       assert.ok(fake.requests.at(-1).equals(Buffer.from(body)), 'panel preview differs from wire bytes');
       assert.doesNotMatch(fake.requests.at(-1).toString(), hidden, 'classified object on the wire');
     }, hasAI);
     await scenario('history-reset', async () => {
-      await askMode();
+      await openPanel();
       fake.script('Kept synthetic turn');
-      await ask('Remember this turn'); await send();
-      await el('panel').getByText('Kept synthetic turn', { exact: true }).waitFor();
-      await ask('Follow up');
-      assert.match(await el('wire').textContent(), /Kept synthetic turn/, 'positive control: earlier turn not replayed');
+      await ask('Describe the customer'); await send();
+      await chat().getByText('Kept synthetic turn', { exact: true }).waitFor();
+      await ask('What is next?');
+      assert.match(await wire().textContent(), /Kept synthetic turn/, 'positive control: earlier turn not replayed');
       await closePreview();
-      // Narrow the scope with a question that is refused: the earlier turns must still be dropped.
-      await page.evaluate(() => { sel = M.e.find(e => e.n === 'orders').id; panel(); });
-      await page.locator('[name=ai-scope][value=selection]').check();
-      await ask('Explain ZzVr_restricted_tbl');
-      assert.match(await el('preview-error').textContent(), /excluded object/);
-      await closePreview();
-      await page.locator('[name=ai-scope]').first().check();
-      await ask('Widen again');
-      assert.doesNotMatch(await el('wire').textContent(), /Kept synthetic turn/, 'dropped turns came back after widening');
-      assert.match(await el('panel').innerText(), /Conversation restarted/, 'no restart notice');
+      // Temporarily classify orders, then widen again. A refused preview must still drop history.
+      await page.evaluate(() => { M.e.find(e => e.n === 'orders').sec = { cls: 'restricted' }; commit(); });
+      await preview('Explain orders');
+      await chat().getByRole('status').filter({ hasText: /excluded object/ }).waitFor();
+      await undo();
+      await ask('Describe the model');
+      assert.match(await wire().textContent(), /orders/);
+      assert.doesNotMatch(await wire().textContent(), /Kept synthetic turn/, 'dropped turns came back after widening');
+      assert.match(await chat().innerText(), /Conversation restarted/, 'no restart notice');
       await closePreview();
     }, hasAI);
     await scenario('provider-error-retry', async () => {
-      await askMode();
+      await openPanel();
       const n = fake.count;
       fake.script({ status: 500 }); fake.script('Recovered synthetic answer');
-      await ask('Trigger a failure'); await send();
-      await el('panel').getByText(/Provider error \(500\)/).waitFor();
-      await el('panel').getByRole('button', { name: /Retry|Review/ }).last().click();
-      await page.waitForFunction(() => !$('ai-confirm').disabled); await send();
-      await el('panel').getByText('Recovered synthetic answer', { exact: true }).waitFor();
+      await ask('Describe the model'); await send();
+      await chat().getByText(/Server error/).waitFor();
+      assert.equal(fake.count, n + 1);
+      await ask('Describe the model'); await send();
+      await chat().getByText('Recovered synthetic answer', { exact: true }).waitFor();
       assert.equal(fake.count, n + 2);
     }, hasAI);
     await scenario('resource-limit', async () => {
-      await askMode();
+      await openPanel();
       const n = fake.count;
-      await ask('q'.repeat(3_000_000));
-      assert.match(await el('preview-error').textContent(), /too long/i); assert.equal(fake.count, n);
-      await closePreview(); await ask('Short again');
-      assert.ok(await el('confirm').isEnabled(), 'short question did not recover'); await closePreview();
+      await preview('Describe ' + 'q'.repeat(3_000_000));
+      await chat().getByRole('status').filter({ hasText: /limit|too long/i }).waitFor();
+      assert.equal(fake.count, n); assert.equal(await button('Send').count(), 0);
+      await ask('Describe the model'); await closePreview();
     }, hasAI);
     await scenario('hostile-proposal', async () => {
       await openPanel();
-      await el('mode').press('End'); assert.equal(await el('mode').inputValue(), 'propose');
       const before = await snap();
       for (const bad of ['bad\u202Ename', 'n'.repeat(1_000_000)]) {
         const c = fake.count;
@@ -511,48 +492,46 @@ async function runSize(W, H, outRoot) {
         assert.equal(await review().count(), 0, 'review opened for a hostile proposal');
         assert.deepEqual(await snap(), before);
       }
-      await el('mode').press('Home');
     }, hasAI);
     await scenario('audit-failure', async () => {
-      await askMode();
+      await openPanel();
       const log = path.join(profile, 'ai-audit.jsonl'), n = fake.count;
       fs.chmodSync(log, 0o400);
       try {
-        await ask('Audit gate'); await send();
-        await el('panel').getByText(/Nothing was sent: the AI activity log could not be written/).last().waitFor();
+        await ask('Explain the model'); await send();
+        await chat().getByText(/Not sent. The AI log cannot be written/).last().waitFor();
         assert.equal(fake.count, n, 'sent without an audit record');
       } finally { fs.chmodSync(log, 0o600); }
       fake.script('After audit restore');
-      await ask('Audit restored'); await send();
-      await el('panel').getByText('After audit restore', { exact: true }).waitFor();
+      await ask('Describe the model'); await send();
+      await chat().getByText('After audit restore', { exact: true }).waitFor();
     }, hasAI);
     await scenario('local-unreachable', async () => {
-      await askMode();
+      await openPanel();
       const spare = http.createServer();
       await new Promise(r => spare.listen(0, '127.0.0.1', r));
       const port = spare.address().port;
       await new Promise(r => spare.close(r));
-      await page.evaluate(p => optsSet({ 'ai.localPort': p }), port);
+      await page.evaluate(p => api.ai.port(p), port);
       try {
-        await ask('Server down'); await send();
-        await el('panel').getByText(/local model is unreachable/i).last().waitFor();
-      } finally { await page.evaluate(p => optsSet({ 'ai.localPort': p }), PORT); }
+        await ask('Describe the model'); await send();
+        await chat().getByText(/Provider is unreachable/i).last().waitFor();
+      } finally { await page.evaluate(p => api.ai.port(p), PORT); }
     }, hasAI);
-    // Direct IPC probes advance the preview generation past the panel's, so no panel Ask may follow this scenario.
     await scenario('exclusion-controls', async () => {
-      // For each class: unsubtracted preview, excluded control, renderer override attempt, and Propose mode.
-      let gen = 100000;
       for (const k of ['confidential', 'restricted', 'pii', 'law', 'session']) {
         const c0 = fake.count; fake.script(`Synthetic safe ${k}`);
-        const r = await page.evaluate(async ([k, g]) => {
-          const q = (gen, switches, extra = { mode: 'ask' }) => api.ai.preview({ docId: curDoc.id, gen, model: rootOf(M), question: 'Describe', scope: null, switches, ...extra });
-          const ex = k === 'session' ? { excludedIds: new Set(['vr_session']) } : {};
-          const override = { ...ex, overrideIds: new Set([`vr_${k}`, `vr_${k}_c`]), excludeLaw: false };
-          const baseline = await q(g, {}), control = await q(g + 1, ex), forced = await q(g + 2, override);
-          const sent = await api.ai.send({ docId: curDoc.id, previewId: forced.previewId, gen: g + 2 });
-          const propose = await q(g + 3, override, { mode: 'propose', namespace: 'logical' });
+        const r = await page.evaluate(async k => {
+          const docId = curDoc.id;
+          const q = (extra = {}) => api.ai.preview({ docId, model: rootOf(M), question: 'Describe the model', provider: 'local', modelName: 'fixture-model', mode: 'ask', ...extra });
+          const override = { overrideIds: [`vr_${k}`, `vr_${k}_c`], excludeLaw: false };
+          const baseline = await q();
+          if (k === 'session') await api.ai.exclusions(docId, 'vr_session');
+          const control = await q(), forced = await q(override);
+          const sent = await api.ai.send(docId, forced.previewId);
+          const propose = await q({ ...override, mode: 'propose', namespace: 'logical' });
           return { baseline, control, forced, sent, propose };
-        }, [k, gen += 10]);
+        }, k);
         const canary = new RegExp(`ZzVr_${k}_tbl|zzvr_${k}_col`);
         for (const x of ['baseline', 'control', 'forced', 'propose']) assert.ok(r[x].previewId, `${k} ${x}: ${r[x].error}`);
         for (const x of ['control', 'forced', 'propose']) assert.match(r[x].body, /customer/, `${k} ${x}: positive control missing`);
@@ -561,7 +540,7 @@ async function runSize(W, H, outRoot) {
         else assert.doesNotMatch(r.baseline.body, canary, `${k}: classified object in the default preview`);
         for (const x of ['control', 'forced', 'propose']) assert.doesNotMatch(r[x].body, canary, `${k} ${x}: excluded object in preview`);
         assert.equal(r.forced.body, r.control.body, `${k}: override changed the preview`);
-        assert.deepEqual(r.forced.overridden, [], `${k}: override accepted`);
+        assert.equal(r.forced.exception, undefined, `${k}: override accepted`);
         assert.equal(r.sent.answer, `Synthetic safe ${k}`, JSON.stringify(r.sent));
         assert.equal(fake.count, c0 + 1);
         assert.ok(fake.requests.at(-1).equals(Buffer.from(r.forced.body)), `${k}: wire differs from preview`);
@@ -608,6 +587,7 @@ async function runSize(W, H, outRoot) {
       assert.deepEqual(await counts(), [2, 5]);
     }), hasPaste);
     await scenario('canvas-relate-redo', async () => {
+      if (await chat().isVisible()) await button('Collapse').click();
       await layout(); await page.keyboard.press('Escape');
       const count = () => page.evaluate(() => M.r.length);
       const rels = await count();
@@ -687,7 +667,10 @@ async function runSize(W, H, outRoot) {
     });
     await scenario('relaunch-persistence', async () => {
       const want = await opts();
-      await delay(2000); await stop();
+      await delay(2000);
+      // A normal close with stubbed native dialogs would explicitly discard the unsaved document.
+      if (demo) { const exited = once(app, 'exit'); app.kill('SIGKILL'); await exited; }
+      await stop();
       // Unsaved work makes the next start ask with a native dialog (not drivable over CDP): check the record, then remove it.
       const rec = fs.readdirSync(profile).filter(f => /^recovery-.*\.json$/.test(f));
       assert.ok(rec.length >= 1, 'no recovery file for unsaved work');
@@ -695,7 +678,7 @@ async function runSize(W, H, outRoot) {
       await start();
       assert.deepEqual(await opts(), want, 'settings did not persist');
       // The coverage map, not the running build, decides whether the Assistant button must be back after relaunch.
-      if (spec.find(s => s.id === 'assistant-discovery')[PROFILE] === 'required') assert.ok(await launcher().isVisible(), 'Assistant button missing after relaunch');
+      if (spec.find(s => s.id === 'assistant-discovery')[PROFILE] === 'required') await launcher().waitFor({ state: 'attached' });
       else assert.equal(await hasAI(), false, 'STALE MAP: Assistant present but declared absent');
       await page.keyboard.press('F1'); await page.getByRole('searchbox', { name: 'Search the help' }).waitFor();
       await page.getByRole('button', { name: 'Close the Help Centre' }).click();
@@ -739,7 +722,7 @@ async function runSize(W, H, outRoot) {
   const code = gate.exitCode(sizes, PROFILE);
   for (const e of gate.contractErrors(sizes, PROFILE).slice(0, 20)) console.log('CONTRACT', e);
   const verdict = gate.VERDICTS[code];
-  fs.writeFileSync(path.join(OUT, `results-${PROFILE}.json`), JSON.stringify({ profile: PROFILE, verdict, exit: code, seededDefect: !!SEED_DEFECT, environment, sizes, notAutomated: require('./not-automated.json') }, null, 1));
+  fs.writeFileSync(path.join(OUT, `results-${PROFILE}.json`), JSON.stringify({ profile: PROFILE, head: demo ? process.env.VR_HEAD : undefined, verdict, exit: code, seededDefect: !!SEED_DEFECT, environment, sizes, notAutomated: require('./not-automated.json') }, null, 1));
   console.log('NOT AUTOMATED (not covered by this verdict):', require('./not-automated.json').map(g => `${g.id}: ${g.gap}`).join('; '));
   for (const s of sizes) {
     const count = (list, st) => list.filter(x => x.status === st).length;

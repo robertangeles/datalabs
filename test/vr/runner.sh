@@ -2,7 +2,7 @@
 # Invoked from a trusted base checkout. The candidate never supplies this launcher.
 set -euo pipefail
 export PATH="$(dirname "$(command -v node)"):/usr/bin:/bin"
-mode=${1:?usage: runner.sh build/replay <candidate> <private-output> [baseline-dir]}
+mode=${1:?usage: runner.sh build/replay/demo <candidate> <private-output> [baseline-dir]}
 source=$(realpath -e "${2:?missing candidate}")
 out=$(realpath -e "${3:?missing private output directory}")
 policy=$(cd -- "$(dirname -- "$0")" && pwd -P)
@@ -36,16 +36,28 @@ if [[ "$mode" == build ]]; then
   fi
   exit 0
 fi
-[[ "$mode" == replay ]] || { echo 'Unrecognized VR runner mode'; exit 2; }
+[[ "$mode" == replay || "$mode" == demo ]] || { echo 'Unrecognized VR runner mode'; exit 2; }
 
 # The package and version metadata are PR inputs; the executable Playwright driver is from base.
 # Reject redirected mount sources before entering the namespace.
+profile=main
 app="$source/dist/linux-unpacked"
 electron="$source/node_modules/electron/package.json"
-for path in "$app" "$app/archos-datalabs" "$electron"; do
+inputs=("$app" "$app/archos-datalabs" "$electron")
+if [[ "$mode" == demo ]]; then
+  # A clean, disposable export with dependencies, like the single-app preview. Never mount a working checkout with credentials.
+  # The trusted caller supplies the exact commit it exported, never a value from candidate files.
+  [[ ${VR_HEAD:-} =~ ^[0-9a-f]{40}$ ]] || { echo 'Set VR_HEAD to the exported commit SHA'; exit 2; }
+  profile=demo
+  app="$source/node_modules/electron/dist"
+  inputs=("$app" "$app/electron" "$electron" "$source/main.js")
+  [[ ! -e "$source/.git" && ! -L "$source/.git" ]] || { echo 'Use a clean demo export, not a checkout'; exit 2; }
+  sandbox+=(--ro-bind "$source" /candidate --ro-bind "$policy/../stub-dialogs.js" /stub-dialogs.js --setenv VR_HEAD "$VR_HEAD")
+fi
+for path in "${inputs[@]}"; do
   [[ "$(realpath -e -- "$path" 2>/dev/null)" == "$path" ]] || { echo 'VR package input missing or redirected'; exit 2; }
 done
-[[ -x "$app/archos-datalabs" && -f "$electron" ]] || { echo 'VR package input incomplete'; exit 2; }
+[[ -x "${inputs[1]}" && -f "$electron" ]] || { echo 'VR package input incomplete'; exit 2; }
 playwright="$policy/../../node_modules/playwright-core"
 [[ -f "$playwright/package.json" ]] || { echo 'VR trusted Playwright dependency missing'; exit 2; }
 
@@ -59,7 +71,7 @@ status=0
   --ro-bind "$electron" /app/node_modules/electron/package.json \
   "${baseline_mount[@]}" --bind "$out" /out --remount-ro / \
   --setenv SEED_DEFECT "${SEED_DEFECT:-}" \
-  /bin/sh /vr-policy/ci.sh /app main /out /baselines >"$out/runner.log" 2>&1 || status=$?
+  /bin/sh /vr-policy/ci.sh /app "$profile" /out /baselines >"$out/runner.log" 2>&1 || status=$?
 # Never echo app logs, error details, paths or screenshot data into a public workflow.
 case $status in
   0) echo 'VR PASS: approved baselines match and all scenarios covered';;
