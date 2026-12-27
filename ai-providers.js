@@ -65,7 +65,7 @@ function parser(read) {
     }
     // Any other error that looks like it shows a masked key, or its last characters, loses its detail.
     if (/\*{3}|•{3}|\w(\.{3}|…)\w/.test(detail) || (key && detail.includes(key.slice(-4)))) detail = '';
-    if ([500, 502, 503, 504].includes(status)) detail = 'Server error. Wait a moment and preview again.' + (detail ? ` ${detail}` : '');
+    if ([500, 502, 503, 504].includes(status)) detail = 'Server error. Wait a moment and send it again.' + (detail ? ` ${detail}` : '');
     const kind = status >= 300 && status < 400 ? 'redirect'
       : status === 401 || status === 403 ? 'auth'
       : status === 413 ? 'toolarge' : status === 429 ? 'rate' : 'server';

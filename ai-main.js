@@ -66,7 +66,8 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
   const confirmSend = ({ provider, localEndpoint, bytes, objects, descriptions, turns, exception, personality }) => confirm({
     message: `Send this request to ${provider === 'local' ? localEndpoint : TARGETS[provider].host}?`,
     detail: `${bytes} bytes ${provider === 'local' ? 'go to the local server on this computer' : 'leave this computer'}: your question, names and structure of ${objects} model objects, ${descriptions ? `${descriptions} ${descriptions === 1 ? 'description' : 'descriptions'}, ` : ''}${personality ? `your Model Personality (${personality} characters), ` : ''}and ${turns} earlier turns.${exception ? `\n\nInclude the excluded table “${exception}” for this request only (structure only).` : ''}`, button: 'Send' });
-  const sessions = createAiSessions({ confirmSend, noKey: credentials.noKey, admission: createAiAdmission({ binding: credentials.binding, localServer, audit, send, app: version }), audit, app: version,
+  const onSent = id => { const win = window(); if (win && !win.isDestroyed()) win.webContents.send('ai:sent', id); };
+  const sessions = createAiSessions({ confirmSend, noKey: credentials.noKey, admission: createAiAdmission({ binding: credentials.binding, localServer, audit, send, app: version, onSent }), audit, app: version,
     docPath: id => openDocs.get(id)?.path ?? openDocs.get(id)?.dir ?? undefined });
   const mcp = createAiMcp({ on: () => current()['ai.on'], confirm, window, openDocs, propose: sessions.offer,
     audit: async row => (await audit.append({ v: 1, ts: new Date().toISOString(), app: version, event: 'mcp_call', ...row }))?.ok === true });

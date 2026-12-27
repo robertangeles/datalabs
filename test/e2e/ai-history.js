@@ -46,10 +46,11 @@ module.exports = test => {
       await openChat();
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       const notice = chat.getByRole('status').filter({ hasText: 'Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.' });
+      const card = chat.getByRole('heading', { name: 'Check before sending' });
       const preview = async question => {
         await chat.getByLabel('Question').fill(question);
-        await button('Preview').click();
-        await button('Send').waitFor().catch(async error => {
+        await button('Send').click();
+        await card.waitFor().catch(async error => {
           throw new Error(`No sendable preview: ${(await chat.getByRole('status').allTextContents()).filter(Boolean).join(' ')}`, { cause: error });
         });
         return chat.getByLabel('Exact request').textContent();
@@ -81,10 +82,13 @@ module.exports = test => {
 
       await openChat();
       const second = await preview(nextQuestion);
-      assert.equal(await notice.count(), 0);
-      assert.equal(fake.count, 1, 'preview does not send until approved');
+      assert.equal(fake.count, 1, 'the same column ID does not approve a new name');
       await button('Send').click(); await chat.getByText(nextAnswer, { exact: true }).waitFor();
-      assert.equal(fake.count, 2);
+      assert.equal(await card.count(), 0);
+      assert.equal(await notice.count(), 0);
+      assert.equal(fake.count, 2, 'confirmation sends exactly once');
+      await button('What was sent').click();
+      assert.equal(await chat.getByLabel('Exact request').textContent(), second);
       const updated = fake.requests[1].body;
       assert.deepEqual(updated, Buffer.from(second));
       const messages = JSON.parse(updated).messages;
@@ -109,10 +113,11 @@ module.exports = test => {
       const refusal = chat.getByRole('status').filter({ hasText: 'Request mentions an excluded object' });
       for (const name of [copied, renamed]) {
         await chat.getByLabel('Question').fill(`What is [${name.toUpperCase()}]?`);
-        await button('Preview').click();
+        await button('Send').click();
         await refusal.waitFor();
         assert.ok(!(await refusal.textContent()).toLowerCase().includes(name.toLowerCase()));
-        assert.equal(await button('Send').count(), 0);
+        assert.equal(await card.count(), 0);
+        assert.equal(await button('Cancel').count(), 0);
         assert.equal(fake.count, 2);
       }
       // A column name shared with the public table is advisory, not an R15 refusal.

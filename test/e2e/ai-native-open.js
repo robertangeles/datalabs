@@ -49,6 +49,7 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
+      const card = chat.getByRole('heading', { name: 'Check before sending' });
       const share = chat.getByLabel('Send table and column descriptions typed in DataLabs');
       assert.equal(await share.isChecked(), false);
       await chat.getByLabel('Model name').fill('synthetic-model');
@@ -56,7 +57,7 @@ module.exports = test => {
       const preview = async optIn => {
         await share.setChecked(optIn);
         assert.equal(await share.isChecked(), optIn);
-        await button('Preview').click(); await button('Send').waitFor();
+        await button('Send').click(); await card.waitFor();
         const bytes = Buffer.from(await chat.getByLabel('Exact request').textContent());
         const user = JSON.parse(bytes).messages.find(m => m.role === 'user').content;
         for (const [keys, marker] of slots) {
@@ -70,7 +71,7 @@ module.exports = test => {
         assert.deepEqual(catalog.sc.map(({ p, type, mem }) => [p, type, mem]), [['E1', 'c', 'x']]);
         assert.deepEqual(catalog.views.map(({ n }) => n), ['Harvest Summary']);
         assert.deepEqual(catalog.glossary, [{ term: 'Harvest Season', abbr: 'HS' }]);
-        await button('Cancel').click(); await button('Send').waitFor({ state: 'hidden' });
+        await button('Cancel').click(); await card.waitFor({ state: 'hidden' });
         console.log(`Descriptions ${optIn ? 'on' : 'off'}: ${bytes.length} bytes; 0/8 markers; tables, PK/FK, relationships, subtype, view and glossary retained`);
         return bytes;
       };

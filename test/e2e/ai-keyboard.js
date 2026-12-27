@@ -36,8 +36,8 @@ module.exports = test => {
       }
       async function activate(target) { await tabTo(target); await key('Enter'); }
       async function preview() {
-        assert.equal(await button('Send').isVisible(), false);
-        await activate(button('Preview'));
+        assert.equal(await chat.getByRole('heading', { name: 'Check before sending' }).isVisible(), false);
+        await activate(button('Send'));
         const body = chat.getByLabel('Exact request');
         const details = chat.getByText('Details', { exact: true });
         await details.waitFor();

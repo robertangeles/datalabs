@@ -43,15 +43,18 @@ module.exports = test => {
           col.d = d; markTyped(col); commit('description');
         }, value);
         await page.click('#ai-chat-reopen');
-        await button('Preview').click();
-        await button('Preview').or(button('Send')).waitFor();
+        await button('Send').click();
+        // Either the check card or the refusal that names the column.
+        await chat.getByRole('heading', { name: 'Check before sending' }).or(chat.getByRole('status').filter({ hasText: 'Orchard.code' })).waitFor();
       };
       const x = 'Synthetic0'.repeat(4);
       const fixtures = [`-----BEGIN PRIVATE KEY-----\n${x}\n-----END PRIVATE KEY-----`, `AKIA${'SYNTHETIC0SYNTHE'}`,
         `AIza${x}`, `password=${x}`, `pwd=${x}`, `eyJ${x}.${x}.${x}`, `postgres://app:${x}@db/shop`];
       for (const value of fixtures) {
         await preview(value);
-        assert.equal(await button('Send').isVisible(), false, 'a sensitive description must prevent Send');
+        assert.equal(await chat.getByRole('heading', { name: 'Check before sending' }).count(), 0, 'a sensitive description must prevent Send');
+        assert.equal(await button('What was sent').count(), 0, 'nothing went out');
+        assert.equal(fake.connections.length, 0);
         const notice = await chat.getByRole('status').filter({ hasText: 'Orchard.code' }).innerText();
         assert.match(notice, /description/i);
         assert.doesNotMatch(await chat.innerText(), /Synthetic0|SYNTHETIC0|BEGIN PRIVATE KEY/);

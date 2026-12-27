@@ -28,13 +28,15 @@ module.exports = test => {
       const chat = page.locator('#ai-chat');
       await chat.getByLabel('Model name').fill('synthetic-model');
       await chat.getByLabel('Question').fill('Rename Room to Chamber');
-      await chat.getByRole('button', { name: 'Preview', exact: true }).click();
+      await chat.getByRole('button', { name: 'Send', exact: true }).click();
       await chat.getByText('Changes can be proposed only for the logical model.', { exact: true }).waitFor();
-      assert.equal(await chat.getByRole('button', { name: 'Send', exact: true }).count(), 0);
+      assert.equal(await chat.getByRole('heading', { name: 'Check before sending' }).count(), 0);
+      assert.equal(await chat.getByRole('button', { name: 'Cancel', exact: true }).count(), 0);
+      assert.equal(await chat.getByLabel('Question').inputValue(), 'Rename Room to Chamber');
       assert.equal(await page.locator('#ai-review').count(), 0);
       assert.equal(await page.getByRole('button', { name: /^Accept all/ }).count(), 0);
       assert.deepEqual(await state(), before);
-      return `F18: physical rename refused; no Send, candidate or Accept. Logical + physical (${Buffer.byteLength(before.bytes)} bytes) and Undo history unchanged.`;
+      return `F18: physical rename refused; no check card, candidate or Accept. Logical + physical (${Buffer.byteLength(before.bytes)} bytes) and Undo history unchanged.`;
     } finally { await app.close(); }
   });
 };

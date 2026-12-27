@@ -40,7 +40,7 @@ module.exports = test => {
         if (optIn) await share.check();
         await chat.getByLabel('Model name').fill('synthetic-model');
         await chat.getByLabel('Question').fill('Describe this model.');
-        await button('Preview').click(); await button('Send').waitFor();
+        await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
         const body = await chat.getByLabel('Exact request').textContent();
         assert.ok(body.includes(doc.name));
         for (const model of [built, imported]) {

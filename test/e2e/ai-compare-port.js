@@ -43,7 +43,7 @@ module.exports = test => {
       await chat.getByLabel('Model name').fill('synthetic-model');
       await chat.getByLabel('Question').fill('Describe the compared model');
       const preview = async port => {
-        await button('Preview').click(); await button('Send').waitFor();
+        await button('Send').click(); await button('Send').waitFor();
         await chat.getByText('Details', { exact: true }).click();
         await chat.getByText(`127.0.0.1:${port} · `).waitFor();
         assert.ok((await chat.getByLabel('Exact request').textContent()).includes(copied.n));
@@ -52,7 +52,7 @@ module.exports = test => {
       await preview(first.port);
       assert.deepEqual(await page.evaluate(port => api.ai.port(port), second.port), { ok: true });
       await button('Send').click();
-      await chat.getByText('Not sent. Preview the request again.', { exact: true }).waitFor();
+      await chat.getByText('Not sent. Send it again.', { exact: true }).waitFor();
       offline();
       // For Local, the destination preview's Send/Cancel controls are the confirmation.
       await preview(second.port); await button('Cancel').click();

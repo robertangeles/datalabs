@@ -62,7 +62,7 @@ test('DR-13: shipped examples pass default sharing; sensitive typed descriptions
     const control = rig();
     const { p: refused } = await control.turn({ model, descriptions: true });
     assert.ok(!JSON.stringify(refused).includes('syntheticExampleOnly'));
-    assert.deepEqual(refused, { error: `Not sent. Remove credential-like text from the description of ${entity.n} and preview again.` });
+    assert.deepEqual(refused, { error: `Not sent. Remove credential-like text from the description of ${entity.n} and send it again.` });
     assert.equal(control.dials.length, 0);
     t.diagnostic(`${name}: typed description refused without its value, no preview or send`);
   }
@@ -377,4 +377,35 @@ test('a removed key: Send says the key is missing, before asking to send', async
   saved = null;
   assert.match((await api.send('doc', p.previewId)).error, /No API key is saved for this provider/);
   assert.equal(asked, 0);
+});
+
+test('one-step send is approved only for the destination and objects last sent', async () => {
+  const r = rig(), local = extra => ({ ...extra });
+  const approved = async extra => (await r.api.preview('doc', ask(local(extra)))).approved;
+  const add = (...ids) => ({ ...M(), e: [...M().e, ...ids.map(id => table(id))] });
+  assert.equal(await approved(), false); // first send of a document
+  assert.equal(await approved(), false); // a preview alone approves nothing
+  await r.turn(local());
+  assert.equal(await approved(), true);
+  for (const field of [m => m.e[0], m => m.e[0].a[0]]) {
+    const model = M();
+    field(model).n = 'Renamed';
+    assert.equal(await approved({ model }), false);
+    const typed = d => Object.assign(field(model), { d, dtyp: descMark(d) });
+    typed('First description');
+    await r.turn({ model, descriptions: true });
+    assert.equal(await approved({ model, descriptions: true }), true);
+    typed('Revised description');
+    assert.equal(await approved({ model, descriptions: true }), false);
+    await r.turn(local());
+  }
+  assert.equal(await approved({ model: add('t3') }), false); // new content
+  assert.equal(await approved({ modelName: 'other-model' }), false);
+  assert.equal(await approved({ provider: 'anthropic' }), false);
+  await r.turn(local());
+  assert.equal(await approved({ descriptions: true }), false);
+  assert.equal(await approved({ mode: 'propose', namespace: 'logical' }), false); // first change request
+  assert.equal(await approved({ question: 'password=syntheticExampleOnly' }), false); // a warning is shown first
+  await r.api.off();
+  assert.equal(await approved(), false);
 });

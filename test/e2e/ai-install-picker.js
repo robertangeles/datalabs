@@ -46,8 +46,9 @@ module.exports = test => {
       if (locked || (readFailed && id === provider)) return { code: 1, stderr: 'fixture failure' };
       if (args[0] === 'store') { slots.set(id, input); return { code: 0 }; }
       return slots.has(id) ? { code: 0, stdout: slots.get(id) } : { code: 1 };
-    }, send: async (id, { path, body }, binding) => {
+    }, send: async (id, { path, body, onSent }, binding) => {
       requests.push({ id, path, body, host: binding.host, correctKey: binding.value === brokerKey });
+      onSent();
       return refused ? { status: 401, bodyText: JSON.stringify({ error: { message: brokerKey } }) }
         : { status: 200, bodyText: JSON.stringify({ choices: [{ message: { content: 'Synthetic answer from OpenRouter.' }, finish_reason: 'stop' }] }) };
     } });
@@ -104,28 +105,40 @@ module.exports = test => {
       const chat = page.locator('#ai-chat'), question = chat.getByLabel('Question'), model = chat.getByLabel('Model name');
       const picker = chat.getByLabel('Provider');
       assert.equal(await picker.inputValue(), provider);
-      const review = async text => { await model.fill('fixture/model'); await question.fill(text); await button(chat, 'Preview').click(); await button(chat, 'Send').waitFor(); return chat.getByLabel('Exact request').textContent(); };
+      const card = chat.getByRole('heading', { name: 'Check before sending' }), request = chat.getByLabel('Exact request');
+      const review = async text => { await question.fill(text); await question.press('Enter'); await card.waitFor(); return request.textContent(); };
+      const receipt = button(chat, 'What was sent');
+      await model.fill('fixture/model');
       await app.evaluate(({ dialog }) => {
         globalThis.fixtureConfirmations = [];
         dialog.showMessageBox = async (_win, { message }) => ({ response: globalThis.fixtureConfirmations.push(message) === 1 ? 0 : 1 });
       });
       await review('Describe the schema'); assert.equal(requests.length, 0);
+      await question.press('Enter'); assert.equal(requests.length, 0);
       await button(chat, 'Send').click(); await chat.getByText('Not sent. Nothing left this computer.').waitFor();
       assert.equal(requests.length, 0);
+      assert.equal(await receipt.isVisible(), false);
       const body = await review('Describe the schema');
       await button(chat, 'Send').click(); await chat.getByText('Synthetic answer from OpenRouter.').waitFor();
       assert.deepEqual(requests, [{ id: provider, path: '/api/v1/chat/completions', body, host: 'openrouter.ai', correctKey: true }]);
       assert.deepEqual(await app.evaluate(() => globalThis.fixtureConfirmations), ['Send this request to openrouter.ai?', 'Send this request to openrouter.ai?']);
       refused = true;
-      await review('What is a primary key?'); await button(chat, 'Send').click();
+      await model.fill('fixture/other-model'); // A new destination scope needs another check card.
+      const refusedBody = await review('What is a primary key?'); await button(chat, 'Send').click();
       await chat.getByText(/provider refused the API key/).waitFor(); assert.equal(requests.length, 2);
       assert.ok(!(await chat.innerText()).includes(brokerKey));
       assert.equal(await question.inputValue(), 'What is a primary key?');
+      await receipt.click();
+      assert.equal(await request.textContent(), refusedBody, 'a written 401 replaces the prior receipt');
+      assert.equal(requests[1].body, refusedBody);
       assert.deepEqual(await picker.locator('option').evaluateAll(nodes => nodes.map(node => node.value)), [provider]);
       for (const id of ['anthropic', 'openai', 'google', 'xai', 'local']) assert.deepEqual(
         await page.evaluate(id => api.ai.acceptTerms(id), id), { ok: true });
       await page.evaluate(() => CMDS.askAssistant());
-      for (const id of ['anthropic', 'openai', 'google', 'xai', 'local']) await picker.selectOption(id);
+      for (const id of ['anthropic', 'openai', 'google', 'xai', 'local']) {
+        await picker.selectOption(id);
+        assert.equal(await receipt.isVisible(), false);
+      }
       assert.equal(requests.length, 2, 'switching does not send or retry');
     } finally { await app?.close(); await broker.close(); }
   });

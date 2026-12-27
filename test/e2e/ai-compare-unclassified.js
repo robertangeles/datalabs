@@ -39,7 +39,7 @@ module.exports = test => {
         await page.keyboard.press('F1'); await page.click('#ai-ask');
         await chat.getByLabel('Model name').fill('synthetic-model');
         await chat.getByLabel('Question').fill('What tables are in the model?');
-        await button('Preview').click(); await button('Send').waitFor();
+        await button('Send').click(); await button('Send').waitFor();
         const group = chat.locator('#ai-unclassified');
         await group.waitFor();
         const warning = await group.innerText();

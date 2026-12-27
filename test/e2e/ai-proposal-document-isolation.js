@@ -58,11 +58,15 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       const review = page.locator('#ai-review'), accept = review.getByRole('button', { name: 'Accept all (one undo step)', exact: true });
-      const requestRename = async () => {
+      const requestRename = async (checked = true) => {
         const currentName = await page.evaluate(() => M.e[0].n);
         await chat.getByLabel('Question').fill(`Rename ${currentName} to FixtureSales`);
-        await button('Preview').click(); await button('Send').click();
+        const before = fake.count, card = chat.getByRole('heading', { name: 'Check before sending' });
+        await button('Send').click();
+        if (checked) { await card.waitFor(); await button('Send').click(); }
         await accept.waitFor();
+        assert.equal(fake.count, before + 1, 'exactly one new request');
+        assert.equal(await card.count(), 0);
         assert.ok(await accept.isEnabled());
         assert.match(await review.innerText(), new RegExp(`${currentName}.*FixtureSales`, 's'));
       };
@@ -98,7 +102,7 @@ module.exports = test => {
       }
 
       await page.keyboard.press('F1'); await page.click('#ai-ask');
-      await requestRename(); await accept.click();
+      await requestRename(editOriginal); await accept.click(); // only the manual rename needs renewed consent
       await chat.getByText('Changes applied. One Undo restores the model.', { exact: true }).waitFor();
       assert.equal(await page.evaluate(() => M.e[0].n), 'FixtureSales');
       assert.equal(fake.count, 2);

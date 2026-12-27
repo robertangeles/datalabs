@@ -73,10 +73,18 @@ module.exports = test => {
         await share.setChecked(optIn);
         fake.script(answer(reply));
         await chat.getByLabel('Question').fill(question);
-        await button('Preview').click(); await button('Send').waitFor();
-        const preview = await chat.getByLabel('Exact request').textContent();
-        await button('Send').click(); await chat.getByText(reply, { exact: true }).waitFor();
+        // The first turn and the turn that switches descriptions on are checked first; the other two go on one press.
+        const card = sends % 2 === 0;
+        await button('Send').click();
+        if (card) {
+          await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+          assert.equal(fake.count, sends, 'the card has not sent');
+          await button('Send').click();
+        }
+        await chat.getByText(reply, { exact: true }).waitFor();
         assert.equal(fake.count, ++sends);
+        await button('What was sent').click();
+        const preview = await chat.getByLabel('Exact request').textContent();
         const { body: wire, url, rawHeaders } = fake.requests.at(-1);
         assert.doesNotMatch(JSON.stringify([url, rawHeaders]), /ROW_ZZ_/);
         assert.deepEqual(wire, Buffer.from(preview));

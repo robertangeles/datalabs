@@ -41,7 +41,7 @@ module.exports = test => {
         await page.evaluate(() => CMDS.askAssistant());
         await chat.getByLabel('Model name').fill('synthetic-model');
         await chat.getByLabel('Question').fill(`Delete these Orders columns: ${columns.join(', ')}.`);
-        for (const label of ['Preview', 'Send']) await chat.getByRole('button', { name: label, exact: true }).click();
+        for (const label of ['Send', 'Send']) await chat.getByRole('button', { name: label, exact: true }).click();
         await accept.waitFor();
         assert.deepEqual(await review.locator('tr.destructive th[scope=row]').allTextContents(), columns.map(n => `⚠Drop attribute ${n}`));
         assert.equal(await accept.isEnabled(), false);

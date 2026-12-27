@@ -2,7 +2,7 @@
 // Host side of the single-install profile: node ai-install-broker.js SOCKET. It serves a private Unix socket (never TCP) and
 // relays only fixed operations: app-owned keyring slots and generation sends through the normal
 // ai-transport send (fixed host and path, public DNS pinning, TLS, no redirects, size and time bounds).
-// One JSON line per connection. No logging: nothing here may print a key.
+// One request per connection. A send may emit a write receipt before the final JSON reply. Never log keys.
 const net = require('node:net');
 const { execFile } = require('node:child_process');
 const { send } = require('./ai-transport.js');
@@ -46,13 +46,13 @@ function createBroker({ run = runTool, send: sendRequest = send, readMs = 10_000
     async get({ provider }, signal) { const value = await lookup(provider, signal); return value === undefined ? FAIL : { value }; },
     async set({ provider, key }, signal) { return (await run(['store', '--label=Archos DataLabs AI key', ...attr(provider)], key, signal)).code === 0 ? { ok: true } : FAIL; },
     async clear({ provider }, signal) { const r = await run(['clear', ...attr(provider)], undefined, signal); return r.code === 0 || miss(r) ? { ok: true } : FAIL; },
-    async send({ provider, key, path, body }, signal) {
+    async send({ provider, key, path, body }, signal, onSent) {
       if (provider === 'openrouter' && path !== TARGETS.openrouter.path) return { result: { error: { class: 'refused', msg: 'HTTPS request refused' } } };
       const value = await lookup(provider, signal);
       if (value === undefined) return FAIL;
       // Refuse a changed key: the app redacts the reply using the previously bound key.
       const result = value !== key ? { error: { class: 'refused', msg: 'HTTPS request refused' } }
-        : await sendRequest(provider, { path, body }, { provider, host: TARGETS[provider].host, value }, signal);
+        : await sendRequest(provider, { path, body, onSent }, { provider, host: TARGETS[provider].host, value }, signal);
       return { result };
     },
   };
@@ -76,7 +76,8 @@ function createBroker({ run = runTool, send: sendRequest = send, readMs = 10_000
       chunks.length = 0;
       if (!q) return socket.end(`${JSON.stringify({ error: 'invalid' })}\n`);
       timer = setTimeout(() => socket.destroy(), q.op === 'send' ? 130_000 : 15_000);
-      handlers[q.op](q, abort.signal).catch(() => FAIL).then(reply => { if (!socket.destroyed) socket.end(`${JSON.stringify(reply)}\n`); });
+      const onSent = () => { if (socket.writable) socket.write('{"sent":true}\n'); };
+      handlers[q.op](q, abort.signal, onSent).catch(() => FAIL).then(reply => { if (!socket.destroyed) socket.end(`${JSON.stringify(reply)}\n`); });
     });
   });
   server.on('error', () => {});

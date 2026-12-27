@@ -41,6 +41,69 @@ module.exports = test => {
     } finally { await app.close(); }
   });
 
+  test('ai chat: Enter shows the message at once and sends once; new content shows the check card again', async () => {
+    const fake = await createProvider(), ud = tmp();
+    fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
+    const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1' } });
+    try {
+      await stub(app, 'showMessageBox', { response: 1 });
+      await until(page, () => !!document.getElementById('ai-ask'));
+      await page.evaluate(async () => {
+        await api.ai.enable(); await api.ai.acceptTerms('local');
+        M.e.push({ id: 't1', n: 'Orders', a: [{ id: 'c1', n: 'order_id', t: 'INT', pk: true }], x: 40, y: 40 }); commit();
+      });
+      await page.keyboard.press('F1'); await page.click('#ai-ask');
+      const dlg = page.locator('#ai-chat'), question = dlg.getByLabel('Question'), send = dlg.getByRole('button', { name: 'Send', exact: true });
+      const card = dlg.getByRole('heading', { name: 'Check before sending' }), mine = text => dlg.getByText(`You: ${text}`, { exact: true });
+      const arrived = async n => { for (let i = 0; i < 160 && fake.count < n; i++) await page.waitForTimeout(50); assert.strictEqual(fake.count, n); };
+      await dlg.getByLabel('Model name').fill('synthetic-model');
+      await question.fill('What is in'); await question.press('Shift+Enter'); await question.pressSequentially('the model?');
+      assert.strictEqual(await question.inputValue(), 'What is in\nthe model?');
+
+      // First send: the message is in the thread, nothing has left, and Enter again does nothing
+      fake.script(answer('One table.'));
+      await question.fill('What is in the model?'); await question.press('Enter'); await card.waitFor();
+      await mine('What is in the model?').waitFor();
+      assert.strictEqual(await question.inputValue(), '');
+      await question.press('Enter');
+      await send.evaluate(b => b.click());
+      assert.ok(await card.isVisible());
+      assert.strictEqual(fake.connections.length, 0);
+      await dlg.getByRole('button', { name: 'Cancel', exact: true }).click();
+      assert.deepStrictEqual([await question.inputValue(), await mine('What is in the model?').count()], ['What is in the model?', 0]);
+      await question.press('Enter'); await card.waitFor(); await send.click(); await dlg.getByText('One table.').waitFor();
+
+      // Within the approved scope: one Enter, one request, even when pressed twice
+      fake.pause(); fake.script(answer('Because orders repeat.'));
+      await question.fill('Why is that?'); await question.press('Enter'); await question.press('Enter');
+      await mine('Why is that?').waitFor(); await arrived(2);
+      assert.strictEqual(await card.isVisible(), false);
+      fake.resume(); await dlg.getByText('Because orders repeat.').waitFor();
+      assert.strictEqual(fake.count, 2);
+      await dlg.getByText(/On this computer · sent \d+ objects?/).waitFor();
+
+      await page.evaluate(() => { M.e[0].n = 'Sales'; M.e[0].a[0].n = 'sale_id'; commit(); });
+      await question.fill('Which columns changed?'); await question.press('Enter'); await card.waitFor();
+      await dlg.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await dlg.getByRole('button', { name: 'What was sent' }).click();
+      assert.strictEqual(await dlg.getByLabel('Exact request').textContent(), fake.requests[1].body.toString());
+      assert.strictEqual(fake.count, 2);
+      await page.evaluate(() => { M.e[0].n = 'Orders'; M.e[0].a[0].n = 'order_id'; commit(); });
+
+      // Stop puts the message back
+      fake.script(hang());
+      await question.fill('What are the keys?'); await question.press('Enter'); await arrived(3);
+      await dlg.getByRole('button', { name: 'Stop', exact: true }).click(); await dlg.getByText('may already have reached the provider').waitFor();
+      assert.strictEqual(await question.inputValue(), 'What are the keys?');
+
+      // A table added since the last send: fresh confirmation
+      await page.evaluate(() => { M.e.push({ id: 't2', n: 'Customers', a: [], x: 300, y: 40 }); commit(); });
+      await question.press('Enter'); await card.waitFor();
+      await dlg.getByText(/Included without classification \(2 tables\): Orders, Customers/).waitFor();
+      assert.strictEqual(fake.count, 3);
+    } finally { await app.close(); await fake.close(); }
+  });
+
   test('ai chat: an independent physical model takes the logical classification', async () => {
     const ud = tmp();
     fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': 8888 }));
@@ -56,7 +119,7 @@ module.exports = test => {
       const dlg = page.locator('#ai-chat');
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       await dlg.getByLabel('Model name').fill('synthetic-model'); await dlg.getByLabel('Question').fill('Describe the model');
-      await dlg.getByRole('button', { name: 'Preview', exact: true }).click(); await dlg.getByRole('button', { name: 'Send', exact: true }).waitFor();
+      await dlg.getByRole('button', { name: 'Send', exact: true }).click(); await dlg.getByRole('heading', { name: 'Check before sending' }).waitFor();
       const sent = await dlg.getByLabel('Exact request').textContent();
       assert.match(sent, /Room/); assert.doesNotMatch(sent, /HealthRecord/);
       // Made independent by an older build, with a column that names no source: the table is held back and the dialog says so.
@@ -64,7 +127,7 @@ module.exports = test => {
       await page.evaluate(() => { delete rootOf(M).physical.find(p => p.id === M.pm).aiOrigins; M.e.find(e => e.n === 'Room').a.push({ id: 'c1', n: 'HealthCopy', t: 'INT', sourceId: null }); });
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       await dlg.getByLabel('Model name').fill('synthetic-model'); await dlg.getByLabel('Question').fill('Describe the model');
-      await dlg.getByRole('button', { name: 'Preview', exact: true }).click(); await dlg.getByRole('button', { name: 'Send', exact: true }).waitFor();
+      await dlg.getByRole('button', { name: 'Send', exact: true }).click(); await dlg.getByRole('heading', { name: 'Check before sending' }).waitFor();
       assert.doesNotMatch(await dlg.getByLabel('Exact request').textContent(), /Room|HealthCopy/);
       assert.match(await dlg.locator('#ai-held').textContent(), /^1 table is held back, not sent: .*: Room$/);
       if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-held.png` });
@@ -92,8 +155,8 @@ module.exports = test => {
       await question.press('End'); await question.pressSequentially('keep my words');
       const typed = await question.inputValue();
       await chat.getByLabel('Model name').fill('synthetic-model');
-      await chat.getByRole('button', { name: 'Preview', exact: true }).click(); // a request waiting for Send goes too
-      await chat.getByRole('button', { name: 'Send', exact: true }).waitFor();
+      await chat.getByRole('button', { name: 'Send', exact: true }).click(); // a request waiting for Send goes too
+      await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
       await turnOff();
       await setup.getByText('Your unsent question stays in the chat').waitFor();
       if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-chat-turned-off.png` });
@@ -108,7 +171,8 @@ module.exports = test => {
       await setup.getByRole('button', { name: 'Close', exact: true }).click();
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       assert.strictEqual(await question.inputValue(), typed);
-      assert.strictEqual(await chat.getByRole('button', { name: 'Send', exact: true }).isVisible(), false);
+      assert.strictEqual(await chat.getByRole('heading', { name: 'Check before sending' }).isVisible(), false);
+      assert.strictEqual(await chat.getByRole('button', { name: /^(Stop|Cancel)$/ }).count(), 0, 'no request is left waiting');
       await question.fill(''); // nothing typed: nothing to report
       await turnOff();
       assert.doesNotMatch(await setup.textContent(), /unsent question/);
@@ -125,6 +189,7 @@ module.exports = test => {
         const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setMinimumSize(w, h); win.setContentSize(w, h);
       }, [width, height]);
       const dlg = page.locator('#ai-chat'), button = name => dlg.getByRole('button', { name, exact: true }), press = name => button(name).click();
+      const card = dlg.getByRole('heading', { name: 'Check before sending' });
       const says = text => dlg.getByText(text).waitFor(), body = dlg.getByLabel('Exact request'), question = dlg.getByLabel('Question');
       const open = async () => { await page.keyboard.press('F1'); await page.click('#ai-ask'); };
       const shot = async name => { if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-chat-${name}-${width}.png` }); };
@@ -132,7 +197,7 @@ module.exports = test => {
 
       await open(); await says('Set up a provider first');
       assert.equal(await button('Close').count(), 0, 'the dock only collapses');
-      assert.ok(await button('Preview').isDisabled());
+      assert.ok(await button('Send').isDisabled());
       await press('Collapse');
       await page.evaluate(async () => {
         await api.ai.enable(); await api.ai.acceptTerms('local'); await api.ai.acceptTerms('openai');
@@ -141,13 +206,13 @@ module.exports = test => {
           { id: 't4', n: 'Payroll', a: [], sec: { cls: 'restricted' }, x: 0, y: 0 });
       });
       await open();
-      await press('Preview'); await says('Type the model name first.');
+      await press('Send'); await says('Type the model name first.');
       await dlg.getByLabel('Model name').fill('synthetic-model');
-      await press('Preview'); await says('Type a question first.');
+      await press('Send'); await says('Type a question first.');
       assert.strictEqual(await dlg.getByLabel('Mode', { exact: true }).count(), 0);
       for (const text of ['Fix the order table', 'asdf qwer ???', 'Rename Orders', 'Change it please', 'Rename it to Sales', 'Add asdf ???', 'Could you update Orders?']) {
-        await question.fill(text); await press('Preview'); await dlg.getByText('Do you want an answer, or a change to your model?').waitFor({ timeout: 3000 });
-        assert.strictEqual(await button('Send').count(), 0);
+        await question.fill(text); await press('Send'); await dlg.getByText('Do you want an answer, or a change to your model?').waitFor({ timeout: 3000 });
+        assert.strictEqual(await card.isVisible(), false);
       }
       await question.fill('What tables are in the model?');
       const [canvas, dock] = await Promise.all([page.locator('#cv').boundingBox(), dlg.boundingBox()]);
@@ -160,19 +225,18 @@ module.exports = test => {
       assert.strictEqual(await question.inputValue(), 'What tables are in the model?');
 
       // Preview shows the request and sends nothing, even on Enter; Cancel and closing drop it
-      await press('Preview'); await button('Send').waitFor();
+      await press('Send'); await card.waitFor();
       assert.match(await body.textContent(), /Orders.*What tables are in the model/); assert.match(await body.textContent(), /You are a senior data modeller/);
-      await dlg.getByRole('heading', { name: 'Check before sending' }).waitFor();
       await says('To: synthetic-model, on this computer');
       await says('You are asking a question. Your model will not change.');
       const sendBox = await button('Send').boundingBox();
       assert.ok(sendBox.y >= 0 && sendBox.y + sendBox.height <= height, 'Send stays in view during preview');
-      assert.ok(await question.isDisabled());
+      assert.strictEqual(await question.isEditable(), false);
       assert.strictEqual(await dlg.locator('#ai-unclassified').textContent(), 'Included without classification (3 tables): Orders, Customers, <i id="bad">Items</i>');
       await page.keyboard.press('Enter'); await shot('preview');
       await press('Cancel'); await says('Cancelled. Nothing was sent.');
-      await press('Preview'); await button('Send').waitFor(); await page.keyboard.press('Escape');
-      await open(); await press('Cancel'); assert.strictEqual(await button('Send').count(), 0);
+      await press('Send'); await card.waitFor(); await page.keyboard.press('Escape');
+      await open(); await press('Cancel'); assert.strictEqual(await card.isVisible(), false);
 
       // Descriptions: off by default; on sends the one typed in the Dictionary table, not the imported one
       await press('Collapse');
@@ -184,10 +248,10 @@ module.exports = test => {
       await open();
       const share = dlg.getByLabel('Send table and column descriptions typed in DataLabs');
       assert.strictEqual(await share.isChecked(), false);
-      await press('Preview'); await button('Send').waitFor();
+      await press('Send'); await card.waitFor();
       assert.doesNotMatch(await body.textContent(), /Sales orders|Imported text/);
       await press('Cancel'); await share.check();
-      await press('Preview'); await button('Send').waitFor();
+      await press('Send'); await card.waitFor();
       assert.match(await body.textContent(), /Sales orders/);
       assert.doesNotMatch(await body.textContent(), /Imported text/);
       await says('1 not sent: not typed in DataLabs'); await shot('descriptions');
@@ -197,7 +261,7 @@ module.exports = test => {
       // Send: exact bytes, formatted answer, literal HTML and no model change
       const beforeAnswer = await page.evaluate(() => snap());
       fake.script(answer('## Summary\n- **Orders**\n- <b id="bad">First</b> answer\n\n1. Check keys\n2. Check relationships'));
-      await press('Preview'); await button('Send').waitFor();
+      await press('Send'); await card.waitFor();
       const shown = await body.textContent();
       fake.pause();
       await button('Send').dblclick();
@@ -237,31 +301,35 @@ module.exports = test => {
 
       // Cancel while waiting
       fake.reset(); fake.script(hang());
-      await press('Preview'); await press('Send');
+      await press('Send'); // approved scope: one press sends
       for (let i = 0; i < 160 && !fake.count; i++) await new Promise(r => setTimeout(r, 50));
       assert.strictEqual(fake.count, 1);
-      await press('Cancel'); await says('may already have reached the provider');
+      assert.strictEqual(await card.isVisible(), false);
+      await press('Stop'); await says('may already have reached the provider');
+      assert.strictEqual(await question.inputValue(), 'How do keys work?');
 
-      // Back from the chat's own Help: a review keeps Send, and a request in flight keeps Cancel.
+      // Back from the chat's own Help: a review keeps Send, and a request in flight keeps Stop. A new table needs the card again.
       const viaHelp = async () => { await press('Help'); await page.click('#ai-ask'); await page.locator('#hc').waitFor({ state: 'hidden' }); };
       const errors = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').filter(line => JSON.parse(line).event === 'error').length;
       fake.reset(); fake.script(hang());
-      await press('Preview'); await button('Send').waitFor(); await viaHelp();
-      assert.ok(await button('Send').isVisible() && await button('Cancel').isVisible() && await question.isDisabled());
+      await page.evaluate(() => M.e.push({ id: 't5', n: 'Invoices', a: [], x: 0, y: 0 }));
+      await press('Send'); await card.waitFor(); await viaHelp();
+      assert.ok(await button('Send').isVisible() && await button('Cancel').isVisible() && !await question.isEditable());
       await press('Send');
       for (let i = 0; i < 160 && !fake.count; i++) await new Promise(r => setTimeout(r, 50));
       assert.strictEqual(fake.count, 1);
       await viaHelp(); await shot('help-in-flight');
-      assert.ok(await button('Cancel').isVisible() && await question.isDisabled());
+      assert.ok(await button('Stop').isVisible() && !await question.isEditable());
       const before = errors();
-      await press('Cancel'); await press('Collapse');
+      await press('Stop'); await press('Collapse');
       for (let i = 0; i < 100 && errors() === before; i++) await new Promise(r => setTimeout(r, 50));
       assert.strictEqual(errors(), before + 1);
-      await open(); await press('Preview'); await button('Send').waitFor(); await press('Cancel');
+      await page.evaluate(() => M.e.push({ id: 't6', n: 'Shipments', a: [], x: 0, y: 0 }));
+      await open(); await press('Send'); await card.waitFor(); await press('Cancel');
 
       // Another provider: the page says the conversation restarted; with no key main refuses the send
       await dlg.getByLabel('Provider').selectOption('openai');
-      await question.fill('Explain the relationships'); await press('Preview');
+      await question.fill('Explain the relationships'); await press('Send'); await card.waitFor();
       await says('Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.');
       assert.doesNotMatch(await body.textContent(), /What tables are in the model|<\/b> answer/);
       await shot('restart');
@@ -284,18 +352,19 @@ module.exports = test => {
         const dlg = page.locator('#ai-chat'), button = name => dlg.getByRole('button', { name, exact: true });
         await dlg.getByLabel('Model name').fill('synthetic-model');
         await dlg.getByLabel('Question').fill('How do keys work?');
-        await button('Preview').click(); await button('Send').waitFor();
+        const card = dlg.getByRole('heading', { name: 'Check before sending' });
+        await button('Send').click(); await card.waitFor();
         const size = dlg.getByText(/bytes, about .* tokens/);
         const firstLabel = await size.textContent();
         second.script(answer('Answer from the second server'));
         assert.strictEqual((await page.evaluate(port => api.ai.port(port), second.port)).ok, true);
         await button('Send').click();
-        await button('Preview').waitFor();
+        await dlg.getByText(/Not sent\. Send it again\./).waitFor();
         assert.deepStrictEqual([first.connections.length, second.connections.length], [0, 0], 'the stale preview must not dial either server');
-        assert.match(await dlg.textContent(), /Not sent\. Preview the request again\./);
+        assert.match(await dlg.textContent(), /Not sent\. Send it again\./);
         assert.ok(firstLabel.includes(`127.0.0.1:${first.port}`));
 
-        await button('Preview').click(); await button('Send').waitFor();
+        await button('Send').click(); await card.waitFor(); // the new endpoint needs a new check
         assert.ok((await size.textContent()).startsWith(`127.0.0.1:${second.port} · `));
         const body = await dlg.getByLabel('Exact request').textContent();
         assert.deepStrictEqual([first.connections.length, second.connections.length], [0, 0]);
@@ -329,15 +398,14 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       await dlg.getByLabel('Model name').fill('synthetic-model');
       assert.strictEqual(await dlg.getByRole('combobox', { name: 'Mode', exact: true }).count(), 0);
-      const send = dlg.getByRole('button', { name: 'Send', exact: true });
-      const clarify = dlg.getByRole('button', { name: 'Just answer', exact: true });
+      const clarify = dlg.getByRole('button', { name: 'Just answer', exact: true }), card = dlg.getByRole('heading', { name: 'Check before sending' });
       const proposalQuestion = 'Could you rename Orders to Sales without changing its columns?';
       const routes = {};
       for (const text of ['Delete one of the tables', 'Change Orders to something else', proposalQuestion]) {
         await dlg.getByLabel('Question').fill(text);
-        await press('Preview'); await send.or(clarify).waitFor();
-        routes[text] = await send.isVisible() ? await dlg.getByText(/^You are asking /).textContent() : 'Clarify';
-        if (await send.isVisible()) await press('Cancel');
+        await press('Send'); await card.or(clarify).waitFor();
+        routes[text] = await card.isVisible() ? await dlg.getByText(/^You are asking /).textContent() : 'Clarify';
+        if (await card.isVisible()) await press('Cancel');
         assert.strictEqual(fake.connections.length, 0);
         assert.strictEqual(await page.evaluate(() => snap()), before);
       }
@@ -347,21 +415,21 @@ module.exports = test => {
         [proposalQuestion]: 'You are asking for changes. You review them before anything changes.',
       });
       await dlg.getByLabel('Question').fill('Change the table');
-      await press('Preview'); await says('Do you want an answer, or a change to your model?');
-      assert.strictEqual(await dlg.getByRole('button', { name: 'Send', exact: true }).count(), 0);
+      await press('Send'); await says('Do you want an answer, or a change to your model?');
+      assert.strictEqual(await card.isVisible(), false);
       assert.strictEqual(fake.connections.length, 0);
       assert.strictEqual(await page.evaluate(() => snap()), before);
       if (process.env.AI_SHOTS) await dlg.screenshot({ path: `${process.env.AI_SHOTS}/ai-intent-clarify-${width}.png` });
       await press('Suggest changes'); await says('Name the change you want to make, including which table or column to change.');
-      assert.strictEqual(await dlg.getByRole('button', { name: 'Send', exact: true }).count(), 0);
-      await press('Preview'); await press('Just answer'); await says('You are asking a question. Your model will not change.');
+      assert.strictEqual(await card.isVisible(), false);
+      await press('Send'); await press('Just answer'); await says('You are asking a question. Your model will not change.');
       assert.strictEqual(fake.connections.length, 0);
       assert.strictEqual(await page.evaluate(() => snap()), before);
       await press('Cancel');
       const advice = 'Can you change a primary key without breaking foreign keys?';
       const rename = JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'Sales' }]);
       await dlg.getByLabel('Question').fill(advice);
-      await press('Preview'); await dlg.getByRole('button', { name: 'Send', exact: true }).waitFor();
+      await press('Send'); await card.waitFor();
       assert.match(await dlg.textContent(), /You are asking a question\. Your model will not change\./);
       assert.strictEqual(fake.connections.length, 0);
       if (process.env.AI_SHOTS) await dlg.screenshot({ path: `${process.env.AI_SHOTS}/ai-intent-question-${width}.png` });
@@ -369,12 +437,21 @@ module.exports = test => {
       await press('Send'); await says(rename);
       assert.strictEqual(await review.isVisible(), false);
       assert.strictEqual(await page.evaluate(() => snap()), before);
-      const propose = async () => {
+      // Only the first change request shows the card; later ones in the same scope go on one press.
+      const propose = async (first = false) => {
+        const count = fake.count;
         fake.script(answer(rename));
         await dlg.getByLabel('Question').fill(proposalQuestion);
         const unchanged = await page.evaluate(() => snap());
-        await press('Preview'); await says('You are asking for changes. You review them before anything changes.');
-        await press('Send'); await accept.waitFor();
+        await press('Send');
+        if (first) {
+          await says('You are asking for changes. You review them before anything changes.');
+          assert.strictEqual(fake.count, count);
+          await press('Send');
+        }
+        await accept.waitFor();
+        assert.strictEqual(fake.count, count + 1);
+        assert.match(fake.requests.at(-1).body.toString(), /Could you rename Orders to Sales without changing its columns\?/);
         assert.strictEqual(await page.evaluate(() => snap()), unchanged);
       };
 
@@ -394,7 +471,7 @@ module.exports = test => {
 
       // Keyboard dismissal and a page-made click install nothing.
       const rows = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
-      await propose();
+      await propose(true);
       const logged = rows().length;
       await accept.evaluate(b => b.click());
       assert.ok(await review.isVisible());
@@ -414,7 +491,7 @@ module.exports = test => {
       const focusedQuestion = { target: 'Question', ring: true };
       assert.deepStrictEqual({ Reject: rejectFocus, Escape: escapeFocus }, { Reject: focusedQuestion, Escape: focusedQuestion });
       await page.keyboard.press('End'); await page.keyboard.type('!');
-      assert.strictEqual(await question.inputValue(), `${proposalQuestion}!`);
+      assert.strictEqual(await question.inputValue(), '!'); // the sent question is in the thread, not the box
 
       // A model that changed under the review is not overwritten
       await propose();
@@ -463,23 +540,24 @@ module.exports = test => {
       await dlg.getByLabel('Model name').fill('synthetic-model'); await question.fill('Describe the model');
 
       fake.script(hang());
-      await press('Preview'); await press('Send'); await arrived();
+      await press('Send'); await dlg.getByRole('heading', { name: 'Check before sending' }).waitFor(); await press('Send'); await arrived();
       await timedOut.waitFor();
-      assert.ok(await button('Preview').isEnabled() && await question.isEnabled());
-      assert.strictEqual(await button('Cancel').isVisible(), false);
+      assert.ok(await button('Send').isEnabled() && await question.isEditable());
+      assert.strictEqual(await button('Stop').isVisible() || await button('Cancel').isVisible(), false);
       assert.strictEqual(await question.inputValue(), 'Describe the model');
       if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-chat-timed-out.png` });
 
       // Send again, without retyping
       fake.reset(); fake.script(answer('Here is the answer'));
-      await press('Preview'); await press('Send'); await dlg.getByText('Here is the answer').waitFor();
+      await press('Send'); await dlg.getByText('Here is the answer').waitFor(); // approved: one press
+      assert.strictEqual(fake.count, 1);
       assert.match(fake.requests[0].body.toString(), /Describe the model/);
       assert.strictEqual(await timedOut.count(), 0);
 
       // Cancel before the limit: nothing about a timeout once the limit has passed
       fake.reset(); fake.script(hang());
-      await question.fill('What keys does the model use?'); await press('Preview'); await press('Send'); await arrived();
-      await press('Cancel'); await dlg.getByText('may already have reached the provider').waitFor();
+      await question.fill('What keys does the model use?'); await press('Send'); await arrived();
+      await press('Stop'); await dlg.getByText('may already have reached the provider').waitFor();
       await page.waitForTimeout(limit + 1000);
       assert.strictEqual(await timedOut.count(), 0);
       assert.ok(await dlg.getByText('may already have reached the provider').isVisible());
@@ -503,15 +581,15 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const dlg = page.locator('#ai-chat'), question = dlg.getByLabel('Question'), body = dlg.getByLabel('Exact request');
       const button = name => dlg.getByRole('button', { name, exact: true }), press = name => button(name).click();
-      const act = button('Turn into model changes'), review = page.locator('#ai-review');
+      const act = button('Turn into model changes'), review = page.locator('#ai-review'), card = dlg.getByRole('heading', { name: 'Check before sending' });
       const shot = async name => { if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-follow-${name}-${width}.png` }); };
       await dlg.getByLabel('Model name').fill('synthetic-model');
-      await question.fill('Can you add that for me?'); await press('Preview'); // nothing suggested yet
+      await question.fill('Can you add that for me?'); await press('Send'); // nothing suggested yet
       await dlg.getByText('Do you want an answer, or a change to your model?').waitFor();
 
       const asked = 'How should I model an order with several products?';
       fake.script(answer(Array(30).fill('Add an OrderLine table between orders and products.').join('\n\n')));
-      await question.fill(asked); await press('Preview'); await press('Send'); await act.waitFor();
+      await question.fill(asked); await press('Send'); await card.waitFor(); await press('Send'); await act.waitFor();
       const said = dlg.locator('p', { hasText: `You: ${asked}` });
       const [top, box] = await Promise.all([said.boundingBox(), dlg.locator('.ai-chat-content').boundingBox()]);
       assert.ok(top.y >= box.y - 1 && top.y < box.y + box.height, 'the reader starts at their question');
@@ -520,41 +598,46 @@ module.exports = test => {
       // The button writes the message; the draft in the box is left alone, also after a failure
       await question.fill('my unfinished draft');
       fake.script(hang());
-      await act.click(); await button('Send').waitFor();
+      await act.click(); await card.waitFor(); // the first change request is checked
       assert.match(await body.textContent(), /How should I model.*Add an OrderLine table.*Make the change you suggested\./);
-      await dlg.getByText('Your message: “Make the change you suggested.”').waitFor();
+      await dlg.getByText('You: Make the change you suggested.', { exact: true }).waitFor();
       assert.ok(await act.isDisabled());
       await press('Send');
       for (let i = 0; i < 160 && fake.count < 2; i++) await page.waitForTimeout(50);
-      await press('Cancel');
+      await press('Stop');
       assert.strictEqual(await question.inputValue(), 'my unfinished draft');
       assert.ok(await act.isEnabled(), 'the follow-up can be asked again');
       assert.strictEqual(fake.count, 2, 'no resend by itself');
 
       const add = answer(JSON.stringify([{ op: 'addEntity', ref: 'l', n: 'OrderLine' }, { op: 'addAttr', e: 'l', ref: 'id', n: 'line_id', t: 'INT', pk: true }]));
       fake.script(add);
-      await act.click(); await press('Send');
+      await act.click(); // approved now: one press sends
       await review.getByRole('button', { name: 'Accept all (one undo step)' }).click();
       await dlg.getByText('Changes applied.').waitFor();
       await dlg.getByText('Proposed changes: applied.').waitFor();
       assert.strictEqual(await question.inputValue(), 'my unfinished draft');
       assert.strictEqual(await act.count(), 0, 'an applied suggestion is not offered again');
+      assert.strictEqual(fake.count, 3);
       assert.strictEqual(await said.count(), 1); await dlg.getByText('You: Make the change you suggested.').waitFor();
       assert.deepStrictEqual(await page.evaluate(() => M.e.map(e => e.n)), ['Orders', 'OrderLine']);
       await shot('applied');
 
       // Typed follow-up, the same way
       fake.script(answer('You could also add a Product table.'));
-      await question.fill('What else is missing?'); await press('Preview'); await press('Send'); await act.waitFor();
-      await question.fill('Can you add that for me?'); await press('Preview');
+      await question.fill('What else is missing?'); await press('Send'); await act.waitFor(); // includes the accepted table: no new check
+      assert.strictEqual(fake.count, 4);
+      await dlg.getByLabel('Model name').fill('another-model'); // another model name needs the card
+      await question.fill('Can you add that for me?'); await press('Send');
       await dlg.getByText('You are asking for changes. You review them before anything changes.').waitFor();
       assert.match(await body.textContent(), /also add a Product table.*Can you add that for me\?/);
       await press('Cancel');
       assert.strictEqual(await question.inputValue(), 'Can you add that for me?');
+      assert.strictEqual(fake.count, 4);
+      await dlg.getByLabel('Model name').fill('synthetic-model');
 
       // The model moves while advice is pending: that advice is not in history, so "that" has nothing to point at
       fake.pause(); fake.script(answer('Add an Invoice table.'));
-      await question.fill('What about billing?'); await press('Preview'); await press('Send');
+      await question.fill('What about billing?'); await press('Send');
       for (let i = 0; i < 160 && fake.count < 5; i++) await page.waitForTimeout(50);
       const at = await page.locator('#cv g[data-e]').first().boundingBox();
       await page.mouse.move(at.x + 18, at.y + 12); await page.mouse.down();
@@ -562,9 +645,11 @@ module.exports = test => {
       fake.resume();
       await dlg.getByText('The model changed after you asked.').waitFor();
       assert.strictEqual(await act.count(), 0);
-      await question.fill('Can you add that for me?'); await press('Preview');
+      assert.strictEqual(fake.count, 5);
+      await question.fill('Can you add that for me?'); await press('Send');
       await dlg.getByText('Do you want an answer, or a change to your model?').waitFor();
-      assert.ok(await button('Send').isHidden());
+      assert.ok(await card.isHidden());
+      assert.strictEqual(fake.count, 5);
     } finally { await app.close(); await fake.close(); }
   });
 
@@ -591,7 +676,7 @@ module.exports = test => {
       fake.script(answer(JSON.stringify([{ op: 'addEntity', ref: 'p', n: 'Product' },
         { op: 'addAttr', e: 'p', ref: 'id', n: 'product_id', t: 'INT', pk: true }])));
       await dlg.getByLabel('Question').fill('Add Product');
-      await press('Preview'); await press('Send');
+      await press('Send'); await dlg.getByRole('heading', { name: 'Check before sending' }).waitFor(); await press('Send');
       await page.locator('#ai-review').getByRole('button', { name: 'Accept all (one undo step)' }).click();
       await dlg.getByText('Changes applied.').waitFor();
       const [a, b] = await page.evaluate(() => M.e.map(e => {
