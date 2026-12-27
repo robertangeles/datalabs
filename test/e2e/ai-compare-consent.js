@@ -170,7 +170,7 @@ module.exports = test => {
       // DR-17: propose the same replacement twice on the copied public table.
       const state = () => page.evaluate(() => ({ bytes: snap(), hi, hist }));
       const before = await state(), review = page.locator('#ai-review');
-      const question = `Update the description of ${orchard.n}.`, replacement = 'Seasonal picking calendar';
+      const replacement = 'Seasonal picking calendar', question = `Update the description of ${orchard.n} to ${replacement}.`;
       const proposal = JSON.stringify([{ op: 'setEntityDesc', e: 'E2', d: replacement }]);
       await ask(false, question, proposal, chat.getByText('tried to replace a description that was not sent'));
       assert.equal(await review.isVisible(), false);

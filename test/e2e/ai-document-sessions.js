@@ -34,7 +34,6 @@ module.exports = test => {
       const openChat = async () => { await page.keyboard.press('F1'); await page.click('#ai-ask'); };
       const send = async (question, reply, model, { shot, doubleSend = false } = {}) => {
         const connections = fake.connections.length, count = fake.count;
-        await chat.getByLabel('Mode', { exact: true }).selectOption('ask');
         await chat.getByLabel('Model name').fill(model);
         await chat.getByLabel('Question').fill(question);
         assert.equal(await button('Send').isVisible(), false, 'no Send before the full preview');

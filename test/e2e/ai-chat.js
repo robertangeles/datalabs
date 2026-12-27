@@ -110,8 +110,8 @@ module.exports = test => {
       await dlg.getByLabel('Model name').fill('synthetic-model');
       await press('Preview'); await says('Type a question first.');
       assert.strictEqual(await question.getAttribute('rows'), '6');
-      for (const text of ['fix it', 'asdf qwer ???', 'Rename Orders', 'Change it please', 'Rename it to Sales', 'Add asdf ???']) {
-        await question.fill(text); await press('Preview'); await dlg.getByText('Could you clarify').waitFor({ timeout: 3000 });
+      for (const text of ['Fix the order table', 'asdf qwer ???', 'Rename Orders', 'Change it please', 'Rename it to Sales', 'Add asdf ???', 'Could you update Orders?']) {
+        await question.fill(text); await press('Preview'); await dlg.getByText('Do you want an answer, or a change to your model?').waitFor({ timeout: 3000 });
         assert.strictEqual(await button('Send').count(), 0);
       }
       await question.fill('What tables are in the model?');
@@ -271,23 +271,56 @@ module.exports = test => {
       await until(page, () => !!document.getElementById('ai-ask'));
       await page.evaluate(async () => {
         await api.ai.enable(); await api.ai.acceptTerms('local');
-        M.e.push({ id: 't1', n: 'Orders', a: [{ id: 'c1', n: 'order_id', t: 'INT', pk: true }], x: 0, y: 0 }); commit();
+        M.e.push({ id: 't1', n: 'Orders', a: [{ id: 'c1', n: 'order_id', t: 'INT', pk: true }], x: 0, y: 0 },
+          { id: 't2', n: 'Customers', a: [{ id: 'c2', n: 'customer_id', t: 'INT', pk: true }], x: 350, y: 0 }); commit();
       });
       const before = await page.evaluate(() => snap());
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       await dlg.getByLabel('Model name').fill('synthetic-model');
+      assert.strictEqual(await dlg.getByRole('combobox', { name: 'Mode', exact: true }).count(), 0);
+      const send = dlg.getByRole('button', { name: 'Send', exact: true });
+      const clarify = dlg.getByRole('button', { name: 'Just answer', exact: true });
+      const routes = {};
+      for (const text of ['Delete one of the tables', 'Change Orders to something else',
+        'Could you rename Orders to Sales without changing its columns?']) {
+        await dlg.getByLabel('Question').fill(text);
+        await press('Preview'); await send.or(clarify).waitFor();
+        routes[text] = await send.isVisible() ? await dlg.getByText(/^You are asking /).textContent() : 'Clarify';
+        if (await send.isVisible()) await press('Cancel');
+        assert.strictEqual(fake.connections.length, 0);
+        assert.strictEqual(await page.evaluate(() => snap()), before);
+      }
+      assert.deepStrictEqual(routes, {
+        'Delete one of the tables': 'Clarify',
+        'Change Orders to something else': 'Clarify',
+        'Could you rename Orders to Sales without changing its columns?': 'You are asking for changes. You review them before anything changes.',
+      });
+      await dlg.getByLabel('Question').fill('Change the table');
+      await press('Preview'); await says('Do you want an answer, or a change to your model?');
+      assert.strictEqual(await dlg.getByRole('button', { name: 'Send', exact: true }).count(), 0);
+      assert.strictEqual(fake.connections.length, 0);
+      assert.strictEqual(await page.evaluate(() => snap()), before);
+      if (process.env.AI_SHOTS) await dlg.screenshot({ path: `${process.env.AI_SHOTS}/ai-intent-clarify-${width}.png` });
+      await press('Suggest changes'); await says('Name the change you want to make, including which table or column to change.');
+      assert.strictEqual(await dlg.getByRole('button', { name: 'Send', exact: true }).count(), 0);
+      await press('Preview'); await press('Just answer'); await says('You are asking a question. Your model will not change.');
+      assert.strictEqual(fake.connections.length, 0);
+      assert.strictEqual(await page.evaluate(() => snap()), before);
+      await press('Cancel');
       const advice = 'Can you change a primary key without breaking foreign keys?';
       const rename = JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'Sales' }]);
       await dlg.getByLabel('Question').fill(advice);
       await press('Preview'); await dlg.getByRole('button', { name: 'Send', exact: true }).waitFor();
       assert.match(await dlg.textContent(), /You are asking a question\. Your model will not change\./);
+      assert.strictEqual(fake.connections.length, 0);
+      if (process.env.AI_SHOTS) await dlg.screenshot({ path: `${process.env.AI_SHOTS}/ai-intent-question-${width}.png` });
       fake.script(answer(rename)); // even valid proposal JSON is only answer text in Ask
       await press('Send'); await says(rename);
       assert.strictEqual(await review.isVisible(), false);
       assert.strictEqual(await page.evaluate(() => snap()), before);
       const propose = async () => {
         fake.script(answer(rename));
-        await dlg.getByLabel('Question').fill('Rename Orders to Sales');
+        await dlg.getByLabel('Question').fill('Could you rename Orders to Sales without changing its columns?');
         const unchanged = await page.evaluate(() => snap());
         await press('Preview'); await says('You are asking for changes. You review them before anything changes.');
         await press('Send'); await accept.waitFor();
@@ -311,7 +344,7 @@ module.exports = test => {
       await propose();
       await page.evaluate(() => { M.e[0].n = 'Edited'; commit(); });
       await accept.click(); await says('The model changed after this proposal was made. Ask again.');
-      assert.deepStrictEqual(await names(), ['Edited']);
+      assert.deepStrictEqual(await names(), ['Edited', 'Customers']);
       await press('Close'); await page.keyboard.press('Control+z'); await page.keyboard.press('F1'); await page.click('#ai-ask');
 
       // Accept installs what was reviewed, as one undo step, and is logged
@@ -319,7 +352,7 @@ module.exports = test => {
       if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-review-${width}.png` });
       const steps = await page.evaluate(() => hi);
       await accept.click(); await says('Changes applied.');
-      assert.deepStrictEqual(await names(), ['Sales']);
+      assert.deepStrictEqual(await names(), ['Sales', 'Customers']);
       assert.strictEqual(await page.evaluate(() => snap()), before.replace('"Orders"', '"Sales"'));
       assert.strictEqual(await page.evaluate(() => hi), steps + 1);
       await press('Close'); await page.keyboard.press('Control+z');
@@ -392,7 +425,6 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const dlg = page.locator('#ai-chat'), press = name => dlg.getByRole('button', { name, exact: true }).click();
       await dlg.getByLabel('Model name').fill('synthetic-model');
-      await dlg.getByLabel('Mode', { exact: true }).selectOption('propose');
       fake.script(answer(JSON.stringify([{ op: 'addEntity', ref: 'p', n: 'Product' },
         { op: 'addAttr', e: 'p', ref: 'id', n: 'product_id', t: 'INT', pk: true }])));
       await dlg.getByLabel('Question').fill('Add Product');

@@ -1,19 +1,23 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const { cmd, launch, stub, tmp, until } = require('../helpers');
-const { createProvider, dropMidBody, answer } = require('../ai-fakes/provider');
+const { createProvider, dropMidBody, badContentType, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
-  test('ai compare: E8 dropped response shows no answer and allows manual retry', async () => {
+  const partial = 'Interrupted orchard answer';
+  for (const [scenario, response, rejected] of [
+    ['dropped response', dropMidBody(partial), partial],
+    ['wrong Content-Type', badContentType('text/html'), 'wrong type'],
+  ]) test(`ai compare: E8 ${scenario} shows no answer and allows manual retry`, async () => {
     const ud = tmp(), source = path.join(ud, 'source.erm'), dest = path.join(ud, 'destination.erm');
     const table = n => ({ id: n, n, pn: n, x: 0, y: 0, sec: { cls: 'public' }, a: [{ id: `${n}_key`, n: 'fixture_key', t: 'INT', pk: true }] });
     const control = table('FixtureHarbor'), copied = table('FixtureOrchard');
     const model = e => JSON.stringify({ name: 'Compare disconnect fixture', target: 'postgres', e, r: [] });
     fs.writeFileSync(dest, model([control])); fs.writeFileSync(source, model([control, copied]));
-    const partial = 'Interrupted orchard answer', complete = 'Complete orchard answer after retry.';
+    const complete = 'Complete orchard answer after retry.';
     const fake = await createProvider();
     let app;
     try {
-      fake.script(dropMidBody(partial), answer(complete));
+      fake.script(response, answer(complete));
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
@@ -41,7 +45,8 @@ module.exports = test => {
       const question = chat.getByLabel('Question'), prompt = 'Describe the compared model';
       const answers = chat.locator('.ai-answer'), preview = chat.getByLabel('Exact request');
       const audit = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(JSON.parse).filter(row => row.req);
-      const shot = async name => { if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, `e8-disconnect-${name}.png`) }); };
+      const prefix = response.kind === 'drop' ? 'disconnect' : 'content-type';
+      const shot = async name => { if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, `e8-${prefix}-${name}.png`) }); };
       await chat.getByLabel('Model name').fill('synthetic-model'); await question.fill(prompt);
       await button('Preview').click(); await button('Send').waitFor();
       const reviewed = await preview.textContent();
@@ -50,21 +55,22 @@ module.exports = test => {
       await button('Send').click();
       const error = chat.getByText('HTTP request failed', { exact: true });
       await error.waitFor();
-      assert.equal(await answers.count(), 0, 'an interrupted response is not an answer');
-      assert.ok(!(await chat.textContent()).includes(partial), 'partial answer text is not shown');
+      assert.equal(await answers.count(), 0);
+      assert.equal(await page.locator('#ai-review').isVisible(), false);
+      assert.ok(!(await chat.textContent()).includes(rejected), 'rejected answer text is not shown');
       assert.equal(await question.inputValue(), prompt, 'retry retains the question');
       assert.ok(await button('Preview').isEnabled());
       assert.equal(fake.count, 1, 'no automatic retry');
-      const [interrupted] = fake.requests;
-      assert.equal(interrupted.behaviour, 'drop');
-      assert.ok(interrupted.bytesSent > Buffer.byteLength(partial), 'an answer body was sent before the disconnect');
-      assert.deepEqual(interrupted.body, Buffer.from(reviewed));
+      const [first] = fake.requests;
+      assert.equal(first.behaviour, response.kind);
+      if (response.kind === 'drop') assert.ok(first.bytesSent > Buffer.byteLength(partial), 'an answer body was sent before the disconnect');
+      assert.deepEqual(first.body, Buffer.from(reviewed));
       const failed = audit();
       assert.deepEqual(failed.map(row => row.event), ['send', 'error']);
       assert.equal(failed[1].req, failed[0].req);
       assert.equal(failed[1].error, 'server');
       await shot('error');
-      console.log(`E8: Compare copy sent to loopback; interrupted HTTP body (${interrupted.bytesSent} bytes) showed an error with Preview enabled, zero answers, and one correlated audit error=server.`);
+      console.log(`E8: Compare copy sent to loopback; ${scenario} (${response.type || first.bytesSent + ' bytes'}), zero answers or proposals, one correlated audit error=server.`);
 
       await button('Preview').click(); await button('Send').waitFor();
       assert.equal(fake.count, 1, 'retry preview did not send');
@@ -72,6 +78,8 @@ module.exports = test => {
       await button('Send').click();
       await answers.getByText(complete, { exact: true }).waitFor();
       assert.equal(await answers.count(), 1);
+      assert.ok(!(await chat.textContent()).includes(rejected));
+      assert.equal(await page.locator('#ai-review').isVisible(), false);
       assert.equal(await error.count(), 0);
       assert.equal(fake.count, 2);
       assert.equal(fake.requests[1].behaviour, 'answer');
