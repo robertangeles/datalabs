@@ -4,7 +4,16 @@
 // gated: the runner has a presence probe, so a profile may declare the scenario absent. Others are always required.
 const s = (id, shots = [], gated = false) => ({ id, shots, gated });
 module.exports = {
-  PROFILES: ['main', 'preview'],
+  PROFILES: ['main', 'preview', 'demo'],
+  // The single-app demo has Assistant but not the separate Paste SQL prototype.
+  forProfile(profile) {
+    if (profile !== 'demo') return this;
+    const paste = ['home-import', 'import-error-recovery', 'relate-undo-paste-sql', 'undo-chain'];
+    return { ...this, SCENARIOS: this.SCENARIOS.filter(s => !paste.includes(s.id)) };
+  },
+  spec(profile) {
+    return profile === 'demo' ? this.forProfile(profile).SCENARIOS.map(s => ({ ...s, demo: 'required' })) : require('./coverage.json');
+  },
   VIEWPORTS: ['1280x800', '1920x1080'],
   SCENARIOS: [
     s('launch', ['01-launch']),
