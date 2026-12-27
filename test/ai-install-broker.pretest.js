@@ -111,6 +111,25 @@ test('hosted receipts follow each transport write, even before a lost response, 
   assert.deepEqual(receipts, writes);
 });
 
+test('cancel keeps the receipt for a request already written, and adds none for one that was not', async t => {
+  const abort = [new AbortController(), new AbortController()], receipts = [];
+  const r = await rig(t, { send: async (_id, wire) => {
+    const { doc } = JSON.parse(wire.body);
+    if (doc === 'B') wire.onSent(); // written: the receipt is still in flight when the app cancels
+    if (doc !== 'A') abort[doc === 'B' ? 0 : 1].abort();
+    else wire.onSent();
+    return { error: { class: 'server' } };
+  } });
+  r.store.set('openai', KEY);
+  const submit = (doc, signal) => T.profileSend(r.file)('openai', { path: '/v1/chat/completions', body: JSON.stringify({ doc }),
+    onSent: () => receipts.push(doc) }, { value: KEY }, signal);
+  await submit('A');
+  assert.equal((await submit('B', abort[0].signal)).error.class, 'cancelled');
+  assert.deepEqual(receipts, ['A', 'B']);
+  assert.equal((await submit('C', abort[1].signal)).error.class, 'cancelled'); // cancelled before the write
+  assert.deepEqual(receipts, ['A', 'B']);
+});
+
 test('disconnect aborts the send; a stalled client and an oversized request are dropped; concurrency is bounded', async t => {
   let aborted;
   const started = Promise.withResolvers(), r = await rig(t, { readMs: 100, maxConnections: 2,

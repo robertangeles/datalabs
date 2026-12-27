@@ -226,14 +226,21 @@ const BROKER_SOCKET = '/run/adl/host', BROKER_REPLY_MAX = RESPONSE_MAX * 6 + 64 
 const profileAvailable = () => require('node:fs').existsSync(BROKER_SOCKET);
 function brokerCall(request, signal, file = BROKER_SOCKET, onSent) {
   return new Promise(resolve => {
-    let done = false, size = 0, abortListener;
+    let done = false, cancelled = false, size = 0, abortListener;
     const chunks = [], socket = net.createConnection({ path: file });
     const finish = reply => {
       if (done) return;
-      done = true; clearTimeout(timer); abortListener?.[Symbol.dispose](); socket.destroy(); resolve(reply);
+      done = true; clearTimeout(timer); abortListener?.[Symbol.dispose](); socket.destroy();
+      resolve(cancelled ? { error: 'cancelled' } : reply);
     };
-    const timer = setTimeout(() => finish({ error: 'timeout' }), request?.op === 'send' ? TOTAL_MS + 10_000 : 15_000);
-    if (signal) abortListener = addAbortListener(signal, () => finish({ error: 'cancelled' }));
+    let timer = setTimeout(() => finish({ error: 'timeout' }), request?.op === 'send' ? TOTAL_MS + 10_000 : 15_000);
+    if (signal) abortListener = addAbortListener(signal, () => {
+      cancelled = true;
+      if (request?.op !== 'send' || socket.connecting) return finish();
+      // Half-close stops the broker, but a write receipt already on its way must still be read.
+      clearTimeout(timer); timer = setTimeout(finish, 1000);
+      socket.end();
+    });
     socket.on('error', () => finish({ error: 'unreachable' }));
     socket.on('close', () => finish({ error: 'failed' }));
     socket.on('data', chunk => {

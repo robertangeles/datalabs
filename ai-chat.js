@@ -309,7 +309,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     question.focus();
     const r = await call(() => api.ai.send(doc.id, id));
     if (typeof r.answer === 'string' || r.proposalId) recordSent(id); // reply IPC can beat the sent notification
-    sending.delete(id);
+    // Keep the entry: after Cancel the sent notification can still follow this reply.
     if (mine !== step) return;
     stop.textContent = 'Cancel';
     previewId = '';
