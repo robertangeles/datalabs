@@ -51,16 +51,16 @@ async function runSize(W, H, outRoot) {
   async function start() {
     const portFile = path.join(profile, 'DevToolsActivePort');
     fs.rmSync(portFile, { force: true }); // a relaunch must not read the previous port
-    const fd = fs.openSync(path.join(shots, 'app.log'), 'a');
-    app = spawn(EXE, ['--no-sandbox', '--ozone-platform=x11', '--force-device-scale-factor=1', '--force-color-profile=srgb', '--disable-gpu', '--font-render-hinting=none',
+    app = spawn('/bin/bash', [path.join(__dirname, 'electron.sh'), '--no-sandbox', '--ozone-platform=x11', '--force-device-scale-factor=1', '--force-color-profile=srgb', '--disable-gpu', '--font-render-hinting=none',
       // repeatable pixels: no partial repaint or parallel raster, which leave run-dependent anti-aliasing behind
       '--disable-partial-raster', '--num-raster-threads=1', '--disable-skia-runtime-opts', '--disable-threaded-animation', '--disable-checker-imaging', '--disable-lcd-antialiasing',
       '--remote-debugging-port=0', `--window-size=${W},${H}`, ...(demo ? ['-r', '/stub-dialogs.js', '/candidate'] : [])],
-      { env: { ...process.env, ER_USER_DATA: profile, ...(demo && { ARCHOS_AI_PREVIEW: '1', ER_TEST_MSGBOX: '[1]' }) }, stdio: ['ignore', fd, fd] });
-    fs.closeSync(fd);
+      { env: { ...process.env, ER_USER_DATA: profile, ...(demo && { ARCHOS_AI_PREVIEW: '1', ER_TEST_MSGBOX: '[1]' }) }, stdio: 'ignore' });
     app.on('error', e => errors.push(`launch: ${e.message}`)); // the missing port file below then fails the run
     for (let i = 0; i < 300 && !fs.existsSync(portFile); i++) await delay(100);
-    browser = await chromium.connectOverCDP(`http://127.0.0.1:${fs.readFileSync(portFile, 'utf8').split('\n')[0]}`);
+    const port = fs.readFileSync(portFile, { encoding: 'utf8', flag: fs.constants.O_NOFOLLOW }).split('\n')[0];
+    assert.match(port, /^\d{1,5}$/);
+    browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
     const ctx = browser.contexts()[0];
     page = ctx.pages()[0] ?? await ctx.waitForEvent('page');
     page.setDefaultTimeout(8000);
@@ -496,12 +496,14 @@ async function runSize(W, H, outRoot) {
     await scenario('audit-failure', async () => {
       await openPanel();
       const log = path.join(profile, 'ai-audit.jsonl'), n = fake.count;
-      fs.chmodSync(log, 0o400);
+      // Never follow candidate-controlled links into the driver's filesystem.
+      const fd = fs.openSync(log, fs.constants.O_NOFOLLOW);
       try {
+        fs.fchmodSync(fd, 0o400);
         await ask('Explain the model'); await send();
         await chat().getByText(/Not sent. The AI log cannot be written/).last().waitFor();
         assert.equal(fake.count, n, 'sent without an audit record');
-      } finally { fs.chmodSync(log, 0o600); }
+      } finally { fs.fchmodSync(fd, 0o600); fs.closeSync(fd); }
       fake.script('After audit restore');
       await ask('Describe the model'); await send();
       await chat().getByText('After audit restore', { exact: true }).waitFor();

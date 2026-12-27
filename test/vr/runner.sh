@@ -61,7 +61,13 @@ done
 playwright="$policy/../../node_modules/playwright-core"
 [[ -f "$playwright/package.json" ]] || { echo 'VR trusted Playwright dependency missing'; exit 2; }
 
-baselines=${4:-$policy/baselines}
+baselines=$(realpath -m -- "${4:-$policy/baselines}")
+# Private paths must not also appear inside the candidate's read-only tree.
+for private in "$baselines" "$out"; do
+  if [[ "$private/" == "$source/"* || "$source/" == "$private/"* ]]; then
+    echo 'VR candidate and private directories must be separate'; exit 2
+  fi
+done
 baseline_mount=(--dir /baselines)
 if [[ -d "$baselines" ]]; then baseline_mount=(--ro-bind "$baselines" /baselines); fi
 # Freeze the generated root (including an empty /baselines) after mounting writable /out.
