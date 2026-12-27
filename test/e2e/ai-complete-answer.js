@@ -61,6 +61,8 @@ module.exports = test => {
           await opt.getByRole('button', { name: 'OK', exact: true }).click();
           await page.click('#ai-chat-reopen');
           await chat.getByText('The next question starts fresh', { exact: false }).waitFor();
+          if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, 'personality-reset.png') });
+          await partial.getByText('Stopped', { exact: true }).waitFor();
           await button('Collapse').click(); await cmd(page, 'new');
           assert.equal(await original.getAttribute('aria-selected'), 'false');
           await cmd(page, 'askAssistant');

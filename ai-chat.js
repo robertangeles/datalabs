@@ -402,6 +402,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
 
   // The saved Model Personality changed (main already dropped every preview and history): retire ours, keep the thread and the question.
   window.aiPersonalityChanged = () => {
+    stream?.partial?.append(el('b', { textContent: 'Stopped' }));
     step++; previewId = ''; deferred = stream = null;
     stop.textContent = 'Cancel';
     for (const d of docs) if (chats.get(d)?.children.length) chats.get(d).append(el('p', { textContent: 'Model Personality changed. The next question starts fresh; earlier messages are not sent.' }));
