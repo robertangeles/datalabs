@@ -80,7 +80,7 @@ module.exports = test => {
       assert.equal(req, send.req);
       assert.deepEqual(detail, { error: 'auth', http: 401, bytes_in: Buffer.byteLength(JSON.stringify(response)) });
       if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, 'e8-provider-401.png') });
-      await button('Close').click(); await chat.waitFor({ state: 'hidden' });
+      await button('Collapse').click(); await chat.waitFor({ state: 'hidden' });
       console.log('E8: Compare copy reached the loopback provider; recovery advice visible; neither marker nor dummy key in UI/audit; audit error=auth (numeric HTTP status and byte count only).');
     } finally {
       try { await app?.close(); } finally { await fake.close(); }

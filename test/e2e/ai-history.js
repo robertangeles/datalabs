@@ -68,7 +68,7 @@ module.exports = test => {
       assert.deepEqual(fake.requests[0].body, Buffer.from(first));
       for (const marker of [copied, detail, firstQuestion]) assert.ok(first.includes(marker), `turn one includes ${marker}`);
 
-      await button('Close').click();
+      await button('Collapse').click();
       const renamed = 'orchard_stock_ref';
       await page.evaluate(id => openEe(id, 'attrs'), copy.id);
       await page.click('#ee [data-ae="0"]');
@@ -97,7 +97,7 @@ module.exports = test => {
       assert.ok(updated.includes(nextQuestion), 'the request includes the second question');
       assert.ok(!updated.includes(detail), 'the old field marker is absent from the entire request');
       console.log(`T-14: approved wire equals preview; ${renamed} present, ${detail} absent; one prior question and reply retained verbatim, one model context`);
-      await button('Close').click();
+      await button('Collapse').click();
 
       await page.evaluate(id => openEe(id, 'sec'), copy.id);
       await page.selectOption('#ee [data-p="sec.cls"]', 'restricted');

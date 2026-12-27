@@ -51,7 +51,7 @@ module.exports = test => {
         return body;
       };
       await preview(names);
-      await button('Cancel').click(); await button('Close').click();
+      await button('Cancel').click(); await button('Collapse').click();
       await page.evaluate(id => openEe(id, 'sec'), names[1]);
       await page.selectOption('#ee [data-p="sec.cls"]', 'restricted');
       await page.click('#ee-ok'); await page.locator('#ee').waitFor({ state: 'hidden' });

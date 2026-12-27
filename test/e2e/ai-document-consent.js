@@ -47,7 +47,7 @@ module.exports = test => {
           assert.equal(body.includes(model.d), model === doc && (expected || optIn), model.d);
         }
         console.log(`${doc.name}: sharing ${expected}${optIn ? ' -> true' : ''}; own description ${body.includes(doc.d)}, other absent`);
-        await button('Cancel').click(); await button('Close').click();
+        await button('Cancel').click(); await button('Collapse').click();
       };
       await preview(imported, false);
       await switchTab(); await preview(built, false, true);

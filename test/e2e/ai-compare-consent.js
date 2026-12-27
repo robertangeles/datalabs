@@ -51,7 +51,9 @@ module.exports = test => {
       await stub(app, 'showMessageBox', { response: 1 });
       assert.deepEqual(await page.evaluate(() => api.ai.enable()), { ok: true });
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
-      const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
+      const chat = page.locator('#ai-chat');
+      // Scenarios from the undocked Assistant still call this action Close.
+      const button = name => chat.getByRole('button', { name: name === 'Close' ? 'Collapse' : name, exact: true });
       const share = chat.getByLabel('Send table and column descriptions typed in DataLabs');
       const showChat = async () => {
         await page.keyboard.press('F1'); await page.click('#ai-ask');
@@ -161,7 +163,7 @@ module.exports = test => {
       assert.equal(await notice.count(), 0);
       assert.deepEqual(drops(), ['switch_off']);
       console.log('DR-15 on: description and permitted question and answer present; withdrawn turn still absent; no new reset');
-      await button('Close').click();
+      await button('Collapse').click();
       await page.keyboard.press('Control+s'); await until(page, () => !document.title.includes('*'));
       await command('closeModel'); await until(page, f => !docs.some(d => d.path === f), dest);
       await open();
@@ -185,7 +187,7 @@ module.exports = test => {
       await chat.getByText('Rejected. Your model has not changed.').waitFor();
       assert.deepEqual(await state(), before);
       console.log(`DR-17 on: original sent; review showed ${allowed} -> ${replacement}; model and history unchanged through Reject`);
-      await button('Close').click();
+      await button('Collapse').click();
     } finally {
       try { if (app) await app.close(); } finally { await fake.close(); }
     }

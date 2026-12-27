@@ -68,6 +68,10 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     try { return await window().webContents.mainFrame.executeJavaScript('JSON.stringify([curDoc.id, VIEW, editorRevision, snap()])'); }
     catch { return null; }
   };
+  const movedSince = async before => {
+    try { return await window().webContents.mainFrame.executeJavaScript(`aiMovedSince(${JSON.stringify(JSON.parse(before).slice(0, 3))})`) === true; }
+    catch { return false; }
+  };
   const exclusions = new Map(); // voluntary exclusions live only as long as this open document
   const liveModel = async (docId, proposing) => {
     const data = JSON.parse(await window().webContents.mainFrame.executeJavaScript('JSON.stringify([curDoc.id, VIEW, editorRevision, snap(), aiView(M)])'));
@@ -92,7 +96,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
       return sessions.preview(docId, { model, scope: Array.isArray(scope) ? new Set(scope) : scope, provider, modelName, mode, namespace, question, descriptions,
         excludedIds, shareOnce, readLive: excludedIds && (() => liveModel(docId, mode === 'propose')) });
     }),
-    'ai:send': forDoc((docId, { previewId }) => sessions.send(docId, previewId, editorState)),
+    'ai:send': forDoc((docId, { previewId }) => sessions.send(docId, previewId, editorState, movedSince)),
     'ai:acknowledge': forDoc((docId, { previewId }) => sessions.acknowledge(docId, previewId, editorState)),
     'ai:claim': forDoc((docId, { proposalId, model }) => sessions.claim(docId, { proposalId, model })),
     'ai:reject': forDoc((docId, { proposalId }) => sessions.reject(docId, { proposalId })),

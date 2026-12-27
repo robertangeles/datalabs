@@ -31,7 +31,7 @@ module.exports = test => {
       const question = chat.getByLabel('Question'), answers = chat.locator('.ai-answer');
       const error = chat.getByRole('status').filter({ hasText: /^HTTP 500/ });
       const openChat = async () => { await page.keyboard.press('F1'); await page.click('#ai-ask'); await chat.waitFor(); };
-      const closeChat = async () => { await button('Close').click(); await chat.waitFor({ state: 'hidden' }); };
+      const closeChat = async () => { await button('Collapse').click(); await chat.waitFor({ state: 'hidden' }); };
       const shot = async name => { if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, name) }); };
       const tabs = page.locator('#doctabs').getByRole('tab');
       const select = async file => {

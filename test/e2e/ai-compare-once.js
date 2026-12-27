@@ -74,7 +74,7 @@ module.exports = test => {
       expected.e.find(e => e.n === 'Orders').n = 'Sales';
       assert.equal(after, JSON.stringify(expected));
       assert.equal(await page.evaluate(() => hi), steps + 1);
-      await press('Close'); await page.keyboard.press('Control+z');
+      await press('Collapse'); await page.keyboard.press('Control+z');
       assert.equal(await snapshot(), before);
       assert.equal(await page.evaluate(() => hi), steps);
     } finally { if (app) await app.close(); await fake.close(); }

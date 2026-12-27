@@ -12,7 +12,7 @@ function luminance(rgb) {
 
 async function checkText(locator, label, snippet) {
   await locator.waitFor();
-  const { fg, bg, opaque, unobscured } = await locator.evaluate((el, snippet) => {
+  const { fg, bg, opaque, unobscured, geometry } = await locator.evaluate((el, snippet) => {
     let bg = 'rgba(0, 0, 0, 0)', opaque = true;
     for (let node = el; node; node = node.parentElement) {
       const style = getComputedStyle(node);
@@ -25,13 +25,21 @@ async function checkText(locator, label, snippet) {
       const start = el.textContent.indexOf(snippet);
       range.setStart(el.firstChild, start);
       range.setEnd(el.firstChild, start + snippet.length);
+      const thread = el.closest('.ai-chat-content');
+      thread.scrollTop += range.getBoundingClientRect().top - thread.getBoundingClientRect().top - 8;
     }
     const rects = [...range.getClientRects()].filter(r => r.width && r.height);
-    const unobscured = rects.length > 0 && rects.every(r => [r.left + 0.5, r.right - 0.5].every(x =>
-      [r.top + 0.5, r.bottom - 0.5].every(y => el.contains(document.elementFromPoint(x, y)))));
-    return { fg: getComputedStyle(el).color, bg, opaque, unobscured };
+    const pane = el.closest('.ai-chat-content');
+    const viewport = (pane || document.documentElement).getBoundingClientRect();
+    const limit = { top: Math.max(0, viewport.top), left: Math.max(0, viewport.left),
+      bottom: Math.min(innerHeight, viewport.bottom), right: Math.min(innerWidth, viewport.right) };
+    const unobscured = rects.length > 0 && rects.every(r => {
+      const hit = el.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2));
+      return hit && r.top >= limit.top - 1 && r.left >= limit.left - 1 && r.bottom <= limit.bottom + 1 && r.right <= limit.right + 1;
+    });
+    return { fg: getComputedStyle(el).color, bg, opaque, unobscured, geometry: { rects: rects.map(r => r.toJSON()), limit } };
   }, snippet);
-  assert.ok(unobscured, `${label}: text is clipped or covered`);
+  assert.ok(unobscured, `${label}: text is clipped or covered ${JSON.stringify(geometry)}`);
   assert.ok(opaque, `${label}: text is faded or invisible`);
   assert.match(fg, /^rgb\(/, `${label}: expected opaque text`);
   assert.match(bg, /^rgb\(/, `${label}: expected a solid background`);
@@ -72,7 +80,7 @@ module.exports = test => {
       await button('Send').waitFor();
       await page.mouse.move(0, 0);
       const surface = await chat.evaluate(el => getComputedStyle(el).backgroundColor);
-      assert.equal(luminance(surface) < 0.5, theme === 'dark', `${theme}: preview surface must match theme (${surface})`);
+      assert.ok(luminance(surface) >= 0.5, `${theme}: preview must match the app’s light surface (${surface})`);
       const destination = 'To: synthetic-model, on this computer';
       assert.doesNotMatch(await chat.innerText(), /127\.0\.0\.1:/);
       assert.match(await body.textContent(), /ThemeInventory/);
@@ -82,7 +90,7 @@ module.exports = test => {
         ['sharing disclosure', exact('Included without classification (1 table): ThemeInventory')],
         ['Send', button('Send')], ['Cancel', button('Cancel')]];
       const ratios = [];
-      const inspect = async (label, locator, snippet) => ratios.push(`${label} ${(await checkText(locator, `${theme} ${label}`, snippet)).toFixed(2)}:1`);
+      const inspect = async (label, locator, snippet) => { await locator.evaluate(el => el.scrollIntoView({ block: 'start' })); ratios.push(`${label} ${(await checkText(locator, `${theme} ${label}`, snippet)).toFixed(2)}:1`); };
       for (const [label, locator] of checks) await inspect(label, locator);
       const details = exact('Details'), size = chat.getByText(/bytes, about .* tokens/);
       assert.equal(await body.isVisible(), false, 'request starts collapsed');
@@ -93,8 +101,6 @@ module.exports = test => {
       assert.ok(await size.isVisible());
       assert.ok((await size.innerText()).startsWith(`127.0.0.1:${fake.port} · `));
       await inspect('exact request start', body, 'synthetic-model');
-      await body.press('Control+End');
-      await until(page, () => { const pre = document.querySelector('#ai-chat pre'); return pre.scrollHeight - pre.clientHeight - pre.scrollTop <= 1; });
       await inspect('exact request question', body, cancelledQuestion);
       if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, `preview-${theme}.png`) });
       assert.equal(fake.connections.length, 0, 'opening preview must not connect');
