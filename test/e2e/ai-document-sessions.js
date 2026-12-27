@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 const { createAudit } = require('../../ai-audit');
 
@@ -25,6 +25,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port, 'ai.localModel': 'synthetic-model' }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       await stub(app, 'showMessageBox', { response: 1 });
       await until(page, () => !!document.getElementById('ai-ask'));
@@ -36,12 +37,10 @@ module.exports = test => {
         const connections = fake.connections.length, count = fake.count;
         await chat.getByLabel('Model name').fill(model);
         await chat.getByLabel('Question').fill(question);
-        const card = chat.getByRole('heading', { name: 'Check before sending' }), exact = chat.getByLabel('Exact request');
+        const card = chat.getByRole('heading', { name: 'Check before sending' });
         assert.equal(await card.isVisible(), false, 'no card before asking');
         const readExact = async () => {
-          await chat.getByText('Details', { exact: true }).click();
-          await exact.waitFor();
-          const text = await exact.textContent();
+          const text = (await capture()).result.body;
           assert.ok(text.includes(question), 'full request includes the question');
           return text;
         };
@@ -69,7 +68,7 @@ module.exports = test => {
         await replyText.waitFor();
         await button('Send').waitFor();
         assert.equal(await card.isVisible(), false);
-        if (direct) { await button('What was sent').click(); preview = await readExact(); }
+        if (direct) preview = await readExact();
         if (doubleSend) {
           assert.equal(await chat.getByText(`You: ${question}`, { exact: true }).count(), 1, 'A renders one question');
           assert.equal(await replyText.count(), 1, 'A renders one answer');
@@ -121,9 +120,6 @@ module.exports = test => {
       for (const [i, file] of files.entries()) {
         await switchTo(file);
         await openChat();
-        await button('What was sent').click();
-        assert.equal(await chat.getByLabel('Exact request').textContent(), fake.requests[i].body.toString());
-        await button('What was sent').click();
         const shown = await chat.innerText();
         for (const own of [questions[i], answers[i]]) assert.ok(shown.includes(own), `${file} retains ${own}`);
         for (const other of [questions[1 - i], answers[1 - i]]) assert.ok(!shown.includes(other), `${file} must not display ${other}`);

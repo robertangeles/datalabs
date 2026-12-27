@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, answer, status } = require('../ai-fakes/provider');
 
 module.exports = test => {
@@ -21,6 +21,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port, 'ai.localModel': 'synthetic-model' }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       await stub(app, 'showMessageBox', { response: 1 });
       await until(page, () => !!document.getElementById('ai-ask'));
@@ -51,7 +52,7 @@ module.exports = test => {
       const preview = async (text, count) => {
         await question.fill(text);
         await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
-        const wire = await chat.getByLabel('Exact request').textContent();
+        const wire = (await capture()).result.body;
         assert.ok(wire.includes(text));
         assert.equal(fake.count, count, 'Preview alone must not send');
         return wire;
@@ -108,8 +109,7 @@ module.exports = test => {
       const shown = await chat.innerText();
       assert.ok(!shown.includes(maple) && !shown.includes(mapleAnswer), 'A does not show B’s turn');
       assert.deepEqual(fake.requests[2].body, Buffer.from(original), 'retry sends the original bytes again');
-      await button('What was sent').click();
-      assert.equal(await chat.getByLabel('Exact request').textContent(), original);
+      assert.equal((await capture()).result.body, original);
       await unchanged(a);
       await shot('e8-l4-orchid-recovered.png');
       await closeChat(); await checkB('e8-l4-maple-after-retry.png');

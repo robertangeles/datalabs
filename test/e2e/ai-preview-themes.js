@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { launch, stub, tmp, until } = require('../helpers');
+const { launch, stub, tmp, until, trackAiPreviews } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 // These preview surfaces have solid colours. Check the first opaque background
@@ -10,9 +10,9 @@ function luminance(rgb) {
     (n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4), 0);
 }
 
-async function checkText(locator, label, snippet) {
+async function checkText(locator, label) {
   await locator.waitFor();
-  const { fg, bg, opaque, unobscured, geometry } = await locator.evaluate((el, snippet) => {
+  const { fg, bg, opaque, unobscured, geometry } = await locator.evaluate(el => {
     let bg = 'rgba(0, 0, 0, 0)', opaque = true;
     for (let node = el; node; node = node.parentElement) {
       const style = getComputedStyle(node);
@@ -21,13 +21,6 @@ async function checkText(locator, label, snippet) {
     }
     const range = document.createRange();
     range.selectNodeContents(el);
-    if (snippet) {
-      const start = el.textContent.indexOf(snippet);
-      range.setStart(el.firstChild, start);
-      range.setEnd(el.firstChild, start + snippet.length);
-      const thread = el.closest('.ai-chat-content');
-      thread.scrollTop += range.getBoundingClientRect().top - thread.getBoundingClientRect().top - 8;
-    }
     const rects = [...range.getClientRects()].filter(r => r.width && r.height);
     const pane = el.closest('.ai-chat-content');
     const viewport = (pane || document.documentElement).getBoundingClientRect();
@@ -38,7 +31,7 @@ async function checkText(locator, label, snippet) {
       return hit && r.top >= limit.top - 1 && r.left >= limit.left - 1 && r.bottom <= limit.bottom + 1 && r.right <= limit.right + 1;
     });
     return { fg: getComputedStyle(el).color, bg, opaque, unobscured, geometry: { rects: rects.map(r => r.toJSON()), limit } };
-  }, snippet);
+  });
   assert.ok(unobscured, `${label}: text is clipped or covered ${JSON.stringify(geometry)}`);
   assert.ok(opaque, `${label}: text is faded or invisible`);
   assert.match(fg, /^rgb\(/, `${label}: expected opaque text`);
@@ -56,6 +49,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud }, args: ['--force-device-scale-factor=1'] });
       app = started.app;
+      const preview = await trackAiPreviews(app);
       const { page } = started;
       page.setDefaultTimeout(8000);
       await app.evaluate(({ BrowserWindow }) => {
@@ -73,7 +67,7 @@ module.exports = test => {
       const card = chat.getByRole('heading', { name: 'Check before sending' });
       const exact = text => chat.getByText(text, { exact: true });
       const button = name => chat.getByRole('button', { name, exact: true });
-      const question = chat.getByLabel('Question'), body = chat.getByLabel('Exact request');
+      const question = chat.getByLabel('Question');
       const cancelledQuestion = 'What is in the synthetic inventory?';
       await chat.getByLabel('Model name').fill('synthetic-model');
       await question.fill(cancelledQuestion);
@@ -84,31 +78,25 @@ module.exports = test => {
       assert.ok(luminance(surface) >= 0.5, `${theme}: preview must match the app’s light surface (${surface})`);
       const destination = 'To: synthetic-model, on this computer';
       assert.doesNotMatch(await chat.innerText(), /127\.0\.0\.1:/);
-      assert.match(await body.textContent(), /ThemeInventory/);
-      assert.ok((await body.textContent()).includes(cancelledQuestion));
+      const first = await preview();
+      assert.equal(first.request.mode, 'ask');
+      assert.equal(first.result.localEndpoint, `127.0.0.1:${fake.port}`);
+      assert.match(first.result.body, /ThemeInventory/);
+      assert.ok(first.result.body.includes(cancelledQuestion));
       const checks = [['destination', exact(destination)], ['sharing heading', exact('Check before sending')],
-        ['intent', exact('You are asking a question. Your model will not change.')],
         ['sharing disclosure', exact('Included without classification (1 table): ThemeInventory')],
         ['Send', button('Send')], ['Cancel', button('Cancel')]];
       const ratios = [];
-      const inspect = async (label, locator, snippet) => { await locator.evaluate(el => el.scrollIntoView({ block: 'start' })); ratios.push(`${label} ${(await checkText(locator, `${theme} ${label}`, snippet)).toFixed(2)}:1`); };
+      const inspect = async (label, locator) => { await locator.evaluate(el => el.scrollIntoView({ block: 'start' })); ratios.push(`${label} ${(await checkText(locator, `${theme} ${label}`)).toFixed(2)}:1`); };
       for (const [label, locator] of checks) await inspect(label, locator);
-      const details = exact('Details'), size = chat.getByText(/bytes, about .* tokens/);
-      assert.equal(await body.isVisible(), false, 'request starts collapsed');
-      assert.equal(await size.isVisible(), false);
-      await inspect('Details', details);
-      if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, `summary-${theme}.png`) });
-      await details.click();
-      assert.ok(await size.isVisible());
-      assert.ok((await size.innerText()).startsWith(`127.0.0.1:${fake.port} · `));
-      await inspect('exact request start', body, 'synthetic-model');
-      await inspect('exact request question', body, cancelledQuestion);
+      assert.equal(await exact('Details').count(), 0);
+      assert.equal(await chat.getByLabel('Exact request').count(), 0);
+      assert.doesNotMatch(await chat.innerText(), /You are asking|bytes, about .* tokens/);
       if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, `preview-${theme}.png`) });
       assert.equal(fake.connections.length, 0, 'opening preview must not connect');
       await button('Cancel').click();
       await exact('Cancelled. Nothing was sent.').waitFor();
       assert.equal(await card.count(), 0);
-      assert.equal(await body.isVisible(), false);
       assert.equal(fake.connections.length, 0, 'Cancel must not connect');
       assert.equal(fake.count, 0, 'Cancel must not send');
 
@@ -118,22 +106,17 @@ module.exports = test => {
       await question.fill('Which tables should I review?');
       await button('Send').click();
       await card.waitFor();
-      assert.equal(await body.isVisible(), false, 'new review resets Details');
-      const shown = await body.textContent();
+      const shown = (await preview()).result.body;
       fake.pause();
       await button('Send').click();
       await exact('Waiting for synthetic-model…').waitFor();
-      // The card closes on Send; the line keeps the count and What was sent reopens the summary.
-      await chat.getByText('On this computer · last sent 1 object, 1 unclassified table').waitFor();
       assert.equal(await card.count(), 0);
-      await button('What was sent').click();
-      await exact('Included without classification (1 table): ThemeInventory').waitFor();
-      if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, `sent-${theme}.png`) });
-      await details.click();
-      assert.doesNotMatch(await chat.innerText(), /Check before sending|Nothing is sent|will be sent/);
+      assert.equal(await button('What was sent').count(), 0);
+      assert.doesNotMatch(await chat.innerText(), /Check before sending|Nothing is sent|will be sent|last sent/);
       if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, `waiting-${theme}.png`) });
       fake.resume();
       await exact('Synthetic control reply.').waitFor();
+      await exact('Assistant · synthetic-model').waitFor();
       assert.equal(fake.count, 1, 'only the explicitly sent control reached the provider');
       assert.deepEqual(fake.requests[0].body, Buffer.from(shown));
       assert.ok(!fake.requests[0].body.includes(cancelledQuestion));

@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
@@ -15,6 +15,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud, ER_TEST_IPC_DELAY: JSON.stringify(queued ? { [channel]: 'gate' } : {}) } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
@@ -97,8 +98,7 @@ module.exports = test => {
         await question.fill(followUp);
         await button('Send').click(); // Maple's scope is approved: one press sends
         await chat.getByText(mapleKeys, { exact: true }).waitFor();
-        await button('What was sent').click();
-        const exact = await chat.getByLabel('Exact request').textContent();
+        const exact = (await capture()).result.body;
         assert.equal(fake.count, 3);
         const wire = fake.requests[2].body.toString();
         assert.equal(wire, exact);

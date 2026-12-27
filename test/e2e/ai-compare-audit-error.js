@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, status, answer } = require('../ai-fakes/provider');
 const { createAudit } = require('../../ai-audit');
 
@@ -21,6 +21,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       await stub(app, 'showOpenDialog', { canceled: false, filePaths: [dest] });
       await cmd(page, 'open'); await until(page, file => cur === file, dest);
@@ -43,13 +44,13 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       const preview = async () => {
-        await button('Send').click(); await button('Send').waitFor();
-        return chat.getByLabel('Exact request').textContent();
+        await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+        return (await capture()).result.body;
       };
       await chat.getByLabel('Model name').fill(providerModel);
       await chat.getByLabel('Question').fill(prompt);
       const log = path.join(ud, 'ai-audit.jsonl');
-      await run({ page, fake, chat, button, preview, log, copied: copied.n });
+      await run({ page, fake, chat, button, preview, capture, log, copied: copied.n });
     } finally {
       try { await app?.close(); } finally { await fake.close(); }
     }
@@ -92,7 +93,7 @@ module.exports = test => {
   });
 
   test('ai compare: E8 error audit preserves distinct failure and retry records', () =>
-    afterCompare(async ({ fake, chat, button, preview, log, copied }) => {
+    afterCompare(async ({ fake, chat, button, preview, capture, log, copied }) => {
       const diagnostic = 'AUDIT_SYNTHETIC_500_BODY', reply = 'AUDIT_SYNTHETIC_RETRY_ANSWER';
       const body = { error: { message: diagnostic } };
       fake.script(status(500, body), answer(reply));
@@ -123,8 +124,7 @@ module.exports = test => {
       await button('Send').click(); // same approved destination and content: one press sends once
       await chat.getByText(reply, { exact: true }).waitFor();
       assert.equal(fake.count, 2);
-      await button('What was sent').click();
-      assert.equal(await chat.getByLabel('Exact request').textContent(), reviewed, 'retry holds the same model and prompt');
+      assert.equal((await capture()).result.body, reviewed, 'retry holds the same model and prompt');
       assert.equal(fake.requests[1].body.toString(), reviewed);
       const finalAudit = readAudit();
       assertNoContent(finalAudit);

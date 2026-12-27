@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, answer, status } = require('../ai-fakes/provider');
 const { createTlsProvider } = require('../ai-fakes/tls-provider');
 
@@ -21,6 +21,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': local.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app;
+      const capture = await trackAiPreviews(app);
       const { page } = started;
       page.setDefaultTimeout(8000);
       await stub(app, 'showMessageBox', { response: 1 });
@@ -67,7 +68,7 @@ module.exports = test => {
         await chat.getByLabel('Question').fill(question);
         await button(chat, 'Send').click();
         await card.waitFor();
-        return chat.getByLabel('Exact request').textContent();
+        return (await capture()).result.body;
       };
       const firstQuestion = 'What does the Spring Orchard model represent?';
       const firstAnswer = 'The Spring Orchard model represents fruit inventory.';
@@ -234,7 +235,8 @@ module.exports = test => {
         };
         await button(chat, 'Collapse').click();
         await open('#ai-ask');
-        assert.equal(await chat.getByLabel('Exact request').textContent(), second, 'ordinary reopen preserves the preview');
+        await card.waitFor();
+        assert.equal((await capture()).result.body, second, 'ordinary reopen preserves the preview');
         await shot('before');
         await useLocal();
         assert.equal(await pick.inputValue(), 'local', 'the explicit Local choice replaces the waiting Cloud preview');

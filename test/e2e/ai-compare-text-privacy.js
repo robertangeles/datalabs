@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider } = require('../ai-fakes/provider');
 const { REGISTER } = require('../../ai-payload');
 const { descMark } = require('../../model');
@@ -22,6 +22,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app;
+      const capture = await trackAiPreviews(app);
       const { page } = started;
       page.setDefaultTimeout(8000);
       await stub(app, 'showOpenDialog', { canceled: false, filePaths: [dest] });
@@ -48,14 +49,12 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
-      const share = chat.getByLabel('Send table and column descriptions typed in DataLabs');
-      assert.equal(await share.isChecked(), false);
       await chat.getByLabel('Model name').fill('synthetic-model');
       await chat.getByLabel('Question').fill('List the tables and their relationships.');
       for (const descriptions of [false, true]) {
-        await share.setChecked(descriptions);
-        await button('Send').click(); await button('Send').waitFor();
-        const bytes = await chat.getByLabel('Exact request').textContent();
+        await capture(descriptions ? { descriptions: true } : {});
+        await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+        const bytes = (await capture()).result.body;
         const mode = `descriptions ${descriptions ? 'on' : 'off'}`;
         for (const marker of [bn, d]) assert.ok(!bytes.includes(marker), `${mode} leaked ${marker}`);
         const user = JSON.parse(bytes).messages.find(message => message.role === 'user').content;

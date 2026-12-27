@@ -1,6 +1,6 @@
 // Guide me: one step at a time beside the diagram, with Next, Skip, Stop and Back. Preview launch only.
 const assert = require('assert'), fs = require('fs'), path = require('path');
-const { launch, stub, tmp, until } = require('../helpers');
+const { launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
@@ -47,6 +47,7 @@ module.exports = test => {
     fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
     const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1' } });
     try {
+      const capture = await trackAiPreviews(app);
       await stub(app, 'showMessageBox', { response: 1 });
       await until(page, () => !!document.getElementById('ai-guide'));
       await page.evaluate(async () => { await api.ai.enable(); await api.ai.acceptTerms('local'); });
@@ -101,9 +102,10 @@ module.exports = test => {
       await page.locator('#ai-chat-reopen').click();
       assert.strictEqual(await question.inputValue(), draft);
       await dlg.getByLabel('Model name').fill('synthetic-model');
-      await press('Send'); await dlg.getByRole('heading', { name: 'Check before sending' }).waitFor();
-      await dlg.getByText('You are asking a question. Your model will not change.', { exact: true }).waitFor();
-      const shown = await dlg.getByLabel('Exact request').textContent();
+      const card = dlg.getByRole('heading', { name: 'Check before sending' });
+      await press('Send'); await card.waitFor();
+      const { request, result: { body: shown } } = await capture();
+      assert.equal(request.mode, 'ask');
       assert.match(shown, /Find the entities.*We sell books to customers\./);
       assert.strictEqual(fake.connections.length, 0); await shot('ask');
       fake.script(answer('Start with Customer and Book.'));
@@ -115,7 +117,9 @@ module.exports = test => {
       await guide('Suggest changes');
       fake.script(answer(JSON.stringify([{ op: 'addEntity', ref: 'c', n: 'Customer' }, { op: 'addAttr', e: 'c', ref: 'c1', n: 'Name', t: 'VARCHAR(80)' },
         { op: 'addEntity', ref: 'b', n: 'Book' }, { op: 'addAttr', e: 'b', ref: 'b1', n: 'Title', t: 'VARCHAR(200)' }])));
-      await press('Send'); await dlg.getByText('You are asking for changes. You review them before anything changes.', { exact: true }).waitFor(); await press('Send');
+      await press('Send'); await card.waitFor();
+      assert.equal((await capture()).request.mode, 'propose');
+      await press('Send');
       const accept = page.locator('#ai-review').getByRole('button', { name: 'Accept all (one undo step)' });
       await accept.waitFor(); await shot('review');
       assert.strictEqual(await page.evaluate(() => snap()), before);

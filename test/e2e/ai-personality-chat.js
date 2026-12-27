@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
@@ -13,6 +13,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port, 'ai.localModel': 'synthetic-model' }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       await until(page, () => !!document.getElementById('ai-ask'));
       await stub(app, 'showMessageBox', { response: 1 });
@@ -31,9 +32,7 @@ module.exports = test => {
       const role = (scope, type, name) => scope.getByRole(type, { name, exact: true });
       const press = name => role(chat, 'button', name).click();
       const question = chat.getByLabel('Question', { exact: true }), send = role(chat, 'button', 'Send');
-      const exact = chat.getByLabel('Exact request', { exact: true });
       const card = chat.getByRole('heading', { name: 'Check before sending' });
-      const details = chat.locator('details', { has: page.getByLabel('Exact request', { exact: true }) });
       const traffic = n => assert.deepEqual([fake.count, fake.connections.length], [n, n], 'only confirmed previews reach the provider');
       async function save(text, fromPreview = false) {
         if (fromPreview) await press('Edit Model Personality');
@@ -47,10 +46,10 @@ module.exports = test => {
         await role(opt, 'button', 'OK').click(); await opt.waitFor({ state: 'hidden' });
       }
       async function preview(text, preference, history = []) {
-        await press('Send'); await card.waitFor(); await details.getByText('Details', { exact: true }).click();
-        const disclosure = details.getByText(preference, { exact: true });
-        await disclosure.waitFor(); assert.equal(await disclosure.textContent(), preference);
-        const bytes = await exact.textContent(), messages = JSON.parse(bytes).messages, current = messages.at(-1);
+        await press('Send'); await card.waitFor();
+        const { result } = await capture();
+        assert.equal(result.personality, preference);
+        const bytes = result.body, messages = JSON.parse(bytes).messages, current = messages.at(-1);
         assert.ok(!bytes.includes('DoNotShareFixture'), 'excluded structure stays out');
         assert.equal(current.role, 'user'); assert.ok(current.content.includes(text));
         const section = current.content.split(/(?:^|\n)Model Personality:?\n\n?/);
@@ -100,8 +99,7 @@ module.exports = test => {
       assert.deepEqual(await state(), before); traffic(3);
       await save(''); await page.click('#ai-chat-reopen'); await reply(a2).waitFor();
       await question.fill(q1); await press('Send'); await card.waitFor();
-      await details.getByText('Details', { exact: true }).click();
-      const resetBytes = await exact.textContent();
+      const resetBytes = (await capture()).result.body;
       assert.equal(JSON.parse(resetBytes).messages.length, 2, 'reset starts with no earlier turns');
       for (const old of ['Model Personality', 'harbor', q2]) assert.ok(!resetBytes.includes(old));
       fake.script(reflect); await approve(resetBytes, reply('No preference.'), 4);

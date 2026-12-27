@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
@@ -15,6 +15,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       await stub(app, 'showOpenDialog', { canceled: false, filePaths: [dest] });
       await cmd(page, 'open'); await until(page, file => cur === file, dest);
@@ -53,7 +54,7 @@ module.exports = test => {
         }
         await result.waitFor();
         assert.equal(fake.count, count + 1);
-        const preview = await chat.getByLabel('Exact request').textContent();
+        const preview = (await capture()).result.body;
         assert.match(preview, /FixtureOrders/);
         assert.doesNotMatch(preview, /FixtureHeld/);
         assert.deepEqual(fake.requests.at(-1).body, Buffer.from(preview));
