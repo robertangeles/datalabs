@@ -10,7 +10,7 @@ test('dormant: no page or Help index reaches the articles', () => {
 
 test('labels, F10 local wording and data scope match the code; no Cloud probe or secrets', () => {
   const ui = src('ai-first-run.js') + src('ai-setup.js');
-  for (const label of ['Local', 'Cloud', 'Continue', 'Cancel', 'Turn on', 'Accept', 'Find models', 'Save model']) {
+  for (const label of ['Local', 'Cloud', 'Continue', 'Cancel', 'Turn on', 'Accept', 'Find models', 'Use this model', 'Try again', 'Advanced']) {
     assert.ok(all.includes(`**${label}`) && ui.includes(`'${label}'`), label);
   }
   for (const line of PROVIDER_TERMS.local.text.split('\n')) assert.ok(all.includes(line), line);

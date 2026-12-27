@@ -117,8 +117,9 @@ async function checkKeyringRefusal({ app, page, ud, fake }) {
   await press('Back');
   await setup.getByText('Use a local model server without an API key.', { exact: true }).waitFor();
   await press('Local'); await press('Continue');
-  await setup.getByText('Data terms accepted for the local model. No connection was made.', { exact: true }).waitFor();
+  await setup.getByText('Data terms accepted for the local model.', { exact: true }).waitFor();
   assert.equal(await key.count(), 0);
+  await setup.getByText('Advanced', { exact: true }).click();
   await setup.getByLabel('Local port').fill(String(fake.port)); await press('Save port');
   await setup.getByText('Local port saved.', { exact: true }).waitFor();
   await setup.getByLabel('Local model name').fill('synthetic-model'); await press('Save model');

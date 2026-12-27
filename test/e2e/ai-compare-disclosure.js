@@ -98,7 +98,7 @@ module.exports = test => {
       await openHelp('ai-open');
       const acknowledgedAfter = Date.now();
       await continueLocal();
-      await setup.getByText('Data terms accepted for the local model. No connection was made.', { exact: true }).waitFor();
+      await setup.getByText('Data terms accepted for the local model.', { exact: true }).waitFor();
       const shown = await dialogs(), disclosure = shown[1];
       assert.deepEqual(shown.map(d => d.message), ['Turn on AI Assistant?', 'Turn on AI Assistant?', 'Accept the data terms for local?']);
       assert.deepEqual(disclosure, dismissed[0]);

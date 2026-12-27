@@ -152,4 +152,13 @@ async function localModels(config, signal) {
     return { models: [...new Set(data.map(row => row?.id).filter(selectableModel))].slice(0, 100) };
   } catch { return { error: 'The local server did not return an OpenAI-compatible model list.' }; }
 }
-module.exports = { send, localModels };
+async function testLocalModel(config, model, signal) {
+  const body = JSON.stringify({ model, messages: [{ role: 'user', content: 'Reply OK.' }], max_tokens: 16, stream: false });
+  const reply = await send('local', { path: TARGETS.local.path, body }, undefined, signal, config);
+  try {
+    const message = JSON.parse(reply.bodyText).choices?.[0]?.message;
+    // A reasoning model can spend the entire short probe budget before emitting visible content.
+    return reply.status === 200 && [message?.content, message?.reasoning_content].some(text => typeof text === 'string' && !!text.trim());
+  } catch { return false; }
+}
+module.exports = { send, localModels, testLocalModel };

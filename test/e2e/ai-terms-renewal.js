@@ -58,7 +58,7 @@ module.exports = test => {
       await setup.getByText(terms(41).text, { exact: true }).waitFor();
       noSend(0);
       await setup.getByRole('button', { name: 'Continue', exact: true }).click();
-      await setup.getByText('Data terms accepted for the local model. No connection was made.').waitFor();
+      await setup.getByText('Data terms accepted for the local model.', { exact: true }).waitFor();
       await setup.getByRole('button', { name: 'Close', exact: true }).click();
       const initial = saved();
       assert.deepEqual(initial, { version: 41, ts: new Date(initial.ts).toISOString() });

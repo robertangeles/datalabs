@@ -3,7 +3,7 @@ const AI_HOSTED = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google', 
 const AI_UNSAVED = 'AI Assistant is off until you close DataLabs, but that could not be saved. Choose Turn off to try again.';
 const AI_RESTARTED = 'Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.';
 
-function createAiFirstRun(root, { ai, cards, previous = '', using = '', localModel = '', on = false, unsaved = false, done = () => {} }) {
+function createAiFirstRun(root, { ai, cards, previous = '', using = '', localModel = '', on = false, unsaved = false, done = () => {}, useLocal = () => {} }) {
   const node = (tag, text = '', props = {}) => Object.assign(root.ownerDocument.createElement(tag), { textContent: text }, props);
   const status = node('p'), notice = node('p'), body = node('div');
   for (const el of [status, notice]) el.setAttribute('role', 'status');
@@ -56,11 +56,9 @@ function createAiFirstRun(root, { ai, cards, previous = '', using = '', localMod
     let savedPort = 0, revision = 0;
     const port = node('input', '', { inputMode: 'numeric', ariaLabel: 'Local port', placeholder: 'Local port' });
     const model = node('input', '', { ariaLabel: 'Local model name', placeholder: 'Type a model name', value: localModel });
-    const pick = node('select', '', { ariaLabel: 'Discovered local models', disabled: true });
-    const connection = node('p', 'Connection not checked.');
-    connection.setAttribute('role', 'status');
-    const reset = () => { revision++; pick.disabled = true; pick.replaceChildren(node('option', 'No models loaded', { value: '' })); connection.textContent = 'Connection not checked.'; };
-    reset();
+    const pick = group('Local models'), legend = pick.firstChild;
+    const connection = node('div', '', { role: 'status' });
+    const reset = () => { revision++; pick.hidden = use.hidden = true; pick.replaceChildren(legend); connection.textContent = ''; };
     port.oninput = reset;
     const savePort = async () => {
       const value = /^\d{1,5}$/.test(port.value) ? Number(port.value) : -1;
@@ -70,27 +68,58 @@ function createAiFirstRun(root, { ai, cards, previous = '', using = '', localMod
       }
     };
     port.onkeydown = enter(savePort);
-    void call(() => ai.port()).then(r => { savedPort = r.port || 0; if (!port.value && savedPort) port.value = String(savedPort); });
-    const check = button('Find models', async () => {
-      if (!savedPort || Number(port.value) !== savedPort) { connection.textContent = 'Save the local port before checking.'; return; }
+    const find = async () => {
+      if (Number(port.value) !== savedPort) { connection.textContent = 'Save the local port before checking.'; return; }
       reset(); const mine = revision;
-      check.disabled = true; connection.textContent = 'Checking the configured local server…';
+      check.disabled = true; connection.textContent = 'Looking for local models…';
       const reply = await call(() => ai.localModels());
-      check.disabled = false;
+      check.disabled = false; check.textContent = 'Find models';
       if (mine !== revision) return;
       const models = reply.models || [];
-      pick.replaceChildren(node('option', 'Choose a discovered model…', { value: '' }), ...models.map(value => node('option', value, { value })));
-      pick.disabled = !models.length;
-      connection.textContent = reply.error || (!reply.models ? 'Connection check failed.' : models.length ? 'Connected. Choose a model or enter its name.' : 'Connected, but no usable models were listed. Enter the name manually.');
+      if (!models.length) {
+        check.textContent = 'Try again';
+        connection.replaceChildren(node('strong', 'No local model found'), node('p', 'Start your local model app (for example Ollama or Unsloth Studio), load a model, then try again.'));
+        return;
+      }
+      pick.append(...models.map(value => {
+        const label = node('label', '', { style: 'display:block;overflow-wrap:anywhere' });
+        label.append(node('input', '', { type: 'radio', name: 'ai-local-choice', value, checked: models.length === 1 }), ` ${value}`);
+        return label;
+      }));
+      pick.hidden = use.hidden = false; use.disabled = models.length !== 1;
+      connection.textContent = 'The test sends no model data.';
+    };
+    const check = button('Find models', find);
+    const use = button('Use this model', async () => {
+      const value = pick.querySelector(':checked')?.value, mine = revision;
+      if (!value) return;
+      use.disabled = check.disabled = pick.disabled = advanced.inert = true;
+      connection.textContent = `Testing ${value}…`;
+      const reply = await call(() => ai.useLocalModel(value));
+      use.disabled = check.disabled = pick.disabled = advanced.inert = false;
+      if (mine !== revision || !settings.isConnected || !root.closest('dialog')?.open) return;
+      if (reply.ok) { localModel = value; useLocal(); }
+      else connection.textContent = reply.error === 'The local model did not answer.'
+        ? `${value} did not answer. Wait for it to finish loading, then try again.` : reply.error || 'The test could not finish. Try again.';
     });
-    pick.onchange = () => { if (pick.value) model.value = pick.value; };
+    pick.onchange = () => { use.disabled = false; };
     const saveModel = async () => {
       if (!savedPort || Number(port.value) !== savedPort) { status.textContent = 'Save the local port first.'; return; }
       const value = model.value.trim();
       if (await say(() => ai.localModel(value), 'Local model saved.', 'The model was not saved.')) localModel = value;
     };
     model.onkeydown = enter(saveModel);
-    return group('Local · 127.0.0.1', port, button('Save port', savePort), check, connection, pick, model, button('Save model', saveModel));
+    const advanced = node('details');
+    advanced.append(node('summary', 'Advanced'), port, button('Save port', savePort), model, button('Save model', saveModel));
+    const settings = group('Model on this computer', connection, pick, check, use, advanced);
+    reset(); check.disabled = true;
+    void call(() => ai.port()).then(r => {
+      savedPort = r.port || 0;
+      if (!port.value && savedPort) port.value = String(savedPort);
+      check.disabled = false;
+      if (!savedPort && settings.isConnected && root.closest('dialog')?.open) void find();
+    });
+    return settings;
   }
 
   function cloudSettings(id) {
@@ -147,8 +176,11 @@ function createAiFirstRun(root, { ai, cards, previous = '', using = '', localMod
     on = true;
     if ((await call(() => ai.acceptTerms(id))).ok !== true) return start(`AI Assistant is on, but the data terms for ${name} were not accepted.`);
     using = id;
-    body.replaceChildren(id === 'local' ? localSettings() : cloudSettings(id), button('Back', () => start()), turn(), clear());
-    status.textContent = `Data terms accepted for ${name}. No connection was made.`;
+    body.replaceChildren(id === 'local' ? localSettings() : cloudSettings(id), button('Back', () => {
+      if (id === 'local') void call(() => ai.cancelLocalCheck());
+      start();
+    }), turn(), clear());
+    status.textContent = `Data terms accepted for ${name}.${id === 'local' ? '' : ' No connection was made.'}`;
     if (previous && previous !== id) notice.textContent = AI_RESTARTED;
     done(id);
   }
