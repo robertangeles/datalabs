@@ -53,7 +53,7 @@ async function openPair({ page, app, log }, excludeFirstTable = false) {
 }
 
 module.exports = test => {
-  round(test, 'cancelling a partial answer preserves the other chat (E9/L4)', createProvider, async fake => {
+  for (const stream of [false, true]) round(test, `${stream ? 'stream: ' : ''}cancelling a partial answer preserves the other chat (E9/L4)`, createProvider, async fake => {
     const s = await start(fake), { page } = s;
     try {
       await openPair(s);
@@ -92,27 +92,29 @@ module.exports = test => {
       };
       const maple = 'List Maple tables.', reply = 'Maple has two tables.';
       const paused = Promise.withResolvers();
-      fake.script(answer(reply), { kind: 'split', first: 'Orchid prefix', last: ' GardenId', paused: paused.resolve },
+      fake.script(answer(reply), { kind: stream ? 'stream' : 'split', first: 'Orchid prefix', last: ' GardenId', paused: paused.resolve },
         answer('Maple keys.'), answer('Cedar keys.'));
       await open('B');
       await send(maple, reply);
       await click('Collapse');
       await open('A');
       // The same dialog renders both chats. Remember even a transient leak across switches.
-      const watch = await chat.evaluateHandle(panel => {
+      const watch = await chat.evaluateHandle((panel, streaming) => {
+        const original = curDoc.id;
         let leaked = false;
         const observer = new MutationObserver(() => {
-          if (/Orchid prefix|GardenId/.test(panel.textContent)) leaked = true;
+          if (/GardenId/.test(panel.textContent) || ((!streaming || curDoc.id !== original) && panel.textContent.includes('Orchid prefix'))) leaked = true;
         });
         observer.observe(panel, { subtree: true, childList: true, characterData: true });
         return () => { observer.disconnect(); return leaked; };
-      });
+      }, stream);
       await send('List Orchid tables.');
       const finish = await paused.promise;
-      await chat.getByText('Waiting for synthetic-model…', { exact: true }).waitFor();
+      await chat.getByText(stream ? 'Orchid prefix' : 'Waiting for synthetic-model…', { exact: true }).waitFor();
       await click('Stop');
-      await chat.getByText(/Stopped\. The request may already have reached the provider/).waitFor();
-      assert.doesNotMatch(await chat.innerText(), /Orchid prefix|GardenId|Maple/);
+      await chat.getByText(stream ? 'Stopped' : /Stopped\. The request may already have reached the provider/).waitFor();
+      const forbidden = stream ? /GardenId|Maple/ : /Orchid prefix|GardenId|Maple/;
+      assert.doesNotMatch(await chat.innerText(), forbidden);
       await click('Collapse');
 
       await open('B');
@@ -127,11 +129,12 @@ module.exports = test => {
       assert.doesNotMatch(await chat.innerText(), /Orchid|GardenId/);
       await click('Collapse');
       await open('A');
-      assert.doesNotMatch(await chat.innerText(), /Orchid prefix|GardenId|Maple/);
+      if (stream) await chat.getByText('Orchid prefix', { exact: true }).waitFor();
+      assert.doesNotMatch(await chat.innerText(), forbidden);
       const a = await send('List Cedar keys.', 'Cedar keys.', true);
       assert.doesNotMatch(a, /Orchid|GardenId|Maple|B_Table_/);
       assert.deepStrictEqual(JSON.parse(a).messages.map(m => m.role), ['system', 'user']);
-      assert.doesNotMatch(await chat.innerText(), /Orchid prefix|GardenId|Maple/);
+      assert.doesNotMatch(await chat.innerText(), forbidden);
       assert.equal(await watch.evaluate(stop => stop()), false, 'discarded text appeared in chat');
       assert.equal(fake.count, 4);
       console.log('E9/L4: cancelled A after prefix, released suffix in B. Neither chat nor follow-up contained discarded text. B retained its Maple turn, A started fresh; both requests matched preview bytes.');

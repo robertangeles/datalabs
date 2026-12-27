@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('api', {
     personality: () => ipcRenderer.invoke('ai:personality'), setPersonality: text => ipcRenderer.invoke('ai:setPersonality', text),
     mcpPropose: () => ipcRenderer.invoke('ai:mcpPropose'), onMcpProposal: cb => { ipcRenderer.on('ai:mcpProposal', (_event, review) => cb(review)); },
     exclusions: (docId, exclude) => ipcRenderer.invoke('ai:exclusions', { docId, exclude }),
+    onPartial: cb => { ipcRenderer.on('ai:partial', (_event, docId, id, text) => cb(docId, id, text)); },
     preview: request => ipcRenderer.invoke('ai:preview', request), send: (docId, previewId) => ipcRenderer.invoke('ai:send', { docId, previewId }),
     onSent: cb => { ipcRenderer.on('ai:sent', (_event, id) => cb(id)); },
     acknowledge: (docId, previewId) => ipcRenderer.invoke('ai:acknowledge', { docId, previewId }),
