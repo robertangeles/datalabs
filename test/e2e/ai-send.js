@@ -291,7 +291,21 @@ module.exports = test => {
       await s.app.evaluate(({ dialog }) => {
         dialog.showMessageBox = async (_win, opts) => { globalThis.shareOnceDialog = opts; return { response: opts.cancelId }; };
       });
+      // Observe the pending preview without exposing a test API in the renderer.
+      const receipts = await page.evaluateHandle(() => {
+        const set = Map.prototype.set, watch = {};
+        Map.prototype.set = function (id, value) {
+          if (value?.doc === curDoc && value.r?.previewId === id) {
+            Map.prototype.set = set;
+            watch.pending = this;
+          }
+          return set.call(this, id, value);
+        };
+        return watch;
+      });
       await click('Send'); await chat.getByText('Not sent. Nothing left this computer.', { exact: true }).waitFor();
+      await page.waitForFunction(watch => watch.pending?.size === 0, receipts, { timeout: 4000 });
+      assert.equal(await chat.getByRole('button', { name: 'What was sent' }).count(), 0);
       const confirmation = await s.app.evaluate(() => globalThis.shareOnceDialog);
       assert.equal(confirmation.defaultId, 0);
       assert.equal(fake.connections.length, 0, 'Cancel never dials the Local server');

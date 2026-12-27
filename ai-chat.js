@@ -127,12 +127,19 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   wasSent.style.cssText = 'font-size:12px;padding:0;border:0;background:none;text-decoration:underline';
   const settings = el('div', {}); // what only matters before sending: out of the way while a request is up
   const lastSent = new WeakMap(), sending = new Map();
+  window.forgetAiReceipts = target => {
+    lastSent.delete(target);
+    for (const [id, receipt] of sending) if (receipt.doc === target) sending.delete(id);
+  };
+  // Broker cancellation drains for up to one second. Allow late IPC without holding failed previews indefinitely.
+  function expireReceipt(id) { setTimeout(() => sending.delete(id), 2000); }
   function recordSent(id) {
     const receipt = sending.get(id);
     if (!receipt) return;
     sending.delete(id);
+    if (lastSent.get(receipt.doc)?.order > receipt.order) return;
     lastSent.set(receipt.doc, receipt);
-    if (doc === receipt.doc) { review.hidden = true; drawLine(); }
+    if (doc === receipt.doc) { if (!previewId || previewId === id) review.hidden = true; drawLine(); }
   }
   api.ai.onSent(recordSent);
   const justAnswer = button('Just answer', e => { if (e.isTrusted && !clarify.hidden) void preview(undefined, 'ask', undefined, true); });
@@ -174,7 +181,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   // idle: edit and send. review: the form is locked, so what the card shows is what Send sends. busy: waiting for main.
   function show(state, message = '') {
     clarify.hidden = true;
-    if (state === 'idle') restore();
+    if (state === 'idle') { asking = null; restore(); }
     ask.textContent = retries.get(doc)?.text === question.value ? 'Try again' : 'Send';
     for (const c of [provider, model, share, table, exclude, once, ...turns.querySelectorAll('button')]) c.disabled = state !== 'idle';
     question.readOnly = state !== 'idle'; // not disabled: focus stays, so a second Enter lands here and does nothing
@@ -269,12 +276,11 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   }
 
   const retries = new WeakMap();
-  let partial;
+  let stream;
   const replySource = () => `AI-generated, unverified · ${provider.selectedOptions[0].textContent} · ${model.value.trim()}`;
-  function interrupt(label) {
+  function interrupt(partial, label) {
     const marker = el('b', { textContent: label });
     partial.append(marker);
-    partial = null;
     stop.textContent = 'Cancel';
     const posted = keep();
     if (posted.fromBox) { question.value = posted.text; retries.set(doc, posted); }
@@ -282,7 +288,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (dlg.open) { question.focus(); marker.scrollIntoView({ block: 'nearest' }); }
   }
   api.ai.onPartial((docId, id, text) => {
-    if (doc !== curDoc || doc?.id !== docId || !previewId || previewId !== id || !sendIt.disabled || !text.trim()) return;
+    if (!stream || stream.doc !== doc || doc !== curDoc || doc.id !== docId || stream.id !== id || stream.step !== step || !text.trim()) return;
+    const { partial } = stream;
     const pane = turns.parentElement, follow = !partial || pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24;
     const article = formatAnswer(text, replySource());
     if (partial) partial.replaceWith(article);
@@ -292,7 +299,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       stop.textContent = 'Stop';
       said.textContent = 'Replying…';
     }
-    partial = article;
+    stream.partial = article;
     if (follow) pane.scrollTop = pane.scrollHeight;
   });
 
@@ -300,23 +307,27 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (!previewId || !pending) return;
     const mine = ++step, id = previewId;
     const sentDoc = doc, sentView = VIEW, sentRevision = editorRevision, sentModel = snap();
+    const active = stream = { doc: sentDoc, id, step: mine, partial: null };
+    const current = () => mine === step && doc === sentDoc && curDoc === sentDoc;
     const unchanged = () => curDoc === sentDoc && VIEW === sentView && editorRevision === sentRevision && snap() === sentModel;
     const stale = () => { void call(() => api.ai.cancel(sentDoc.id)); show('idle', 'The model changed. Send it again.'); };
     const source = replySource();
     // Main can still require confirmation or refuse the request before transmission.
-    sending.set(id, asking);
+    sending.set(id, { ...asking, order: mine });
     show('busy', `Waiting for ${model.value.trim()}…`);
     question.focus();
-    const r = await call(() => api.ai.send(doc.id, id));
+    const r = await call(() => api.ai.send(sentDoc.id, id));
     if (typeof r.answer === 'string' || r.proposalId) recordSent(id); // reply IPC can beat the sent notification
-    // Keep the entry: after Cancel the sent notification can still follow this reply.
-    if (mine !== step) return;
+    else if (sending.has(id)) expireReceipt(id);
+    if (stream !== active || !current()) return;
+    const { partial } = active;
+    stream = null;
     stop.textContent = 'Cancel';
     previewId = '';
-    if (partial && typeof r.answer !== 'string') return interrupt('Cut off');
+    if (partial && typeof r.answer !== 'string') return interrupt(partial, 'Cut off');
     const moved = typeof r.answer === 'string' && aiMovedSince([sentDoc.id, sentView, sentRevision]);
     if ((r.proposalId || typeof r.answer === 'string' && !moved) && !unchanged()) {
-      if (partial) interrupt('Cut off');
+      if (partial) interrupt(partial, 'Cut off');
       return stale();
     }
     if (r.proposalId) {
@@ -329,16 +340,16 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     if (typeof r.answer !== 'string') return show('idle', [r.error, r.warning].filter(Boolean).join(' '));
     const { node: you } = keep(), reply = formatAnswer(r.answer, source);
+    const pane = turns.parentElement, follow = !!partial && pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24;
     chats.get(doc).querySelector('.ai-act')?.remove(); // only the latest suggestion can be acted on
-    if (!moved) reply.append(Object.assign(button('Turn into model changes', e => { if (e.isTrusted) void preview(undefined, undefined, FOLLOW_UP, true); }), { className: 'ai-act' }));
+    if (!moved) reply.append(Object.assign(button('Turn into model changes', e => { if (e.isTrusted) void preview(undefined, undefined, FOLLOW_UP, true); }), { className: 'ai-act', disabled: true }));
     if (partial) partial.replaceWith(reply);
     else chats.get(doc).append(reply);
-    partial = null;
     retries.delete(doc);
     if (moved) chats.get(doc).append(el('p', { textContent: 'The model changed after you asked.' }));
     if (!moved) await call(() => api.ai.acknowledge(sentDoc.id, id));
     else if (!r.moved) await call(() => api.ai.cancel(sentDoc.id)); // a drag after main replied must not retain its pending turn
-    if (mine !== step) return;
+    if (!current()) return;
     const focused = dlg.contains(document.activeElement);
     show('idle', r.warning);
     if (!dlg.open) reopen.textContent = 'AI Assistant · reply ready';
@@ -348,7 +359,9 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       if (dlg.open) return deliver();
       deferred = deliver;
     }
-    you.scrollIntoView({ block: 'start' }); if (focused) question.focus(); // read from your question down
+    if (follow) pane.scrollTop = pane.scrollHeight;
+    if (!partial) you.scrollIntoView({ block: 'start' });
+    if (focused) question.focus();
   }
   const youSaid = text => el('p', {}, el('b', { textContent: 'You: ' }), text);
 
@@ -409,9 +422,11 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
 
   function cancel() {
     const sent = previewId && sendIt.disabled && !sendIt.hidden;
+    const partial = stream?.partial;
+    stream = null;
     step++; previewId = '';
     call(() => api.ai.cancel(doc.id));
-    if (partial) return interrupt('Stopped');
+    if (partial) return interrupt(partial, 'Stopped');
     show('idle', sent ? 'Stopped. The request may already have reached the provider.' : 'Cancelled. Nothing was sent.');
     question.focus();
   }
@@ -461,14 +476,15 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
 
   // The saved Model Personality changed (main already dropped every preview and history): retire ours, keep the thread and the question.
   window.aiPersonalityChanged = () => {
-    step++; previewId = ''; deferred = null;
+    step++; previewId = ''; deferred = stream = null;
+    stop.textContent = 'Cancel';
     for (const d of docs) if (chats.get(d)?.children.length) chats.get(d).append(el('p', { textContent: 'Model Personality changed. The next question starts fresh; earlier messages are not sent.' }));
     if (doc) show('idle');
   };
   window.hasAiChat = () => chats.has(curDoc);
   window.leaveAiChat = (replace = false) => {
     closeChat(false);
-    if (replace) { chats.delete(curDoc); drafts.delete(curDoc); }
+    if (replace) { chats.delete(curDoc); drafts.delete(curDoc); window.forgetAiReceipts(curDoc); }
     else if (doc === curDoc) drafts.set(doc, [question.value, starterMode, starter, seen, own]);
     doc = undefined;
     turns.replaceChildren();
