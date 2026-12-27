@@ -112,7 +112,12 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
       return sessions.preview(docId, { personality: savedPersonality ?? '', model, scope: Array.isArray(scope) ? new Set(scope) : scope, provider, modelName, mode, namespace, question, descriptions,
         excludedIds, shareOnce, readLive: excludedIds && (() => liveModel(docId, mode === 'propose')) });
     }),
-    'ai:send': forDoc((docId, { previewId }) => sessions.send(docId, previewId, editorState, movedSince)),
+    'ai:send': forDoc((docId, { previewId }) => {
+      const frame = window().webContents.mainFrame;
+      return sessions.send(docId, previewId, editorState, movedSince, text => {
+        if (frame === window()?.webContents.mainFrame) frame.send('ai:partial', docId, previewId, text);
+      });
+    }),
     'ai:acknowledge': forDoc((docId, { previewId }) => sessions.acknowledge(docId, previewId, editorState)),
     'ai:claim': forDoc((docId, { proposalId, model }) => sessions.claim(docId, { proposalId, model })),
     'ai:reject': forDoc((docId, { proposalId }) => sessions.reject(docId, { proposalId })),

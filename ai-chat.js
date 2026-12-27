@@ -119,6 +119,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
 
   // idle: edit and preview. review: the form is locked, so what is shown is what Send sends. busy: waiting for main.
   function show(state, message = '') {
+    ask.textContent = retries.has(doc) && retries.get(doc) === question.value ? 'Try again' : 'Preview';
     clarify.hidden = true;
     for (const c of [provider, model, question, share, table, exclude, once]) c.disabled = state !== 'idle';
     ask.hidden = state !== 'idle'; ask.disabled = !provider.value;
@@ -163,7 +164,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (!r.previewId) return show('idle', r.error);
     previewId = r.previewId;
     notice.textContent = r.historyDropped ? AI_RESTARTED : '';
-    if (r.historyDropped) chats.get(doc).replaceChildren();
+    if (r.historyDropped) { chats.get(doc).replaceChildren(); retries.delete(doc); }
     destination.textContent = `To: ${modelName}, ${id === 'local' ? 'on this computer' : `${provider.selectedOptions[0].textContent} (external service)`}${r.personality ? ' · Model Personality' : ''}`;
     personal.textContent = r.personality ?? ''; personal.hidden = personalNote.hidden = editPersonal.hidden = !r.personality;
     intent.textContent = change ? 'You are asking for changes. You review them before anything changes.' : 'You are asking a question. Your model will not change.';
@@ -189,28 +190,68 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (dlg.contains(document.activeElement)) summary.focus({ preventScroll: true }); // a second Enter opens Details, never Send
   }
 
+  const retries = new WeakMap();
+  let partial;
+  const replySource = () => `AI-generated, unverified · ${provider.selectedOptions[0].textContent} · ${model.value.trim()}`;
+  function appendReply(article, asked) {
+    if (retries.get(doc) !== asked) chats.get(doc).append(el('p', {}, el('b', { textContent: 'You: ' }), asked));
+    chats.get(doc).append(article);
+  }
+  function interrupt(label) {
+    const marker = el('b', { textContent: label });
+    partial.append(marker);
+    partial = null;
+    stop.textContent = 'Cancel';
+    retries.set(doc, question.value);
+    show('idle', (label === 'Cut off' ? 'The reply was cut off. ' : '') + 'This partial reply won’t be sent as history.');
+    if (dlg.open) { question.focus(); marker.scrollIntoView({ block: 'nearest' }); }
+  }
+  api.ai.onPartial((docId, id, text) => {
+    if (doc !== curDoc || doc?.id !== docId || !previewId || previewId !== id || !sendIt.disabled || !text.trim()) return;
+    const pane = turns.parentElement, follow = !partial || pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24;
+    const article = formatAnswer(text, replySource());
+    if (partial) partial.replaceWith(article);
+    else {
+      review.hidden = true;
+      appendReply(article, question.value);
+      stop.textContent = 'Stop';
+      said.textContent = 'Replying…';
+    }
+    partial = article;
+    if (follow) pane.scrollTop = pane.scrollHeight;
+  });
+
   async function send() {
     const mine = ++step, id = previewId, asked = question.value;
     const sentDoc = doc, sentView = VIEW, sentRevision = editorRevision, sentModel = snap();
     const unchanged = () => curDoc === sentDoc && VIEW === sentView && editorRevision === sentRevision && snap() === sentModel;
     const stale = () => { void call(() => api.ai.cancel(sentDoc.id)); show('idle', 'The model changed. Preview again.'); };
-    const source = `AI-generated, unverified · ${provider.selectedOptions[0].textContent} · ${model.value.trim()}`;
+    const source = replySource();
     // Main can still require confirmation or refuse the request before transmission.
     heading.textContent = 'Request summary';
     show('busy', `Waiting for ${model.value.trim()}…`);
     stop.focus();
     const r = await call(() => api.ai.send(doc.id, id));
     if (mine !== step) return;
+    stop.textContent = 'Cancel';
     previewId = '';
+    if (partial && typeof r.answer !== 'string') return interrupt('Cut off');
     const moved = typeof r.answer === 'string' && aiMovedSince([sentDoc.id, sentView, sentRevision]);
-    if ((r.proposalId || typeof r.answer === 'string' && !moved) && !unchanged()) return stale();
+    if ((r.proposalId || typeof r.answer === 'string' && !moved) && !unchanged()) {
+      if (partial) interrupt('Cut off');
+      return stale();
+    }
     if (r.proposalId) {
       if (dlg.open) return propose(r);
       deferred = () => unchanged() ? propose(r) : stale();
       return show('idle', 'A proposal is ready to review.');
     }
     if (typeof r.answer !== 'string') return show('idle', [r.error, r.warning].filter(Boolean).join(' '));
-    chats.get(doc).append(el('p', {}, el('b', { textContent: 'You: ' }), asked), formatAnswer(r.answer, source));
+    const article = formatAnswer(r.answer, source);
+    if (partial) partial.replaceWith(article);
+    else appendReply(article, asked);
+    partial = null;
+    retries.delete(doc);
     if (moved) chats.get(doc).append(el('p', { textContent: 'The model changed after you asked.' }));
     question.value = '';
     if (!moved) await call(() => api.ai.acknowledge(sentDoc.id, id));
@@ -276,6 +317,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const sent = previewId && sendIt.disabled;
     step++; previewId = '';
     call(() => api.ai.cancel(doc.id));
+    if (partial) return interrupt('Stopped');
     show('idle', sent ? 'Cancelled. The request may already have reached the provider.' : 'Cancelled. Nothing was sent.');
     question.focus();
   }
@@ -311,6 +353,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   let seen = '', own = '', from = 0;
   question.onbeforeinput = () => { from = question.selectionStart; if (question.value !== seen) { seen = question.value; own = 'u'.repeat(seen.length); } };
   question.oninput = () => {
+    retries.delete(doc); ask.textContent = 'Preview';
     clarify.hidden = true;
     const now = question.value, end = now.length - question.selectionEnd, at = Math.min(from, question.selectionEnd), tail = seen.length - end;
     const same = at <= tail && now.slice(0, at) === seen.slice(0, at) && now.slice(now.length - end) === seen.slice(tail); // else unclear, such as an undo: all the user's

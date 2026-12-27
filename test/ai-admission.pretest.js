@@ -76,6 +76,26 @@ test('HTTP and transport failures are logged as errors, not answers', async () =
   assert.deepEqual([ok.rows[1].http, ok.rows[1].bytes_in, ok.rows[1].error], [200, `echo ${KEY}`.length, undefined]);
 });
 
+test('Local progress masks complete credentials and holds unfinished candidates before IPC', async () => {
+  const server = { host: '127.0.0.1', port: 8080 }, seen = [];
+  const secret = 'sk-' + 'synthetic'.repeat(3);
+  const api = createAiAdmission({
+    localServer: () => server, binding: async () => server, audit: { append: async () => ({ ok: true }) },
+    send: async (_, { partial }) => {
+      for (const value of [secret, "PASSWORD 'synthetic phrase'", 'token is synthetic123', 'http://user:synthetic@host',
+        'password:\nsynthetic123', "IDENTIFIED BY\n'synthetic phrase'", 'ghp_' + 'synthetic'.repeat(3)]) {
+        for (let i = 1; i <= value.length; i++) partial('Readable text ' + value.slice(0, i));
+      }
+      partial(`Readable text ${secret} done`);
+      return { error: { class: 'server', msg: 'cut off' } };
+    },
+  });
+  const { previewId } = api.preview('doc', { ...REQ, provider: 'local' });
+  await api.send('doc', previewId, new AbortController().signal, text => seen.push(text));
+  assert.equal(seen.at(-1), 'Readable text [redacted] done');
+  assert.ok(seen.every(text => text.startsWith('Readable text') && !text.includes('syn')));
+});
+
 test('a body holding the key is refused', async () => {
   const r = rig();
   const { previewId } = r.api.preview('doc', { ...REQ, body: `{"q":"${KEY}"}` });

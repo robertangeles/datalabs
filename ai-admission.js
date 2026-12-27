@@ -1,6 +1,6 @@
 // One-use admission of reviewed send bytes. Main only; ai-main.js wires it for the preview launch.
 const { randomUUID, createHash } = require('node:crypto');
-const { redact } = require('./ai-redact.js');
+const { redact, redactPartial, redactQuestion } = require('./ai-redact.js');
 
 const AUDIT_WARNING = 'The answer arrived, but the AI log could not be updated.';
 const sameEndpoint = (a, b) => !!a && !!b && a.host === b.host && a.port === b.port;
@@ -24,7 +24,7 @@ function createAiAdmission({ binding, localServer, audit, send, app }) {
       return { previewId, body, ...(endpoint && { localEndpoint: `${endpoint.host}:${endpoint.port}` }) };
     },
     invalidate: docId => { reviewed.delete(docId); },
-    async send(docId, previewId, signal) {
+    async send(docId, previewId, signal, progress) {
       const entry = reviewed.get(docId);
       if (!entry || entry.used || entry.previewId !== previewId) return refused();
       entry.used = true; // consumed before the first await
@@ -48,20 +48,21 @@ function createAiAdmission({ binding, localServer, audit, send, app }) {
           return refused();
         }
         // A throwing transport still closes the send row.
-        const reply = await send(provider, { path, body }, local ? undefined : current, signal, local ? current : undefined)
+        const partial = local && progress && (text => { if (!stale()) progress(redactPartial(text)); });
+        const reply = await send(provider, { path, body, ...(partial && { partial }) }, local ? undefined : current, signal, local ? current : undefined)
           .catch(() => ({ error: { class: 'server', msg: 'The AI request failed.' } }));
         const bodyText = reply.bodyText === undefined ? undefined : redact(reply.bodyText, current.value);
         const parsed = reply.error || !parse ? {} : parse(reply.status, reply.bodyText, current.value);
         const { status } = reply, failed = !!(reply.error || parsed.error) || status >= 400;
         const extra = reply.error ? { error: reply.error.class } : {
-          http: status, bytes_in: Buffer.byteLength(reply.bodyText),
+          http: status, bytes_in: reply.streamBytes ?? Buffer.byteLength(reply.bodyText),
           ...(failed && { error: parsed.error ? parsed.error.class : status === 401 || status === 403 ? 'auth' : status === 429 ? 'rate' : 'server' }),
         };
         let logged = false;
         try { logged = (await audit.append(row(failed ? 'error' : 'answer', extra)))?.ok === true; } catch { /* warn below */ }
         return {
           ...(reply.error || parsed.error ? { error: redact((reply.error || parsed.error).msg, current.value) }
-            : parse ? { answer: parsed.text } : { status, bodyText }),
+            : parse ? { answer: partial ? redactQuestion(parsed.text) : parsed.text } : { status, bodyText }),
           ...(!logged && { warning: AUDIT_WARNING }),
         };
       } catch { return { error: 'The AI request failed.' }; }

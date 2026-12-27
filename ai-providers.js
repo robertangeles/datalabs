@@ -23,7 +23,7 @@ function requester(build, validModel = simpleModel) {
       { role: 'user', content: checkedText(question) }, { role: 'assistant', content: checkedText(answerText) },
     ]);
     messages.push({ role: 'user', content: checkedText(payload) });
-    return build(model, instruction, messages);
+    return build(model, instruction, messages, mode);
   };
 }
 
@@ -77,8 +77,8 @@ function parser(read) {
   };
 }
 
-const completion = path => requester((model, instruction, messages) => jsonRequest(path,
-  { model, stream: false, messages: [{ role: 'system', content: instruction }, ...messages] }), selectableModel);
+const completion = (path, local) => requester((model, instruction, messages, mode) => jsonRequest(path,
+  { model, stream: local && mode === 'ask', messages: [{ role: 'system', content: instruction }, ...messages] }), selectableModel);
 const WIRES = {
   anthropic: {
     request: requester((model, system, messages) => jsonRequest('/v1/messages',
@@ -112,7 +112,7 @@ const WIRES = {
 };
 
 for (const [id, path] of [['local', '/v1/chat/completions'], ['openrouter', '/api/v1/chat/completions']]) {
-  WIRES[id] = { request: completion(path), parse: WIRES.chat.parse };
+  WIRES[id] = { request: completion(path, id === 'local'), parse: WIRES.chat.parse };
 }
 
 const hostedTarget = (wire, host, path, auth) => Object.freeze({ wire, host, port: 443, path, auth, enabled: true });
