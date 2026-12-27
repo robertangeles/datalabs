@@ -111,6 +111,13 @@ const mcpEgressRules = { ...aiEgressRules, 'no-restricted-syntax': [
     'ObjectPattern > Property[key.name=/^(listen|connect)$/]'].map(egressSyntax),
 ] };
 
+// The single-install host broker is a Unix listener (the MCP rules) that runs the fixed /usr/bin/secret-tool, so it alone may load
+// child_process. It has no other network code: hosted sends reuse ai-transport's send.
+const notChild = r => !/child_process/.test(r.selector || r.name);
+const brokerEgressRules = { ...mcpEgressRules,
+  'no-restricted-imports': ['error', { paths: aiEgressRules['no-restricted-imports'][1].paths.filter(notChild) }],
+  'no-restricted-syntax': mcpEgressRules['no-restricted-syntax'].filter(notChild) };
+
 // K-UI-1: AI page scripts show text only (model replies are untrusted), so nothing there turns a string into HTML.
 // shortcut: lint sees names written out, so setAttribute('srcdoc') or a computed props key pass; review catches those.
 const textOnlyMessage = 'AI screens are text-only: use textContent or createElement.';
@@ -138,7 +145,8 @@ module.exports = [
   ...pageScripts.map(f => ({ files: [f], languageOptions: { sourceType: 'script', globals: { ...globals.browser, api: 'readonly', module: 'readonly', require: 'readonly', ...othersOf(f) } },
     rules: { 'no-unused-vars': [...rules['no-unused-vars'].slice(0, 1), { ...rules['no-unused-vars'][1], vars: 'local' }] } })),
   { files: ['preload.js'], languageOptions: { globals: { ...globals.browser } } },
-  { files: ['ai-*.js'], ignores: ['ai-transport.js'], rules: aiEgressRules },
+  { files: ['ai-*.js'], ignores: ['ai-transport.js', 'ai-install-broker.js'], rules: aiEgressRules },
+  { files: ['ai-install-broker.js'], linterOptions: { noInlineConfig: true }, rules: brokerEgressRules },
   { files: ['mcp-server.js', 'mcp-tools.js', 'datalabs-mcp.js'], linterOptions: { noInlineConfig: true }, rules: mcpEgressRules },
   { files: pageScripts.filter(f => f.startsWith('ai-')), rules: aiTextOnlyRules },
   // page.evaluate callbacks run in the page, so tests may name its globals (and the preload's api).
