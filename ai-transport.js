@@ -237,7 +237,7 @@ async function hostedModels(provider, binding, signal) {
     for (const m of rows) {
       const id = provider === 'google' && typeof m?.name === 'string' ? m.name.replace(/^models\//, '') : m?.id;
       if (!selectableModel(id) || id.includes(binding.value) || (provider !== 'openrouter' && id.includes('/'))) continue;
-      if (provider === 'openai' && (!/^(?:gpt-[345]|o[134])(?:\b|_)/.test(id) || /(?:audio|realtime|transcribe|tts|image|search|instruct|sora|deep-research|codex|moderation|embedding|-pro(?:-|$))/i.test(id))) continue;
+      if (provider === 'openai' && (!/^(?:gpt-(?:4o|[345])|o[134])(?:\b|_)/.test(id) || /(?:audio|realtime|transcribe|tts|image|search|instruct|sora|deep-research|codex|moderation|embedding|-pro(?:-|$))/i.test(id))) continue;
       if (provider === 'google' && (!Array.isArray(m.supportedGenerationMethods) || !m.supportedGenerationMethods.includes('generateContent') || /(?:image|tts|audio|robotics|computer-use)/i.test(id))) continue;
       if (provider === 'openrouter' && (!Array.isArray(m.architecture?.input_modalities) || !m.architecture.input_modalities.includes('text') ||
           !Array.isArray(m.architecture.output_modalities) || !m.architecture.output_modalities.includes('text'))) continue;

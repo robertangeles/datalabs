@@ -6,7 +6,7 @@ const { createTlsProvider } = require('../ai-fakes/tls-provider');
 
 module.exports = test => {
   test('ai chat: an ordinary hosted question asks once, in main\'s dialog (#2172)', async () => {
-    const ud = tmp(), hosted = await createTlsProvider('trusted'), MODEL = 'gpt-5.4-mini';
+    const ud = tmp(), hosted = await createTlsProvider('trusted'), MODEL = 'gpt-4o-mini';
     let app;
     try {
       fs.writeFileSync(path.join(ud, 'options.json'), '{}');
@@ -24,7 +24,11 @@ module.exports = test => {
         });
         // Only the destination changes; the request still crosses the real TLS transport.
         const dns = process.getBuiltinModule('node:dns/promises'), https = process.getBuiltinModule('node:https'), request = https.request;
-        dns.lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+        let offline = true;
+        dns.lookup = async () => {
+          if (offline) { offline = false; throw new Error('Synthetic DNS failure'); }
+          return [{ address: '93.184.216.34', family: 4 }];
+        };
         https.request = o => {
           if (o.hostname !== 'api.openai.com') throw new Error('Unexpected hosted destination');
           return request({ ...o, lookup: undefined, hostname: '127.0.0.1', servername: 'localhost', port, ca });
@@ -35,11 +39,16 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('openai')), { ok: true });
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('anthropic')), { ok: true });
       assert.deepEqual(await page.evaluate(k => api.ai.setKey('openai', k), 'k'.repeat(16)), { ok: true });
-      hosted.script(status(401), status(200, { data: [{ id: 'text-embedding-3-small' }] }), status(200, { data: [{ id: MODEL }] }));
+      hosted.script(status(401), status(200, { data: [{ id: 'text-embedding-3-small' }] }),
+        status(200, { data: [MODEL, 'gpt-4o', 'gpt-5.4-mini', 'gpt-4o-realtime-preview'].map(id => ({ id })) }));
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), question = chat.getByLabel('Question'), said = text => chat.getByText(text, { exact: true });
       const provider = chat.getByLabel('Provider');
       const model = chat.getByLabel('Model', { exact: true });
+      await said('Could not reach OpenAI. Check your connection.').waitFor();
+      assert.equal(hosted.count, 0);
+      assert.equal(await model.isDisabled(), true);
+      await chat.getByRole('button', { name: 'Try again', exact: true }).click();
       await said('OpenAI refused the saved key.').waitFor();
       assert.equal(await chat.getByRole('button', { name: 'Replace key' }).isVisible(), true);
       await provider.selectOption('anthropic');
@@ -50,10 +59,14 @@ module.exports = test => {
       await said('OpenAI listed no models that DataLabs can use.').waitFor();
       await chat.getByRole('button', { name: 'Try again', exact: true }).click();
       await chat.getByText('Models listed by OpenAI. Not tested until you send.').waitFor();
-      assert.equal(await model.inputValue(), MODEL);
-      assert.deepEqual(await model.locator('option').evaluateAll(options => options.map(o => o.value)), ['', MODEL]);
+      assert.deepEqual(await model.locator('option').evaluateAll(options => options.map(o => o.value)), ['', 'gpt-4o', MODEL, 'gpt-5.4-mini']);
+      await model.selectOption(MODEL);
       assert.deepEqual(hosted.requests.map(({ method, url, body }) => [method, url, body.length]), Array(3).fill(['GET', '/v1/models', 0]));
       hosted.reset();
+      const unbound = await page.evaluate(modelName => api.ai.preview({ docId: curDoc.id, model: aiView(M), provider: 'openai',
+        mode: 'ask', modelName, question: 'Which tables are in the model?' }), MODEL);
+      assert.equal(unbound.error, 'Model list changed. Choose the provider and model again.');
+      assert.equal(hosted.count, 0);
       const dialogs = () => app.evaluate(() => process.__dialogs.map(d => d.o));
       const answerDialog = response => app.evaluate((_e, r) => process.__dialogs.shift().resolve({ response: r }), response);
       const sentence = 'Which tables are in the model?', card = chat.getByRole('heading', { name: 'Check before sending' });
@@ -67,6 +80,7 @@ module.exports = test => {
       assert.equal(extra.length, 0, 'one dialog');
       assert.equal(asked.message, `Send this request to api.openai.com?\nModel: ${MODEL}. Your model will not change.`);
       assert.deepEqual([asked.buttons, asked.defaultId, asked.cancelId], [['Cancel', 'Send'], 0, 0]);
+      assert.equal(asked.detail, 'This leaves your computer:\n• your question\n• DataLabs’ instructions to the model\n• nothing from your model: it is empty');
       await answerDialog(0);
       await said('Not sent. Nothing left this computer.').waitFor();
       assert.equal(await question.inputValue(), sentence);
@@ -84,9 +98,27 @@ module.exports = test => {
       hosted.resume();
       await said('Synthetic answer.').waitFor();
       assert.equal(hosted.count, 1);
-      assert.equal(JSON.parse(hosted.requests[0].body).model, MODEL);
+      const wire = JSON.parse(hosted.requests[0].body);
+      assert.equal(wire.model, MODEL);
+      assert.deepEqual(wire.messages.filter(m => m.role === 'user').map(m => m.content), [sentence]);
       assert.equal(await card.count(), 0);
       assert.equal((await dialogs()).length, 0);
+      // A named project with no tables still needs the exact pre-send inspection.
+      await page.evaluate(() => { M.name = 'Synthetic named project'; });
+      await question.fill(sentence); await question.press('Enter');
+      await card.waitFor();
+      await chat.getByText('Details', { exact: true }).click();
+      assert.match(await chat.getByLabel('Exact request').textContent(), /Synthetic named project/);
+      assert.equal((await dialogs()).length, 0);
+      assert.equal(hosted.count, 1);
+      await chat.getByRole('button', { name: 'Send', exact: true }).click();
+      await said('Waiting for your approval. Nothing has been sent.').waitFor();
+      const [withMetadata] = await dialogs();
+      assert.match(withMetadata.detail, /project details, such as the model name/);
+      assert.doesNotMatch(withMetadata.detail, /bytes|0 model objects|it is empty/);
+      await answerDialog(0);
+      await said('Not sent. Nothing left this computer.').waitFor();
+      assert.equal(hosted.count, 1);
       await provider.selectOption('anthropic'); await said('No Anthropic key saved.').waitFor();
       hosted.script(status(200, { data: [{ id: 'gpt-stale' }] })); hosted.pause();
       await provider.selectOption('openai'); await said('Getting models from OpenAI…').waitFor();

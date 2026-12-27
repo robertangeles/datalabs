@@ -74,9 +74,20 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     type: 'question', buttons: ['Cancel', button], defaultId: 0, cancelId: 0, noLink: true, message, detail, signal,
   })).response === 1;
   // Main supplies the destination, counts and the checked table name, not the request's labels.
-  const confirmSend = ({ provider, model, proposing, localEndpoint, bytes, objects, descriptions, turns, exception, personality }) => confirm({
-    message: `Send this request to ${provider === 'local' ? localEndpoint : TARGETS[provider].host}?${provider === 'local' ? '' : `\nModel: ${model}. ${proposing ? 'You review changes before anything is applied.' : 'Your model will not change.'}`}`,
-    detail: `${bytes} bytes ${provider === 'local' ? 'go to the local server on this computer' : 'leave this computer'}: your question, names and structure of ${objects} model objects, ${descriptions ? `${descriptions} ${descriptions === 1 ? 'description' : 'descriptions'}, ` : ''}${personality ? `your Model Personality (${personality} characters), ` : ''}and ${turns} earlier turns.${exception ? `\n\nInclude the excluded table “${exception}” for this request only (structure only).` : ''}`, button: 'Send' });
+  const confirmSend = ({ provider, model, proposing, localEndpoint, bytes, objects, modelOmitted, descriptions, turns, exception, personality }) => {
+    const local = provider === 'local';
+    const extra = exception ? `\n\nInclude the excluded table “${exception}” for this request only (structure only).` : '';
+    const lines = ['your question', 'DataLabs’ instructions to the model',
+      modelOmitted ? 'nothing from your model: it is empty' : 'project details, such as the model name and database type',
+      objects && `names and structure of ${objects} model ${objects === 1 ? 'object' : 'objects'}`,
+      turns && `${turns} earlier ${turns === 1 ? 'message' : 'messages'}`,
+      descriptions && `${descriptions} ${descriptions === 1 ? 'description' : 'descriptions'}`, personality && 'your Model Personality'];
+    return confirm({
+      message: `Send this request to ${local ? localEndpoint : TARGETS[provider].host}?${local ? '' : `\nModel: ${model}. ${proposing ? 'You review changes before anything is applied.' : 'Your model will not change.'}`}`,
+      detail: (local ? `${bytes} bytes go to the local server on this computer: your question, names and structure of ${objects} model objects, ${descriptions ? `${descriptions} ${descriptions === 1 ? 'description' : 'descriptions'}, ` : ''}${personality ? `your Model Personality (${personality} characters), ` : ''}and ${turns} earlier turns.`
+        : `This leaves your computer:\n• ${lines.filter(Boolean).join('\n• ')}`) + extra, button: 'Send',
+    });
+  };
   const onSent = id => { const win = window(); if (win && !win.isDestroyed()) win.webContents.send('ai:sent', id); };
   const sessions = createAiSessions({ confirmSend, noKey: credentials.noKey, admission: createAiAdmission({ binding: credentials.binding, localServer, audit, send, app: version, onSent }), audit, app: version,
     docPath: id => openDocs.get(id)?.path ?? openDocs.get(id)?.dir ?? undefined });
@@ -137,7 +148,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     // Raw overrideIds and policy switches remain ignored. A one-request candidate is checked against the live model.
     'ai:preview': forDoc(async (docId, { model, scope, provider, modelName, mode, namespace, question, descriptions, shareOnce, catalogId }) => {
       let catalogValid;
-      if (provider !== 'local' && catalogId !== undefined) {
+      if (provider !== 'local') {
         const check = catalog;
         if (!check?.models?.has(modelName) || check.id !== catalogId || check.provider !== provider ||
             (await credentials.binding(provider))?.value !== check.key || check !== catalog || !openDocs.has(docId))

@@ -298,7 +298,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const to = `To: ${chosen}, ${id === 'local' ? 'on this computer' : `${AI_HOSTED[id]} (external service)`}${r.personality ? ' · Model Personality' : ''}`;
     asking = { doc, r, change, to, text: `${r.objects} ${r.objects === 1 ? 'object' : 'objects'}${n ? `, ${n} unclassified ${n === 1 ? 'table' : 'tables'}` : ''}${r.personality ? ', Model Personality' : ''}`, provider: id };
     // A plain hosted question has nothing to check in the panel: main's dialog is the one approval.
-    const plain = id !== 'local' && !change && r.objects === 0 && !r.warning && !n && !r.unknown && !r.exception && !r.historyDropped && !r.descriptions && !r.personality;
+    const plain = id !== 'local' && !change && r.modelOmitted && !r.warning && !n && !r.unknown && !r.exception && !r.historyDropped && !r.descriptions && !r.personality;
     if (direct && (r.approved || plain) && !pending.retry) return send();
     renderCard(asking, 'Check before sending');
     show('review', r.warning);
