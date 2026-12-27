@@ -280,9 +280,9 @@ module.exports = test => {
       assert.strictEqual(await dlg.getByRole('combobox', { name: 'Mode', exact: true }).count(), 0);
       const send = dlg.getByRole('button', { name: 'Send', exact: true });
       const clarify = dlg.getByRole('button', { name: 'Just answer', exact: true });
+      const proposalQuestion = 'Could you rename Orders to Sales without changing its columns?';
       const routes = {};
-      for (const text of ['Delete one of the tables', 'Change Orders to something else',
-        'Could you rename Orders to Sales without changing its columns?']) {
+      for (const text of ['Delete one of the tables', 'Change Orders to something else', proposalQuestion]) {
         await dlg.getByLabel('Question').fill(text);
         await press('Preview'); await send.or(clarify).waitFor();
         routes[text] = await send.isVisible() ? await dlg.getByText(/^You are asking /).textContent() : 'Clarify';
@@ -293,7 +293,7 @@ module.exports = test => {
       assert.deepStrictEqual(routes, {
         'Delete one of the tables': 'Clarify',
         'Change Orders to something else': 'Clarify',
-        'Could you rename Orders to Sales without changing its columns?': 'You are asking for changes. You review them before anything changes.',
+        [proposalQuestion]: 'You are asking for changes. You review them before anything changes.',
       });
       await dlg.getByLabel('Question').fill('Change the table');
       await press('Preview'); await says('Do you want an answer, or a change to your model?');
@@ -320,7 +320,7 @@ module.exports = test => {
       assert.strictEqual(await page.evaluate(() => snap()), before);
       const propose = async () => {
         fake.script(answer(rename));
-        await dlg.getByLabel('Question').fill('Could you rename Orders to Sales without changing its columns?');
+        await dlg.getByLabel('Question').fill(proposalQuestion);
         const unchanged = await page.evaluate(() => snap());
         await press('Preview'); await says('You are asking for changes. You review them before anything changes.');
         await press('Send'); await accept.waitFor();
@@ -363,7 +363,7 @@ module.exports = test => {
       const focusedQuestion = { target: 'Question', ring: true };
       assert.deepStrictEqual({ Reject: rejectFocus, Escape: escapeFocus }, { Reject: focusedQuestion, Escape: focusedQuestion });
       await page.keyboard.press('End'); await page.keyboard.type('!');
-      assert.strictEqual(await question.inputValue(), 'Rename Orders to Sales!');
+      assert.strictEqual(await question.inputValue(), `${proposalQuestion}!`);
 
       // A model that changed under the review is not overwritten
       await propose();
