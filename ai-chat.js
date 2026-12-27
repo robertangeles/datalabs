@@ -267,6 +267,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       onReject: async () => {
         const said = 'Rejected. Your model has not changed.';
         say(said);
+        if (dlg.open && doc === target && curDoc === target) question.focus();
         const r = await call(() => api.ai.reject(target.id, proposalId));
         if (r.warning) say(`${said} ${r.warning}`);
       },
@@ -354,7 +355,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   }
 
   // start: Guide me's { mode, question, done }. It fills the form and never sends; done runs when the chat closes.
-  async function open(start) {
+  async function open(start, preferred) {
     if (!docs.includes(curDoc)) return;
     const target = curDoc, mine = step;
     const [saved, holds] = await Promise.all([api.optionsGet(), call(() => api.ai.exclusions(target.id))]);
@@ -363,7 +364,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const was = provider.value;
     closeHelp();
     if (deferred) { const resume = deferred; deferred = null; showChat(); resume(); return; }
-    if (doc === target && !stop.hidden) { showChat(); return; } // keep a pending preview or send in place
+    const replacePreview = doc === target && !sendIt.disabled && preferred && preferred !== was && saved['ai.terms']?.[preferred];
+    if (doc === target && !stop.hidden && !replacePreview) { showChat(); return; } // keep a send or an unmodified preview in place
     if (doc !== target) {
       [question.value, starterMode, starter, seen, own] = drafts.get(target) || ['', '', '', '', ''];
       notice.textContent = table.value = ''; sharing.open = false; doc = target;
@@ -381,13 +383,14 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     share.checked = shared.has(M.e);
     acceptedTerms = { ...(saved['ai.on'] && saved['ai.terms']) };
     provider.replaceChildren(...Object.entries({ local: 'the local model', ...AI_HOSTED }).filter(([id]) => acceptedTerms[id]).map(([value, textContent]) => el('option', { value, textContent })));
-    if (acceptedTerms[was]) provider.value = was;
+    if (acceptedTerms[preferred || was]) provider.value = preferred || was;
     const nextLocal = saved['ai.localModel'] || '';
     if (provider.value !== was || (provider.value === 'local' && localDefault !== nextLocal)) {
       model.value = provider.value === 'local' ? nextLocal : '';
     }
     localDefault = nextLocal;
-    show('idle', provider.value ? '' : 'Set up a provider first: Help, then AI Assistant setup.');
+    if (replacePreview) cancel();
+    else show('idle', provider.value ? '' : 'Set up a provider first: Help, then AI Assistant setup.');
     showChat();
     if (start) { guideDone = start.done; question.focus(); }
     return true;

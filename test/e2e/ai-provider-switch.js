@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const { cmd, launch, stub, tmp, until } = require('../helpers');
-const { createProvider, answer } = require('../ai-fakes/provider');
+const { createProvider, answer, status } = require('../ai-fakes/provider');
 const { createTlsProvider } = require('../ai-fakes/tls-provider');
 
 module.exports = test => {
@@ -10,8 +10,9 @@ module.exports = test => {
   test('ai compare E15: same-provider model change keeps earlier turns exactly once', () => run({ afterCompare: true, newModel: 'synthetic-alternate' }));
 
   test('ai history: E15 L4 same-provider model change isolates alternating documents', () => run({ revisit: true, newModel: 'synthetic-alternate' }));
+  test('ai chat: Use this model replaces an unsent Cloud preview but leaves a sent request alone', () => run({ localChoice: true }));
 
-  async function run({ afterCompare, newModel, revisit } = {}) {
+  async function run({ afterCompare, newModel, revisit, localChoice } = {}) {
     const ud = tmp(), local = await createProvider();
     let hosted, app;
     try {
@@ -212,6 +213,47 @@ module.exports = test => {
       await notice.waitFor();
       await chat.getByText('To: synthetic-model, OpenAI (external service)', { exact: true }).waitFor();
       assert.deepEqual([local.count, hosted.count], [localTurns, 0], 'preview and consent send nothing');
+      if (localChoice) {
+        const localModel = 'demo/chosen', question = chat.getByLabel('Question'), model = chat.getByLabel('Model name');
+        const shot = name => process.env.AI_SHOTS && chat.screenshot({ path: path.join(process.env.AI_SHOTS, `local-choice-${name}.png`) });
+        const useLocal = async () => {
+          local.script(status(200, { data: [{ id: localModel }] }), answer('OK'));
+          await button(chat, 'Collapse').click();
+          await open('#ai-open');
+          await button(setup, 'Local').click();
+          await button(setup, 'Continue').click();
+          await setup.getByRole('radio', { name: localModel, exact: true }).waitFor();
+          await button(setup, 'Use this model').click();
+          await chat.waitFor();
+        };
+        await button(chat, 'Collapse').click();
+        await open('#ai-ask');
+        assert.equal(await chat.getByLabel('Exact request').textContent(), second, 'ordinary reopen preserves the preview');
+        await shot('before');
+        await useLocal();
+        assert.equal(await pick.inputValue(), 'local', 'the explicit Local choice replaces the waiting Cloud preview');
+        await chat.getByText('Cancelled. Nothing was sent.', { exact: true }).waitFor();
+        assert.equal(await model.inputValue(), localModel);
+        assert.equal(await question.inputValue(), nextQuestion);
+        assert.equal(await button(chat, 'Send').isVisible(), false);
+        assert.deepEqual([local.count, hosted.count], [localTurns + 2, 0], 'only discovery and the fixed Local probe ran');
+        assert.deepEqual(JSON.parse(local.requests.at(-1).body).messages, [{ role: 'user', content: 'Reply OK.' }]);
+        await shot('after');
+
+        await pick.selectOption('openai');
+        await model.fill('synthetic-model');
+        await preview(nextQuestion);
+        hosted.pause();
+        await button(chat, 'Send').click();
+        await chat.getByText('Waiting for synthetic-model…', { exact: true }).waitFor();
+        await useLocal();
+        assert.equal(await pick.inputValue(), 'openai', 'the in-flight request still belongs to OpenAI');
+        await chat.getByText('Waiting for synthetic-model…', { exact: true }).waitFor();
+        assert.equal(hosted.count, 1);
+        hosted.resume();
+        await chat.getByText(nextAnswer, { exact: true }).waitFor();
+        return;
+      }
       if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, 'e15-history-dropped.png') });
       await button(chat, 'Send').click();
       await chat.getByText(nextAnswer, { exact: true }).waitFor();

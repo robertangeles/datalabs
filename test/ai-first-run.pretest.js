@@ -5,7 +5,7 @@ const { createAiAdmission } = require('../ai-admission.js'), { createAiSessions 
 const { PROVIDER_TERMS, isProviderSelectable } = require('../ai-providers.js'), OPTS = require('../options-store.js');
 const src = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), NOW = Date.parse('2026-12-25T00:00:00Z');
 
-const doc = { createElement: tag => ({ tag, style: {}, kids: [], get firstChild() { return this.kids[0]; }, get children() { return this.kids; }, ownerDocument: doc, setAttribute() {}, append(...k) { this.kids.push(...k); }, replaceChildren(...k) { this.kids = k; } }) };
+const doc = { createElement: tag => ({ tag, style: {}, kids: [], get firstChild() { return this.kids[0]; }, get children() { return this.kids; }, ownerDocument: doc, focus() { doc.activeElement = this; }, setAttribute() {}, append(...k) { this.kids.push(...k); }, replaceChildren(...k) { this.kids = k; } }) };
 const all = el => [el, ...el.kids.flatMap(all)];
 
 function rig({ answers = [], ai, cards = PROVIDER_TERMS, previous, on, off = async () => ({ ok: true }), fail } = {}) {

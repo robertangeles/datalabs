@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const { launch, stub, tmp, until } = require('../helpers');
-const { createProvider } = require('../ai-fakes/provider');
+const { createProvider, assertOnlyModelDiscovery, status } = require('../ai-fakes/provider');
 const { disclosureVersion } = require('../../options-store');
 
 module.exports = test => {
@@ -95,10 +95,11 @@ module.exports = test => {
       console.log(`${scenario} dismissal: merged model reopened, Assistant off, consent ${JSON.stringify(prior)} unchanged, ${prior ? 'chat unavailable' : 'Preview disabled'}, 0 provider connections and requests.`);
 
       await app.evaluate(() => { globalThis.acknowledge = true; });
+      fake.script(status(200, { data: [] }));
       await openHelp('ai-open');
       const acknowledgedAfter = Date.now();
       await continueLocal();
-      await setup.getByText('Data terms accepted for the local model. No connection was made.', { exact: true }).waitFor();
+      await setup.getByText('Data terms accepted for the local model.', { exact: true }).waitFor();
       const shown = await dialogs(), disclosure = shown[1];
       assert.deepEqual(shown.map(d => d.message), ['Turn on AI Assistant?', 'Turn on AI Assistant?', 'Accept the data terms for local?']);
       assert.deepEqual(disclosure, dismissed[0]);
@@ -114,8 +115,9 @@ module.exports = test => {
       assert.deepEqual(ack, { version: disclosureVersion, ts: new Date(ack.ts).toISOString() });
       assert.ok(Date.parse(ack.ts) >= acknowledgedAfter && Date.parse(ack.ts) <= Date.now(), 'timestamp must come from this acknowledgement');
       assert.deepEqual((await settings())['ai.disclosure'], ack);
-      assertOffline();
-      console.log(`${scenario} acknowledgement: all three disclosure parts presented to the native dialog, setup continued, stored version=${ack.version} ts=${ack.ts}, 0 provider connections and requests.`);
+      await setup.getByText('No local model found', { exact: true }).waitFor();
+      assertOnlyModelDiscovery(fake);
+      console.log(`${scenario} acknowledgement: all three disclosure parts presented, stored version=${ack.version} ts=${ack.ts}, exactly one bodyless model lookup and no Send.`);
     } finally {
       try { await app?.close(); } finally { await fake.close(); }
     }

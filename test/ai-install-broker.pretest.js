@@ -1,0 +1,118 @@
+// run: node --test test/ai-install-broker.pretest.js: host broker and profile client over a private Unix socket in a temp dir.
+// Synthetic fixtures only: a fake secret-tool runner and a fake send. No keyring, DNS, provider or TCP.
+const nodeTest = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), os = require('node:os'), path = require('node:path'), net = require('node:net');
+const { createBroker } = require('../ai-install-broker.js'), T = require('../ai-transport.js');
+const test = (name, fn) => nodeTest(name, { skip: process.platform !== 'linux' }, fn);
+
+const KEY = 'fixture42', ATTR = ['app', 'archos-datalabs-single-install'];
+async function rig(t, { send = async () => ({ status: 200, bodyText: '{}' }), ...opts } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adl-broker-')), file = path.join(dir, 'host'), calls = [], store = new Map();
+  const run = async (args, input) => {
+    calls.push([args, input]);
+    const [verb, ...rest] = args, p = rest[rest.indexOf('provider') + 1];
+    if (verb === 'store') { store.set(p, input); return { code: 0, stdout: '', stderr: '' }; }
+    if (verb === 'clear') { store.delete(p); return { code: 0, stdout: '', stderr: '' }; }
+    return store.has(p) ? { code: 0, stdout: store.get(p), stderr: '' } : { code: 1, stdout: '', stderr: '' };
+  };
+  const broker = createBroker({ run, send, ...opts });
+  await broker.serve(file);
+  t.after(async () => { await broker.close(); fs.rmSync(dir, { recursive: true }); });
+  return { file, calls, store, broker, call: (req, signal) => T.brokerCall(req, signal, file) };
+}
+const raw = (file, text) => new Promise(resolve => { // a hostile client: whatever bytes, then whatever comes back
+  const s = net.createConnection({ path: file }), out = [];
+  s.on('data', d => out.push(d)); s.on('close', () => resolve(Buffer.concat(out).toString())); s.on('error', () => {});
+  s.write(text);
+});
+
+test('credentials: fixed attributes, key on stdin only, four providers', async t => {
+  const r = await rig(t);
+  assert.deepEqual(await r.call({ op: 'set', provider: 'openai', key: KEY }), { ok: true });
+  assert.deepEqual(await r.call({ op: 'get', provider: 'openai' }), { value: KEY });
+  assert.deepEqual(await r.call({ op: 'clear', provider: 'openai' }), { ok: true });
+  assert.deepEqual(await r.call({ op: 'get', provider: 'openai' }), { value: null });
+  for (const [args] of r.calls) {
+    assert.deepEqual(args.slice(-4, -2), ATTR);
+    assert.ok(!args.join(' ').includes(KEY));
+  }
+  assert.equal(r.calls[0][1], KEY);
+  for (const provider of ['openrouter', 'meta', 'local', '__proto__', 'anthropic ']) assert.ok((await r.call({ op: 'get', provider })).error, provider);
+  assert.equal(r.calls.length, 4);
+});
+
+test('schema: unknown ops, extra fields, bad keys and junk are refused without side effects', async t => {
+  const r = await rig(t);
+  for (const bad of [{ op: 'url', provider: 'openai' }, { op: 'get', provider: 'openai', host: 'evil.example' }, { op: 'set', provider: 'openai', key: 'short' },
+    { op: 'set', provider: 'openai', key: 'a b c d e f g h' }, { op: 'send', provider: 'openai', path: '/v1/chat/completions' }, { op: 'get' }, [], null, 'x']) {
+    assert.ok((await r.call(bad)).error, JSON.stringify(bad));
+  }
+  assert.match(await raw(r.file, 'not json\n'), /error/);
+  assert.match(await raw(r.file, '{"op":"get","provider":"openai","__proto__":{}}\n'), /error/);
+  assert.equal(r.calls.length, 0);
+});
+
+test('available: a working keyring is true; a failing or hung one is false', async t => {
+  assert.deepEqual(await (await rig(t)).call({ op: 'available' }), { available: true });
+  for (const result of [{ code: 1, stdout: '', stderr: 'Cannot autolaunch D-Bus' }, { code: 'ENOENT', stdout: '', stderr: '' }, { code: null, stdout: '', stderr: '' }]) {
+    const r = await rig(t, { run: async () => result });
+    assert.deepEqual(await r.call({ op: 'available' }), { available: false });
+    assert.deepEqual(await r.call({ op: 'set', provider: 'openai', key: KEY }), { error: 'failed' });
+  }
+});
+
+test('send: the broker checks the bound key and supplies the fixed host', async t => {
+  const seen = [], r = await rig(t, { send: async (...a) => { seen.push(a); return { status: 200, bodyText: '{"ok":1}' }; } });
+  assert.deepEqual((await r.call({ op: 'send', provider: 'openai', key: KEY, path: '/v1/chat/completions', body: '{}' })).result.error?.class, 'refused'); // no key yet
+  assert.equal(seen.length, 0);
+  await r.call({ op: 'set', provider: 'openai', key: KEY });
+  const reply = await r.call({ op: 'send', provider: 'openai', key: KEY, path: '/v1/chat/completions', body: '{"q":1}' });
+  assert.deepEqual(reply, { result: { status: 200, bodyText: '{"ok":1}' } });
+  const [id, wire, binding, signal] = seen[0];
+  assert.deepEqual([id, wire, binding], ['openai', { path: '/v1/chat/completions', body: '{"q":1}' }, { provider: 'openai', host: 'api.openai.com', value: KEY }]);
+  assert.ok(signal instanceof AbortSignal);
+  assert.ok((await r.call({ op: 'send', provider: 'openrouter', key: KEY, path: '/api/v1/chat/completions', body: '{}' })).error);
+  assert.equal(seen.length, 1);
+});
+
+test('the profile send forwards hosted calls to the broker and leaves local to the normal transport', async t => {
+  const r = await rig(t, { send: async () => ({ status: 200, bodyText: 'broker' }) });
+  await r.call({ op: 'set', provider: 'xai', key: KEY });
+  const send = T.profileSend(r.file);
+  assert.deepEqual(await send('xai', { path: '/v1/chat/completions', body: '{}' }, { provider: 'xai', host: 'api.x.ai', value: KEY }), { status: 200, bodyText: 'broker' });
+  r.store.set('xai', 'synthetic-replacement');
+  assert.equal((await send('xai', { path: '/v1/chat/completions', body: '{}' }, { provider: 'xai', host: 'api.x.ai', value: KEY })).error?.class, 'refused');
+  assert.equal((await send('local', { path: '/v1/chat/completions', body: '{}' }, undefined, undefined, { host: 'example.com', port: 11434, listenerPorts: [] })).error.class, 'refused');
+  assert.equal((await T.profileSend(path.join(os.tmpdir(), 'adl-absent'))('xai', { path: '/', body: '' }, {})).error.class, 'offline');
+});
+
+test('disconnect aborts the send; a stalled client and an oversized request are dropped; concurrency is bounded', async t => {
+  let aborted;
+  const started = Promise.withResolvers(), r = await rig(t, { readMs: 100, maxConnections: 2,
+    send: (_id, _wire, _binding, signal) => new Promise(resolve => { started.resolve(); signal.addEventListener('abort', () => { aborted = true; resolve({ error: { class: 'cancelled', msg: 'x' } }); }); }) });
+  await r.call({ op: 'set', provider: 'openai', key: KEY });
+  const ac = new AbortController(), pending = r.call({ op: 'send', provider: 'openai', key: KEY, path: '/v1/chat/completions', body: '{}' }, ac.signal);
+  await started.promise; ac.abort(); await pending;
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(aborted, true);
+  const stalled = net.createConnection({ path: r.file }); stalled.on('error', () => {});
+  await new Promise(resolve => stalled.on('close', resolve)); // readMs elapsed
+  assert.equal(await raw(r.file, 'x'.repeat(3 * 1024 * 1024)), '');
+  const hold = [0, 1].map(() => { const s = net.createConnection({ path: r.file }); s.on('error', () => {}); return s; });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(await raw(r.file, '{"op":"available"}\n'), ''); // third connection refused while two are open
+  hold.forEach(s => s.destroy());
+});
+
+test('broker file: Unix socket only, no TCP, no key in logs or errors', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'ai-install-broker.js'), 'utf8');
+  assert.ok(!/\bconsole\.|process\.stdout|process\.stderr|\.listen\((?!\{ path)/.test(source));
+});
+
+test('lint: the broker file passes its narrow policy; other egress and any other file using child_process still fail', async () => {
+  const { ESLint } = require('eslint'), eslint = new ESLint({ cwd: path.join(__dirname, '..') });
+  const rules = async (source, filePath) => (await eslint.lintText(source, { filePath }))[0].messages.filter(m => m.severity === 2).map(m => m.ruleId);
+  const own = fs.readFileSync(path.join(__dirname, '..', 'ai-install-broker.js'), 'utf8');
+  assert.deepEqual(await rules(own, 'ai-install-broker.js'), []);
+  for (const bad of ["require('node:https');", "require('node:http');", "require('node:dns');", "const n = require('node:net'); n.connect({ path: '/x' });", "fetch('x');"]) assert.ok((await rules(bad, 'ai-install-broker.js')).length, bad);
+  assert.ok((await rules("require('node:child_process');", 'ai-other.js')).length);
+});

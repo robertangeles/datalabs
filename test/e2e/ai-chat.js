@@ -100,7 +100,7 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-open');
       await setup.getByRole('button', { name: 'Local', exact: true }).click();
       await setup.getByRole('button', { name: 'Continue', exact: true }).click();
-      await setup.getByText('Data terms accepted for the local model. No connection was made.').waitFor();
+      await setup.getByText('Data terms accepted for the local model.').waitFor();
       await setup.getByRole('button', { name: 'Close', exact: true }).click();
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       assert.strictEqual(await question.inputValue(), typed);
@@ -327,9 +327,9 @@ module.exports = test => {
       assert.strictEqual(await dlg.getByRole('combobox', { name: 'Mode', exact: true }).count(), 0);
       const send = dlg.getByRole('button', { name: 'Send', exact: true });
       const clarify = dlg.getByRole('button', { name: 'Just answer', exact: true });
+      const proposalQuestion = 'Could you rename Orders to Sales without changing its columns?';
       const routes = {};
-      for (const text of ['Delete one of the tables', 'Change Orders to something else',
-        'Could you rename Orders to Sales without changing its columns?']) {
+      for (const text of ['Delete one of the tables', 'Change Orders to something else', proposalQuestion]) {
         await dlg.getByLabel('Question').fill(text);
         await press('Preview'); await send.or(clarify).waitFor();
         routes[text] = await send.isVisible() ? await dlg.getByText(/^You are asking /).textContent() : 'Clarify';
@@ -340,7 +340,7 @@ module.exports = test => {
       assert.deepStrictEqual(routes, {
         'Delete one of the tables': 'Clarify',
         'Change Orders to something else': 'Clarify',
-        'Could you rename Orders to Sales without changing its columns?': 'You are asking for changes. You review them before anything changes.',
+        [proposalQuestion]: 'You are asking for changes. You review them before anything changes.',
       });
       await dlg.getByLabel('Question').fill('Change the table');
       await press('Preview'); await says('Do you want an answer, or a change to your model?');
@@ -367,25 +367,50 @@ module.exports = test => {
       assert.strictEqual(await page.evaluate(() => snap()), before);
       const propose = async () => {
         fake.script(answer(rename));
-        await dlg.getByLabel('Question').fill('Could you rename Orders to Sales without changing its columns?');
+        await dlg.getByLabel('Question').fill(proposalQuestion);
         const unchanged = await page.evaluate(() => snap());
         await press('Preview'); await says('You are asking for changes. You review them before anything changes.');
         await press('Send'); await accept.waitFor();
         assert.strictEqual(await page.evaluate(() => snap()), unchanged);
       };
 
-      // Reject and a page-made click install nothing
+      const question = dlg.getByLabel('Question');
+      const dismissalFocus = async key => {
+        await review.waitFor({ state: 'detached' });
+        assert.strictEqual(await page.evaluate(() => snap()), before, `${key} leaves the model unchanged`);
+        if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-question-${key}-${width}.png` });
+        return question.evaluate(el => {
+          const style = getComputedStyle(el);
+          return {
+            target: el === document.activeElement ? 'Question' : document.activeElement?.tagName,
+            ring: el.matches(':focus-visible') && style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0,
+          };
+        });
+      };
+
+      // Keyboard dismissal and a page-made click install nothing.
       const rows = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
       await propose();
       const logged = rows().length;
       await accept.evaluate(b => b.click());
       assert.ok(await review.isVisible());
-      await review.getByRole('button', { name: 'Reject' }).click(); await says('Rejected. Your model has not changed.');
-      assert.strictEqual(await page.evaluate(() => snap()), before);
+      for (let i = 0; i < 3; i++) await page.keyboard.press('Tab');
+      assert.ok(await review.getByRole('button', { name: 'Reject' }).evaluate(el => el === document.activeElement));
+      await page.keyboard.press('Enter');
+      const rejectFocus = await dismissalFocus('Reject');
+      await says('Rejected. Your model has not changed.');
       for (let i = 0; i < 100 && rows().length === logged; i++) await page.waitForTimeout(50);
       const added = rows().slice(logged);
       assert.deepStrictEqual(added.map(r => [r.event, r.provider, r.model]), [['rejected', 'local', 'synthetic-model']]);
       assert.deepStrictEqual(Object.keys(added[0]).sort(), ['app', 'event', 'model', 'provider', 'req', 'ts', 'v']);
+
+      await propose();
+      await page.keyboard.press('Escape');
+      const escapeFocus = await dismissalFocus('Escape');
+      const focusedQuestion = { target: 'Question', ring: true };
+      assert.deepStrictEqual({ Reject: rejectFocus, Escape: escapeFocus }, { Reject: focusedQuestion, Escape: focusedQuestion });
+      await page.keyboard.press('End'); await page.keyboard.type('!');
+      assert.strictEqual(await question.inputValue(), `${proposalQuestion}!`);
 
       // A model that changed under the review is not overwritten
       await propose();
