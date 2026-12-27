@@ -82,8 +82,17 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-open');
       await press('Local'); await press('Continue'); await two.waitFor({ timeout: 3000 });
       await shot('reopened');
+      assert.ok(await two.isChecked(), 'reopened setup checks the saved model');
+      assert.ok(await use.isEnabled(), 'reopened setup can use the saved model');
+      await one.check(); await press('Find models'); await one.waitFor();
+      assert.ok(await one.isChecked(), 'refresh keeps an explicit choice over the saved model');
+      models = ['demo/three', 'demo/four']; await press('Find models');
+      await setup.getByRole('radio', { name: 'demo/three', exact: true }).waitFor();
+      assert.equal(await setup.locator('input[type=radio]:checked').count(), 0);
+      assert.ok(await use.isDisabled(), 'no model is selected when neither choice is found');
       await press('Close');
 
+      models = ['demo/one', 'demo/two'];
       await cmd(page, 'options'); const opt = page.locator('#opt'), cat = opt.locator('#opt-cat');
       await cat.selectOption('diagram');
       const warn = opt.getByRole('checkbox', { name: 'Display Partial Layout Warning' });
@@ -91,7 +100,11 @@ module.exports = test => {
       await warn.uncheck(); await cat.selectOption('ai');
       const optPress = name => opt.getByRole('button', { name, exact: true }).click();
       await optPress('Local'); await optPress('Continue');
-      await opt.getByRole('radio', { name: 'demo/two', exact: true }).check({ timeout: 3000 });
+      const saved = opt.getByRole('radio', { name: 'demo/two', exact: true });
+      await saved.waitFor({ timeout: 3000 });
+      assert.ok(await saved.isChecked(), 'reopened Options checks the saved model');
+      assert.ok(await opt.getByRole('button', { name: 'Use this model', exact: true }).isEnabled(),
+        'reopened Options can use the saved model');
       await app.evaluate(({ ipcMain }) => {
         const save = ipcMain._invokeHandlers.get('options:set');
         ipcMain.removeHandler('options:set');
