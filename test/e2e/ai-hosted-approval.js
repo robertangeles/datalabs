@@ -70,6 +70,21 @@ module.exports = test => {
       const dialogs = () => app.evaluate(() => process.__dialogs.map(d => d.o));
       const answerDialog = response => app.evaluate((_e, r) => process.__dialogs.shift().resolve({ response: r }), response);
       const sentence = 'Which tables are in the model?', card = chat.getByRole('heading', { name: 'Check before sending' });
+      const line = chat.locator('#ai-chat-line'), receipt = line.getByRole('button', { name: 'What was sent' });
+      const destination = `${MODEL} · External · OpenAI`;
+      const sentOne = `${destination} · sent 1 object, 1 unclassified table`;
+      const checkLine = async (state, text, hasReceipt) => {
+        const actual = [];
+        for (const [w, h] of [[1280, 800], [800, 600]]) {
+          await app.evaluate(({ BrowserWindow }, [w, h]) => {
+            const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setMinimumSize(w, h); win.setContentSize(w, h);
+          }, [w, h]);
+          await until(page, ([width, height]) => innerWidth === width && innerHeight === height, [w, h]);
+          if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, `hosted-${state}-${w}.png`) });
+          actual.push([await line.locator(':scope > span').innerText(), await receipt.isVisible()]);
+        }
+        assert.deepEqual(actual, [[text, hasReceipt], [text, hasReceipt]], `${state}: ${JSON.stringify(actual)}`);
+      };
 
       // Cancel sends nothing, and the draft comes back. A held Enter opens one dialog and cannot approve it.
       await question.fill(sentence);
@@ -103,6 +118,10 @@ module.exports = test => {
       assert.deepEqual(wire.messages.filter(m => m.role === 'user').map(m => m.content), [sentence]);
       assert.equal(await card.count(), 0);
       assert.equal((await dialogs()).length, 0);
+      await checkLine('empty-sent', destination, true);
+      await receipt.click();
+      assert.equal(await chat.getByLabel('Exact request').textContent(), hosted.requests[0].body.toString());
+      await receipt.click();
       // A named project with no tables still needs the exact pre-send inspection.
       await page.evaluate(() => { M.name = 'Synthetic named project'; });
       await question.fill(sentence); await question.press('Enter');
@@ -120,11 +139,32 @@ module.exports = test => {
       await answerDialog(0);
       await said('Not sent. Nothing left this computer.').waitFor();
       assert.equal(hosted.count, 1);
+
+      // A real nonempty send shows its count, but not while a different request awaits approval.
+      const send = chat.getByRole('button', { name: 'Send', exact: true });
+      await page.evaluate(() => { M.e.push({ id: 't1', n: 'Orders', x: 40, y: 40, a: [] }); commit(); });
+      hosted.script(answer('One table.'));
+      await question.press('Enter'); await card.waitFor(); await send.click();
+      await said('Waiting for your approval. Nothing has been sent.').waitFor();
+      await answerDialog(1); await said('One table.').waitFor();
+      assert.equal(hosted.count, 2);
+      await checkLine('table-sent', sentOne, true);
+
+      await page.evaluate(() => { M.e.push({ id: 't2', n: 'Customers', x: 300, y: 40, a: [] }); commit(); });
+      await question.fill(sentence); await question.press('Enter'); await card.waitFor(); await send.click();
+      await said('Waiting for your approval. Nothing has been sent.').waitFor();
+      assert.equal(hosted.count, 2);
+      await checkLine('awaiting-approval', destination, false);
+      await answerDialog(0); await said('Not sent. Nothing left this computer.').waitFor();
+      await checkLine('cancelled', sentOne, true);
+      await receipt.click();
+      assert.equal(await chat.getByLabel('Exact request').textContent(), hosted.requests[1].body.toString());
+
       await provider.selectOption('anthropic'); await said('No Anthropic key saved.').waitFor();
       hosted.script(status(200, { data: [{ id: 'gpt-stale' }] })); hosted.pause();
       await provider.selectOption('openai'); await said('Getting models from OpenAI…').waitFor();
-      for (let i = 0; i < 100 && hosted.count < 2; i++) await new Promise(r => setTimeout(r, 50));
-      assert.equal(hosted.count, 2);
+      for (let i = 0; i < 100 && hosted.count < 3; i++) await new Promise(r => setTimeout(r, 50));
+      assert.equal(hosted.count, 3);
       assert.deepEqual(await page.evaluate(() => api.ai.revokeKey('openai')), { ok: true });
       hosted.resume(); await said('No OpenAI key saved.').waitFor();
       assert.equal(await model.inputValue(), '');
