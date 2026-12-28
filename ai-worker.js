@@ -204,6 +204,9 @@ function explain(ops, lines) {
     const mentions = n => words.has(n) || words.has(n + 's');
     // Naming both ends identifies a pair, not the subject of the answer.
     const mentionsLink = linkText.test(reason);
+    const modality = saved.filter(l => mentions(l.parent) &&
+      new RegExp(`\\b${RegExp.escape(l.parent)}s?\\s+(?:is|are) (?:not )?(?:compulsory|mandatory|required|optional)\\b`).test(text));
+    if (modality.length) return modality;
     const minimum = /\b(?:references?|belongs? to|(?:is|are|be) assigned|without|requires?|needs?|must have|mandatory|optional|nullable|null|blank|omitted|exactly one|zero or one|many)\b/i.test(reason);
     const fk = saved.filter(l => words.has(fkNames.get(l.id)));
     const named = saved.filter(l => mentions(l.parent) && mentions(l.child));
@@ -268,6 +271,7 @@ function explain(ops, lines) {
     if (!line) return unsupported;
     const passage = lines[line - 1], requirement = /^\s*(?:[-*+]\s+)?(R\d+)\b/i.exec(passage)?.[1];
     if (ids.some(id => id.toUpperCase() !== requirement?.toUpperCase())) return unsupported;
+    if (rules[line - 1] && /\bhistory\b/i.test(reason) && !/\b(?:history|reassignment|effective dates?)\b/i.test(passage)) return unsupported;
     if (/\b(?:FK|foreign key|relationship|link|assignment table|exactly one|1:[1N]|one-to-(?:one|many))\b/i.test(reason) && !supportsLink(reason, passage, links)) return unsupported;
     if (/\bunique(?:ness)?\b/i.test(reason) && !/\b(?:unique(?:ness)?|distinct|duplicates?)\b/i.test(passage)) return unsupported;
     if (/\bcheck\b/i.test(reason) && !/\b(?:check|positive|negative|between|greater|less|minimum|maximum)\b|[<>]/i.test(passage)) return unsupported;

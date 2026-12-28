@@ -143,6 +143,7 @@ test('Why and Gaps use saved cardinality, not the wording or citation of a gener
     claims.push(opt ? 'It can never be left blank.' : 'It can be left blank.');
     claims.push(opt ? 'Each Firing needs a Kiln.' : 'A Firing can have zero Kilns.');
     claims.push(opt ? 'Every Firing always has a Kiln.' : 'A Firing may lack a Kiln.');
+    if (!opt) claims.push('A Kiln is not compulsory.');
     const items = claims.map((reason, i) => ({ source: ['', required, optional][i] ?? '', reason }));
     const other = { source: label, reason: 'Kiln labels must be unique.' };
     const attribute = { source: 'R2. Firing has required peak_c INTEGER.', reason: 'peak_c describes one Firing, not the Kiln, so it is stored on Firing.' };
@@ -150,7 +151,8 @@ test('Why and Gaps use saved cardinality, not the wording or citation of a gener
     const retention = { source: 'R6. Retention period is undecided.', reason: 'Kiln assignment history for each Firing has no retention policy.' };
     const field = { ...attribute, reason: 'peak_c describes a single Firing, not the Kiln, so it is stored on Firing.' };
     const past = { source: '', reason: 'History of which Kiln was assigned to each Firing is not stored.' };
-    const { api, preview } = setup([{ why: [...items, other, attribute, field], gaps: [...items, other, history, retention, past] }]);
+    const log = { source: required, reason: 'Only the current kiln is stored; no assignment history, effective dates, or reassignment log is specified.' };
+    const { api, preview } = setup([{ why: [...items, other, attribute, field], gaps: [...items, other, history, retention, past, log] }]);
     const p = await preview({ model: base, question: 'Why is peak_c on Firing rather than on Kiln?',
       spec: { ...spec, text: [required, optional, label, attribute.source, retention.source].join('\n'), thread: [{ user: 'Build it.' }] } });
     const { trace } = await api.send('doc', p.previewId);
@@ -159,6 +161,7 @@ test('Why and Gaps use saved cardinality, not the wording or citation of a gener
     assert.ok(trace.gaps.some(w => w.line === 5 && w.reason === retention.reason));
     assert.ok(trace.why.some(w => w.line === 4 && w.reason === field.reason));
     assert.ok(trace.gaps.some(w => w.line === 0 && w.reason === past.reason));
+    assert.ok(trace.gaps.some(w => w.line === 0 && w.reason === log.reason));
     assert.ok(trace.replacedWhy && trace.replacedGaps);
     for (const view of [trace.why, trace.gaps]) {
       assert.ok(!view.some(w => claims.includes(w.reason)));
@@ -206,7 +209,8 @@ test('empty relationship answers show only document evidence, regardless of prov
     { source: '', reason: 'They are inseparable on the diagram.' },
     { source: context, reason: 'The diagram enforces the association.' }];
   for (const question of ['Why this relationship?', 'How are Kiln and Firing connected?']) {
-    const { api, preview } = setup([{ why: claims, gaps: claims.slice(1) }]);
+    const uncited = { ...claims[0], source: '' };
+    const { api, preview } = setup([{ why: [...claims, uncited], gaps: [...claims.slice(1), uncited] }]);
     const p = await preview({ question, spec: { ...spec, text: source + '\n' + context, thread: [{ user: 'Use R3.' }] } });
     const { trace, proposalId } = await api.send('doc', p.previewId);
     assert.ok(!proposalId && trace.noRelationship);
