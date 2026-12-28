@@ -24,7 +24,7 @@ test('a document is not ordinary Local consent; bind source and destination, no 
   assert.match(p.body, /A Reef has a code/); assert.ok(!p.approved && !p.firstLocal);
   const review = await api.send('doc', p.previewId);
   assert.equal(calls[1], p.body); assert.ok(review.proposalId, review.error);
-  assert.deepEqual(review.trace.why, [{ line: 1, reason: 'Use Reef for the site' }, { line: 0, reason: 'Synthetic key' }]);
+  assert.deepEqual(review.trace.why, [{ line: 0, reason: 'Reef.id: int · primary key · required', unverified: true }]);
   assert.deepEqual(review.trace.gaps, [{ line: 2, reason: 'Unique rule' }]);
   assert.ok((await preview()).approved); assert.ok(!(await preview({ spec: { ...spec, text: 'Changed.' } })).approved);
   assert.doesNotMatch((await preview({ provider: 'openai', spec: undefined })).body, /Reef|Synthetic key/);
@@ -86,7 +86,9 @@ test('cite the many side separately from a clarified nullable FK and preserve th
     { op: 'addRel', p: 'Kiln', c: 'Firing', opt: true, card: '1:N' }]);
   const p = await preview({ question: 'Allow unassigned firings.', spec: { ...spec, text: many+'\n'+exception, thread: [{ user: 'Build' }] } });
   const result = await api.send('doc', p.previewId);
-  assert.ok(result.proposalId, result.error); assert.deepEqual(result.trace.why.map(w => w.line), [1, 2, 0]);
+  assert.ok(result.proposalId, result.error); assert.deepEqual(result.trace.why.map(w => w.line), [0, 0, 2]);
+  assert.equal(result.trace.why[2].manyLine, 1);
+  assert.match(result.trace.why[2].reason, /zero or one Kiln per Firing/);
 });
 test('Why: ground a combined decision in the chosen exception and the separate many rule', async () => {
   const text = 'R1. Kiln has a primary key.\nR3. A Kiln may have zero or many Firings. Each Firing must reference exactly one Kiln.\nR4. A Firing may have no Kiln assigned.';
@@ -99,6 +101,7 @@ test('Why: ground a combined decision in the chosen exception and the separate m
   const p = await preview({ model, question: 'Why this relationship?', spec: { ...spec, text, thread: [{ user: 'Use R4. Allow unassigned firings.' }] } });
   const { trace } = await api.send('doc', p.previewId);
   assert.equal(trace.why[0].line, 3); assert.equal(trace.why[0].manyLine, 2);
+  assert.match(trace.why[0].reason, /Only the one-to-many part/);
   assert.equal(trace.why[1].line, 0); assert.deepEqual(trace.missing, [1]);
 });
 test('Why uses the accepted parent minimum even when an uncited bridge argument contradicts it', async () => {
@@ -125,7 +128,7 @@ test('Why uses the accepted parent minimum even when an uncited bridge argument 
       assert.match(reasons, /bridge|assignment table/i);
     } else {
       assert.equal(trace.why[0].line, 2);
-      assert.match(trace.why[0].reason, /exactly one kiln per firing.*required foreign key/i);
+      assert.match(trace.why[0].reason, /exactly one kiln per firing.*required foreign key/is);
       assert.doesNotMatch(reasons, /nullable|unassigned|optional/i);
     }
   }
@@ -227,6 +230,128 @@ test('empty model retains the chosen passage even if the answer has no citation'
   assert.deepEqual(trace.why, [{ line: 1, reason: 'Optional relationship in the document' }]);
   assert.ok(trace.noRelationship);
   assert.deepEqual(trace.missing, []);
+});
+
+test('Review and Why use the actual migrated keys, type and explicit optional rule', async () => {
+  const text = 'R1: Pier has a primary key pier_id INTEGER and a required code VARCHAR(12).\n' +
+    'R2: Berth has a primary key berth_id INTEGER and a required length_m INTEGER.\n' +
+    'R3: A Pier can have many Berths. A Berth may reference zero or one Pier through an optional pier_id foreign key. No assignment history is needed.';
+  const reply = [{ why: [{ source: text.split('\n')[1], reason: 'berth_id serves as the parent-side target.' },
+    { source: text.split('\n')[0], reason: 'code stores fixed-width text.' }] },
+    ...['Pier', 'Berth'].flatMap(n => [{ op: 'addEntity', ref: n, n },
+      { op: 'addAttr', e: n, ref: n+'Id', n: n.toLowerCase()+'_id', t: 'INTEGER', pk: true }]),
+    { op: 'addAttr', e: 'Pier', ref: 'code', n: 'code', t: 'VARCHAR(12)', nn: true },
+    { op: 'addAttr', e: 'Berth', ref: 'length', n: 'length_m', t: 'INTEGER', nn: true },
+    { op: 'addRel', p: 'Pier', c: 'Berth', opt: true, card: '1:N' }];
+  const { api, preview } = setup(reply);
+  const review = await api.send('doc', (await preview({ spec: { ...spec, text } })).previewId);
+  assert.ok(review.proposalId, review.error);
+  const { model: saved } = await api.claim('doc', { proposalId: review.proposalId, model });
+  assert.equal(saved.e[1].a.find(a => a.fk).fk.ref, saved.e[0].a[0].id);
+  assert.equal(saved.r[0].opt, true);
+  const before = JSON.stringify(saved);
+  reply.splice(0, reply.length, { why: [...reply[0].why, { source: '', reason: 'Assumption: nullable FK.' }] });
+  const question = 'Why is pier_id nullable on Berth? Explain using R3. Is code fixed width or variable width? Do not change the model.';
+  const why = await api.send('doc', (await preview({ model: saved, question, spec: { ...spec, text, thread: [{ user: 'Build' }] } })).previewId);
+  assert.ok(!why.proposalId); assert.equal(JSON.stringify(saved), before);
+  assert.doesNotMatch(JSON.stringify(why.trace.why), /berth_id|Pier\.pier_id: INTEGER · primary key/);
+  for (const { trace } of [review, why]) {
+    assert.match(trace.why.find(w => w.line === 3)?.reason ?? '', /Parent key: Pier.pier_id · INTEGER.*Child foreign key: Berth.pier_id · INTEGER · optional/s);
+    assert.match(trace.why.find(w => w.line === 1).reason, /Variable length, up to 12 characters/);
+    assert.doesNotMatch(JSON.stringify(trace), /fixed-width|parent-side|assumption/i);
+    assert.ok(!trace.missing.includes(3));
+  }
+});
+
+test('Review and Why preserve entity names and cite only matching facts', async () => {
+  const text = 'R1: Aisle has a primary key pier_id INTEGER and a required label VARCHAR(8).\n' +
+    'R2: Category has a primary key category_id INTEGER.\n' +
+    'R3: Each Aisle can have at most one Category. Each Category may reference zero or one Aisle.';
+  const reply = [{ why: [{ source: '', reason: 'Assumption: Category can omit the Aisle.' }] },
+    ...['Aisle', 'Category'].flatMap(n => [{ op: 'addEntity', ref: n, n },
+      { op: 'addAttr', e: n, ref: n+'Id', n: n === 'Aisle' ? 'pier_id' : 'category_id', t: 'INTEGER', pk: true }]),
+    { op: 'addAttr', e: 'Aisle', ref: 'label', n: 'label', t: 'VARCHAR(24)', nn: true },
+    { op: 'addRel', p: 'Aisle', c: 'Category', opt: true, card: '1:N' }];
+  const { api, preview } = setup(reply);
+  const review = await api.send('doc', (await preview({ spec: { ...spec, text } })).previewId);
+  const { model: saved } = await api.claim('doc', { proposalId: review.proposalId, model });
+  reply.splice(1);
+  const question = 'Why is pier_id nullable on Category? What type is Aisle label?';
+  const follow = () => preview({ model: saved, question, spec: { ...spec, text, thread: [{ user: 'Build' }] } });
+  for (const cd of ['zm', 'om']) {
+    if (cd === 'om') saved.r[0].cd = cd;
+    const before = JSON.stringify(saved);
+    const why = await api.send('doc', (await follow()).previewId);
+    assert.ok(!why.proposalId); assert.equal(JSON.stringify(saved), before);
+    for (const { trace } of cd === 'zm' ? [review, why] : [why]) {
+      const count = cd === 'zm' ? 'Each Aisle can have many Category records.' : 'Each Aisle has at least one Category record.';
+      assert.ok(trace.why.some(w => w.reason.includes(count) && !w.line), JSON.stringify(trace.why));
+      assert.match(JSON.stringify(trace), /lets Category\.pier_id stay empty without a separate assignment table\./);
+      assert.doesNotMatch(JSON.stringify(trace), /A Aisle|Categorys|Assumption/i);
+      assert.equal(trace.why.find(w => w.reason.includes('Aisle.label: VARCHAR(24)')).line, 0);
+    }
+  }
+  assert.ok(review.trace.why.some(w => w.line === 1 && w.reason.includes('Aisle.pier_id: INTEGER')));
+});
+
+for (const [child, rule, cited, separate] of [
+  ['Category', 'An Aisle can have many Categories.', true],
+  ['Policy', 'Each Aisle may have zero or many Policies.', true],
+  ['Policy', 'Each Aisle can have many Policies? No. Each Aisle can have at most one Policy.', false],
+  ['Policy', 'Each Aisle can have many Policies per year?', false],
+  ['Policy', 'Each Aisle can have many Policies.', true, true],
+  ['Policy', 'Each Aisle can have many Policies; is that correct? No. Each Aisle can have at most one Policy.', false, true],
+  ['Policy', 'Withdrawn draft; Each Aisle can have many Policies. Current rule: each Aisle can have at most one Policy.', false, true],
+  ['Policy', 'Each Aisle can have many Policies. Correction: only one Policy is allowed.', false, true],
+  ['Policy', 'Each Aisle can have many Policies — superseded.', false, true],
+  ['Policy', 'Old proposal. Each Aisle can have many Policies.', false, true],
+  ['Tray', 'An Aisle can have many Trays.', true],
+  ['Company', 'An Aisle can have many Subsidiaries.', false],
+  ['Company', 'An Office can have many Companies.', false],
+  ['Gauge', 'No Aisle can have many Gauges: the limit is one Gauge per Aisle.', false],
+]) test(`Review and Why check the count for ${child}: ${rule}`, async () => {
+  const text = `R1: Aisle has a primary key aisle_id INTEGER.\nR2: ${child} has a primary key id INTEGER.\n` +
+    (separate ? `R3: Each ${child} may reference zero or one Aisle.\nR4: ${rule}`
+      : `R3: ${rule} Each ${child} may reference zero or one Aisle.`);
+  const reply = [{ why: [{ source: '', reason: 'Optional foreign key.' }] },
+    ...['Aisle', child].flatMap(n => [{ op: 'addEntity', ref: n, n },
+      { op: 'addAttr', e: n, ref: n+'Id', n: n === 'Aisle' ? 'aisle_id' : 'id', t: 'INTEGER', pk: true }]),
+    { op: 'addRel', p: 'Aisle', c: child, opt: true, card: '1:N' }];
+  const { api, preview } = setup(reply);
+  const review = await api.send('doc', (await preview({ spec: { ...spec, text } })).previewId);
+  const { model: saved } = await api.claim('doc', { proposalId: review.proposalId, model });
+  reply.splice(1);
+  const beforeWhy = JSON.stringify(saved);
+  const question = `Why is aisle_id nullable on ${child}?`;
+  const why = await api.send('doc', (await preview({ model: saved, question, spec: { ...spec, text, thread: [{ user: 'Build' }] } })).previewId);
+  assert.equal(JSON.stringify(saved), beforeWhy);
+  for (const { trace } of [review, why]) {
+    const counts = trace.why.filter(w => w.reason.includes(`Each Aisle can have many ${child} records.`));
+    assert.deepEqual(counts.map(w => w.line), [cited ? 3 : 0]);
+    assert.equal(counts[0].reason.includes('Parent key:'), cited);
+    if (separate) {
+      const link = trace.why.find(w => w.reason.includes('Parent key:'));
+      assert.equal(link.line, 3);
+      assert.equal(link.manyLine, cited ? 4 : undefined);
+      assert.doesNotMatch(link.reason, /Your decision|still applies/);
+    }
+  }
+});
+
+test('required composite relationship uses both parent columns and distinguishes fixed CHAR', async () => {
+  const source = 'R7: Each Run belongs to exactly one Oven.';
+  const { api, preview } = setup([{ why: [{ source, reason: 'run_id is the parent target.' }] },
+    ...['Oven', 'Run'].flatMap(n => [{ op: 'addEntity', ref: n, n },
+      { op: 'addAttr', e: n, ref: n+'Key', n: n+'_id', t: 'INTEGER', pk: true }]),
+    { op: 'addAttr', e: 'Oven', ref: 'site', n: 'site', t: 'CHAR(4)', pk: true },
+    { op: 'addRel', p: 'Oven', c: 'Run', opt: false, card: '1:N' }]);
+  const p = await preview({ spec: { ...spec, text: '# Plant\n'+source } });
+  const { trace, groups } = await api.send('doc', p.previewId);
+  assert.match(trace.why[0].reason, /Fixed length, 4 characters/);
+  assert.match(trace.why[2].reason, /exactly one Oven per Run/);
+  assert.equal(trace.why[2].line, 2);
+  const rows = groups.flatMap(g => g.rows).filter(row => row.after?.fk);
+  assert.deepEqual(rows.map(r => r.summary), ['INTEGER · foreign key to Oven.Oven_id · required', 'CHAR(4) · foreign key to Oven.site · required']);
 });
 
 test('no hosted, malformed, empty, binary or oversized specification', async () => {

@@ -85,7 +85,7 @@ globalThis.openAiReviewDialog = function (host, { groups, provider, omitted, tra
         const detail = i === 2 && field ? ` · ${name(fields[field] ?? field)}` : '';
         object.append(doc.createTextNode(`${action}${kind}${row.name === undefined ? '' : ` ${name(row.name)}`}${detail}`));
         for (const item of [row.before, row.after]) add(tr, 'td', item && typeof item === 'object' && (i === 0 || i === 3)
-          ? i === 3 ? added(item, row.name ?? kind) : name(row.name ?? kind) : value(item, risk === 'description'));
+          ? i === 3 ? (trace && row.summary ? value(row.summary, true) : added(item, row.name ?? kind)) : name(row.name ?? kind) : value(item, risk === 'description'));
       }
     }
   }
@@ -132,7 +132,7 @@ globalThis.openAiReviewDialog = function (host, { groups, provider, omitted, tra
   return dialog;
 };
 // The chat and modal quote the same approved source, never assistant-supplied excerpts.
-globalThis.openAiReviewDialog.reasons = ({ why, gaps, question, missing, replacedWhy, replacedGaps, noRelationship }, text) => {
+globalThis.openAiReviewDialog.reasons = ({ why, gaps, question, missing, followUp, noRelationship }, text) => {
   const lines = text.split(/\r\n?|\n/), block = document.createElement(question ? 'section' : 'details');
   const add = (parent, tag, value = '') => parent.appendChild(Object.assign(document.createElement(tag), { textContent: value }));
   block.style.cssText = 'overflow-wrap:anywhere;user-select:text';
@@ -142,25 +142,25 @@ globalThis.openAiReviewDialog.reasons = ({ why, gaps, question, missing, replace
   if (noRelationship) add(block, 'p', 'No relationship has been added to this model. The document describes a requirement, not an applied change.');
   const entry = (parent, { line, manyLine, reason, unverified }) => {
     const row = add(parent, parent === block ? 'p' : 'li');
-    add(row, 'strong', reason);
+    const [heading, ...facts] = reason.split('\n');
+    add(row, 'strong', heading);
+    for (const fact of facts) add(row, 'span', fact).style.display = 'block';
     const decision = /^your decision:/i.test(reason);
-    const label = line ? (decision ? 'AI-suggested context' : 'AI-suggested source') : (unverified ? 'No source cited. Check against the document.' : 'Assumption');
+    const assumed = !unverified && /\b(?:assume[ds]?|assumption)\b/i.test(reason);
+    const label = line ? (decision ? 'AI-suggested context' : 'AI-suggested source') : (assumed ? 'Assumption' : 'No source cited. Check against the document.');
     if (!decision || line) add(row, 'small', label).style.display = 'block';
     for (const n of new Set([line, manyLine])) if (n) {
       const quote = add(row, 'span', `“${lines[n - 1].replace(/^\s*[-*+]\s+/, '')}” · Line ${n}`);
       quote.style.color = 'var(--muted,inherit)'; quote.style.display = 'block';
     }
   };
-  const notice = 'Reason hidden: the app shows the saved relationship instead.';
   for (const item of why) entry(block, item);
-  if (replacedWhy) add(block, 'p', notice);
-  if (gaps.length || replacedGaps) {
+  if (gaps.length) {
     add(block, 'h4', 'Not added to the model');
     const list = add(block, 'ul');
     for (const item of gaps) entry(list, item);
-    if (replacedGaps) add(list, 'li', notice);
   }
-  if (missing.length) add(block, 'small', `Not cited from the document: lines ${missing.join(', ')}`).style.color = 'var(--muted,inherit)';
+  if (!followUp && missing.length) add(block, 'small', `Not cited from the document: lines ${missing.join(', ')}`).style.color = 'var(--muted,inherit)';
   if (question) add(add(block, 'p'), 'strong', question);
   return block;
 };
