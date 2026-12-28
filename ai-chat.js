@@ -51,11 +51,27 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     return 'ask';
   }
-  const FOLLOW_UP = 'Make the change you suggested.';
-  // "Can you add that for me?" means the last suggestion, but only when there is one to point at.
-  const meansSuggestion = text => /^(?:(?:can|could|would|will) you\s+)?(?:please\s+)?(?:add|apply|create|make|do)\s+(?:that|those|it|them|this|(?:that|those|the suggested|your suggested) changes?|what you suggested|the changes? you suggested)(?:\s+(?:for me|to (?:the|my) model|please))*[\s.?!]*$/i.test(text.trim());
-  let asking = null; // what the previewed request says; the box keeps the draft when a button wrote the message
-  const chats = new WeakMap(), drafts = new WeakMap(); // per open document, for this run only
+  // shortcut: recognize English references to the last reply; do not infer a target from older turns.
+  const meansSuggestion = text => /^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:add|apply|create|make|do|implement)\s+(?:that|those|it|them|this|(?:this|that|those|the|your|the suggested|your suggested) (?:changes?|recommendations?|suggestions?)|what you suggested|the changes? you suggested)(?:\s+(?:for me|to (?:the|my) model|please))*[\s.?!]*$/i.test(text.trim());
+  // shortcut: check explicit qualified references and inline column lists; the provider handles other prose.
+  function conflictingKeys(answer) {
+    const text = answer.replace(/[`*]/g, ''), targets = new Map(), lists = new Map();
+    for (const [, table, column, to] of text.matchAll(/\b(\w+)\.(\w+)\s+(?:\w+(?:\(\d+(?:,\d+)?\))?[ \t]+)?(?:nullable\s+)?(?:references?|refers? to|points? to)\s+(\w+\.\w+)\b/gi)) {
+      const source = `${table}.${column}`.toLowerCase(), earlier = targets.get(source);
+      if (earlier && earlier.toLowerCase() !== to.toLowerCase()) return [earlier, to];
+      targets.set(source, to);
+      const key = table.toLowerCase();
+      if (!lists.has(key)) {
+        const list = new RegExp(`\\b${table}[ \\t]*(?:\\([^\\n)]*\\)[ \\t]*)?:([^.;\\n]+)`, 'i').exec(text)?.[1];
+        lists.set(key, list?.split(',').map(field => /^\s*(\w+)\s+\w/.exec(field)?.[1]).filter(Boolean) ?? []);
+      }
+      const names = lists.get(key);
+      const near = names.find(name => name.toLowerCase().endsWith(`_${column.toLowerCase()}`));
+      if (near && !names.some(name => name.toLowerCase() === column.toLowerCase())) return [`${table}.${near}`, `${table}.${column}`];
+    }
+  }
+  let asking = null; // what the previewed request says
+  const chats = new WeakMap(), drafts = new WeakMap(), advice = new WeakMap(); // per open document, for this run only
   let doc, base = null, starter = '', previewId = '', step = 0, answered = null, handed = null; // handed: a panel's unsent question and the draft it covered. answered: who else gets the next answer. step: a reply from an earlier step (closed, cancelled) is ignored
   let guideDone, deferred, starterMode, localDefault = '', acceptedTerms = {};
 
@@ -113,8 +129,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     keys.delete(id); lastModel.delete(id);
     if (doc && provider.value === id) { if (!stop.hidden) cancel(); void refreshModels(); }
   });
-  const question = el('textarea', { ariaLabel: 'Question', placeholder: 'Ask about your project', rows: 2 });
-  question.style.cssText = 'field-sizing:content;max-height:9.5em;resize:none';
+  const question = el('textarea', { ariaLabel: 'Question', placeholder: 'Ask about your project', rows: 5 });
   const destination = el('p', { id: 'ai-chat-destination' });
   const unsorted = el('p', { id: 'ai-unclassified' }), held = el('p', { id: 'ai-held' }), described = el('p', { id: 'ai-descriptions' });
   const exception = el('p', {});
@@ -178,19 +193,26 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   }
   const call = async run => { try { return await run() || {}; } catch { return { error: 'The request failed.' }; } };
 
-  async function preview(written) {
+  async function preview() {
     const mine = ++step, chosen = modelName();
     if (!chosen || cloud() && !catalogId) return show('idle', cloud() ? 'Choose a model first.' : 'Type the model name first.');
-    const text = written ?? question.value;
+    const text = question.value;
     if (!text.trim()) return show('idle', 'Type a question first.');
-    const followUp = written !== undefined || chats.get(doc).querySelector('.ai-act') && meansSuggestion(text); // no button: nothing to point at
+    const followUp = meansSuggestion(text), last = advice.get(doc);
+    if (followUp && (!last || last.view !== VIEW || last.revision !== editorRevision)) {
+      return show('idle', last ? 'The model changed since that suggestion. Ask for fresh advice or describe the change.' : 'Which recommendation should I apply? Describe the change or ask for advice first.');
+    }
+    if (followUp && last.conflict) {
+      const [a, b] = last.conflict;
+      return show('idle', `The recommendation names both ${a} and ${b}. Which should I use? Describe the intended change.`);
+    }
     const requestMode = (followUp && 'propose') || (text === handed?.text && handed.mode) ||
       (starter && text.startsWith(starter) && starterMode) || inferIntent(text);
     const change = requestMode === 'propose';
     if (change && !OPTS.cur['undo.max']) return show('idle', 'Turn Undo on in Options first.');
     const id = provider.value, version = window.AI_CARDS[id]?.version;
     previewId = '';
-    post(text, written === undefined);
+    post(text, true);
     show('busy', 'Preparing the request…');
     question.focus();
     if (version !== undefined && acceptedTerms[id]?.version !== version) {
@@ -207,6 +229,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     notice.textContent = r.historyDropped ? AI_RESTARTED : '';
     if (r.historyDropped) {
       retries.delete(doc);
+      advice.delete(doc);
       pending.retry = false;
       chats.get(doc).replaceChildren();
       chats.get(doc).append(pending.node);
@@ -216,7 +239,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     previewId = r.previewId;
     const n = r.unclassified.length;
     const to = `To: ${chosen}, ${id === 'local' ? 'on this computer' : `${AI_HOSTED[id]} (external service)`}`;
-    asking = { r, provider: id };
+    asking = { r, provider: id, ...(followUp && { advice: last }) };
     // A plain hosted question has nothing to check in the panel: main's dialog is the one approval.
     const plainHosted = id !== 'local' && !change && r.modelOmitted && !r.warning && !n && !r.unknown && !r.exception && !r.historyDropped && !r.descriptions && !r.personality;
     const plainLocal = r.firstLocal && !handed && !(starter && text.startsWith(starter));
@@ -275,6 +298,10 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
 
   async function send() {
     if (!previewId || !pending) return;
+    if (asking.advice && (asking.advice.view !== VIEW || asking.advice.revision !== editorRevision)) {
+      void call(() => api.ai.cancel(doc.id)); previewId = '';
+      return show('idle', 'The model changed since that suggestion. Ask for fresh advice or describe the change.');
+    }
     const mine = ++step, id = previewId;
     const sentDoc = doc, sentView = VIEW, sentRevision = editorRevision, sentModel = snap();
     const chosen = modelName(), waiting = `Waiting for ${chosen}…`, awaitingApproval = asking.provider !== 'local' || !!asking.r.exception;
@@ -296,7 +323,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     previewId = '';
     if (partial && typeof r.answer !== 'string') return interrupt(partial, 'Cut off');
     const moved = typeof r.answer === 'string' && aiMovedSince([sentDoc.id, sentView, sentRevision]);
-    if ((r.proposalId || typeof r.answer === 'string' && !moved) && !unchanged()) {
+    if ((r.proposalId || r.clarify || r.omitted || typeof r.answer === 'string' && !moved) && !unchanged()) {
       if (partial) interrupt(partial, 'Cut off');
       return stale();
     }
@@ -308,17 +335,28 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       pending = posted; // still unanswered: closing before the review puts the message back
       return;
     }
+    if (r.clarify || r.omitted) {
+      keep(); advice.delete(doc); retries.delete(doc);
+      const reply = formatAnswer(r.clarify || `Not included: ${r.omitted}`, chosen);
+      chats.get(doc).append(reply);
+      show('idle', r.warning);
+      if (dlg.open) { reply.scrollIntoView({ block: 'nearest' }); question.focus({ preventScroll: true }); }
+      return;
+    }
     if (typeof r.answer !== 'string') return show('idle', [r.error, r.warning].filter(Boolean).join(' '));
     const { node: you } = keep(), reply = formatAnswer(r.answer, chosen);
     const pane = turns.parentElement, follow = !!partial && pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24;
-    chats.get(doc).querySelector('.ai-act')?.remove(); // only the latest suggestion can be acted on
-    if (!moved) reply.append(Object.assign(button('Turn into model changes', e => { if (e.isTrusted) void preview(FOLLOW_UP); }), { className: 'ai-act', disabled: true }));
+    advice.delete(doc); // only the latest acknowledged reply can be acted on
     if (partial) partial.replaceWith(reply);
     else chats.get(doc).append(reply);
     retries.delete(doc);
     if (moved) chats.get(doc).append(el('p', { textContent: 'The model changed after you asked.' }));
-    if (!moved) await call(() => api.ai.acknowledge(sentDoc.id, id));
-    else if (!r.moved) await call(() => api.ai.cancel(sentDoc.id)); // a drag after main replied must not retain its pending turn
+    if (!moved) {
+      const ack = await call(() => api.ai.acknowledge(sentDoc.id, id));
+      if (ack.ok && current() && unchanged() && r.answer.length <= 32_768) {
+        advice.set(doc, { view: sentView, revision: sentRevision, conflict: conflictingKeys(r.answer) });
+      }
+    } else if (!r.moved) await call(() => api.ai.cancel(sentDoc.id)); // a drag after main replied must not retain its pending turn
     if (!current()) return;
     const focused = dlg.contains(document.activeElement);
     show('idle', r.warning);
@@ -336,22 +374,22 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const youSaid = text => el('p', {}, el('b', { textContent: 'You: ' }), text);
 
   // The review is the only way in: Accept claims main's copy once, and installs it only over the unchanged model.
-  function propose({ proposalId, groups, warning }) {
+  function propose({ proposalId, groups, warning, omitted }) {
     const posted = keep();
     const focused = dlg.contains(document.activeElement);
     show('idle', warning);
     if (focused) question.focus();
-    if (!groups.some(g => g.rows.length)) { restore(posted); return show('idle', 'The assistant proposed no changes. Treat that fix as advice only.'); }
+    if (!groups.some(g => g.rows.length)) { restore(posted); return show('idle', omitted || 'The assistant proposed no changes. Treat that fix as advice only.'); }
     // The request and what became of it stay readable in the conversation.
     const outcome = el('p', { textContent: 'Proposed changes: waiting for your review.' }), chat = chats.get(doc);
     chat.append(outcome);
     posted.node.scrollIntoView({ block: 'start' });
     const before = base;
-    openReview({ target: doc, before, model: () => JSON.parse(before), proposalId, groups, provider: provider.selectedOptions[0].textContent },
+    openReview({ target: doc, before, model: () => JSON.parse(before), proposalId, groups, omitted, provider: provider.selectedOptions[0].textContent },
       (text, ok) => {
         // The status line says why; the conversation keeps the short record.
         outcome.textContent = `Proposed changes: ${ok ? 'applied' : text.startsWith('Rejected') ? 'rejected' : 'not applied'}.`;
-        if (ok) chat.querySelector('.ai-act')?.remove(); // applied: do not offer the same change again
+        if (ok) advice.delete(doc); // applied: do not offer the same change again
         if (!dlg.open) return toast(text);
         show('idle', text);
       });
@@ -361,9 +399,9 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (said.textContent.startsWith(applied)) said.textContent = said.textContent.slice(applied.length).trimStart();
   };
   // say(text, ok) reports the outcome; model() is what main compares with the model it checked.
-  function openReview({ target, before, model, proposalId, groups, provider }, say) {
+  function openReview({ target, before, model, proposalId, groups, provider, omitted }, say) {
     const fresh = () => curDoc === target && VIEW === 'logical' && snap() === before;
-    openAiReviewDialog(document.body, { groups, provider }, {
+    openAiReviewDialog(document.body, { groups, provider, omitted }, {
       onReject: async () => {
         const said = 'Rejected. Your model has not changed.';
         say(said);
@@ -447,13 +485,16 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   window.aiPersonalityChanged = () => {
     step++; previewId = ''; deferred = stream = null;
     stop.textContent = 'Cancel';
-    for (const d of docs) if (chats.get(d)?.children.length) chats.get(d).append(el('p', { textContent: 'Model Personality changed. The next question starts fresh; earlier messages are not sent.' }));
+    for (const d of docs) {
+      advice.delete(d);
+      if (chats.get(d)?.children.length) chats.get(d).append(el('p', { textContent: 'Model Personality changed. The next question starts fresh; earlier messages are not sent.' }));
+    }
     if (doc) show('idle');
   };
   window.hasAiChat = () => chats.has(curDoc);
   window.leaveAiChat = (replace = false) => {
     closeChat(false);
-    if (replace) { chats.delete(curDoc); drafts.delete(curDoc); }
+    if (replace) { chats.delete(curDoc); drafts.delete(curDoc); advice.delete(curDoc); }
     else if (doc === curDoc) drafts.set(doc, [question.value, starterMode, starter, seen, own]);
     doc = undefined;
     turns.replaceChildren();

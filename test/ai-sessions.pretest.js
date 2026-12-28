@@ -432,6 +432,26 @@ test('only a plain first Local question can skip review without prior approval',
   }
 });
 
+test('Local: asking for a proposal on already shared project structure needs no second check', async t => {
+  const l = await localRig(t), names = ['Customer', 'Address', 'Sales Order', 'Order Line', 'Ledger'];
+  const model = M();
+  model.e = [...names.map((n, i) => table(`t${i}`, { n })), model.e[2]];
+  const edit = { model, mode: 'propose', namespace: 'logical', question: 'Apply this recommendation please' };
+  assert.equal((await l.preview(edit)).approved, false);
+  const first = await l.preview({ model });
+  assert.equal(first.approved || first.firstLocal, false);
+  assert.deepEqual(first.unclassified, names);
+  assert.equal((await l.send(first)).answer, 'ok');
+  const next = await l.preview(edit);
+  assert.equal(next.approved, true);
+  assert.doesNotMatch(next.body, /Table_h|col_h/);
+  for (const extra of [{ descriptions: true }, { modelName: 'other' }, { question: 'password=syntheticExampleOnly' },
+    { model: { ...model, e: [...model.e, table('new')] } }]) {
+    assert.equal((await l.preview({ ...edit, ...extra })).approved, false);
+  }
+  assert.equal(l.fake.count, 1);
+});
+
 test('one-step send is approved only for the destination and objects last sent', async () => {
   const r = rig(), local = extra => ({ ...extra });
   const approved = async extra => (await r.api.preview('doc', ask(local(extra)))).approved;

@@ -2,6 +2,8 @@
 
 ## Assistant conversation
 
+- Acting on advice is typed, never a button or a mode.
+- The question box is at least five lines tall (105px), less on very short windows. Longer drafts scroll inside it.
 - One box. Enter sends, Shift+Enter adds a line. The message shows in the thread at once; if it gets no answer it goes back in the box.
 - Ordinary or unclear messages are questions, never a mode choice. A plain Local question on a new blank model goes straight through without a check card. A plain hosted question uses the main dialog as its one check. Keep the check for model data, custom instructions, warnings, first edits and changed destinations or disclosures. Within that approval, one press sends; hosted requests still need the main dialog.
 - The line under the box always says where Enter sends.

@@ -96,6 +96,16 @@ else {
     const { baseModel, text, aliasMap } = workerData;
     const ops = text === undefined ? workerData.ops : parseOps(unfence(text));
     if (Array.isArray(ops) && jsonBytes(ops) > OPS_MAX) throw new Error('Proposal JSON exceeds 2 MB.');
+    const first = workerData.allowNotes && text !== undefined && Array.isArray(ops) ? ops[0] : undefined;
+    const note = key => first && Object.keys(first).length === 1 && typeof first[key] === 'string'
+      && first[key].trim() && first[key].length <= 1000 ? first[key].trim() : undefined;
+    const clarify = ops?.length === 1 ? note('clarify') : undefined;
+    const omitted = note('omitted');
+    if (clarify || omitted && ops.length === 1) {
+      parentPort.postMessage({ ok: true, reply: { ...(clarify ? { clarify } : { omitted }) } });
+      return;
+    }
+    if (omitted) ops.shift();
     const { record, finish } = require('./ai-invariant').invariant(workerData);
     const candidate = require('./ai-proposal').applyOps({ model: baseModel, ops, aliases: aliasMap, uid, record });
     // Match commit()'s logical normalization before proving it stayed within the allow-list.
@@ -107,6 +117,6 @@ else {
     if (jsonBytes(candidate) > jsonBytes(baseModel) + GROWTH_MAX) throw new Error('Proposal grows the model too much.');
     const reply = finish(candidate);
     refuseDamage(synced, candidate, { ...workerData, ops });
-    parentPort.postMessage({ ok: true, reply });
+    parentPort.postMessage({ ok: true, reply: { ...reply, ...(omitted && { omitted }) } });
   } catch (e) { parentPort.postMessage({ ok: false, error: e instanceof SyntaxError ? NOT_JSON : String(e?.message || e) }); }
 }
