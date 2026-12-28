@@ -1,5 +1,5 @@
 // Closed logical proposal operations. The caller supplies the full root model and preview aliasMap.
-const { delAttr, delEntity, delRel, identRing, parentKey } = require('./model');
+const { colNameFor, tableNameFor, delAttr, delEntity, delRel, identRing, parentKey } = require('./model');
 
 const maxStringBytes = { n: 1024, d: 16_384, t: 256 };
 const invisible = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
@@ -80,7 +80,7 @@ function findObject(model, kind, id) {
   }
 }
 
-function applyOps({ model, ops, aliases, uid, record = () => {} }) {
+function applyOps({ model, ops, aliases, uid, preservePhysical = false, record = () => {} }) {
   if (!Array.isArray(ops) || ops.length > 500) throw new Error('Expected a list of at most 500 proposal operations');
   if (!Array.isArray(model?.e) || !Array.isArray(model?.r) || !(aliases instanceof Map) || typeof uid !== 'function') {
     throw new Error('Expected a root model, preview alias map and ID allocator');
@@ -109,11 +109,18 @@ function applyOps({ model, ops, aliases, uid, record = () => {} }) {
       return id;
     };
     const { e, a, r, ref, n, t, d, pk = false, nn, ident = false, card = '1:N', opt = false } = op;
+    const rename = (kind, object, physicalName) => {
+      if (preservePhysical && aliases.has(kind === 'e' ? e : a) && !object.pn && physicalName(object) !== physicalName({ ...object, n })) {
+        record(kind, object.id, 'retainPhysicalName');
+        object.pn = physicalName(object);
+      }
+      object.n = n;
+    };
     switch (op.op) {
       case 'addEntity':
         after.e.push({ id: allocate('e', ref), n, x: 0, y: 0, a: [], ...(d === undefined ? {} : { d }) });
         break;
-      case 'renameEntity': target('e', e).n = n; break;
+      case 'renameEntity': rename('e', target('e', e), tableNameFor); break;
       case 'setEntityDesc': target('e', e).d = d; break;
       case 'delEntity': delEntity(after, target('e', e).id); break;
       case 'addAttr': {
@@ -123,7 +130,7 @@ function applyOps({ model, ops, aliases, uid, record = () => {} }) {
         owner.a.push({ id, n, t, pk, ...(nn === undefined ? {} : { nn }), ...(d === undefined ? {} : { d }) });
         break;
       }
-      case 'renameAttr': target('a', a).n = n; break;
+      case 'renameAttr': rename('a', target('a', a), colNameFor); break;
       case 'setAttrType': target('a', a).t = t; break;
       case 'setAttrNull': target('a', a).nn = nn; break;
       case 'setAttrDesc': target('a', a).d = d; break;

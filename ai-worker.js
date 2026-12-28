@@ -16,6 +16,47 @@ const FK_RENAME = 'Proposal renames a foreign key column';
 const NO_KEY = 'Proposal links from a table with no primary key';
 const NO_COLUMNS = 'Proposal adds a table with no columns';
 const REVERSED = 'Proposal moves a column into a new child table, so existing rows lose their link to it';
+const UNSELECTED = 'Proposal includes an unselected recommendation';
+
+// shortcut: validate explicit leading recommendation label selections; named subsets still use conversational context.
+function selectedItems(question = '') {
+  const list = /^\s*(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:apply|implement|build)\s+(?:only\s+)?(C?\d+(?:\s*(?:[-–—,&]|\band\b|\bto\b)\s*C?\d+)*)\b/i.exec(question)?.[1];
+  if (!list) return;
+  const ranges = [...list.matchAll(/C?(\d+)(?:\s*(?:[-–—]|\bto\b)\s*C?(\d+))?/gi)].map(([, a, b]) => [Number(a), Number(b ?? a)]);
+  return item => {
+    const n = typeof item === 'string' && /^C[1-9]\d{0,5}$/i.test(item) && Number(item.slice(1));
+    return n > 0 && ranges.some(([a, b]) => n >= a && n <= b);
+  };
+}
+
+// shortcut: check numbered descriptions and renames against a named catalog target in the advice.
+function checkSelection(ops, selected, { latestAdvice = '', baseModel, aliasMap }, omitted) {
+  const items = new Map([...latestAdvice.replace(/([.!?])[\t ]+(?=\**C\d+\b)/gi, '$1\n')
+    .matchAll(/^[\t ]*(?:[-+*]|\d+\.)?[\t ]*\**(C\d+)\b\**[.:)\t ]+([^\r\n]+)/gim)]
+    .map(([, item, source]) => [item.toUpperCase(), source]));
+  const entities = new Map(baseModel.e.map(e => [e.id, e])), columns = new Map(), counts = new Map();
+  for (const e of baseModel.e) for (const a of e.a) {
+    columns.set(a.id, { a, e });
+    const name = a.n.toLowerCase(); counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return ops.filter(op => {
+    if (!selected(op?.item)) throw new Error(UNSELECTED);
+    const source = items.get(op.item.toUpperCase())?.replace(/`/g, '');
+    const id = aliasMap.get(op.a ?? op.e), column = columns.get(id);
+    const name = op.a ? column?.a.n : entities.get(id)?.n;
+    const target = op.a && name && counts.get(name.toLowerCase()) > 1 ? `${column.e.n}.${name}` : name;
+    const verb = /^set(?:Entity|Attr)Desc$/.test(op.op) ? /\b(?:describe|description|define|definition|document)\b/i
+      : /^rename(?:Entity|Attr)$/.test(op.op) ? /\b(?:rename|name)\b/i : null;
+    const structural = /^add/.test(op.op) ? /\b(?:add|build|create|introduce|link)\b/i : /^del/.test(op.op) ? /\b(?:drop|delete|remove)\b/i : null;
+    if (!verb && source && structural?.test(source)) {
+      omitted.add(`${op.item.toUpperCase()}: name the structural change directly to review it.`);
+      return false;
+    }
+    if (!source || !target || !verb?.test(source) || !new RegExp(`(?<![\\p{L}\\p{N}_])${RegExp.escape(target)}(?![\\p{L}\\p{N}_])`, 'iu').test(source)) throw new Error(UNSELECTED);
+    delete op.item;
+    return true;
+  });
+}
 
 // A foreign key column is the same column however often it is generated.
 const sig = a => (a.fk ? `fk:${a.fk.ref}` : a.id);
@@ -128,12 +169,12 @@ async function propose(job, signal) {
   return offThread('ai-worker.js', job, { ms: 10_000, mb: 512, signal });
 }
 
-if (isMainThread) module.exports = { propose, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED };
+if (isMainThread) module.exports = { propose, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED };
 else {
   try {
     requireLogical(workerData);
     const { baseModel, text, aliasMap } = workerData;
-    const ops = text === undefined ? workerData.ops : parseOps(unfence(text));
+    let ops = text === undefined ? workerData.ops : parseOps(unfence(text));
     if (Array.isArray(ops) && jsonBytes(ops) > OPS_MAX) throw new Error('Proposal JSON exceeds 2 MB.');
     const guidance = workerData.lines && explain(ops, workerData.lines);
     if (guidance && !ops.length) { parentPort.postMessage({ ok: true, reply: guidance }); return; }
@@ -141,14 +182,27 @@ else {
     const note = key => first && Object.keys(first).length === 1 && typeof first[key] === 'string'
       && first[key].trim() && first[key].length <= 1000 ? first[key].trim() : undefined;
     const clarify = ops?.length === 1 ? note('clarify') : undefined;
-    const omitted = note('omitted');
+    let omitted = note('omitted');
     if (clarify || omitted && ops.length === 1) {
       parentPort.postMessage({ ok: true, reply: { ...(clarify ? { clarify } : { omitted }) } });
       return;
     }
     if (omitted) ops.shift();
+    const selected = workerData.allowNotes && selectedItems(workerData.question);
+    if (selected && Array.isArray(ops)) {
+      if (ops.length > 500) throw new Error('Expected a list of at most 500 proposal operations');
+      const notes = new Set(omitted ? [omitted] : []);
+      ops = checkSelection(ops, selected, workerData, notes);
+      omitted = [...notes].join(' ');
+      if (omitted && !ops.length) { parentPort.postMessage({ ok: true, reply: { omitted } }); return; }
+    }
+    // A vague apply is not permission to build or remove a competing design.
+    if (workerData.alternatives && Array.isArray(ops) && ops.some(op => /^(?:add|del)/.test(op?.op))) {
+      parentPort.postMessage({ ok: true, reply: { clarify: 'Which alternative should I use? Name the option or the specific edits you want to apply.' } });
+      return;
+    }
     const { record, finish } = require('./ai-invariant').invariant(workerData);
-    const candidate = require('./ai-proposal').applyOps({ model: baseModel, ops, aliases: aliasMap, uid, record });
+    const candidate = require('./ai-proposal').applyOps({ model: baseModel, ops, aliases: aliasMap, uid, record, preservePhysical: workerData.allowNotes });
     // Match commit()'s logical normalization before proving it stayed within the allow-list.
     const pending = syncFks(candidate);
     const synced = structuredClone(baseModel), open = new Set(syncFks(synced).map(p => `${p.rel}:${p.key}`)); // gaps the user already had

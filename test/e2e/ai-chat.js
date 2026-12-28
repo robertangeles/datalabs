@@ -603,7 +603,9 @@ module.exports = test => {
       const steps = await page.evaluate(() => hi);
       await accept.click(); await says('Changes applied.');
       assert.deepStrictEqual(await names(), ['Sales', 'Customers']);
-      assert.strictEqual(await page.evaluate(() => snap()), before.replace('"Orders"', '"Sales"'));
+      const renamed = JSON.parse(before);
+      Object.assign(renamed.e[0], { n: 'Sales', pn: 'Orders' });
+      assert.deepStrictEqual(JSON.parse(await page.evaluate(() => snap())), renamed);
       assert.strictEqual(await page.evaluate(() => hi), steps + 1);
       await press('Collapse'); await page.keyboard.press('Control+z');
       assert.strictEqual(await page.evaluate(() => snap()), before);
@@ -759,6 +761,119 @@ module.exports = test => {
       assert.strictEqual(fake.count, count);
       assert.ok(await review.isHidden());
       assert.deepStrictEqual(await snapshot(), afterEdit);
+    } finally { await app.close(); await fake.close(); }
+  });
+
+  for (const [width, height] of [[1280, 800], [800, 600]]) test(`ai chat: selected recommendations at ${width}x${height}`, async () => {
+    const fake = await createProvider(), ud = tmp();
+    fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
+    const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1' } });
+    try {
+      await stub(app, 'showMessageBox', { response: 1 });
+      await app.evaluate(({ BrowserWindow }, [w, h]) => {
+        const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setMinimumSize(w, h); win.setContentSize(w, h);
+      }, [width, height]);
+      await until(page, () => !!document.getElementById('ai-ask'));
+      await page.evaluate(async () => {
+        await api.ai.enable(); await api.ai.acceptTerms('local');
+        M.e.push({ id: 't1', n: 'Sales Order', a: [{ id: 'c1', n: 'order_id', t: 'INT', pk: true },
+          { id: 'c2', n: 'ghost_id', t: 'BIGINT' }], x: 40, y: 40 },
+        { id: 't2', n: 'Order Status', a: [{ id: 'c3', n: 'status_id', t: 'INT', pk: true },
+          { id: 'c4', n: 'ghost_id', t: 'INT' }], x: 300, y: 40 });
+        M.r.push({ id: 'r3', no: 3, p: 't2', c: 't1', card: '1:N', opt: true, vp: 'classifies', vc: 'has' });
+        commit();
+      });
+      await page.keyboard.press('F1'); await page.click('#ai-ask');
+      const preview = await trackAiPreviews(app);
+      const dlg = page.locator('#ai-chat'), question = dlg.getByLabel('Question');
+      const send = dlg.getByRole('button', { name: 'Send', exact: true });
+      const review = page.locator('#ai-review'), accept = review.getByRole('button', { name: 'Accept all (one undo step)' });
+      const snapshot = () => page.evaluate(() => [snap(), hi]);
+      const before = await snapshot();
+      const advice = '- C1: Describe Sales Order as a submitted sale.\n- C2: Rename Sales Order.ghost_id logically to Ghost Order Marker.\n- C3: Describe Order Status as the order lifecycle stage.\n- C4: Update R3 verb phrases.\n- C5: Which glossary definition should we use?\n- Alternative to C2: Create a Ghost entity instead.\nTo review selected edits, say Apply C1 or C3.';
+      const ask = async (text = 'How should I improve the model?', reply = advice) => {
+        const replies = dlg.locator('.ai-answer').getByText(reply.split('\n').at(-1), { exact: false });
+        const next = replies.nth(await replies.count()), card = dlg.getByRole('heading', { name: 'Check before sending' });
+        fake.script(answer(reply)); await question.fill(text); await question.press('Enter');
+        await card.and(dlg.locator(':visible')).or(next).first().waitFor();
+        if (await card.isVisible()) await send.click();
+        await next.waitFor();
+        await until(page, () => !document.querySelector('#ai-chat textarea').readOnly);
+      };
+      await dlg.getByLabel('Model name').fill('synthetic-model');
+      fake.script(answer(JSON.stringify([{ clarify: 'Which attributes should a loan have?' }])));
+      await question.fill('Build a model for library loans'); await question.press('Enter');
+      const firstCard = dlg.getByRole('heading', { name: 'Check before sending' });
+      await firstCard.waitFor({ timeout: 3000 }); await send.click();
+      await dlg.getByText('Which attributes should a loan have?').waitFor();
+      assert.strictEqual((await preview()).request.mode, 'propose');
+      await ask();
+      assert.strictEqual((await preview()).request.mode, 'ask');
+      assert.deepStrictEqual(await snapshot(), before);
+      const submit = async (text, response) => {
+        fake.script(answer(JSON.stringify(response))); await question.fill(text); await question.press('Enter');
+        const request = await preview();
+        assert.strictEqual(request.request.mode, 'propose', text);
+        assert.ok(request.result.body.includes('C5: Which glossary definition'));
+        if (await dlg.getByRole('heading', { name: 'Check before sending' }).isVisible()) await send.click();
+      };
+      const descs = [{ op: 'setEntityDesc', e: 'E1', d: 'A submitted sale.' },
+        { op: 'setEntityDesc', e: 'E2', d: 'The order lifecycle stage.' }];
+      const omitted = 'C4: R3 verb phrases (use the relationship editor).';
+      const selected = [{ ...descs[0], item: 'C1' }, { ...descs[1], item: 'C3' }, { op: 'renameAttr', a: 'E1.2', n: 'Ghost Order Marker', item: 'C2' }];
+      await submit('Apply C1–C4', [{ omitted }, ...selected]);
+      await accept.waitFor(); await review.getByText(`Not included: ${omitted}`).waitFor();
+      assert.deepStrictEqual(await snapshot(), before);
+      await accept.click(); await dlg.getByText('Proposed changes: applied.').waitFor();
+      const [after, history] = await snapshot(), expected = JSON.parse(before[0]);
+      expected.e[0].d = descs[0].d; expected.e[1].d = descs[1].d;
+      Object.assign(expected.e[0].a[1], { n: 'Ghost Order Marker', pn: 'ghost_id' });
+      assert.deepStrictEqual(JSON.parse(after), expected);
+      assert.strictEqual(history, before[1] + 1);
+      await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+      assert.deepStrictEqual(await snapshot(), before);
+
+      await ask();
+      await submit('Apply C1 only', [{ ...descs[1], item: 'C3' }]);
+      await dlg.getByText('Proposal includes an item you did not select.', { exact: false }).waitFor();
+      assert.ok(await review.isHidden());
+      assert.deepStrictEqual(await snapshot(), before);
+      await submit('Apply C1 only', [{ ...selected[2], item: 'C1' }]);
+      await dlg.getByText('Proposal includes an item you did not select.', { exact: false }).waitFor({ timeout: 3000 });
+      assert.ok(await review.isHidden());
+      await submit('Apply C2', [{ ...selected[2], a: 'E2.2' }]);
+      await dlg.getByText('Proposal includes an item you did not select.', { exact: false }).waitFor({ timeout: 3000 });
+      assert.ok(await review.isHidden());
+      await submit('Apply 1 and 3', selected.slice(0, 2));
+      await accept.waitFor(); await page.keyboard.press('Escape'); await dlg.getByText('Proposed changes: rejected.').waitFor();
+      assert.deepStrictEqual(await snapshot(), before);
+      await ask();
+      const unresolved = `${omitted} C5: glossary definition is undecided. C2 or a new Ghost entity: choose one.`;
+      await submit('Apply this recommendation please', [{ omitted: unresolved }, ...descs]);
+      await accept.waitFor(); await review.getByText(`Not included: ${unresolved}`).waitFor();
+      await page.keyboard.press('Escape'); await dlg.getByText('Proposed changes: rejected.').last().waitFor();
+      assert.deepStrictEqual(await snapshot(), before);
+      await ask('What designs could work?', 'Option A: keep the marker. Option B: create a separate Ghost entity.');
+      await ask('What is the trade-off?', 'A separate entity would require an extra join.');
+      await submit('Apply this.', [{ op: 'addEntity', ref: 'ghost', n: 'Ghost' }]);
+      await dlg.getByText('Which alternative should I use?', { exact: false }).waitFor();
+      assert.ok(await review.isHidden());
+      await ask();
+      await ask('Drop C2 and keep ghost_id. Leave the glossary for later.', 'C1: Describe Sales Order as a submitted sale.');
+      assert.strictEqual((await preview()).request.mode, 'ask');
+      await ask('How about descriptions only?', 'C2 would keep the marker. C3 would document Order Status.');
+      await submit('Apply C3', [selected[1]]); await accept.waitFor();
+      await page.keyboard.press('Escape'); await review.waitFor({ state: 'detached' });
+      await ask('What else could improve it?', 'C1: Describe Sales Order as a submitted sale.\nC2: Add a separate Ghost entity.');
+      await submit('Apply C1 and C2', [selected[0], { op: 'addEntity', ref: 'ghost', n: 'Ghost', item: 'C2' }]);
+      await accept.waitFor(); await review.getByText(/Not included: C2/).waitFor();
+      await page.keyboard.press('Escape'); await review.waitFor({ state: 'detached' });
+      await ask('Forget the Ghost entity. Why would keeping the marker work?', 'It identifies test orders without creating a separate entity.');
+      const count = fake.count;
+      await question.fill('Apply this recommendation please'); await question.press('Enter');
+      await dlg.getByText('Which recommendation should I apply?', { exact: false }).waitFor();
+      assert.strictEqual(fake.count, count);
+      assert.deepStrictEqual(await snapshot(), before);
     } finally { await app.close(); await fake.close(); }
   });
 

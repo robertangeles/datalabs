@@ -41,6 +41,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     // A constraint can qualify a concrete edit without turning it into a feasibility question.
     const [edit, constraint] = words.split(/\s+without\s+/i, 2);
     if (polite && /\b(?:if|whether|possible|safely)\b/i.test(edit)) return 'ask';
+    if (/^(?:build|implement|apply)\s+\p{L}/iu.test(edit) && !words.endsWith('?') && !/\bor\b/i.test(edit)) return 'propose';
     if (/^(?:add|create|rename|remove|delete|drop|move|split|merge|replace|change|convert|update|propose)\s+\p{L}/iu.test(edit)) {
       if (polite && constraint && /^\S+\s+(?:a|an)\s+(?:(?:primary|foreign)\s+)?(?:model|table|column|key|relationship|entity|attribute)$/i.test(edit)) return 'ask';
       if (words.endsWith('?') || /\bor\b|^\S+\s+(?:it|this|that|something|(?:one|any) of)\b|\b(?:to|with)\s+(?:something|anything)\b/i.test(edit)
@@ -53,6 +54,9 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   }
   // shortcut: recognize English references to the last reply; do not infer a target from older turns.
   const meansSuggestion = text => /^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:add|apply|create|make|do|implement)\s+(?:that|those|it|them|this|(?:this|that|those|the|your|the suggested|your suggested) (?:changes?|recommendations?|suggestions?)|what you suggested|the changes? you suggested)(?:\s+(?:for me|to (?:the|my) model|please))*[\s.?!]*$/i.test(text.trim());
+  // A request to apply a range, option or named subset still refers to the latest advice.
+  const modelReference = text => /^(?:please\s+)?build\s+(?:it|the model)(?:\s+please)?[.?!\s]*$/i.test(text.trim());
+  const appliesAdvice = text => /^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:apply|implement|build)\s+(?:only\s+)?(?:[a-z]?\d+\b|all\b|(?:the\s+)?option\b|the\s+(?:first|second|third|last|chosen|preferred)\b|the\s+(?:descriptions?|renames?|recommendations?|changes?|suggestions?)\b)/i.test(text.trim());
   // shortcut: check explicit qualified references and inline column lists; the provider handles other prose.
   function conflictingKeys(answer) {
     const text = answer.replace(/[`*]/g, ''), targets = new Map(), lists = new Map();
@@ -250,16 +254,18 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (!chosen || cloud() && !catalogId) return show('idle', cloud() ? 'Choose a model first.' : 'Type the model name first.');
     const text = question.value;
     if (!text.trim()) return show('idle', 'Type a question first.');
-    const followUp = !spec && meansSuggestion(text), last = advice.get(doc);
+    const whole = !spec && (meansSuggestion(text) || modelReference(text)), followUp = whole || !spec && appliesAdvice(text), last = advice.get(doc);
     if (followUp && (!last || last.view !== VIEW || last.revision !== editorRevision)) {
+      if (modelReference(text) && !last) return show('idle', 'What should the model cover?');
       return show('idle', last ? 'The model changed since that suggestion. Ask for fresh advice or describe the change.' : 'Which recommendation should I apply? Describe the change or ask for advice first.');
     }
-    if (followUp && last.conflict) {
+    if (whole && last.conflict) {
       const [a, b] = last.conflict;
       return show('idle', `The recommendation names both ${a} and ${b}. Which should I use? Describe the intended change.`);
     }
-    const requestMode = (spec && 'propose') || (followUp && 'propose') || (text === handed?.text && handed.mode) ||
-      (starter && text.startsWith(starter) && starterMode) || inferIntent(text);
+    const requestMode = ((spec || followUp) && 'propose') || (text === handed?.text && handed.mode) ||
+      (starter && text.startsWith(starter) && starterMode) ||
+      (last && /^\s*(?:please\s+)?(?:drop|remove|skip)\s+C\d+\b/i.test(text) ? 'ask' : inferIntent(text));
     const change = requestMode === 'propose';
     if (change && !OPTS.cur['undo.max']) return show('idle', 'Turn Undo on in Options first.');
     const id = provider.value, version = window.AI_CARDS[id]?.version;
@@ -408,7 +414,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     if (spec && r.error && pending) retries.set(doc, pending);
     if (typeof r.answer !== 'string') return show('idle', [r.error, r.warning].filter(Boolean).join(' '));
-    const { node: you } = keep(), reply = formatAnswer(r.answer, chosen);
+    const { node: you, text: asked } = keep(), reply = formatAnswer(r.answer, chosen);
     const pane = turns.parentElement, follow = !!partial && pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24;
     advice.delete(doc); // only the latest acknowledged reply can be acted on
     if (partial) partial.replaceWith(reply);
@@ -418,7 +424,10 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (!moved) {
       const ack = await call(() => api.ai.acknowledge(sentDoc.id, id));
       if (ack.ok && current() && unchanged() && r.answer.length <= 32_768) {
-        advice.set(doc, { view: sentView, revision: sentRevision, conflict: conflictingKeys(r.answer) });
+        // A conflict in one numbered recommendation must not block independent edits.
+        const items = r.answer.match(/^\s*(?:[-+*]\s+)?\*{0,2}C\d+\b/gim);
+        const heldBack = /^\s*(?:forget|discard|abandon|rule out)\b|\b(?:do not|don't|don’t)\s+(?:add|apply|build|create|implement|make (?:any|the) changes?)\b/i.test(asked);
+        if (!heldBack) advice.set(doc, { view: sentView, revision: sentRevision, conflict: (!items || items.length === 1) && conflictingKeys(r.answer) });
       }
     } else if (!r.moved) await call(() => api.ai.cancel(sentDoc.id)); // a drag after main replied must not retain its pending turn
     if (!current()) return;
@@ -454,7 +463,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
         // The status line says why; the conversation keeps the short record.
         outcome.textContent = `Proposed changes: ${ok ? 'applied' : text.startsWith('Rejected') ? 'rejected' : 'not applied'}.`;
         if (trace && spec && chats.get(doc) === chat) spec.thread.at(-1).outcome = outcome.textContent;
-        if (ok) advice.delete(doc); // applied: do not offer the same change again
+        if (ok || text.startsWith('Rejected')) advice.delete(doc);
         if (!dlg.open) return toast(text);
         show('idle', text);
       });
