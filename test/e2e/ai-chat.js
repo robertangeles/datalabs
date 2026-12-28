@@ -35,7 +35,10 @@ module.exports = test => {
         { op: 'addEntity', ref: 'r', n: 'Reef' }, { op: 'addAttr', e: 'r', ref: 'code', n: 'code', t: 'INT', pk: true },
         { op: 'addAttr', e: 'r', ref: 'notes', n: 'notes', t: 'VARCHAR(255)', nn: false }])));
       await send.click(); await review.getByText(`“${text}” · Line 1`).waitFor();
-      await review.getByText('No source cited. Check against the document.').waitFor();
+      await review.getByText('Reef.code', { exact: true }).first().waitFor();
+      const uncited = review.getByText('No source cited. Check against the document.');
+      assert.equal(await uncited.count(), 2); // Inferred types and the rejected provider citation.
+      await uncited.first().waitFor();
       await review.getByText(/AI-suggested source/).waitFor();
       await review.getByText('Reason hidden: its source did not match the document.').waitFor();
       assert.doesNotMatch(await review.innerText(), /\[uncited\]/);

@@ -262,6 +262,37 @@ test('Review and Why use the actual migrated keys, type and explicit optional ru
   }
 });
 
+test('Review and Why preserve entity names and cite only matching facts', async () => {
+  const text = 'R1: Aisle has a primary key pier_id INTEGER and a required label VARCHAR(8).\n' +
+    'R2: Category has a primary key category_id INTEGER.\n' +
+    'R3: Each Aisle can have at most one Category. Each Category may reference zero or one Aisle.';
+  const reply = [{ why: [{ source: '', reason: 'Assumption: Category can omit the Aisle.' }] },
+    ...['Aisle', 'Category'].flatMap(n => [{ op: 'addEntity', ref: n, n },
+      { op: 'addAttr', e: n, ref: n+'Id', n: n === 'Aisle' ? 'pier_id' : 'category_id', t: 'INTEGER', pk: true }]),
+    { op: 'addAttr', e: 'Aisle', ref: 'label', n: 'label', t: 'VARCHAR(24)', nn: true },
+    { op: 'addRel', p: 'Aisle', c: 'Category', opt: true, card: '1:N' }];
+  const { api, preview } = setup(reply);
+  const review = await api.send('doc', (await preview({ spec: { ...spec, text } })).previewId);
+  const { model: saved } = await api.claim('doc', { proposalId: review.proposalId, model });
+  reply.splice(1);
+  const question = 'Why is pier_id nullable on Category? What type is Aisle label?';
+  const follow = () => preview({ model: saved, question, spec: { ...spec, text, thread: [{ user: 'Build' }] } });
+  for (const cd of ['zm', 'om']) {
+    if (cd === 'om') saved.r[0].cd = cd;
+    const before = JSON.stringify(saved);
+    const why = await api.send('doc', (await follow()).previewId);
+    assert.ok(!why.proposalId); assert.equal(JSON.stringify(saved), before);
+    for (const { trace } of cd === 'zm' ? [review, why] : [why]) {
+      const count = cd === 'zm' ? 'Each Aisle can have many Category records.' : 'Each Aisle has at least one Category record.';
+      assert.ok(trace.why.some(w => w.reason.includes(count) && !w.line), JSON.stringify(trace.why));
+      assert.match(JSON.stringify(trace), /lets Category\.pier_id stay empty without a separate assignment table\./);
+      assert.doesNotMatch(JSON.stringify(trace), /A Aisle|Categorys|Assumption/i);
+      assert.equal(trace.why.find(w => w.reason.includes('Aisle.label: VARCHAR(24)')).line, 0);
+    }
+  }
+  assert.ok(review.trace.why.some(w => w.line === 1 && w.reason.includes('Aisle.pier_id: INTEGER')));
+});
+
 test('required composite relationship uses both parent columns and distinguishes fixed CHAR', async () => {
   const source = 'R7: Each Run belongs to exactly one Oven.';
   const { api, preview } = setup([{ why: [{ source, reason: 'run_id is the parent target.' }] },

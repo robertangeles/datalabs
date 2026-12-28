@@ -215,9 +215,10 @@ function explain(ops, lines) {
     const modality = saved.filter(l => mentions(l.parent) &&
       new RegExp(`\\b${RegExp.escape(l.parent)}s?\\s+(?:is|are) (?:not )?(?:compulsory|mandatory|required|optional)\\b`).test(text));
     if (modality.length) return modality;
-    const minimum = /\b(?:references?|belongs? to|(?:is|are|be) assigned|without|requires?|needs?|must have|mandatory|optional|nullable|null|blank|omitted|exactly one|zero or one|many)\b/i.test(reason);
+    const minimum = /\b(?:references?|belongs? to|(?:is|are|be) assigned|without|requires?|needs?|must have|mandatory|optional|nullable|null|blank|omit(?:s|ted)?|exactly one|zero or one|many)\b/i.test(reason);
     const fk = saved.filter(l => words.has(fkNames.get(l.id)));
     const named = saved.filter(l => mentions(l.parent) && mentions(l.child));
+    if (named.length && /\b(?:assume[ds]?|assumption)\b/i.test(reason)) return named;
     if (!mentionsLink && !minimum && !fk.length) {
       // Count parents ("one Kiln"), not instances of the child ("describes one Firing").
       return named.filter(l => new RegExp(`\\b(?:one|single|no|zero|0|1|(?:has|have|lacks?)(?: (?:an?|the|its))?)\\s+${RegExp.escape(l.parent)}s?\\b`).test(text));
@@ -327,15 +328,26 @@ function explain(ops, lines) {
       const attrs = e.a.filter(a => !a.fk && (added.has(a.id) || visible.has(a.id) && typeQuestions.some(s => asks(a.n, s) || a.pk && asks(e.n, s) && /primary key/i.test(s))));
       if (!attrs.length) continue;
       const declaration = new RegExp(`^(?:[-*+]\\s+)?(?:R\\d+[.:]\\s+)?(?:(?:each|a|an|every) )?${RegExp.escape(e.n)} has (?!.*\\b(?:no|not|without)\\b)`, 'i');
-      const matches = lines.flatMap((s, i) => declaration.test(s.trim()) && attrs.some(a => asks(a.n, s)) ? [i] : []);
-      const facts = attrs.map(a => {
+      const declarations = lines.map(s => declaration.test(s.trim()) ? s.trim().replace(declaration, '').split(/[.;!?]/)[0] : '');
+      const sourceFor = pattern => unique(declarations.flatMap((s, i) => pattern.test(s) ? [i] : []));
+      const facts = new Map();
+      for (const a of attrs) {
         const t = type(model, a), size = /^(VAR)?CHAR\s*\((\d+)\)$/i.exec(t);
         const width = size ? ` · ${size[1] ? 'Variable length, up to' : 'Fixed length,'} ${size[2]} characters` : '';
         const detail = `${t}${a.pk ? ' · primary key' : ''} · ${status(a.pk || a.nn)}`;
         if (added.has(a.id)) added.get(a.id).summary = detail;
-        return `${e.n}.${a.n}: ${detail}${width}`;
-      });
-      fields.push(entry(unique(matches), facts.join('\n')));
+        // A matching sibling on the same line cannot vouch for this column.
+        const role = a.pk ? 'primary key' : status(a.nn);
+        const field = new RegExp(`\\b${role}\\s+${RegExp.escape(a.n)}\\s+${RegExp.escape(t)}(?=\\s*(?:[.,;]|and\\b|$))`, 'i');
+        const line = sourceFor(field);
+        if (!line) {
+          const listed = sourceFor(new RegExp(`^(?:an? )?${RegExp.escape(a.n)}$`, 'i'));
+          if (listed) fields.push(entry(listed, `${e.n}.${a.n}`));
+        }
+        if (!facts.has(line)) facts.set(line, []);
+        facts.get(line).push(`${e.n}.${a.n}: ${detail}${width}`);
+      }
+      for (const [line, group] of facts) fields.push(entry(line, group.join('\n')));
     }
     for (const r of model.r) {
       if (!added.has(r.id) && !saved.some(l => l.id === r.id && decisions.has(l))) continue;
@@ -343,29 +355,35 @@ function explain(ops, lines) {
       const pair = `${child} ${parent}`.toLowerCase();
       if (r.card === 'N:M') { relationships.push(entry(0, `${parent} ↔ ${child}: many to many`)); continue; }
       const minimum = `${r.opt ? 'zero or one' : 'exactly one'} ${parent} per ${child}`;
-      const count = { zm: `A ${parent} can have many ${child}s.`, zo: `At most one ${child} per ${parent}.`,
-        om: `One or more ${child}s per ${parent}.`, n: `Exactly ${r.cn} per ${parent}.` }[relCard(r)];
-      const detail = [`${parent} → ${child}: ${minimum}`, count], pairs = [];
+      const count = { zm: `Each ${parent} can have many ${child} records.`, zo: `At most one ${child} per ${parent}.`,
+        om: `Each ${parent} has at least one ${child} record.`, n: `Exactly ${r.cn} per ${parent}.` }[relCard(r)];
+      const detail = [`${parent} → ${child}: ${minimum}`], pairs = [], columns = [];
       for (const { key, col } of relFkPairs(model, r)) {
         const a = p.a.find(x => x.id === key), b = c.a.find(x => x.id === col);
         const target = `${parent}.${a.n}`, fk = `${child}.${b.n}`, t = type(model, b);
         const role = status(!r.opt || b.pk || b.nn) + (b.pk ? ` · part of ${child}'s key` : '');
         detail.push(`Parent key: ${target} · ${type(model, a)}`, `Child foreign key: ${fk} · ${t} · ${role}`);
         pairs.push(`${target} → ${fk}`);
+        columns.push(fk);
         if (added.has(col)) added.get(col).summary = `${t} · foreign key to ${target} · ${role}`;
       }
       if (added.has(r.id)) added.get(r.id).summary = [minimum, count, ...pairs].join('\n');
-      if (pairs.length) detail.push(r.opt ? `A nullable foreign key lets a ${child} stay unassigned without a separate assignment table.`
+      if (pairs.length) detail.push(r.opt ? `A nullable foreign key lets ${columns.join(' and ')} stay empty without a separate assignment table.`
         : 'A required foreign key records the assignment without a separate assignment table.');
-      const reason = detail.join('\n');
       const matches = rules.flatMap((rule, i) => rule?.pair === pair && rule.optional === !!r.opt ? [i] : []);
-      const fact = chosen?.pair === pair && chosen.optional === !!r.opt ? decisionSource('Your decision: ' + reason) : entry(unique(matches), reason);
-      const supporting = manyRules(parent, child);
-      if (relCard(r) === 'zm' && fact.line && supporting.length === 1 && supporting[0] !== lines[fact.line - 1]) {
-        fact.manyLine = lines.indexOf(supporting[0]) + 1;
+      const decision = chosen?.pair === pair && chosen.optional === !!r.opt;
+      const line = decision ? lines.indexOf(selected[0]) + 1 : unique(matches);
+      const supporting = relCard(r) === 'zm' ? manyRules(parent, child) : [];
+      const manyLine = supporting.length === 1 ? lines.indexOf(supporting[0]) + 1 : 0;
+      // The child-to-parent rule alone says nothing about the reverse count.
+      if (manyLine && line) detail.splice(1, 0, count);
+      const fact = entry(line, (decision ? 'Your decision: ' : '') + detail.join('\n'));
+      if (manyLine && line && manyLine !== line) {
+        fact.manyLine = manyLine;
         fact.reason += '\nOnly the one-to-many part of the other rule still applies.';
       }
       relationships.push(fact);
+      if (!manyLine || !line) relationships.push(entry(manyLine, count));
     }
     if (rows.length) trace.why = [...fields, ...relationships, ...trace.why.filter(w => /^Your decision:|^Reason hidden:/.test(w.reason) && !relationships.length)];
     else if (readOnly) {
