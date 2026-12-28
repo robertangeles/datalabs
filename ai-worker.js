@@ -281,6 +281,28 @@ function explain(ops, lines) {
     if (trace.why.length < why.length) trace.replacedWhy = true;
     if (trace.gaps.length < gaps.length) trace.replacedGaps = true;
   }
+  // A provider can bundle a requested field or history gap with a wrong FK.
+  // Recover only facts supported independently of the discarded prose.
+  if (readOnly && decisions.size === 1) {
+    const [link] = decisions;
+    const child = workerData.baseModel.e.find(e => e.a.some(a => a.fk?.rel === link.id));
+    const asked = workerData.question;
+    if (child && /\bhistory\b/i.test(asked) && /\b(?:re)?assign(?:ment|ed)\b/i.test(asked)
+        && !trace.gaps.some(g => /\bhistory\b/i.test(g.reason))) {
+      trace.gaps.push({ line: 0, reason: `The foreign key on ${child.n} records the current assignment, not its reassignment history.` });
+    }
+    for (const a of child?.a ?? []) {
+      if (a.pk || a.fk || !/^\w+$/.test(a.n)) continue;
+      const field = `\\b${RegExp.escape(a.n)}\\b`;
+      const owner = RegExp.escape(child.n);
+      if (!new RegExp(`${field} (?:on|in) ${owner}\\b`, 'i').test(asked)) continue;
+      const declaration = new RegExp(`^(?:[-*+]\\s+)?(?:R\\d+[.:]\\s+)?${owner} has (?!.*\\b(?:no|not|without)\\b)[^.;!?]*?${field}`, 'i');
+      const matches = lines.flatMap((s, i) => declaration.test(s.trim()) ? [i + 1] : []);
+      if (matches.length !== 1 || trace.why.some(w => w.line === matches[0] && new RegExp(field, 'i').test(w.reason))) continue;
+      used.add(matches[0]);
+      trace.why.push({ line: matches[0], reason: `The document lists ${a.n} on ${child.n}, so each ${child.n} can record its own value.` });
+    }
+  }
   for (const link of decisions) {
     const pair = `${link.child} ${link.parent}`;
     const matches = rules.flatMap((r, i) => r?.pair === pair && r.optional === link.optional ? [i] : []);

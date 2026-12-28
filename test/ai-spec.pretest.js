@@ -169,6 +169,24 @@ test('Why and Gaps use saved cardinality, not the wording or citation of a gener
   }
 });
 
+test('mixed relationship replies cannot swallow requested field placement or assignment history', async () => {
+  const field = 'R2. Firing has firing_id INTEGER primary key and required peak_c INTEGER.';
+  const rule = 'R3. Each Firing must reference exactly one Kiln.';
+  const base = { ...model, e: ['Kiln', 'Firing'].map(id => ({ id, n: id, a: [{ id: id+'k', n: id+'_id', t: 'INT', pk: true }] })),
+    r: [{ id: 'kf', p: 'Kiln', c: 'Firing', opt: false, card: '1:N' }] };
+  base.e[1].a.push({ id: 'temp', n: 'peak_c', t: 'INT' });
+  syncFks(base); syncConcepts(base); syncPhysical(base);
+  const { api, preview } = setup([{ why: [{ source: field, reason: 'Firing stores peak_c and its Kiln FK is optional.' }],
+    gaps: [{ source: '', reason: 'The nullable FK cannot record reassignment history.' }] }]);
+  const p = await preview({ model: base, question: 'Why is peak_c on Firing rather than on Kiln? Explain the saved relationship. What history is missing before reassignment?',
+    spec: { ...spec, text: [field, rule, 'R5. peak_c must be positive.'].join('\n'), thread: [{ user: 'Build it.' }] } });
+  const { trace } = await api.send('doc', p.previewId);
+  assert.doesNotMatch(JSON.stringify(trace), /nullable|optional/);
+  assert.ok(trace.why.some(w => w.line === 1 && /peak_c.*Firing/.test(w.reason)));
+  assert.ok(trace.gaps.some(w => !w.line && /history/i.test(w.reason)));
+  assert.deepEqual(trace.missing, [3]);
+});
+
 test('Why after an unusable clarification distinguishes document rules from an empty model', async () => {
   const source = 'R3. Each Firing must reference exactly one Kiln.';
   const claim = { source: '', reason: 'Your decision: Firing requires kiln; physically the FK stays NOT NULL.' };
