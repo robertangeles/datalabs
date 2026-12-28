@@ -41,6 +41,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     // A constraint can qualify a concrete edit without turning it into a feasibility question.
     const [edit, constraint] = words.split(/\s+without\s+/i, 2);
     if (polite && /\b(?:if|whether|possible|safely)\b/i.test(edit)) return 'ask';
+    if (/^(?:build|implement|apply)\s+\p{L}/iu.test(edit) && !words.endsWith('?') && !/\bor\b/i.test(edit)) return 'propose';
     if (/^(?:add|create|rename|remove|delete|drop|move|split|merge|replace|change|convert|update|propose)\s+\p{L}/iu.test(edit)) {
       if (polite && constraint && /^\S+\s+(?:a|an)\s+(?:(?:primary|foreign)\s+)?(?:model|table|column|key|relationship|entity|attribute)$/i.test(edit)) return 'ask';
       if (words.endsWith('?') || /\bor\b|^\S+\s+(?:it|this|that|something|(?:one|any) of)\b|\b(?:to|with)\s+(?:something|anything)\b/i.test(edit)
@@ -54,7 +55,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   // shortcut: recognize English references to the last reply; do not infer a target from older turns.
   const meansSuggestion = text => /^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:add|apply|create|make|do|implement)\s+(?:that|those|it|them|this|(?:this|that|those|the|your|the suggested|your suggested) (?:changes?|recommendations?|suggestions?)|what you suggested|the changes? you suggested)(?:\s+(?:for me|to (?:the|my) model|please))*[\s.?!]*$/i.test(text.trim());
   // A request to apply a range, option or named subset still refers to the latest advice.
-  const appliesAdvice = text => /^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:apply|implement|build)\s+(?!(?:if|whether)\b)\S/i.test(text.trim());
+  const modelReference = text => /^(?:please\s+)?build\s+(?:it|the model)(?:\s+please)?[.?!\s]*$/i.test(text.trim());
+  const appliesAdvice = text => /^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:apply|implement|build)\s+(?:only\s+)?(?:[a-z]?\d+\b|all\b|(?:the\s+)?option\b|the\s+(?:first|second|third|last|chosen|preferred)\b|the\s+(?:descriptions?|renames?|recommendations?|changes?|suggestions?)\b)/i.test(text.trim());
   // shortcut: check explicit qualified references and inline column lists; the provider handles other prose.
   function conflictingKeys(answer) {
     const text = answer.replace(/[`*]/g, ''), targets = new Map(), lists = new Map();
@@ -200,8 +202,9 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (!chosen || cloud() && !catalogId) return show('idle', cloud() ? 'Choose a model first.' : 'Type the model name first.');
     const text = question.value;
     if (!text.trim()) return show('idle', 'Type a question first.');
-    const whole = meansSuggestion(text), followUp = whole || appliesAdvice(text), last = advice.get(doc);
+    const whole = meansSuggestion(text) || modelReference(text), followUp = whole || appliesAdvice(text), last = advice.get(doc);
     if (followUp && (!last || last.view !== VIEW || last.revision !== editorRevision)) {
+      if (modelReference(text) && !last) return show('idle', 'What should the model cover?');
       return show('idle', last ? 'The model changed since that suggestion. Ask for fresh advice or describe the change.' : 'Which recommendation should I apply? Describe the change or ask for advice first.');
     }
     if (whole && last.conflict) {
