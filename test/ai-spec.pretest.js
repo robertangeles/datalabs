@@ -24,7 +24,7 @@ test('a document is not ordinary Local consent; bind source and destination, no 
   assert.match(p.body, /A Reef has a code/); assert.ok(!p.approved && !p.firstLocal);
   const review = await api.send('doc', p.previewId);
   assert.equal(calls[1], p.body); assert.ok(review.proposalId, review.error);
-  assert.deepEqual(review.trace.why, [{ line: 1, reason: 'Use Reef for the site' }, { line: 0, reason: 'Synthetic key' }]);
+  assert.deepEqual(review.trace.why, [{ line: 0, reason: 'Reef.id: int · primary key · required', unverified: true }]);
   assert.deepEqual(review.trace.gaps, [{ line: 2, reason: 'Unique rule' }]);
   assert.ok((await preview()).approved); assert.ok(!(await preview({ spec: { ...spec, text: 'Changed.' } })).approved);
   assert.doesNotMatch((await preview({ provider: 'openai', spec: undefined })).body, /Reef|Synthetic key/);
@@ -86,7 +86,9 @@ test('cite the many side separately from a clarified nullable FK and preserve th
     { op: 'addRel', p: 'Kiln', c: 'Firing', opt: true, card: '1:N' }]);
   const p = await preview({ question: 'Allow unassigned firings.', spec: { ...spec, text: many+'\n'+exception, thread: [{ user: 'Build' }] } });
   const result = await api.send('doc', p.previewId);
-  assert.ok(result.proposalId, result.error); assert.deepEqual(result.trace.why.map(w => w.line), [1, 2, 0]);
+  assert.ok(result.proposalId, result.error); assert.deepEqual(result.trace.why.map(w => w.line), [0, 0, 2]);
+  assert.equal(result.trace.why[2].manyLine, 1);
+  assert.match(result.trace.why[2].reason, /zero or one Kiln per Firing/);
 });
 test('Why: ground a combined decision in the chosen exception and the separate many rule', async () => {
   const text = 'R1. Kiln has a primary key.\nR3. A Kiln may have zero or many Firings. Each Firing must reference exactly one Kiln.\nR4. A Firing may have no Kiln assigned.';
@@ -125,7 +127,7 @@ test('Why uses the accepted parent minimum even when an uncited bridge argument 
       assert.match(reasons, /bridge|assignment table/i);
     } else {
       assert.equal(trace.why[0].line, 2);
-      assert.match(trace.why[0].reason, /exactly one kiln per firing.*required foreign key/i);
+      assert.match(trace.why[0].reason, /exactly one kiln per firing.*required foreign key/is);
       assert.doesNotMatch(reasons, /nullable|unassigned|optional/i);
     }
   }
@@ -227,6 +229,53 @@ test('empty model retains the chosen passage even if the answer has no citation'
   assert.deepEqual(trace.why, [{ line: 1, reason: 'Optional relationship in the document' }]);
   assert.ok(trace.noRelationship);
   assert.deepEqual(trace.missing, []);
+});
+
+test('Review and Why use the actual migrated keys, type and explicit optional rule', async () => {
+  const text = 'R1: Pier has a primary key pier_id INTEGER and a required code VARCHAR(12).\n' +
+    'R2: Berth has a primary key berth_id INTEGER and a required length_m INTEGER.\n' +
+    'R3: A Pier can have many Berths. A Berth may reference zero or one Pier through an optional pier_id foreign key. No assignment history is needed.';
+  const reply = [{ why: [{ source: text.split('\n')[1], reason: 'berth_id serves as the parent-side target.' },
+    { source: text.split('\n')[0], reason: 'code stores fixed-width text.' }] },
+    ...['Pier', 'Berth'].flatMap(n => [{ op: 'addEntity', ref: n, n },
+      { op: 'addAttr', e: n, ref: n+'Id', n: n.toLowerCase()+'_id', t: 'INTEGER', pk: true }]),
+    { op: 'addAttr', e: 'Pier', ref: 'code', n: 'code', t: 'VARCHAR(12)', nn: true },
+    { op: 'addAttr', e: 'Berth', ref: 'length', n: 'length_m', t: 'INTEGER', nn: true },
+    { op: 'addRel', p: 'Pier', c: 'Berth', opt: true, card: '1:N' }];
+  const { api, preview } = setup(reply);
+  const review = await api.send('doc', (await preview({ spec: { ...spec, text } })).previewId);
+  assert.ok(review.proposalId, review.error);
+  const { model: saved } = await api.claim('doc', { proposalId: review.proposalId, model });
+  assert.equal(saved.e[1].a.find(a => a.fk).fk.ref, saved.e[0].a[0].id);
+  assert.equal(saved.r[0].opt, true);
+  const before = JSON.stringify(saved);
+  reply.splice(0, reply.length, { why: [...reply[0].why, { source: '', reason: 'Assumption: nullable FK.' }] });
+  const question = 'Why is pier_id nullable on Berth? Explain using R3. Is code fixed width or variable width? Do not change the model.';
+  const why = await api.send('doc', (await preview({ model: saved, question, spec: { ...spec, text, thread: [{ user: 'Build' }] } })).previewId);
+  assert.ok(!why.proposalId); assert.equal(JSON.stringify(saved), before);
+  assert.doesNotMatch(JSON.stringify(why.trace.why), /berth_id|Pier\.pier_id: INTEGER · primary key/);
+  for (const { trace } of [review, why]) {
+    assert.match(trace.why.find(w => w.line === 3)?.reason ?? '', /Parent key: Pier.pier_id · INTEGER.*Child foreign key: Berth.pier_id · INTEGER · optional/s);
+    assert.match(trace.why.find(w => w.line === 1).reason, /Variable length, up to 12 characters/);
+    assert.doesNotMatch(JSON.stringify(trace), /fixed-width|parent-side|assumption/i);
+    assert.ok(!trace.missing.includes(3));
+  }
+});
+
+test('required composite relationship uses both parent columns and distinguishes fixed CHAR', async () => {
+  const source = 'R7: Each Run belongs to exactly one Oven.';
+  const { api, preview } = setup([{ why: [{ source, reason: 'run_id is the parent target.' }] },
+    ...['Oven', 'Run'].flatMap(n => [{ op: 'addEntity', ref: n, n },
+      { op: 'addAttr', e: n, ref: n+'Key', n: n+'_id', t: 'INTEGER', pk: true }]),
+    { op: 'addAttr', e: 'Oven', ref: 'site', n: 'site', t: 'CHAR(4)', pk: true },
+    { op: 'addRel', p: 'Oven', c: 'Run', opt: false, card: '1:N' }]);
+  const p = await preview({ spec: { ...spec, text: '# Plant\n'+source } });
+  const { trace, groups } = await api.send('doc', p.previewId);
+  assert.match(trace.why[0].reason, /Fixed length, 4 characters/);
+  assert.match(trace.why[2].reason, /exactly one Oven per Run/);
+  assert.equal(trace.why[2].line, 2);
+  const rows = groups.flatMap(g => g.rows).filter(row => row.after?.fk);
+  assert.deepEqual(rows.map(r => r.summary), ['INTEGER · foreign key to Oven.Oven_id · required', 'CHAR(4) · foreign key to Oven.site · required']);
 });
 
 test('no hosted, malformed, empty, binary or oversized specification', async () => {
