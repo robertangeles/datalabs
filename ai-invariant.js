@@ -1,6 +1,6 @@
 // Off-thread, local only. A diff row for an inserted/removed subtree includes the entire subtree.
 const { excludedRefs, REGISTER } = require('./ai-payload');
-const { entNameProblem, fkLinks, parentKey, validate } = require('./model');
+const { colNameFor, tableNameFor, entNameProblem, fkLinks, parentKey, validate } = require('./model');
 
 const pointer = path => '/' + path.map(x => String(x).replaceAll('~', '~0').replaceAll('/', '~1')).join('/');
 const refuse = path => { throw new Error(`Proposal cannot change ${pointer(path)}`); };
@@ -193,6 +193,7 @@ function invariant({ baseModel, aliasMap, sentText, scope = null, switches }) {
       if (!entry || !fresh || !visible(k, key) || post.withheld.has(fresh.o)) refuse(row.path);
       if (k === 'e' && ['idx', 'ak'].includes(field)) { keyCascade(row, entry, fresh, field); continue; }
       if (row.path.length !== entry.path.length + 1) refuse(row.path);
+      if (field === 'pn' && !row.before && recorded(k, key, 'retainPhysicalName') && row.after === (k === 'a' ? colNameFor : tableNameFor)(entry.o)) continue;
       const directEdit = [...(ops[k].get(key) || [])].some(op => own(direct, op) === field);
       if (!directEdit && !(k === 'a' && field === 'n' && renamed.has(key)) || field === 'd' && !textSent(entry, field)) refuse(row.path);
       if (field === 'n') named(k, key, fresh.o, row.path);

@@ -29,7 +29,7 @@ test('the review holds no model; one matching claim returns it, a second or a wr
   assert.ok((await r.api.claim('other', { proposalId, model: M() })).error);
   assert.ok((await r.api.claim('doc', { proposalId: 'wrong', model: M() })).error);
   const [first, second] = await Promise.all([1, 2].map(() => r.api.claim('doc', { proposalId, model: M() })));
-  const expected = M(); expected.e[0].n = 'Renamed';
+  const expected = M(); Object.assign(expected.e[0], { n: 'Renamed', pn: 'Table_t1' });
   assert.deepEqual(first, { model: expected });
   assert.match(second.error, /can no longer be used/); assert.equal(second.model, undefined);
   assert.equal(r.sends, 1);
