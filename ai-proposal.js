@@ -87,11 +87,18 @@ function applyOps({ model, ops, aliases, uid, preservePhysical = false, record =
   }
   const checked = Array.from(ops, readOp); // Validate every operation's fields before cloning or allocating IDs.
   const after = structuredClone(model), refs = new Map(), ids = modelIds(after), columns = new Set(), links = new Set();
+  const existingNames = new Set(model.e.map(e => e.n)), newEntities = new Set();
   for (const { op, bad } of checked) {
     const target = (kind, token) => {
       const ref = refs.get(token);
-      const id = ref ? (ref.kind === kind ? ref.id : undefined)
+      let id = ref ? (ref.kind === kind ? ref.id : undefined)
         : (!ids.has(token) && aliasKind[kind].test(token) ? aliases.get(token) : undefined);
+      // A column may name its newly added owner, but never resolve an existing entity by name.
+      if (op.op === 'addAttr' && !ref && !ids.has(token) && !aliases.has(token) && !existingNames.has(token)
+        && !Object.values(aliasKind).some(pattern => pattern.test(token))) {
+        const matches = after.e.filter(e => e.n === token);
+        if (matches.length === 1 && newEntities.has(matches[0].id)) id = matches[0].id;
+      }
       const object = typeof id === 'string' && findObject(after, kind, id);
       if (!object) bad('unknown or invalid reference');
       record(kind, id, op.op);
@@ -117,9 +124,12 @@ function applyOps({ model, ops, aliases, uid, preservePhysical = false, record =
       object.n = n;
     };
     switch (op.op) {
-      case 'addEntity':
-        after.e.push({ id: allocate('e', ref), n, x: 0, y: 0, a: [], ...(d === undefined ? {} : { d }) });
+      case 'addEntity': {
+        const id = allocate('e', ref);
+        newEntities.add(id);
+        after.e.push({ id, n, x: 0, y: 0, a: [], ...(d === undefined ? {} : { d }) });
         break;
+      }
       case 'renameEntity': rename('e', target('e', e), tableNameFor); break;
       case 'setEntityDesc': target('e', e).d = d; break;
       case 'delEntity': delEntity(after, target('e', e).id); break;
