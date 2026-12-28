@@ -634,7 +634,9 @@ module.exports = test => {
       await question.fill('How should I model Ghost?'); await question.press('Shift+Enter');
       assert.strictEqual(await question.inputValue(), 'How should I model Ghost?\n');
       assert.strictEqual(fake.count, 0);
-      const conflicting = 'Create Ghost with ghost_id BIGINT PK. Link Matched Customer Identifier to matched_customer_id. R5 instead references customer_id.';
+      const conflicting = width === 1280
+        ? 'Create Ghost with ghost_id BIGINT PK. Ghost.matched_customer_id refers to Customer.matched_customer_id, but R5 says Ghost.matched_customer_id refers to Customer.customer_id.'
+        : 'Ghost (physical ghost, schema customer): ghost_id BIGINT PK, matched_customer_id BIGINT nullable. R5: Ghost.customer_id references Customer.customer_id.';
       fake.script(answer(conflicting));
       await question.press('Enter'); await card.waitFor(); await press('Send');
       await dlg.locator('.ai-answer').getByText(conflicting).waitFor(); await button('Send').waitFor();
@@ -642,15 +644,20 @@ module.exports = test => {
       assert.deepStrictEqual(await snapshot(), before);
       assert.strictEqual(await button('Turn into model changes').count(), 0);
 
-      const clarify = 'Should R5 reference customer_id or matched_customer_id?';
+      fake.script(answer(JSON.stringify([{ op: 'renameEntity', e: 'E2', n: 'Guessed' }])));
+      await typeApply();
+      await dlg.getByRole('status').getByText(/matched_customer_id.*customer_id.*Which should I use/).or(review.getByRole('heading', { level: 3 })).first().waitFor();
+      assert.ok(await review.isHidden() && await card.isHidden());
+      assert.strictEqual(fake.count, 1, 'contradiction is caught even if the provider would guess');
+      assert.deepStrictEqual(await snapshot(), before, 'clarification changes neither model nor Undo history');
+      fake.script(answer('Ghost needs a relationship, but the customer rule is not stated.'));
+      await question.fill('What is missing from Ghost?'); await question.press('Enter');
+      await dlg.locator('.ai-answer').getByText('Ghost needs a relationship', { exact: false }).waitFor(); await button('Send').waitFor();
+      const clarify = 'Which Customer key should Ghost reference?';
       fake.script(answer(JSON.stringify([{ clarify }])));
       await typeApply(); await dlg.locator('.ai-answer').getByText(clarify).waitFor();
-      const conflict = await preview();
-      assert.strictEqual(conflict.request.mode, 'propose');
-      assert.ok(conflict.result.body.includes(conflicting));
-      assert.deepStrictEqual(fake.requests.at(-1).body, Buffer.from(conflict.result.body));
-      assert.ok(await review.isHidden() && await card.isHidden());
-      assert.deepStrictEqual(await snapshot(), before, 'clarification changes neither model nor Undo history');
+      assert.strictEqual((await preview()).request.mode, 'propose');
+      assert.deepStrictEqual(await snapshot(), before);
 
       const coherent = 'Create logical Ghost (physical ghost, customer schema), ghost_id BIGINT PK. Sales Order receives a nullable ghost_id FK.';
       const askAgain = async () => {
@@ -661,8 +668,8 @@ module.exports = test => {
       };
       await askAgain(); await shot('answer');
       fake.script(hang()); await typeApply();
-      for (let i = 0; i < 160 && fake.count < 4; i++) await page.waitForTimeout(50);
-      assert.strictEqual(fake.count, 4); await press('Stop');
+      for (let i = 0; i < 160 && fake.count < 5; i++) await page.waitForTimeout(50);
+      assert.strictEqual(fake.count, 5); await press('Stop');
       assert.strictEqual(await question.inputValue(), apply);
       assert.ok(await card.isHidden());
 
@@ -672,6 +679,9 @@ module.exports = test => {
       await typeApply();
       const accept = review.getByRole('button', { name: 'Accept all (one undo step)' });
       await accept.waitFor(); await review.getByText(`Not included: ${omitted}`).waitFor();
+      const proposal = await preview();
+      assert.ok(proposal.result.body.includes(coherent));
+      assert.deepStrictEqual(fake.requests.at(-1).body, Buffer.from(proposal.result.body));
       assert.deepStrictEqual(await snapshot(), before);
       await accept.click(); await dlg.getByText('Proposed changes: applied.').waitFor();
       assert.deepStrictEqual(await page.evaluate(() => {

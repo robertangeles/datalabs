@@ -53,6 +53,19 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   }
   // shortcut: recognize English references to the last reply; do not infer a target from older turns.
   const meansSuggestion = text => /^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:add|apply|create|make|do|implement)\s+(?:that|those|it|them|this|(?:this|that|those|the|your|the suggested|your suggested) (?:changes?|recommendations?|suggestions?)|what you suggested|the changes? you suggested)(?:\s+(?:for me|to (?:the|my) model|please))*[\s.?!]*$/i.test(text.trim());
+  // shortcut: check explicit qualified references and inline column lists; the provider handles other prose.
+  function conflictingKeys(answer) {
+    const text = answer.replace(/[`*]/g, ''), targets = new Map();
+    for (const [, table, column, to] of text.matchAll(/\b(\w+)\.(\w+)\s+(?:nullable\s+)?(?:references?|refers? to|points? to)\s+(\w+\.\w+)\b/gi)) {
+      const source = `${table}.${column}`.toLowerCase(), earlier = targets.get(source);
+      if (earlier && earlier.toLowerCase() !== to.toLowerCase()) return [earlier, to];
+      targets.set(source, to);
+      const list = new RegExp(`\\b${table}\\s*(?:\\([^\\n)]*\\))?\\s*:\\s*([^.;\\n]+)`, 'i').exec(text)?.[1];
+      const names = list?.split(',').map(field => /^\s*(\w+)\s+\w/.exec(field)?.[1]).filter(Boolean) ?? [];
+      const near = names.find(name => name.toLowerCase().endsWith(`_${column.toLowerCase()}`));
+      if (near && !names.some(name => name.toLowerCase() === column.toLowerCase())) return [`${table}.${near}`, `${table}.${column}`];
+    }
+  }
   let asking = null; // what the previewed request says
   const chats = new WeakMap(), drafts = new WeakMap(), advice = new WeakMap(); // per open document, for this run only
   let doc, base = null, starter = '', previewId = '', step = 0, answered = null, handed = null; // handed: a panel's unsent question and the draft it covered. answered: who else gets the next answer. step: a reply from an earlier step (closed, cancelled) is ignored
@@ -184,6 +197,10 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const followUp = meansSuggestion(text), last = advice.get(doc);
     if (followUp && (!last || last.view !== VIEW || last.revision !== editorRevision)) {
       return show('idle', last ? 'The model changed since that suggestion. Ask for fresh advice or describe the change.' : 'Which recommendation should I apply? Describe the change or ask for advice first.');
+    }
+    if (followUp && last.conflict) {
+      const [a, b] = last.conflict;
+      return show('idle', `The recommendation names both ${a} and ${b}. Which should I use? Describe the intended change.`);
     }
     const requestMode = (followUp && 'propose') || (text === handed?.text && handed.mode) ||
       (starter && text.startsWith(starter) && starterMode) || inferIntent(text);
@@ -332,7 +349,9 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (moved) chats.get(doc).append(el('p', { textContent: 'The model changed after you asked.' }));
     if (!moved) {
       const ack = await call(() => api.ai.acknowledge(sentDoc.id, id));
-      if (ack.ok && current() && unchanged()) advice.set(doc, { view: sentView, revision: sentRevision });
+      if (ack.ok && current() && unchanged() && r.answer.length <= 32_768) {
+        advice.set(doc, { view: sentView, revision: sentRevision, conflict: conflictingKeys(r.answer) });
+      }
     } else if (!r.moved) await call(() => api.ai.cancel(sentDoc.id)); // a drag after main replied must not retain its pending turn
     if (!current()) return;
     const focused = dlg.contains(document.activeElement);
