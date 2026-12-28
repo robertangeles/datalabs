@@ -644,7 +644,7 @@ module.exports = test => {
       assert.deepStrictEqual(await snapshot(), before);
       assert.strictEqual(await button('Turn into model changes').count(), 0);
 
-      fake.script(answer(JSON.stringify([{ op: 'renameEntity', e: 'E2', n: 'Guessed' }])));
+      fake.fallback(answer(JSON.stringify([{ op: 'renameEntity', e: 'E2', n: 'Guessed' }])));
       await typeApply();
       await dlg.getByRole('status').getByText(/matched_customer_id.*customer_id.*Which should I use/).or(review.getByRole('heading', { level: 3 })).first().waitFor();
       assert.ok(await review.isHidden() && await card.isHidden());
