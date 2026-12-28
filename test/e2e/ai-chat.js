@@ -477,21 +477,16 @@ module.exports = test => {
       await press('Send'); await says(rename);
       assert.strictEqual(await review.isVisible(), false);
       assert.strictEqual(await page.evaluate(() => snap()), before);
-      // Only the first change request shows the card; later ones in the same scope go on one press.
-      const propose = async (first = false) => {
+      // The already-approved local structure can be used to propose without another check.
+      const propose = async () => {
         const count = fake.count;
         fake.script(answer(rename));
         await dlg.getByLabel('Question').fill(proposalQuestion);
         const unchanged = await page.evaluate(() => snap());
         await press('Send');
-        if (first) {
-          await card.waitFor();
-          assert.strictEqual((await preview()).request.mode, 'propose');
-          assert.doesNotMatch(await dlg.innerText(), /You are asking/);
-          assert.strictEqual(fake.count, count);
-          await press('Send');
-        }
         await accept.waitFor();
+        assert.strictEqual((await preview()).request.mode, 'propose');
+        assert.ok(await card.isHidden());
         assert.strictEqual(fake.count, count + 1);
         assert.match(fake.requests.at(-1).body.toString(), /Could you rename Orders to Sales without changing its columns\?/);
         assert.strictEqual(await page.evaluate(() => snap()), unchanged);
@@ -513,7 +508,7 @@ module.exports = test => {
 
       // Keyboard dismissal and a page-made click install nothing.
       const rows = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
-      await propose(true);
+      await propose();
       const logged = rows().length;
       await accept.evaluate(b => b.click());
       assert.ok(await review.isVisible());
@@ -618,84 +613,82 @@ module.exports = test => {
       await until(page, () => !!document.getElementById('ai-ask'));
       await page.evaluate(async () => {
         await api.ai.enable(); await api.ai.acceptTerms('local');
-        M.e.push({ id: 't1', n: 'Orders', a: [{ id: 'c1', n: 'order_id', t: 'INT', pk: true }], x: 40, y: 40 }); commit();
+        M.e.push({ id: 't1', n: 'Sales Order', a: [{ id: 'c1', n: 'order_id', t: 'INT', pk: true }], x: 40, y: 40 },
+          { id: 't2', n: 'Customer', a: [{ id: 'c2', n: 'customer_id', t: 'BIGINT', pk: true },
+            { id: 'c3', n: 'matched_customer_id', t: 'BIGINT', uq: true }], x: 300, y: 40 }); commit();
       });
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const preview = await trackAiPreviews(app);
       const dlg = page.locator('#ai-chat'), question = dlg.getByLabel('Question');
       const button = name => dlg.getByRole('button', { name, exact: true }), press = name => button(name).click();
-      const act = button('Turn into model changes'), review = page.locator('#ai-review'), card = dlg.getByRole('heading', { name: 'Check before sending' });
+      const review = page.locator('#ai-review'), card = dlg.getByRole('heading', { name: 'Check before sending' });
       const shot = async name => { if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-follow-${name}-${width}.png` }); };
+      const snapshot = () => page.evaluate(() => [snap(), hi, hist.slice()]);
+      const before = await snapshot();
+      const apply = 'Apply this recommendation please';
+      const typeApply = async () => { await question.fill(apply); await question.press('Enter'); };
       await dlg.getByLabel('Model name').fill('synthetic-model');
-      await question.fill('Can you add that for me?'); await press('Send'); // nothing suggested yet
-      await card.waitFor(); assert.strictEqual((await preview()).request.mode, 'ask'); await press('Cancel');
+      await typeApply(); await dlg.getByText('Which recommendation should I apply?', { exact: false }).waitFor();
+      assert.strictEqual(fake.count, 0);
+      assert.strictEqual(await question.evaluate(e => e.getBoundingClientRect().height), 105);
+      await question.fill('How should I model Ghost?'); await question.press('Shift+Enter');
+      assert.strictEqual(await question.inputValue(), 'How should I model Ghost?\n');
+      assert.strictEqual(fake.count, 0);
+      const conflicting = 'Create Ghost with ghost_id BIGINT PK. Link Matched Customer Identifier to matched_customer_id. R5 instead references customer_id.';
+      fake.script(answer(conflicting));
+      await question.press('Enter'); await card.waitFor(); await press('Send');
+      await dlg.locator('.ai-answer').getByText(conflicting).waitFor(); await button('Send').waitFor();
+      assert.strictEqual((await preview()).request.mode, 'ask');
+      assert.deepStrictEqual(await snapshot(), before);
+      assert.strictEqual(await button('Turn into model changes').count(), 0);
 
-      const asked = 'How should I model an order with several products?';
-      fake.script(answer(Array(30).fill('Add an OrderLine table between orders and products.').join('\n\n')));
-      await question.fill(asked); await press('Send'); await card.waitFor(); await press('Send'); await act.waitFor();
-      const said = dlg.locator('p', { hasText: `You: ${asked}` });
-      const [top, box] = await Promise.all([said.boundingBox(), dlg.locator('.ai-chat-content').boundingBox()]);
-      assert.ok(top.y >= box.y - 1 && top.y < box.y + box.height, 'the reader starts at their question');
-      await shot('answer');
+      const clarify = 'Should R5 reference customer_id or matched_customer_id?';
+      fake.script(answer(JSON.stringify([{ clarify }])));
+      await typeApply(); await dlg.locator('.ai-answer').getByText(clarify).waitFor();
+      const conflict = await preview();
+      assert.strictEqual(conflict.request.mode, 'propose');
+      assert.ok(conflict.result.body.includes(conflicting));
+      assert.deepStrictEqual(fake.requests.at(-1).body, Buffer.from(conflict.result.body));
+      assert.ok(await review.isHidden() && await card.isHidden());
+      assert.deepStrictEqual(await snapshot(), before, 'clarification changes neither model nor Undo history');
 
-      // The button writes the message; the draft in the box is left alone, also after a failure
-      await question.fill('my unfinished draft');
-      fake.script(hang());
-      await act.click(); await card.waitFor(); // the first change request is checked
-      assert.match((await preview()).result.body, /How should I model.*Add an OrderLine table.*Make the change you suggested\./);
-      await dlg.getByText('You: Make the change you suggested.', { exact: true }).waitFor();
-      assert.ok(await act.isDisabled());
-      await press('Send');
-      for (let i = 0; i < 160 && fake.count < 2; i++) await page.waitForTimeout(50);
-      await press('Stop');
-      assert.strictEqual(await question.inputValue(), 'my unfinished draft');
-      assert.ok(await act.isEnabled(), 'the follow-up can be asked again');
-      assert.strictEqual(fake.count, 2, 'no resend by itself');
-
-      const add = answer(JSON.stringify([{ op: 'addEntity', ref: 'l', n: 'OrderLine' }, { op: 'addAttr', e: 'l', ref: 'id', n: 'line_id', t: 'INT', pk: true }]));
-      fake.script(add);
-      await act.click(); // approved now: one press sends
-      await review.getByRole('button', { name: 'Accept all (one undo step)' }).click();
-      await dlg.getByText('Changes applied.').waitFor();
-      await dlg.getByText('Proposed changes: applied.').waitFor();
-      assert.strictEqual(await question.inputValue(), 'my unfinished draft');
-      assert.strictEqual(await act.count(), 0, 'an applied suggestion is not offered again');
-      assert.strictEqual(fake.count, 3);
-      assert.strictEqual(await said.count(), 1); await dlg.getByText('You: Make the change you suggested.').waitFor();
-      assert.deepStrictEqual(await page.evaluate(() => M.e.map(e => e.n)), ['Orders', 'OrderLine']);
-      await shot('applied');
-
-      // Typed follow-up, the same way
-      fake.script(answer('You could also add a Product table.'));
-      await question.fill('What else is missing?'); await press('Send'); await act.waitFor(); // includes the accepted table: no new check
-      assert.strictEqual(fake.count, 4);
-      await dlg.getByLabel('Model name').fill('another-model'); // another model name needs the card
-      await question.fill('Can you add that for me?'); await press('Send');
-      await card.waitFor();
-      const next = await preview();
-      assert.strictEqual(next.request.mode, 'propose');
-      assert.match(next.result.body, /also add a Product table.*Can you add that for me\?/);
-      await press('Cancel');
-      assert.strictEqual(await question.inputValue(), 'Can you add that for me?');
-      assert.strictEqual(fake.count, 4);
-      await dlg.getByLabel('Model name').fill('synthetic-model');
-
-      // The model moves while advice is pending: that advice is not in history, so "that" has nothing to point at
-      fake.pause(); fake.script(answer('Add an Invoice table.'));
-      await question.fill('What about billing?'); await press('Send');
-      for (let i = 0; i < 160 && fake.count < 5; i++) await page.waitForTimeout(50);
-      const at = await page.locator('#cv g[data-e]').first().boundingBox();
-      await page.mouse.move(at.x + 18, at.y + 12); await page.mouse.down();
-      await page.mouse.move(at.x + 58, at.y + 43, { steps: 5 }); await page.mouse.up();
-      fake.resume();
-      await dlg.getByText('The model changed after you asked.').waitFor();
-      assert.strictEqual(await act.count(), 0);
-      assert.strictEqual(fake.count, 5);
-      fake.script(answer('Which suggestion?'));
-      await question.fill('Can you add that for me?'); await press('Send');
-      await dlg.getByText('Which suggestion?').waitFor();
+      const coherent = 'Create logical Ghost (physical ghost, customer schema), ghost_id BIGINT PK. Sales Order receives a nullable ghost_id FK.';
+      const askAgain = async () => {
+        const replies = dlg.locator('.ai-answer').getByText(coherent);
+        const next = replies.nth(await replies.count());
+        fake.script(answer(coherent)); await question.fill('Recommend only the Ghost and Sales Order link.');
+        await question.press('Enter'); await next.waitFor(); await button('Send').waitFor();
+      };
+      await askAgain(); await shot('answer');
+      fake.script(hang()); await typeApply();
+      for (let i = 0; i < 160 && fake.count < 4; i++) await page.waitForTimeout(50);
+      assert.strictEqual(fake.count, 4); await press('Stop');
+      assert.strictEqual(await question.inputValue(), apply);
       assert.ok(await card.isHidden());
-      assert.strictEqual(fake.count, 6);
+
+      const omitted = 'Physical schema selection is not supported.';
+      fake.script(answer(JSON.stringify([{ omitted }, { op: 'addEntity', ref: 'ghost', n: 'Ghost' },
+        { op: 'addAttr', e: 'ghost', ref: 'id', n: 'ghost_id', t: 'BIGINT', pk: true }, { op: 'addRel', p: 'ghost', c: 'E1', opt: true }])));
+      await typeApply();
+      const accept = review.getByRole('button', { name: 'Accept all (one undo step)' });
+      await accept.waitFor(); await review.getByText(`Not included: ${omitted}`).waitFor();
+      assert.deepStrictEqual(await snapshot(), before);
+      await accept.click(); await dlg.getByText('Proposed changes: applied.').waitFor();
+      assert.deepStrictEqual(await page.evaluate(() => {
+        const g = M.e.find(e => e.n === 'Ghost'), fk = M.e[0].a.find(a => a.fk), rel = M.r.find(r => r.id === fk.fk.rel);
+        return [hi, g.a[0].n, g.a[0].t, g.a[0].pk, fk.n, fk.fk.ref === g.a[0].id, rel.opt, rel.p === g.id, rel.c === M.e[0].id];
+      }), [before[1] + 1, 'ghost_id', 'BIGINT', true, 'ghost_id', true, true, true, true]);
+      await shot('applied');
+      await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+      assert.deepStrictEqual(await page.evaluate(() => [M.e.map(e => e.n), M.r.length, hi]), [['Sales Order', 'Customer'], 0, before[1]]);
+
+      await askAgain(); const count = fake.count;
+      await page.evaluate(() => { M.e[0].n = 'Revised order'; commit(); });
+      const afterEdit = await snapshot();
+      await typeApply(); await dlg.getByText('The model changed since that suggestion.', { exact: false }).waitFor();
+      assert.strictEqual(fake.count, count);
+      assert.ok(await review.isHidden());
+      assert.deepStrictEqual(await snapshot(), afterEdit);
     } finally { await app.close(); await fake.close(); }
   });
 

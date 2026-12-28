@@ -70,13 +70,15 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
   // Checks the reply off the main thread and keeps the result until one claim. Never asks the provider again.
   async function review(s, { previewId, provider, modelName, job, modelHash, live, who = { provider, model: modelName } }, text, signal) {
     let result;
-    try { result = await propose({ ...job, text }, signal); } catch (e) { return { error: signal.aborted ? 'Cancelled.' : why(e.message) }; }
+    try { result = await propose({ ...job, text, allowNotes: !!provider }, signal); } catch (e) { return { error: signal.aborted ? 'Cancelled.' : why(e.message) }; }
     if (signal.aborted) return { error: 'Cancelled.' };
-    const { model, groups, counts } = result, proposalId = randomUUID();
+    const { model, groups, counts, clarify, omitted } = result;
+    if (clarify || !model) return clarify ? { clarify } : { omitted };
+    const proposalId = randomUUID();
     s.proposal = { proposalId, previewId, who, modelHash, model, live, job };
     const logged = await log({ event: 'proposal', req: previewId, ...who,
       changes: { add: counts.Additions, modify: counts.Changes + counts.Descriptions, rename: counts.Renames, delete: counts.Deletions } });
-    return signal.aborted ? { error: 'Cancelled.' } : { proposalId, groups, counts, ...(!logged && { warning: AUDIT_WARNING }) };
+    return signal.aborted ? { error: 'Cancelled.' } : { proposalId, groups, counts, ...(omitted && { omitted }), ...(!logged && { warning: AUDIT_WARNING }) };
   }
   function cancel(docId) {
     admission.invalidate(docId);
@@ -135,7 +137,8 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
           && emptyCatalog && !counts.n_sent && !unknown.length && !unclassified.count;
         const approved = (provider === 'local' || modelOmitted || counts.n_sent > 0) && s.approved?.key === approval && !s.dropped && !shareOnce && !warning
           && (!s.approved.blank || emptyCatalog)
-          && (!proposing || s.approved.proposing) && sentIds.isSubsetOf(s.approved.ids) && disclosures.isSubsetOf(s.approved.disclosures);
+          && (!proposing || s.approved.proposing || (provider === 'local' && counts.n_sent > 0 && !share && !personality))
+          && sentIds.isSubsetOf(s.approved.ids) && disclosures.isSubsetOf(s.approved.disclosures);
         return { previewId, approved, firstLocal, modelOmitted, objects: counts.n_sent, body, bytes, ...(personality && { personality }), estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(shareOnce && { exception }), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
       } catch (e) { return { error: SHOWN.has(e?.code) ? e.message : 'The request could not be prepared.' }; }
     },

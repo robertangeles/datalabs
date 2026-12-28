@@ -47,8 +47,7 @@ module.exports = test => {
           assert.equal(await partial.evaluate(a => a.previousElementSibling?.textContent), `You: ${question}`);
         };
         if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, `stream-${action}.png`) });
-        const act = button('Turn into model changes');
-        assert.equal(await act.count(), 0, 'unfinished advice cannot become a proposal');
+        assert.equal(await button('Turn into model changes').count(), 0);
         if (action === 'personality-reset') {
           const original = page.locator('#doctabs [role=tab]').first();
           await button('Collapse').click();
@@ -97,27 +96,22 @@ module.exports = test => {
           await answers.getByText(first + last).waitFor();
           assert.equal(await answers.count(), 1);
           assert.equal(await asked.count(), 1);
-          await act.waitFor();
           await button('Send').waitFor();
           if (action === 'read-up') {
             assert.equal(await pane.evaluate(e => e.scrollTop), 0, 'completing a reply preserves the reader’s scroll');
             return;
           }
-          const { top, bottom } = await act.evaluate(e => {
-            const box = e.getBoundingClientRect(), viewport = e.closest('.ai-chat-content').getBoundingClientRect();
-            return { top: box.top - viewport.top, bottom: box.bottom - viewport.bottom };
-          });
+          const bottom = await answers.evaluate(e => e.getBoundingClientRect().bottom - e.closest('.ai-chat-content').getBoundingClientRect().bottom);
           if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, 'stream-done.png') });
-          assert.ok(top >= 0 && bottom <= 0, `follow-up button is clipped: top offset ${top}, bottom offset ${bottom}`);
-          console.log(`800×600 follow-up: ${bottom}px beyond pane bottom`);
-          const draft = 'my unfinished draft', questionBox = chat.getByLabel('Question');
+          assert.ok(bottom <= 1, `end of the reply is clipped by ${bottom}px`);
+          const apply = 'Apply this recommendation please', questionBox = chat.getByLabel('Question');
           const modelState = () => page.evaluate(() => [M.e.map(e => e.n), hi]);
           const before = await modelState();
-          await questionBox.fill(draft);
-          await act.click();
+          await questionBox.fill(apply);
+          await questionBox.press('Enter');
           await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
           const request = (await capture()).result.body;
-          assert.ok(request.includes(first + last) && request.includes('Make the change you suggested.'));
+          assert.ok(request.includes(first + last) && request.includes(apply));
           assert.equal(fake.count, 1, 'preview does not send');
           fake.script(answer(JSON.stringify([{ op: 'addEntity', ref: 't', n: 'StreamFollowUp' },
             { op: 'addAttr', e: 't', ref: 'id', n: 'id', t: 'INT', pk: true }])));
@@ -129,7 +123,7 @@ module.exports = test => {
           await accept.click();
           await chat.getByText('Proposed changes: applied.').waitFor();
           assert.deepEqual(await modelState(), [[...before[0], 'StreamFollowUp'], before[1] + 1]);
-          assert.equal(await questionBox.inputValue(), draft);
+          assert.equal(await questionBox.inputValue(), '');
           await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
           assert.deepEqual(await modelState(), before);
         } else {
