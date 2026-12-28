@@ -37,7 +37,11 @@ module.exports = test => {
       for (const [question, reply] of [['What tables are in the model?', answer('Late answer')], [change, rename]]) {
         fake.reset(); fake.pause(); fake.script(reply);
         await chat.getByLabel('Question').fill(question);
-        await press('Send');
+        const card = chat.getByRole('heading', { name: 'Check before sending' });
+        if (question !== change) {
+          await press('Send'); await card.waitFor();
+          assert.equal(fake.count, 0, 'first project approval is still required');
+        }
         // Wait for the actual Send handler to finish, not an arbitrary delay after Cancel.
         const send = await chat.getByRole('button', { name: 'Send', exact: true }).elementHandle();
         await send.evaluate(button => {
@@ -47,6 +51,7 @@ module.exports = test => {
         await press('Send');
         for (let i = 0; i < 160 && !fake.requests[0]?.body; i++) await page.waitForTimeout(50);
         assert.ok(fake.requests[0]?.body);
+        assert.ok(await card.isHidden());
         assert.equal(fake.requests[0].behaviour, null);
         await press('Stop');
         fake.resume();

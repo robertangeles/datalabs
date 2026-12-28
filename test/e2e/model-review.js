@@ -79,7 +79,7 @@ module.exports = test => {
       await review.getByRole('button', { name: 'Fix this one' }).first().click();
       assert.match(await chat.getByLabel('Question').inputValue(), /: Stuff is a vague name\. Why: nobody knows what it holds\. Fix: rename it to Note\.$/);
       fake.script(answer(JSON.stringify([{ op: 'renameEntity', e: 'E2', n: 'Note' }])));
-      await press(chat, 'Send'); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor(); await press(chat, 'Send');
+      await press(chat, 'Send'); // unchanged context was approved for the opinion above
       await page.locator('#ai-review').getByRole('button', { name: 'Accept all (one undo step)' }).click();
       await chat.getByText('Changes applied.').waitFor();
       assert.deepStrictEqual(await names(), ['Orders', 'Note']);
