@@ -194,18 +194,25 @@ function explain(ops, lines) {
     const text = reason.toLowerCase();
     const words = new Set(text.match(/\w+/g));
     const mentions = n => words.has(n) || words.has(n + 's');
+    // Naming both ends identifies a pair, not the subject of the answer.
+    const linkText = /\b(?:FK|foreign key|relationships?|links?|parent|1:N|one-to-many|optionality|cardinality|assignment table|unassigned|bridge)\b/i.test(reason);
+    const minimum = /\b(?:references?|belongs? to|assigned|without|requires?|needs?|must have|mandatory|optional|nullable|null|blank|omitted|exactly one|zero or one|single|many)\b/i.test(reason);
+    const fk = saved.filter(l => words.has(fkNames.get(l.id)));
     const named = saved.filter(l => mentions(l.parent) && mentions(l.child));
+    if (!linkText && !minimum && !fk.length) {
+      // Count parents ("one Kiln"), not instances of the child ("describes one Firing").
+      return named.filter(l => new RegExp(`\\b(?:one|no|zero|0|1)\\s+${RegExp.escape(l.parent)}s?\\b`).test(text));
+    }
     if (named.length) return named;
     if (typeof source === 'string' && source.trim().length >= 8) {
       const pairs = new Set(rules.flatMap((r, i) => r && lines[i].includes(source) ? [r.pair] : []));
       const matches = saved.filter(l => pairs.has(`${l.child} ${l.parent}`));
       if (matches.length) return matches;
     }
-    const fk = saved.filter(l => words.has(fkNames.get(l.id)));
     if (typeof source === 'string' && /primary key/i.test(source) && !/\b(?:FK|foreign key)\b/i.test(reason)) return [];
     if (fk.length) return fk;
     if (!source && decisions.size === 1 && /^(?:it|this|that|they)\b/i.test(reason.trim())) return [...decisions];
-    if (saved.length === 1 && /\b(?:FK|foreign key|relationship|link|parent|1:N|one-to-many|optionality|cardinality|assignment|unassigned)\b/i.test(reason)) return saved;
+    if (saved.length === 1 && linkText) return saved;
     return [];
   }
   const decisionSource = reason => {
@@ -249,6 +256,8 @@ function explain(ops, lines) {
     return { line, reason };
   };
   const trace = { why: why.map(cite).filter(Boolean), gaps: gaps.map(cite).filter(Boolean), question };
+  if (trace.why.length < why.length) trace.replacedWhy = true;
+  if (trace.gaps.length < gaps.length) trace.replacedGaps = true;
   for (const link of decisions) {
     const pair = `${link.child} ${link.parent}`;
     const matches = rules.flatMap((r, i) => r?.pair === pair && r.optional === link.optional ? [i] : []);

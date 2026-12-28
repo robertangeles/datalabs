@@ -131,7 +131,7 @@ globalThis.openAiReviewDialog = function (host, { groups, provider, omitted, tra
   return dialog;
 };
 // The chat and modal quote the same approved source, never assistant-supplied excerpts.
-globalThis.openAiReviewDialog.reasons = ({ why, gaps, question, missing }, text) => {
+globalThis.openAiReviewDialog.reasons = ({ why, gaps, question, missing, replacedWhy, replacedGaps }, text) => {
   const lines = text.split(/\r\n?|\n/), block = document.createElement(question ? 'section' : 'details');
   const add = (parent, tag, value = '') => parent.appendChild(Object.assign(document.createElement(tag), { textContent: value }));
   block.style.cssText = 'overflow-wrap:anywhere;user-select:text';
@@ -149,11 +149,14 @@ globalThis.openAiReviewDialog.reasons = ({ why, gaps, question, missing }, text)
       quote.style.color = 'var(--muted,inherit)'; quote.style.display = 'block';
     }
   };
+  const notice = 'Reason hidden: the app shows the saved relationship instead.';
   for (const item of why) entry(block, item);
-  if (gaps.length) {
+  if (replacedWhy) add(block, 'p', notice);
+  if (gaps.length || replacedGaps) {
     add(block, 'h4', 'Not added to the model');
     const list = add(block, 'ul');
     for (const item of gaps) entry(list, item);
+    if (replacedGaps) add(list, 'li', notice);
   }
   if (missing.length) add(block, 'small', `Not cited from the document: lines ${missing.join(', ')}`).style.color = 'var(--muted,inherit)';
   if (question) add(add(block, 'p'), 'strong', question);

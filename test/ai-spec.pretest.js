@@ -141,12 +141,20 @@ test('Why and Gaps use saved cardinality, not the wording or citation of a gener
     const claims = opt ? ['Every firing references a single kiln.', 'A firing cannot exist without its kiln.', 'The FK always has a value.']
       : ['A firing can exist without a kiln.', 'The FK may be omitted.', 'Firing can leave kiln_id blank.'];
     claims.push(opt ? 'It can never be left blank.' : 'It can be left blank.');
-    const items = claims.map((reason, i) => ({ source: ['', required, optional, ''][i], reason }));
+    claims.push(opt ? 'Each Firing needs a Kiln.' : 'A Firing can have zero Kilns.');
+    const items = claims.map((reason, i) => ({ source: ['', required, optional][i] ?? '', reason }));
     const other = { source: label, reason: 'Kiln labels must be unique.' };
-    const { api, preview } = setup([{ why: [...items, other], gaps: [...items, other] }]);
-    const p = await preview({ model: base, question: 'How does this work?',
-      spec: { ...spec, text: [required, optional, label].join('\n'), thread: [{ user: 'Build it.' }] } });
+    const attribute = { source: 'R2. Firing has required peak_c INTEGER.', reason: 'peak_c describes one Firing, not the Kiln, so it is stored on Firing.' };
+    const history = { source: '', reason: 'History of which Kiln each Firing used before reassignment is not stored.' };
+    const retention = { source: 'R6. Retention period is undecided.', reason: 'Kiln assignment history for each Firing has no retention policy.' };
+    const { api, preview } = setup([{ why: [...items, other, attribute], gaps: [...items, other, history, retention] }]);
+    const p = await preview({ model: base, question: 'Why is peak_c on Firing rather than on Kiln?',
+      spec: { ...spec, text: [required, optional, label, attribute.source, retention.source].join('\n'), thread: [{ user: 'Build it.' }] } });
     const { trace } = await api.send('doc', p.previewId);
+    assert.ok(trace.why.some(w => w.line === 4 && w.reason === attribute.reason));
+    assert.ok(trace.gaps.some(w => w.line === 0 && w.reason === history.reason));
+    assert.ok(trace.gaps.some(w => w.line === 5 && w.reason === retention.reason));
+    assert.ok(trace.replacedWhy && trace.replacedGaps);
     for (const view of [trace.why, trace.gaps]) {
       assert.ok(!view.some(w => claims.includes(w.reason)));
       assert.ok(view.some(w => w.line === 3 && w.reason === other.reason));
