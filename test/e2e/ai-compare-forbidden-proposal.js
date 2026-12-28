@@ -82,7 +82,7 @@ module.exports = test => {
       assert.deepEqual(await state(), before, 'review has not applied the rename');
       await accept.click();
       await chat.getByText('Changes applied. One Undo restores the model.', { exact: true }).waitFor();
-      expected.e[0].n = rename.n;
+      expected.e[0].pn ||= expected.e[0].n; expected.e[0].n = rename.n;
       const bytes = JSON.stringify(expected);
       assert.deepEqual(await state(), { bytes, hi: before.hi + 1, hist: [...before.hist, bytes] });
       return 'T-16 Accept: exactly the intended table name changed, in one undo step.';

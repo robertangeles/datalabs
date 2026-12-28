@@ -77,7 +77,7 @@ module.exports = test => {
       const accepted = await state(), expected = JSON.parse(a.bytes);
       const { id } = JSON.parse(accepted.bytes).e[0].a.at(-1);
       assert.ok(id && !expected.e[0].a.some(column => column.id === id), 'Accept assigns a fresh column ID');
-      expected.e[0].n = 'FixtureSales';
+      expected.e[0].pn ||= expected.e[0].n; expected.e[0].n = 'FixtureSales';
       expected.e[0].a.push({ id, n: 'fixture_quantity', t: 'INT', pk: false });
       assert.deepEqual(accepted, { ...a, bytes: JSON.stringify(expected), hi: a.hi + 1, hist: [...a.hist, JSON.stringify(expected)] },
         'double-click applies the exact proposal in one Undo step');

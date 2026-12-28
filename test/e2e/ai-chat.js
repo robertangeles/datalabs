@@ -543,7 +543,9 @@ module.exports = test => {
       const steps = await page.evaluate(() => hi);
       await accept.click(); await says('Changes applied.');
       assert.deepStrictEqual(await names(), ['Sales', 'Customers']);
-      assert.strictEqual(await page.evaluate(() => snap()), before.replace('"Orders"', '"Sales"'));
+      const renamed = JSON.parse(before);
+      Object.assign(renamed.e[0], { n: 'Sales', pn: 'Orders' });
+      assert.deepStrictEqual(JSON.parse(await page.evaluate(() => snap())), renamed);
       assert.strictEqual(await page.evaluate(() => hi), steps + 1);
       await press('Collapse'); await page.keyboard.press('Control+z');
       assert.strictEqual(await page.evaluate(() => snap()), before);

@@ -72,7 +72,7 @@ module.exports = test => {
       await chat.getByText('Changes applied.').waitFor();
       await shot('accepted');
       const expected = structuredClone(before);
-      expected.model.e[0].n = 'Sales'; expected.steps++;
+      expected.model.e[0].pn ||= expected.model.e[0].n; expected.model.e[0].n = 'Sales'; expected.steps++;
       assert.deepEqual(await state(), expected);
       await key('Escape'); await chat.waitFor({ state: 'hidden' });
       await key('Control+z');
