@@ -56,7 +56,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   // shortcut: check explicit qualified references and inline column lists; the provider handles other prose.
   function conflictingKeys(answer) {
     const text = answer.replace(/[`*]/g, ''), targets = new Map(), lists = new Map();
-    for (const [, table, column, to] of text.matchAll(/\b(\w+)\.(\w+)\s+(?:nullable\s+)?(?:references?|refers? to|points? to)\s+(\w+\.\w+)\b/gi)) {
+    for (const [, table, column, to] of text.matchAll(/\b(\w+)\.(\w+)\s+(?:\w+(?:\(\d+(?:,\d+)?\))?[ \t]+)?(?:nullable\s+)?(?:references?|refers? to|points? to)\s+(\w+\.\w+)\b/gi)) {
       const source = `${table}.${column}`.toLowerCase(), earlier = targets.get(source);
       if (earlier && earlier.toLowerCase() !== to.toLowerCase()) return [earlier, to];
       targets.set(source, to);

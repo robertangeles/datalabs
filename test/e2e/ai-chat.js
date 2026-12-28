@@ -635,7 +635,7 @@ module.exports = test => {
       assert.strictEqual(await question.inputValue(), 'How should I model Ghost?\n');
       assert.strictEqual(fake.count, 0);
       const conflicting = width === 1280
-        ? 'Create Ghost with ghost_id BIGINT PK. Ghost.matched_customer_id refers to Customer.matched_customer_id, but R5 says Ghost.matched_customer_id refers to Customer.customer_id.'
+        ? 'Create Ghost with ghost_id BIGINT PK. Ghost.matched_customer_id BIGINT REFERENCES Customer.matched_customer_id. R5: Ghost.matched_customer_id BIGINT REFERENCES Customer.customer_id.'
         : 'Ghost (physical ghost, schema customer): ghost_id BIGINT PK, matched_customer_id BIGINT nullable. R5: Ghost.customer_id references Customer.customer_id.';
       fake.script(answer(conflicting));
       await question.press('Enter'); await card.waitFor(); await press('Send');
