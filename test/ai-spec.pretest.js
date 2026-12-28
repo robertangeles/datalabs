@@ -296,6 +296,8 @@ test('Review and Why preserve entity names and cite only matching facts', async 
 for (const [child, rule, cited] of [
   ['Category', 'An Aisle can have many Categories.', true],
   ['Policy', 'Each Aisle may have zero or many Policies.', true],
+  ['Policy', 'Each Aisle can have many Policies? No. Each Aisle can have at most one Policy.', false],
+  ['Policy', 'Each Aisle can have many Policies per year?', false],
   ['Tray', 'An Aisle can have many Trays.', true],
   ['Company', 'An Aisle can have many Subsidiaries.', false],
   ['Company', 'An Office can have many Companies.', false],
@@ -311,8 +313,10 @@ for (const [child, rule, cited] of [
   const review = await api.send('doc', (await preview({ spec: { ...spec, text } })).previewId);
   const { model: saved } = await api.claim('doc', { proposalId: review.proposalId, model });
   reply.splice(1);
+  const beforeWhy = JSON.stringify(saved);
   const question = `Why is aisle_id nullable on ${child}?`;
   const why = await api.send('doc', (await preview({ model: saved, question, spec: { ...spec, text, thread: [{ user: 'Build' }] } })).previewId);
+  assert.equal(JSON.stringify(saved), beforeWhy);
   for (const { trace } of [review, why]) {
     const counts = trace.why.filter(w => w.reason.includes(`Each Aisle can have many ${child} records.`));
     assert.deepEqual(counts.map(w => w.line), [cited ? 3 : 0]);
