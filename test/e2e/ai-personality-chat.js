@@ -93,7 +93,7 @@ module.exports = test => {
       assert.deepEqual(await state(), before, 'the preference cannot bypass proposal approval');
       await role(review, 'button', 'Accept all (one undo step)').click();
       await reply('Changes applied. One Undo restores the model.').waitFor();
-      const expected = structuredClone(before); expected.model.e[0].n = 'Sales'; expected.hi++;
+      const expected = structuredClone(before), table = expected.model.e[0]; table.pn ||= table.n; table.n = 'Sales'; expected.hi++;
       assert.deepEqual(await state(), expected);
       await press('Collapse'); await page.keyboard.press('Control+z');
       assert.deepEqual(await state(), before); traffic(3);

@@ -4,7 +4,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const { build, checkRequestBody } = require('./ai-payload.js');
 const { TARGETS, WIRES, profileBlocked } = require('./ai-providers.js');
 const { redactQuestion } = require('./ai-redact.js');
-const { propose, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED } = require('./ai-worker.js');
+const { propose, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED } = require('./ai-worker.js');
 const { HAS_DESCRIPTION } = require('./ai-invariant.js');
 const { forbiddenField } = require('./ai-proposal.js');
 
@@ -20,6 +20,7 @@ const WHY = {
   [FK_RENAME]: 'The change was refused: it renames a foreign key column, which the assistant cannot do. Your model has not changed. Rename it yourself.',
   [HAS_DESCRIPTION]: 'The assistant cannot delete something that has a description. Your model has not changed. Delete it yourself.',
   [NOT_JSON]: 'The reply was not usable as a change. Your model has not changed. Ask again.',
+  [UNSELECTED]: 'Proposal includes an item you did not select. Your model has not changed. Ask again with the items you want.',
 };
 // Only fixed wording reaches the page: never the refusal's internal path or IDs.
 function why(message) {
@@ -124,9 +125,13 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         const { previewId, localEndpoint, error } = admission.preview(docId, { provider, model: modelName, path: request.path, body, catalogValid, parse: (status, bodyText, key) => wire.parse(status, bodyText, key, mode),
           meta: { ...(doc && { doc }), ...counts, turns: s.history.length, sw: { ...SW, text: descriptions.sent > 0 } } });
         if (!previewId) return { error };
+        const genericApply = /^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:build\s+the model|(?:add|apply|create|do|make|implement|build)\s+(?:it|this|that|them|those|all|(?:this|that|those|the|your|the suggested|your suggested) (?:changes?|recommendations?|suggestions?)|what you suggested|the changes? you suggested))(?:\s+(?:for me|to (?:the|my) model|please))*[.?!\s]*$/i.test(question.trim());
+        const latestAdvice = proposing ? s.history.at(-1)?.answerText : undefined;
+        const alternatives = proposing && genericApply && s.history.some(({ answerText }) =>
+          /\b(?:alternatives?|choose one)\b/i.test(answerText) || (answerText.match(/\boption\s+[a-z\d]+[.:]/gi)?.length ?? 0) > 1);
         s.pending = { previewId, provider, sentIds, question, modelName, expectedState,
           shown: { personality: personality.length, bytes, objects: counts.n_sent, modelOmitted, descriptions: descriptions.sent, turns: s.history.length, ...(localEndpoint && { localEndpoint }), ...(shareOnce && { exception }) },
-          ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question } }) };
+          ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question, alternatives, latestAdvice } }) };
         // One-step send: only the destination and the model objects the user last sent, never more.
         const approval = JSON.stringify([provider, modelName, localEndpoint ?? '', share === true, [...excludedIds ?? []].sort(), personality]);
         Object.assign(s.pending, { approval, proposing, disclosures, blank: emptyCatalog });

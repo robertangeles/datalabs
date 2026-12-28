@@ -119,6 +119,7 @@ test('OpenAI JSON mode is edit-only on GPT-4.1 mini and scans all non-fixed text
     assert.equal(proposalEnvelope, true);
     assert.deepEqual(data.response_format, { type: 'json_object' });
     assert.match(data.messages[0].content, /JSON object whose sole field is "operations"/);
+    assert.match(data.messages[0].content, /return only \{"operations":\[\{"clarify":/);
     assert.deepEqual(data.messages.slice(1), JSON.parse(plain(payload, history, model, 'propose').body).messages.slice(1));
     assertNoToolKeys(data);
     const denied = new Set(['operations', 'json_object']);
