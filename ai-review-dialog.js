@@ -1,5 +1,5 @@
 // The review of a proposed change: draws main's diff rows as text. No claim, model change or undo here; ai-chat.js does those.
-globalThis.openAiReviewDialog = function (host, { groups, provider, omitted, trace }, { onAccept, onReject }) {
+globalThis.openAiReviewDialog = function (host, { groups, provider, omitted, trace, sourceText }, { onAccept, onReject }) {
   const doc = host.ownerDocument;
   const add = (parent, tag, text = '', className = '') => {
     const node = doc.createElement(tag);
@@ -48,11 +48,7 @@ globalThis.openAiReviewDialog = function (host, { groups, provider, omitted, tra
   const source = `AI-generated, unverified${provider ? ` · ${name(provider)}` : ''}`;
   diff.setAttribute('aria-label', source);
   add(diff, 'p', source);
-  if (trace) {
-    const reasons = add(diff, 'details'); reasons.open = true;
-    add(reasons, 'summary', 'Why this design');
-    add(reasons, 'div', trace).style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;user-select:text';
-  }
+  if (trace) diff.append(globalThis.openAiReviewDialog.reasons(trace, sourceText));
   if (omitted) add(diff, 'p', `Not included: ${name(omitted)}`);
   for (const [i, { risk, label, rows }] of rowsByRisk.entries()) {
     if (!rows.length) continue;
@@ -133,4 +129,29 @@ globalThis.openAiReviewDialog = function (host, { groups, provider, omitted, tra
   dialog.showModal();
   counts.focus();
   return dialog;
+};
+// The chat and modal quote the same approved source, never assistant-supplied excerpts.
+globalThis.openAiReviewDialog.reasons = ({ why, gaps, question, missing }, text) => {
+  const lines = text.split(/\r\n?|\n/), block = document.createElement(question ? 'section' : 'details');
+  const add = (parent, tag, value = '') => parent.appendChild(Object.assign(document.createElement(tag), { textContent: value }));
+  block.style.cssText = 'overflow-wrap:anywhere;user-select:text';
+  if (question) add(block, 'h4', 'One question before I propose changes');
+  else { block.open = true; add(block, 'summary', 'Why this design'); }
+  add(block, 'small', 'AI-generated, unverified');
+  const entry = (parent, { line, reason }) => {
+    const row = add(parent, parent === block ? 'p' : 'li');
+    add(row, 'strong', reason);
+    const decision = /^your decision:/i.test(reason);
+    if (!decision || line) add(row, 'small', line ? 'From the document' : 'Assumption').style.display = 'block';
+    if (line) add(row, 'span', `“${lines[line - 1].replace(/^\s*[-*+]\s+/, '')}” · Line ${line}`).style.color = 'var(--muted,inherit)';
+  };
+  for (const item of why) entry(block, item);
+  if (gaps.length) {
+    add(block, 'h4', 'Not added to the model');
+    const list = add(block, 'ul');
+    for (const item of gaps) entry(list, item);
+  }
+  if (missing.length) add(block, 'small', `Not used from the document: lines ${missing.join(', ')}`).style.color = 'var(--muted,inherit)';
+  if (question) add(add(block, 'p'), 'strong', question);
+  return block;
 };

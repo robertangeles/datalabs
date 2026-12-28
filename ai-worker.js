@@ -82,27 +82,39 @@ function parseOps(text) {
 function explain(ops, lines) {
   const header = ops.shift();
   if (Object.keys(header).some(key => !['why', 'gaps', 'question'].includes(key)) || jsonBytes(header) > 32768) throw new Error(NOT_JSON);
+  // A document cannot resolve its own conflict on the user's behalf.
+  if (workerData.firstSpec) {
+    const required = new Map(), optional = new Map();
+    lines.forEach((s, i) => {
+      const rule = /\b(\w+)\s+(must (?:reference|belong to|have)|may have no|can have no)\s+(?:exactly one |one |a |an )?(\w+)/i.exec(s);
+      if (rule) (rule[2].toLowerCase().startsWith('must') ? required : optional).set(`${rule[1]} ${rule[3]}`.toLowerCase(), i + 1);
+    });
+    const pair = [...required.keys()].find(k => optional.has(k));
+    if (pair || /\byour decision\s*:/i.test(JSON.stringify(header))) {
+      header.why = pair ? [{ line: required.get(pair), reason: 'Required relationship' }, { line: optional.get(pair), reason: 'Optional relationship' }]
+        : [...new Set(header.why.map(w => w.line))].map(line => ({ line, reason: 'Needs confirmation' }));
+      header.gaps = [];
+      header.question = pair ? 'Should this relationship be required or optional?' : 'Which rule should I use?';
+    }
+  }
   const { why, gaps = [], question } = header;
   if (!Array.isArray(why) || !Array.isArray(gaps) || why.length + gaps.length > 500 || !(why.length || gaps.length || question)) throw new Error(NOT_JSON);
   const used = new Set();
   const cite = ({ line, reason }) => {
     if (typeof reason !== 'string' || !reason.trim() || reason.length > 2000) throw new Error(NOT_JSON);
-    if (!Number.isInteger(line) || !lines[line - 1]?.trim()) return `Assumption: ${reason}`;
-    if (used.has(line)) return `${reason} (line ${line})`;
+    if (!Number.isInteger(line) || !lines[line - 1]?.trim()) return { line: 0, reason };
     used.add(line);
-    return `${reason}\nFrom the document · Line ${line}: ${lines[line - 1]}`;
+    return { line, reason };
   };
-  const trace = [...why.map(cite), ...(gaps.length ? ['Not added to the model', ...gaps.map(cite)] : [])];
-  const missing = lines.flatMap((s, i) => s.trim() && !used.has(i + 1) ? [i + 1] : []);
-  if (missing.length) trace.push(`Lines not cited: ${missing.join(', ')}`);
+  const trace = { why: why.map(cite), gaps: gaps.map(cite), question };
+  trace.missing = lines.flatMap((s, i) => s.trim() && !/^\s*#{1,6}\s/.test(s) && !used.has(i + 1) ? [i + 1] : []);
   if (question) {
     if (typeof question !== 'string') throw new Error(NOT_JSON);
-    trace.unshift(question); ops.length = 0;
+    ops.length = 0;
   }
   if (/^\s*(?:why|explain|what|how|which)\b/i.test(workerData.question)) ops.length = 0;
-  if (ops.some(o => !['addEntity', 'addAttr', 'addRel', 'setAttrType', 'setAttrNull', 'delRel'].includes(o.op) || 'd' in o
-    || o.op === 'delRel' && !ops.some(r => r.op === 'addRel'))) throw new Error(NOT_JSON);
-  return { trace: trace.join('\n\n'), context: { why, gaps, question } };
+  if (ops.some(o => !['addEntity', 'addAttr', 'addRel', 'setAttrType', 'setAttrNull'].includes(o.op) || 'd' in o)) throw new Error(NOT_JSON);
+  return { trace };
 }
 
 function requireLogical({ namespace, baseModel }) {

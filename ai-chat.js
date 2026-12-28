@@ -86,7 +86,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const modelName = () => (cloud() ? hosted : model).value.trim();
   const options = (control, label, list) => control.replaceChildren(el('option', { value: '', textContent: label }), ...list);
   const labelProvider = id => `${AI_HOSTED[id] || 'the local model'}${keys.get(id)?.configured === false && !keys.get(id).unavailable && !keys.get(id).cloudUnavailable ? ' (no key)' : ''}`;
-  let spec, ordinary, reading = false;
+  let spec, ordinary, filename, reading = false;
   const prompt = 'Build a detailed model from this document.';
   const file = el('input', { type: 'file', accept: '.txt,.md', hidden: true });
   const attach = Object.assign(button('Attach', e => { if (e.isTrusted) file.click(); }), { ariaLabel: 'Attach a text or Markdown file' });
@@ -94,13 +94,15 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const label = el('span', {}), chip = el('div', { hidden: true }, label, remove);
   const documentText = el('pre', {}), details = el('details', { hidden: true }, el('summary', { textContent: 'Show document text' }), documentText);
   documentText.style.cssText = 'white-space:pre-wrap;user-select:text';
+  const info = el('small', {}), technical = el('details', { hidden: true }, el('summary', { textContent: 'Details' }), info);
   function detach() {
     file.value = ''; reading = false;
     if (!spec) return;
-    spec = undefined; chip.hidden = details.hidden = true;
+    spec = filename = undefined; chip.hidden = details.hidden = technical.hidden = true;
     label.title = label.textContent = documentText.textContent = remove.ariaLabel = destination.textContent = line.textContent = '';
-    chats.set(doc, ordinary); turns.replaceChildren(ordinary); ordinary = null;
-    if (question.value === prompt) question.value = '';
+    technical.remove(); info.textContent = said.textContent = '';
+    chats.set(doc, ordinary.chat); turns.replaceChildren(ordinary.chat);
+    [question.value, starterMode, starter, seen, own] = ordinary.draft; ordinary = null;
     retries.delete(doc); advice.delete(doc);
   }
   file.onchange = async () => {
@@ -118,7 +120,11 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (text === undefined || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(text)) return show('idle', `Couldn’t read ${short}. Save it as UTF-8 text and attach it again.`);
     if (!text.trim()) return show('idle', `${short} is empty.`);
     spec = { text, id: crypto.randomUUID(), thread: [] };
-    ordinary = chats.get(doc); chats.set(doc, el('div', {})); turns.replaceChildren(chats.get(doc));
+    filename = short;
+    ordinary = { chat: chats.get(doc), draft: [question.value === handed?.text ? handed.draft : question.value, starterMode, starter, seen, own] };
+    chats.set(doc, el('div', {}, el('p', { textContent: 'New conversation for this file. Removing the file clears it and brings back your earlier chat.' })));
+    details.before(technical);
+    turns.replaceChildren(chats.get(doc));
     retries.delete(doc); advice.delete(doc); answered = handed = null;
     label.title = name; label.textContent = `${short} · ${Math.ceil(f.size / 1024)} KB`;
     remove.ariaLabel = `Remove ${name}`; chip.hidden = false;
@@ -216,7 +222,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const to = !provider.value ? '' : provider.value === 'local' ? 'On this computer' : `External · ${AI_HOSTED[provider.value]}`;
     attach.title = cloud() ? 'Attach works with the local model only.' : 'UTF-8 text or Markdown · up to 32 KB';
     line.textContent = cloud() && spec ? 'The document stays on this computer. Choose the local model or remove the file.'
-      : to && [modelName(), to, spec && `with ${label.textContent}`].filter(Boolean).join(' · ');
+      : to && [modelName(), to, spec && `with ${filename}`].filter(Boolean).join(' · ');
   }
   // idle: edit and send. review: the form is locked, so what the card shows is what Send sends. busy: waiting for main.
   function show(state, message = '') {
@@ -300,7 +306,10 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   function renderCard(r, to) {
     const n = r.unclassified.length;
     details.hidden = !spec; details.open = !!spec; documentText.textContent = spec?.text ?? '';
-    destination.textContent = spec ? `${to} · ${r.localEndpoint} · ${label.textContent} · ${spec.text.split(/\r\n?|\n/).length} lines · ${r.objects} model objects. The local server may log or forward requests.` : to;
+    technical.hidden = !spec; technical.open = false;
+    info.textContent = spec ? `${r.localEndpoint} · ${r.objects} model objects` : '';
+    destination.style.whiteSpace = 'pre-line';
+    destination.textContent = spec ? `${to}\n${label.textContent} · ${spec.text.split(/\r\n?|\n/).length} lines\nThe local server may log or forward requests.` : to;
     personal.textContent = r.personality ?? ''; personal.hidden = personalNote.hidden = editPersonal.hidden = !r.personality;
     heading.textContent = 'Check before sending';
     exception.hidden = !r.exception;
@@ -351,7 +360,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     const mine = ++step, id = previewId;
     const sentDoc = doc, sentView = VIEW, sentRevision = editorRevision, sentModel = snap();
-    const chosen = modelName(), waiting = spec ? `Analysing ${label.textContent}…` : `Waiting for ${chosen}…`, awaitingApproval = asking.provider !== 'local' || !!asking.r.exception;
+    const chosen = modelName(), waiting = spec ? `Analysing ${filename}…` : `Waiting for ${chosen}…`, awaitingApproval = asking.provider !== 'local' || !!asking.r.exception;
     const active = stream = { doc: sentDoc, id, step: mine, partial: null, waiting };
     const current = () => mine === step && doc === sentDoc && curDoc === sentDoc;
     const unchanged = () => curDoc === sentDoc && VIEW === sentView && editorRevision === sentRevision && snap() === sentModel;
@@ -370,17 +379,16 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     previewId = '';
     if (partial && typeof r.answer !== 'string') return interrupt(partial, 'Cut off');
     const moved = typeof r.answer === 'string' && aiMovedSince([sentDoc.id, sentView, sentRevision]);
-    if ((r.proposalId || r.clarify || r.omitted || typeof r.answer === 'string' && !moved) && !unchanged()) {
+    if ((r.trace || r.proposalId || r.clarify || r.omitted || typeof r.answer === 'string' && !moved) && !unchanged()) {
       if (partial) interrupt(partial, 'Cut off');
       return stale();
     }
     if (spec && r.trace) {
       retries.delete(doc);
-      spec.thread.push({ user: pending.text, advice: r.context });
-      const reason = el('details', { open: true }, el('summary', { textContent: 'Why this design · AI-generated, unverified' }),
-        el('div', { textContent: r.trace, style: 'white-space:pre-wrap;user-select:text' }));
+      spec.thread.push({ user: pending.text, advice: r.trace });
+      const reason = openAiReviewDialog.reasons(r.trace, spec.text);
       chats.get(doc).append(reason);
-      if (!r.proposalId) { keep(); show('idle', r.warning); reason.scrollIntoView({ block: 'start' }); return; }
+      if (!r.proposalId) { keep(); show('idle', r.warning); reason.scrollIntoView({ block: r.trace.question ? 'end' : 'start' }); return; }
     }
     if (r.proposalId) {
       const posted = keep();
@@ -458,7 +466,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   // say(text, ok) reports the outcome; model() is what main compares with the model it checked.
   function openReview({ target, before, model, proposalId, groups, provider, omitted, trace }, say) {
     const fresh = () => curDoc === target && VIEW === 'logical' && snap() === before;
-    openAiReviewDialog(document.body, { groups, provider, omitted, trace }, {
+    openAiReviewDialog(document.body, { groups, provider, omitted, trace, sourceText: spec?.text }, {
       onReject: async () => {
         const said = 'Rejected. Your model has not changed.';
         say(said);

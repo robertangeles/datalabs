@@ -21,30 +21,46 @@ module.exports = test => {
       await load(Buffer.alloc(32769)); await dlg.getByText(/larger than 32 KB/).waitFor();
       await load(Buffer.from([255])); await dlg.getByText(/Save it as UTF-8/).waitFor();
       await load(Buffer.alloc(0)); await dlg.getByText(/is empty/).waitFor();
+      const draft = dlg.getByLabel('Question');
+      await draft.fill('Prior ordinary draft'); await load(Buffer.from(text)); await dlg.getByLabel('Remove private.md').waitFor();
+      await draft.fill('Private draft'); await dlg.getByLabel('Remove private.md').click();
+      assert.equal(await draft.inputValue(), 'Prior ordinary draft'); await draft.fill('');
       await load(Buffer.from(text)); await dlg.getByLabel('Remove private.md').waitFor();
       const send = dlg.getByRole('button', { name: 'Send', exact: true });
+      await dlg.getByText(/New conversation for this file/).waitFor();
       await send.click(); await dlg.getByText(text, { exact: true }).waitFor(); assert.equal(fake.count, 0);
+      assert.ok(await dlg.getByText(/127\.0\.0\.1:/).isHidden());
       fake.script(answer(JSON.stringify([{ why: [{ line: 1, reason: 'Reef code identifies the site' }] },
-        { op: 'addEntity', ref: 'r', n: 'Reef' }, { op: 'addAttr', e: 'r', ref: 'code', n: 'code', t: 'INT', pk: true }])));
-      await send.click(); await review.getByText(/Line 1: Each Reef/).waitFor();
+        { op: 'addEntity', ref: 'r', n: 'Reef' }, { op: 'addAttr', e: 'r', ref: 'code', n: 'code', t: 'INT', pk: true },
+        { op: 'addAttr', e: 'r', ref: 'notes', n: 'notes', t: 'VARCHAR(255)', nn: false }])));
+      await send.click(); await review.getByText(`“${text}” · Line 1`).waitFor();
       assert.ok(!fake.requests[0].body.toString().includes('private.md'));
       assert.equal(await page.evaluate(() => snap()), before);
       await review.getByRole('button', { name: /Accept all/ }).click();
       await dlg.getByText('Proposed changes: applied.').waitFor();
       assert.deepEqual(await page.evaluate(() => [M.e[0].n, M.e[0].a[0].pk, snap().includes('Never auto-apply')]), ['Reef', true, false]);
-      await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
       const content = s => ({ ...JSON.parse(s), seq: 0 }); // Undo preserves the high-water mark for IDs.
+      const built = content(await page.evaluate(() => snap()));
+      fake.script(answer(JSON.stringify([{ why: [{ line: 0, reason: 'Your decision: require notes.' }] },
+        { op: 'setAttrNull', a: 'E1.2', nn: true }])));
+      await draft.fill('Make notes required.'); await send.click();
+      await review.getByRole('button', { name: /Accept all/ }).click();
+      await until(page, () => M.e[0].a[1].nn);
+      const undo = page.locator('#qat').getByRole('button', { name: 'Undo' });
+      await undo.click(); assert.deepEqual(content(await page.evaluate(() => snap())), built);
+      await undo.click();
       assert.deepEqual(content(await page.evaluate(() => snap())), content(before));
       await dlg.getByLabel('Remove private.md').click(); assert.ok(!(await dlg.textContent()).includes('Never auto-apply'));
       await load(Buffer.from(text), 'other.txt'); await dlg.getByLabel('Remove other.txt').waitFor();
-      await send.click(); await dlg.getByText(text, { exact: true }).waitFor(); assert.equal(fake.count, 1);
+      await send.click(); await dlg.getByText(text, { exact: true }).waitFor(); assert.equal(fake.count, 2);
       fake.script(answer(JSON.stringify([{ why: [{ line: 1, reason: 'Code is the key' }], question: 'Which type?' }])));
-      await send.click(); await dlg.getByText(/Which type/).waitFor();
+      await send.click(); await dlg.getByRole('heading', { name: 'One question before I propose changes' }).waitFor();
+      await dlg.locator('strong').filter({ hasText: 'Which type?' }).waitFor();
       fake.script(answer(JSON.stringify([{ why: [{ line: 1, reason: 'Your decision: integer' }] },
         { op: 'addEntity', ref: 'r', n: 'Reef' }, { op: 'addAttr', e: 'r', ref: 'code', n: 'code', t: 'INT', pk: true }])));
       await dlg.getByLabel('Question').fill('Use integer.'); await send.click();
-      await review.getByRole('button', { name: 'Reject' }).click(); assert.match(fake.requests[2].body.toString(), /Which type/);
-      assert.equal(fake.count, 3); assert.deepEqual(content(await page.evaluate(() => snap())), content(before));
+      await review.getByRole('button', { name: 'Reject' }).click(); assert.match(fake.requests[3].body.toString(), /Which type/);
+      assert.equal(fake.count, 4); assert.deepEqual(content(await page.evaluate(() => snap())), content(before));
     } finally { await app.close(); await fake.close(); }
   });
 

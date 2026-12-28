@@ -73,14 +73,13 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
     try { result = await propose({ ...job, text, lines, allowNotes: !!provider }, signal); } catch (e) { return { error: signal.aborted ? 'Cancelled.' : why(e.message) }; }
     if (signal.aborted) return { error: 'Cancelled.' };
     const { model, groups, counts, clarify, omitted } = result;
-    const guidance = result.trace && { trace: result.trace, context: result.context };
-    if (guidance && !model) return { ...guidance, clarify: result.trace };
+    if (result.trace && !model) return { trace: result.trace };
     if (clarify || !model) return clarify ? { clarify } : { omitted };
     const proposalId = randomUUID();
     s.proposal = { proposalId, previewId, who, modelHash, model, live, job };
     const logged = await log({ event: 'proposal', req: previewId, ...who,
       changes: { add: counts.Additions, modify: counts.Changes + counts.Descriptions, rename: counts.Renames, delete: counts.Deletions } });
-    return signal.aborted ? { error: 'Cancelled.' } : { proposalId, groups, counts, ...guidance, ...(omitted && { omitted }), ...(!logged && { warning: AUDIT_WARNING }) };
+    return signal.aborted ? { error: 'Cancelled.' } : { proposalId, groups, counts, ...(result.trace && { trace: result.trace }), ...(omitted && { omitted }), ...(!logged && { warning: AUDIT_WARNING }) };
   }
   function cancel(docId) {
     admission.invalidate(docId);
@@ -140,7 +139,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         if (spec && !/^127\.0\.0\.1:\d+$/.test(localEndpoint)) { admission.invalidate(docId); return { error: 'Attachments require a local server on this computer.' }; }
         s.pending = { previewId, provider, sentIds, question, modelName, expectedState, lines,
           shown: { personality: personality.length, bytes, objects: counts.n_sent, modelOmitted, descriptions: descriptions.sent, turns: s.history.length, ...(localEndpoint && { localEndpoint }), ...(shareOnce && { exception }) },
-          ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question } }) };
+          ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question, firstSpec: spec?.thread.length === 0 } }) };
         // One-step send: only the destination and the model objects the user last sent, never more.
         const approval = JSON.stringify([provider, modelName, localEndpoint ?? '', share === true, [...excludedIds ?? []].sort(), personality, spec && hash([spec.id, spec.text])]);
         Object.assign(s.pending, { approval, proposing, disclosures, blank: emptyCatalog });

@@ -24,14 +24,29 @@ test('a document is not ordinary Local consent; bind source and destination, no 
   assert.match(p.body, /A Reef has a code/); assert.ok(!p.approved && !p.firstLocal);
   const review = await api.send('doc', p.previewId);
   assert.equal(calls[1], p.body); assert.ok(review.proposalId, review.error);
-  assert.match(review.trace, /Line 1: A Reef has a code/); assert.match(review.trace, /Assumption: Synthetic key/);
-  assert.match(review.trace, /Not added to the model[\s\S]*Line 2: Codes are unique/);
+  assert.deepEqual(review.trace.why, [{ line: 1, reason: 'Use Reef for the site' }, { line: 0, reason: 'Synthetic key' }]);
+  assert.deepEqual(review.trace.gaps, [{ line: 2, reason: 'Unique rule' }]);
   assert.ok((await preview()).approved); assert.ok(!(await preview({ spec: { ...spec, text: 'Changed.' } })).approved);
   assert.doesNotMatch((await preview({ provider: 'openai', spec: undefined })).body, /Reef|Synthetic key/);
   assert.doesNotMatch(JSON.stringify(rows), /Reef|Synthetic key/);
   const pending = await preview(); server.port++;
   assert.ok((await api.send('doc', pending.previewId)).error); assert.equal(calls.length, 2);
   server.host = '192.0.2.1'; assert.ok((await preview()).error);
+});
+test('an unrelated new link never authorises dropping an existing relationship', async () => {
+  const { api, preview } = setup([{ why: [{ line: 1, reason: 'Change link' }] }, { op: 'delRel', r: 'R1' }, { op: 'addRel', p: 'E2', c: 'E3' }]);
+  const base = { name: 'Shop', target: 'postgres', e: ['A','B','C'].map(id => ({ id, n: id, a: [{ id: id+'k', n: id+'key', t: 'INT', pk: true }] })),
+    r: [{ id: 'ab', p: 'A', c: 'B', opt: false, card: '1:N' }] };
+  syncFks(base); syncConcepts(base); syncPhysical(base);
+  const p = await preview({ model: base }); assert.ok(p.previewId);
+  const result = await api.send('doc', p.previewId); assert.match(result.error, /not usable as a change/); assert.ok(!result.proposalId);
+});
+test('a document exception is not a user decision', async () => {
+  const { api, preview } = setup([{ why: [{ line: 2, reason: 'Your decision: optional.' }] }, { op: 'addEntity', ref: 'q', n: 'Dive' }]);
+  const p = await preview({ spec: { ...spec, text: 'Each Dive must reference exactly one Reef.\nException: a Dive may have no Reef assigned.' } });
+  const result = await api.send('doc', p.previewId);
+  assert.ok(!result.proposalId && result.trace.question); assert.deepEqual(result.trace.why.map(w => w.line), [1, 2]);
+  assert.doesNotMatch(JSON.stringify(result.trace), /your decision/i);
 });
 test('no hosted, malformed, empty, binary or oversized specification', async () => {
   const { preview } = setup();
@@ -42,8 +57,8 @@ test('no hosted, malformed, empty, binary or oversized specification', async () 
 test('a conflict or why question cannot smuggle operations into review', async () => {
   for (const question of ['Which key?', '']) {
     const { api, preview } = setup([{ why: [{ line: 1, reason: 'Reef' }], question }, { op: 'addEntity', ref: 'r', n: 'Reef' }]);
-    const p = await preview({ question: question ? 'Build it' : 'Why use Reef?' });
+    const p = await preview({ spec: { ...spec, text: spec.text + '\n# Scope' }, question: question ? 'Build it' : 'Why use Reef?' });
     const response = await api.send('doc', p.previewId);
-    assert.ok(!response.proposalId); assert.match(response.trace, /Lines not cited: 2/);
+    assert.ok(!response.proposalId); assert.deepEqual(response.trace.missing, [2]);
   }
 });
