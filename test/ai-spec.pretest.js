@@ -142,18 +142,23 @@ test('Why and Gaps use saved cardinality, not the wording or citation of a gener
       : ['A firing can exist without a kiln.', 'The FK may be omitted.', 'Firing can leave kiln_id blank.'];
     claims.push(opt ? 'It can never be left blank.' : 'It can be left blank.');
     claims.push(opt ? 'Each Firing needs a Kiln.' : 'A Firing can have zero Kilns.');
+    claims.push(opt ? 'Every Firing always has a Kiln.' : 'A Firing may lack a Kiln.');
     const items = claims.map((reason, i) => ({ source: ['', required, optional][i] ?? '', reason }));
     const other = { source: label, reason: 'Kiln labels must be unique.' };
     const attribute = { source: 'R2. Firing has required peak_c INTEGER.', reason: 'peak_c describes one Firing, not the Kiln, so it is stored on Firing.' };
     const history = { source: '', reason: 'History of which Kiln each Firing used before reassignment is not stored.' };
     const retention = { source: 'R6. Retention period is undecided.', reason: 'Kiln assignment history for each Firing has no retention policy.' };
-    const { api, preview } = setup([{ why: [...items, other, attribute], gaps: [...items, other, history, retention] }]);
+    const field = { ...attribute, reason: 'peak_c describes a single Firing, not the Kiln, so it is stored on Firing.' };
+    const past = { source: '', reason: 'History of which Kiln was assigned to each Firing is not stored.' };
+    const { api, preview } = setup([{ why: [...items, other, attribute, field], gaps: [...items, other, history, retention, past] }]);
     const p = await preview({ model: base, question: 'Why is peak_c on Firing rather than on Kiln?',
       spec: { ...spec, text: [required, optional, label, attribute.source, retention.source].join('\n'), thread: [{ user: 'Build it.' }] } });
     const { trace } = await api.send('doc', p.previewId);
     assert.ok(trace.why.some(w => w.line === 4 && w.reason === attribute.reason));
     assert.ok(trace.gaps.some(w => w.line === 0 && w.reason === history.reason));
     assert.ok(trace.gaps.some(w => w.line === 5 && w.reason === retention.reason));
+    assert.ok(trace.why.some(w => w.line === 4 && w.reason === field.reason));
+    assert.ok(trace.gaps.some(w => w.line === 0 && w.reason === past.reason));
     assert.ok(trace.replacedWhy && trace.replacedGaps);
     for (const view of [trace.why, trace.gaps]) {
       assert.ok(!view.some(w => claims.includes(w.reason)));
@@ -162,6 +167,18 @@ test('Why and Gaps use saved cardinality, not the wording or citation of a gener
     assert.equal(trace.why[0].line, opt ? 2 : 1);
     assert.match(trace.why[0].reason, opt ? /zero or one kiln per firing/i : /exactly one kiln per firing/i);
   }
+});
+
+test('Why after an unusable clarification distinguishes document rules from an empty model', async () => {
+  const source = 'R3. Each Firing must reference exactly one Kiln.';
+  const claim = { source: '', reason: 'Your decision: Firing requires kiln; physically the FK stays NOT NULL.' };
+  const { api, preview } = setup([{ why: [{ source, reason: 'Firing belongs to one kiln; a 1:N FK expresses that.' }, claim], gaps: [claim] }]);
+  const p = await preview({ question: 'Why this relationship?', spec: { ...spec, text: source, thread: [{ user: 'Build it' }] } });
+  const { trace, proposalId } = await api.send('doc', p.previewId);
+  assert.ok(!proposalId);
+  assert.doesNotMatch(JSON.stringify(trace), /stays NOT NULL|belongs to|Your decision/);
+  assert.equal(trace.why[0].line, 1);
+  assert.ok(trace.noRelationship);
 });
 
 test('no hosted, malformed, empty, binary or oversized specification', async () => {

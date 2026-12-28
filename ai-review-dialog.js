@@ -131,13 +131,14 @@ globalThis.openAiReviewDialog = function (host, { groups, provider, omitted, tra
   return dialog;
 };
 // The chat and modal quote the same approved source, never assistant-supplied excerpts.
-globalThis.openAiReviewDialog.reasons = ({ why, gaps, question, missing, replacedWhy, replacedGaps }, text) => {
+globalThis.openAiReviewDialog.reasons = ({ why, gaps, question, missing, replacedWhy, replacedGaps, noRelationship }, text) => {
   const lines = text.split(/\r\n?|\n/), block = document.createElement(question ? 'section' : 'details');
   const add = (parent, tag, value = '') => parent.appendChild(Object.assign(document.createElement(tag), { textContent: value }));
   block.style.cssText = 'overflow-wrap:anywhere;user-select:text';
   if (question) add(block, 'h4', 'One question before I propose changes');
   else { block.open = true; add(block, 'summary', 'Why this design'); }
   add(block, 'small', 'AI-generated, unverified');
+  if (noRelationship) add(block, 'p', 'No relationship has been added to this model. The document describes a requirement, not an applied change.');
   const entry = (parent, { line, manyLine, reason, unverified }) => {
     const row = add(parent, parent === block ? 'p' : 'li');
     add(row, 'strong', reason);
