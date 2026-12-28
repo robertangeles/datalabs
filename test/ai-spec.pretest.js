@@ -123,9 +123,39 @@ test('Why uses the accepted parent minimum even when an uncited bridge argument 
       assert.doesNotMatch(reasons, /exactly one|mandatory/i);
       assert.ok(trace.why.some(w => w.line === 3 && /zero or one kiln per firing/i.test(w.reason)));
       assert.match(reasons, /bridge|assignment table/i);
-    } else assert.deepEqual(trace.why[0], { line: 2, reason: mandatory });
+    } else {
+      assert.equal(trace.why[0].line, 2);
+      assert.match(trace.why[0].reason, /exactly one kiln per firing.*required foreign key/i);
+      assert.doesNotMatch(reasons, /nullable|unassigned|optional/i);
+    }
   }
 });
+test('Why and Gaps use saved cardinality, not the wording or citation of a generated claim', async () => {
+  const required = 'R3. Each Firing must reference exactly one Kiln.';
+  const optional = 'R4. A Firing may have no Kiln assigned.';
+  const label = 'R5. Kiln labels are unique.';
+  for (const opt of [true, false]) {
+    const base = { ...model, e: ['Kiln', 'Firing'].map(id => ({ id, n: id, a: [{ id: id+'k', n: id+'_id', t: 'INT', pk: true }] })),
+      r: [{ id: 'kf', p: 'Kiln', c: 'Firing', opt, card: '1:N' }] };
+    syncFks(base); syncConcepts(base); syncPhysical(base);
+    const claims = opt ? ['Every firing references a single kiln.', 'A firing cannot exist without its kiln.', 'The FK always has a value.']
+      : ['A firing can exist without a kiln.', 'The FK may be omitted.', 'Firing can leave kiln_id blank.'];
+    claims.push(opt ? 'It can never be left blank.' : 'It can be left blank.');
+    const items = claims.map((reason, i) => ({ source: ['', required, optional, ''][i], reason }));
+    const other = { source: label, reason: 'Kiln labels must be unique.' };
+    const { api, preview } = setup([{ why: [...items, other], gaps: [...items, other] }]);
+    const p = await preview({ model: base, question: 'How does this work?',
+      spec: { ...spec, text: [required, optional, label].join('\n'), thread: [{ user: 'Build it.' }] } });
+    const { trace } = await api.send('doc', p.previewId);
+    for (const view of [trace.why, trace.gaps]) {
+      assert.ok(!view.some(w => claims.includes(w.reason)));
+      assert.ok(view.some(w => w.line === 3 && w.reason === other.reason));
+    }
+    assert.equal(trace.why[0].line, opt ? 2 : 1);
+    assert.match(trace.why[0].reason, opt ? /zero or one kiln per firing/i : /exactly one kiln per firing/i);
+  }
+});
+
 test('no hosted, malformed, empty, binary or oversized specification', async () => {
   const { preview } = setup();
   assert.ok((await preview({ provider: 'openai' })).error);
