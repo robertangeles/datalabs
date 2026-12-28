@@ -863,6 +863,30 @@ module.exports = test => {
       await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
       assert.deepStrictEqual(await snapshot(), before);
 
+      for (const wording of ['Verb phrases on R3', 'R3: vp: places, vc: is placed by']) {
+        await ask('What changes do you recommend?', advice.replace('R3 verb phrases', wording));
+        await submit('Apply C1 and C4', [selected[0]]);
+        await accept.waitFor();
+        await review.getByText('Not included: C4 verb phrases for R3. Chat cannot edit verb phrases; use the relationship editor.', { exact: true }).waitFor({ timeout: 3000 });
+        await page.keyboard.press('Escape'); await review.waitFor({ state: 'detached' });
+        assert.deepStrictEqual(await snapshot(), before);
+      }
+      await ask('What other changes do you recommend?', advice.replace('**C1 —', '**C9 —'));
+      await submit('Apply C1 only', [selected[0]]);
+      await dlg.getByText('Could not match C1 to the advice, so nothing was opened for review. Your model has not changed. Say which table or column to change, and how.', { exact: true }).waitFor({ timeout: 3000 });
+      assert.ok(await review.isHidden());
+      assert.deepStrictEqual(await snapshot(), before);
+
+      await ask();
+      const refine = 'Change of plan. Keep ghost_id unchanged. Apply only C3 to Order Status. Leave everything else alone.';
+      await submit(refine, [descs[1], { op: 'renameAttr', a: 'E1.2', n: selected[2].n }]);
+      await dlg.getByText('The reply changed more than you selected', { exact: false }).waitFor({ timeout: 3000 });
+      assert.ok(await review.isHidden());
+      assert.deepStrictEqual(await snapshot(), before);
+      await submit(refine, [descs[1]]);
+      await accept.waitFor(); await review.getByText(descs[1].d).waitFor();
+      await page.keyboard.press('Escape'); await review.waitFor({ state: 'detached' });
+      assert.deepStrictEqual(await snapshot(), before);
       await ask();
       await submit('Apply only C1, the Sales Order description. Do not make any other changes.', [selected[0]]);
       await accept.waitFor(); await page.keyboard.press('Escape'); await review.waitFor({ state: 'detached' });
@@ -920,21 +944,29 @@ module.exports = test => {
       await dlg.getByLabel('Model name').fill('synthetic-model');
       await ask('Compare a single loan ledger with separate Book and Loan tables. Advice only.', 'Option A: Loan Ledger.\nOption B: Book and Loan.');
       await ask('I changed my mind from A. One copy per title. Build option B only. Every Loan must reference one Book. Use integer primary keys.',
-        '**C1 — BOOK**\n- `book_id integer pk`\n**C2 — LOAN**\n- `loan_id integer pk; book_id integer fk; member_id integer fk`\n**C3 — MEMBER**\nOne question: store borrowers as text?');
+        '**C1 — MEMBER**\n**C2 — BOOK**\n- `book_id integer pk`\n- `ISBN` text, nn, uq.\n- `Title`, `Author` — text, nn.\n**C3 — LOAN**\n- `loan_id integer pk; book_id integer fk; member_id integer fk`\nOne question: store borrowers as text?');
       const blank = await snapshot();
-      await submit('Build C1 and C2 only. No MEMBER table. Store borrower details as text on Loan.', [
-        { op: 'addEntity', ref: 'book', n: 'Book', item: 'C1' }, { op: 'addEntity', ref: 'loan', n: 'Loan', item: 'C2' },
-        { op: 'addAttr', e: 'book', ref: 'bk', n: 'book_id', t: 'INTEGER', pk: true, item: 'C1' },
-        { op: 'addAttr', e: 'loan', ref: 'lk', n: 'loan_id', t: 'INTEGER', pk: true, item: 'C2' },
-        { op: 'addAttr', e: 'loan', ref: 'b', n: 'borrower_details', t: 'TEXT', item: 'C2' },
-        { op: 'addRel', p: 'book', c: 'loan', item: 'C2' },
-      ], 'C3 — MEMBER');
+      const book = { op: 'addEntity', ref: 'book', n: 'Book', item: 'C2' };
+      const bookKey = { op: 'addAttr', e: 'book', ref: 'bk', n: 'book_id', t: 'INTEGER', pk: true, item: 'C2' };
+      const request = 'Build C1 and C2 only. No MEMBER table. Store borrower details as text on Loan.';
+      await submit(request, [book, bookKey], 'C1 — MEMBER');
+      await dlg.getByText('You selected a table you also asked to leave out.', { exact: false }).waitFor({ timeout: 3000 });
+      assert.ok(await review.isHidden()); assert.deepStrictEqual(await snapshot(), blank);
+      await submit(request.replace('C1 and C2', 'C2 and C3'), [
+        book, bookKey, { op: 'addEntity', ref: 'loan', n: 'Loan', item: 'C3' },
+        ...['ISBN', 'Title', 'Author'].map(n => ({ op: 'addAttr', e: 'book', ref: n, n, t: 'TEXT', nn: true })),
+        { op: 'addAttr', e: 'loan', ref: 'lk', n: 'loan_id', t: 'INTEGER', pk: true, item: 'C3' },
+        { op: 'addAttr', e: 'loan', ref: 'b', n: 'borrower_details', t: 'TEXT', item: 'C3' },
+        { op: 'addRel', p: 'book', c: 'loan', item: 'C3' },
+      ], 'C1 — MEMBER');
       await accept.waitFor(); assert.deepStrictEqual(await snapshot(), blank);
       await accept.click(); await dlg.getByText('Proposed changes: applied.').waitFor();
       const built = await page.evaluate(() => [M.e.map(e => e.n), M.r.map(r => [r.p === M.e[0].id, r.c === M.e[1].id, r.card, r.opt]),
         M.e[1].a.map(a => [a.n, type(M, a), a.fk?.ref === M.e[0].a[0].id]), hi]);
       assert.deepStrictEqual(built, [['Book', 'Loan'], [[true, true, '1:N', false]],
         [['loan_id', 'INTEGER', false], ['borrower_details', 'TEXT', false], ['book_id', 'INTEGER', true]], blank[1] + 1], JSON.stringify(built));
+      assert.deepStrictEqual(await page.evaluate(() => M.e[0].a.slice(1).map(a => [a.n, type(M, a), a.nn])),
+        ['ISBN', 'Title', 'Author'].map(n => [n, 'TEXT', true]));
       await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
       assert.deepStrictEqual(await page.evaluate(() => [M.e.length, M.r.length, hi]), [0, 0, blank[1]]);
     } finally { await app.close(); await fake.close(); }

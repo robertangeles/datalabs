@@ -55,7 +55,7 @@ test('provider clarification never builds a candidate or mixes with operations',
 
 test('wrapped provider operations still honor numbered selection and omissions', async () => {
   const job = { ...preview(), proposalEnvelope: true, allowNotes: true,
-    question: 'Apply C1 and C2', latestAdvice: 'C1: Rename Source.\nC2: Update relationship verb phrases.' };
+    question: 'Apply C1 and C2', latestAdvice: 'C1: Rename Source to Changed.\nC2: Update relationship verb phrases.' };
   const omitted = 'C2: Relationship verb phrases are not supported.';
   const rename = { op: 'renameEntity', e: 'E1', n: 'Changed', item: 'C1' };
   const run = operations => propose({ ...job, text: JSON.stringify({ operations }) });
@@ -79,6 +79,32 @@ test('dash-labelled advice binds untagged edits only to an unambiguous selected 
   await assert.rejects(run([edit], { latestAdvice: job.latestAdvice + '\nC4: Describe Source.' }), /unselected recommendation/);
 });
 
+for (const advice of ['Verb phrases on R3', 'R3: vp: places, vc: is placed by', 'Relationship wording\n- vp: places\n- R3\n- vc: is placed by']) {
+  test(`selected verb phrases are listed as not included: ${advice.replaceAll('\n', ' ')}`, async () => {
+    const job = { ...preview(), allowNotes: true, latestAdvice: `C1: Describe Source.\nC4: ${advice}` };
+    const text = JSON.stringify([{ op: 'setEntityDesc', e: 'E1', d: 'Sales source.', item: 'C1' }]);
+    const selected = await propose({ ...job, text, question: 'Apply C1 and C4' });
+    assert.equal(selected.model.e[0].d, 'Sales source.');
+    assert.equal(selected.omitted, 'C4 verb phrases for R3. Chat cannot edit verb phrases; use the relationship editor.');
+    assert.equal((await propose({ ...job, text, question: 'Apply C1 only' })).omitted, undefined);
+  });
+}
+
+test('numbered follow-ups bind the rename destination and honor a change of plan', async () => {
+  const latestAdvice = 'C2: Key logical name → Legacy Order Reference.\nC3: Source: "The order lifecycle stage."';
+  const run = (question, ops) => propose({ ...preview(), allowNotes: true, latestAdvice, question, text: JSON.stringify(ops) });
+  const rename = { op: 'renameAttr', a: 'E1.1', n: 'Legacy Order Reference', item: 'C2' };
+  const desc = { op: 'setEntityDesc', e: 'E1', d: 'The order lifecycle stage.' };
+  const refine = 'Change of plan. Keep Key unchanged. Apply only C3 to Source. Leave everything else alone.';
+  await assert.rejects(run('Apply C2', [{ ...rename, n: 'Different Order Reference' }]), /unselected/);
+  await assert.rejects(run(refine, [desc, { ...rename, item: undefined }]), /unselected/);
+  assert.equal((await run(refine, [desc])).model.e[0].d, desc.d);
+  const mixed = await run('Apply C2 and C3', [{ ...desc, omitted: 'C2 is applied.' }, rename]);
+  assert.equal(mixed.model.e[0].d, desc.d);
+  assert.equal(mixed.model.e[0].a[0].n, rename.n);
+  assert.equal(mixed.omitted, undefined);
+});
+
 test('a numbered build adds only selected tables, grounded columns and the directed link', async () => {
   const baseModel = { name: 'Blank', target: 'postgres', e: [], r: [], seq: { e: 0, r: 0 } };
   syncFks(baseModel);
@@ -90,14 +116,30 @@ test('a numbered build adds only selected tables, grounded columns and the direc
     { op: 'addAttr', e: 'loan', ref: 'loanKey', n: 'loan_id', t: 'INTEGER', pk: true, item: 'C2' },
     { op: 'addAttr', e: 'loan', ref: 'borrower', n: 'borrower_details', t: 'TEXT', item: 'C2' },
     { op: 'addRel', p: 'book', c: 'loan', item: 'C2' }];
-  const run = operations => propose({ ...job, text: JSON.stringify(operations) });
+  const run = operations => propose({ ...job, earlierQuestion: 'Every Loan must reference one Book. Use integer primary keys.', text: JSON.stringify(operations) });
   const { model } = await run(ops);
+  const reordered = job.latestAdvice.replace('C1 — BOOK', 'C2 — BOOK').replace('C2 — LOAN', 'C3 — LOAN').replace('C3 — MEMBER', 'C1 — MEMBER');
+  const bookOnly = ops.filter(op => ['book', 'bookKey'].includes(op.ref)).map(op => ({ ...op, item: 'C2' }));
+  await assert.rejects(propose({ ...job, latestAdvice: reordered, text: JSON.stringify(bookOnly) }), /selected table is also excluded/);
+  await assert.rejects(run(ops.slice(0, -1)), /required relationship/);
+  for (const pk of ['bookKey', 'loanKey']) {
+    await assert.rejects(run(ops.map(op => op.ref === pk ? { ...op, t: 'TEXT' } : op)), /unselected|required integer/);
+    await assert.rejects(run(ops.filter(op => op.ref !== pk)), /required integer/);
+  }
   assert.deepEqual(model.e.map(e => e.n), ['Book', 'Loan']);
   const [book, loan] = model.e;
   assert.ok(book.a[0].pk && loan.a[0].pk);
   assert.equal(loan.a[1].t, 'TEXT');
   assert.equal(loan.a[2].fk.ref, book.a[0].id);
   assert.deepEqual(model.r.map(({ p, c, card, opt }) => [p, c, card, opt]), [[book.id, loan.id, '1:N', false]]);
+  const formatted = job.latestAdvice.replace('book_id integer pk; title text nn', 'book_id integer pk').replace('**C2 — LOAN**',
+    '- `ISBN` text (13 digits), nn, uq; alternate key uk_book_isbn.\n- `Title`, `Author` — text, nn.\n**C2 — LOAN**');
+  const columns = ['ISBN', 'Title', 'Author'].map(n => ({ op: 'addAttr', e: 'book', ref: n, n, t: 'TEXT', nn: true }));
+  const runFormatted = extra => propose({ ...job, latestAdvice: formatted, text: JSON.stringify([...ops, ...extra]) });
+  const withColumns = await runFormatted(columns);
+  assert.deepEqual(withColumns.model.e[0].a.slice(1).map(a => [a.n, a.t, a.nn]), columns.map(a => [a.n, a.t, true]));
+  await assert.rejects(runFormatted([{ ...columns[0], t: 'INTEGER' }]), /unselected/);
+  await assert.rejects(runFormatted([{ ...columns[1], nn: false }]), /unselected/);
   for (const invalid of [{ op: 'addEntity', ref: 'member', n: 'Member', item: 'C1' },
     { ...ops[4], ref: 'memberId', n: 'member_id' }, { ...ops[4], ref: 'extra', n: 'unlisted' },
     { ...ops[5], p: 'loan', c: 'book' }, { ...ops[5], opt: true }]) {

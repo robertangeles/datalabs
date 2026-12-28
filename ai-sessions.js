@@ -4,7 +4,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const { build, checkRequestBody } = require('./ai-payload.js');
 const { TARGETS, WIRES, profileBlocked } = require('./ai-providers.js');
 const { redactQuestion } = require('./ai-redact.js');
-const { propose, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED } = require('./ai-worker.js');
+const { propose, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED, BUILD_CONFLICT } = require('./ai-worker.js');
 const { HAS_DESCRIPTION } = require('./ai-invariant.js');
 const { forbiddenField } = require('./ai-proposal.js');
 
@@ -21,12 +21,13 @@ const WHY = {
   [HAS_DESCRIPTION]: 'The assistant cannot delete something that has a description. Your model has not changed. Delete it yourself.',
   [NOT_JSON]: 'The reply was not usable as a change. Your model has not changed. Ask again.',
   [UNSELECTED]: 'The reply changed more than you selected, so it was not opened for review. Your model has not changed. Ask again.',
+  [BUILD_CONFLICT]: 'You selected a table you also asked to leave out. Your model has not changed. Use the latest advice labels or name the tables to build.',
 };
 // Only fixed wording reaches the page: never the refusal's internal path or IDs.
 function why(message) {
   if (WHY[message]) return WHY[message];
   const unmatched = /^Unmatched recommendation (C[1-9]\d{0,5})$/.exec(message)?.[1];
-  if (unmatched) return `Could not match ${unmatched} to the advice, so nothing was opened for review. Your model has not changed. Name the change, for example: set the Sales Order description to “…”.`;
+  if (unmatched) return `Could not match ${unmatched} to the advice, so nothing was opened for review. Your model has not changed. Say which table or column to change, and how.`;
   const field = forbiddenField(/^Invalid proposal op \d+: unexpected field: (\w+)$/.exec(message)?.[1]);
   if (field) return `The proposed change was refused: ${field} is not allowed. Your model has not changed.`;
   if (/^Proposal cannot change .*\/d$/.test(message)) return 'The assistant tried to replace a description that was not sent to it. Your model has not changed. Ask again.';
