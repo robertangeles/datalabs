@@ -407,6 +407,88 @@ module.exports = test => {
     });
   }
 
+  for (const [width, height] of [[1280, 800], [800, 600]]) round(test, `OpenAI Region after Undo at ${width}x${height}`, () => createTlsProvider('trusted'), async fake => {
+    const { app, page, rows } = await start(fake, { provider: 'openai' }), modelName = 'gpt-4.1-mini';
+    try {
+      await app.evaluate(({ BrowserWindow }, { port, ca, width, height }) => {
+        const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setMinimumSize(width, height); win.setContentSize(width, height);
+        process.getBuiltinModule('node:os').networkInterfaces = () => ({ fixture: [{ internal: false }] });
+        const dns = process.getBuiltinModule('node:dns/promises'), https = process.getBuiltinModule('node:https'), request = https.request;
+        dns.lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+        https.request = o => {
+          if (o.hostname !== 'api.openai.com' || !['/v1/models', '/v1/chat/completions'].includes(o.path)) throw new Error('Unexpected Cloud destination');
+          return request({ ...o, lookup: undefined, hostname: '127.0.0.1', servername: 'localhost', port, ca });
+        };
+      }, { port: fake.port, ca: String(fake.ca), width, height });
+      assert.deepStrictEqual(await page.evaluate(k => api.ai.setKey('openai', k), KEY), { ok: true });
+      await page.evaluate(() => {
+        M.e.push({ id: 't1', n: 'Sales Order', a: [{ id: 'c1', n: 'order_id', t: 'INT', pk: true }], x: 40, y: 40 }); commit();
+      });
+      const snapshot = () => page.evaluate(() => [snap(), hi, hist.slice()]);
+      const before = await snapshot();
+      const chat = page.locator('#ai-chat'), question = chat.getByLabel('Question'), review = page.locator('#ai-review');
+      fake.script(status(200, { data: [{ id: modelName }] }));
+      await page.evaluate(() => CMDS.askAssistant());
+      await chat.getByRole('combobox', { name: 'Model', exact: true }).locator(`option[value="${modelName}"]`).waitFor({ state: 'attached', timeout: 5000 });
+      const preview = await trackAiPreviews(app);
+      const send = async (text, twice = false) => {
+        const count = fake.count;
+        await question.fill(text); await question.press('Enter');
+        if (twice) await question.press('Enter');
+        const { result } = await preview();
+        assert.ok(result.previewId, result.error);
+        if (!result.approved) {
+          await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+          assert.strictEqual(fake.count, count, 'nothing is sent before confirmation');
+          await chat.getByRole('button', { name: 'Send', exact: true }).click();
+        }
+      };
+      const reply = text => status(200, { choices: [{ message: { content: text } }] });
+      const ops = (n, key) => [{ op: 'addEntity', ref: 'new_table', n }, { op: 'addAttr', ref: 'new_key', e: 'new_table', n: key, t: 'BIGINT', pk: true }];
+      const ghost = 'Create logical Ghost with ghost_id BIGINT PK. Sales Order receives a nullable ghost_id FK.';
+      fake.script(reply(ghost)); await send('How should I model Ghost?'); await chat.getByText(ghost).waitFor();
+      const structured = body => JSON.parse(body).response_format?.type === 'json_object';
+      fake.script(({ body }) => {
+        const operations = [...ops('Ghost', 'ghost_id'), { op: 'addRel', p: 'new_table', c: 'E1', opt: true }];
+        return reply(JSON.stringify(structured(body) ? { operations } : operations));
+      });
+      await send('Apply this recommendation please');
+      await review.getByRole('button', { name: 'Accept all (one undo step)' }).click();
+      await chat.getByText('Proposed changes: applied.').waitFor();
+      assert.deepStrictEqual(await page.evaluate(() => [M.e.at(-1).n, M.r[0].opt, hi]), ['Ghost', true, before[1] + 1]);
+      await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+      const undone = await snapshot(), withoutSeq = ([snap, cursor]) => [{ ...JSON.parse(snap), seq: 0 }, cursor];
+      assert.deepStrictEqual(withoutSeq(undone), withoutSeq(before));
+
+      const region = 'Add a Region entity with region_id BIGINT primary key only. No other changes.';
+      const reviewRegion = async (text, count) => {
+        fake.script(({ body }) => reply(structured(body) ? JSON.stringify({ operations: ops('Region', 'region_id') }) : 'I recommend adding Region.'));
+        await send(text);
+        const reject = review.getByRole('button', { name: 'Reject' });
+        await reject.or(chat.getByText(/reply was not usable as a change/)).first().waitFor();
+        assert.ok(await reject.isVisible(), await chat.getByRole('status').allTextContents());
+        assert.match(await review.innerText(), /Region[\s\S]*region_id[\s\S]*type: BIGINT[\s\S]*primary key: true/);
+        assert.strictEqual(fake.count, count);
+        const { result: { body } } = await preview();
+        assert.deepStrictEqual(fake.requests.at(-1).body, Buffer.from(body));
+        assert.ok(JSON.parse(body).messages.some(m => m.role === 'assistant' && m.content === ghost));
+        assert.deepStrictEqual(await snapshot(), undone);
+        await reject.click(); await chat.getByText('Rejected. Your model has not changed.', { exact: true }).waitFor();
+        assert.deepStrictEqual(await snapshot(), undone);
+      };
+      await reviewRegion(region, 4);
+      for (const [i, bad] of ['{"operations":[', JSON.stringify({ operations: [ops('Invalid', 'id')[0], { ...ops('Invalid', 'id')[1], unexpected: true }] })].entries()) {
+        fake.script(reply(bad)); await send(`Add Invalid table ${i} with an integer key`, true);
+        await chat.getByText(i ? /proposed change was refused/ : /reply was not usable as a change/).waitFor();
+        assert.ok(await review.isHidden());
+        assert.deepStrictEqual(await snapshot(), undone);
+        assert.strictEqual(fake.count, 5 + i);
+      }
+      await reviewRegion('Create Region with only its region_id BIGINT primary key.', 7);
+      assert.deepStrictEqual(rows().filter(r => ['accepted', 'rejected'].includes(r.event)).map(r => r.event), ['accepted', 'rejected', 'rejected']);
+    } finally { await app.close(); }
+  });
+
   round(test, 'T-29: a mocked OpenRouter answer is redacted and shown despite an audit failure', () => createTlsProvider('trusted'), async fake => {
     const s = await start(fake, { provider: 'openrouter' }), modelName = 'fixture/assistant:free';
     // Only the destination changes; ai-transport.js still uses a real verified TLS socket.

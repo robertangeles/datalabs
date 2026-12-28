@@ -130,6 +130,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         // One-step send: only the destination and the model objects the user last sent, never more.
         const approval = JSON.stringify([provider, modelName, localEndpoint ?? '', share === true, [...excludedIds ?? []].sort(), personality]);
         Object.assign(s.pending, { approval, proposing, disclosures, blank: emptyCatalog });
+        if (request.proposalEnvelope) s.pending.job.proposalEnvelope = true;
         const ok = await logged;
         const warning = [mentionsExcluded && 'Your question mentions a name used by an excluded object. Check the preview before sending.',
           question !== typed && MASK_WARNING, !ok && AUDIT_WARNING].filter(Boolean).join(' ');
