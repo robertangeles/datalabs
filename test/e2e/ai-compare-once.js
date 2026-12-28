@@ -77,7 +77,7 @@ module.exports = test => {
       await accept.dblclick(); await chat.getByText('Changes applied.').waitFor();
       const after = await snapshot();
       assert.equal(JSON.stringify(JSON.parse(after).e.find(e => e.id === copy.id)), JSON.stringify(copy));
-      expected.e.find(e => e.n === 'Orders').n = 'Sales';
+      const orders = expected.e.find(e => e.n === 'Orders'); orders.pn ||= orders.n; orders.n = 'Sales';
       assert.equal(after, JSON.stringify(expected));
       assert.equal(await page.evaluate(() => hi), steps + 1);
       await press('Collapse'); await page.keyboard.press('Control+z');

@@ -327,7 +327,7 @@ module.exports = test => {
     const first = await ask();
     assert.strictEqual(first.counts?.Renames, 1, JSON.stringify(first));
     const { model: next } = await claim(first.proposalId, m);
-    assert.deepStrictEqual(next, { ...m, e: [{ ...m.e[0], n: 'Renamed' }, m.e[1]] });
+    assert.deepStrictEqual(next, { ...m, e: [{ ...m.e[0], n: 'Renamed', pn: m.e[0].pn || m.e[0].n }, m.e[1]] });
     assert.ok((await claim(first.proposalId, m)).error, 'a claim works once');
     const second = await ask();
     assert.match((await claim(second.proposalId, { ...m, name: 'Edited' })).error, /model changed/);
