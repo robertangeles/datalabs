@@ -185,7 +185,10 @@ function explain(ops, lines) {
   const selected = choice && lines.filter(s => /^\s*(?:[-*+]\s+)?(R\d+)\b/i.exec(s)?.[1].toUpperCase() === choice);
   const chosen = selected?.length === 1 && linkRule(selected[0]);
   function manyRules(parent, child) {
-    const pattern = new RegExp(`\\b${RegExp.escape(parent)}\\s+(?:may|can) (?:have|be used on) (?:zero or )?many ${RegExp.escape(child)}s?\\b`, 'i');
+    const plural = /[bcdfghjklmnpqrstvwxyz]y$/i.test(child) ? child.slice(0, -1) + 'ies' : child + 's';
+    // Start at an affirmative clause, not inside “No Reservoir can have many Gauges”.
+    const subject = String.raw`(?:^\s*(?:[-*+]\s+)?(?:R\d+\b[.:)-]?)?|[.;])\s*(?:an? |each |every |the )?`;
+    const pattern = new RegExp(`${subject}${RegExp.escape(parent)}\\s+(?:may|can) (?:have|be used on) (?:zero or )?many (?:${RegExp.escape(child)}|${RegExp.escape(plural)})\\b`, 'i');
     return lines.filter(s => pattern.test(s));
   }
   const many = chosen && manyRules(chosen.parent, chosen.child);

@@ -293,6 +293,33 @@ test('Review and Why preserve entity names and cite only matching facts', async 
   assert.ok(review.trace.why.some(w => w.line === 1 && w.reason.includes('Aisle.pier_id: INTEGER')));
 });
 
+for (const [child, rule, cited] of [
+  ['Category', 'An Aisle can have many Categories.', true],
+  ['Policy', 'Each Aisle may have zero or many Policies.', true],
+  ['Tray', 'An Aisle can have many Trays.', true],
+  ['Company', 'An Aisle can have many Subsidiaries.', false],
+  ['Company', 'An Office can have many Companies.', false],
+  ['Gauge', 'No Aisle can have many Gauges: the limit is one Gauge per Aisle.', false],
+]) test(`Review and Why check the count for ${child}: ${rule}`, async () => {
+  const text = `R1: Aisle has a primary key aisle_id INTEGER.\nR2: ${child} has a primary key id INTEGER.\n` +
+    `R3: ${rule} Each ${child} may reference zero or one Aisle.`;
+  const reply = [{ why: [{ source: '', reason: 'Optional foreign key.' }] },
+    ...['Aisle', child].flatMap(n => [{ op: 'addEntity', ref: n, n },
+      { op: 'addAttr', e: n, ref: n+'Id', n: n === 'Aisle' ? 'aisle_id' : 'id', t: 'INTEGER', pk: true }]),
+    { op: 'addRel', p: 'Aisle', c: child, opt: true, card: '1:N' }];
+  const { api, preview } = setup(reply);
+  const review = await api.send('doc', (await preview({ spec: { ...spec, text } })).previewId);
+  const { model: saved } = await api.claim('doc', { proposalId: review.proposalId, model });
+  reply.splice(1);
+  const question = `Why is aisle_id nullable on ${child}?`;
+  const why = await api.send('doc', (await preview({ model: saved, question, spec: { ...spec, text, thread: [{ user: 'Build' }] } })).previewId);
+  for (const { trace } of [review, why]) {
+    const counts = trace.why.filter(w => w.reason.includes(`Each Aisle can have many ${child} records.`));
+    assert.deepEqual(counts.map(w => w.line), [cited ? 3 : 0]);
+    assert.equal(counts[0].reason.includes('Parent key:'), cited);
+  }
+});
+
 test('required composite relationship uses both parent columns and distinguishes fixed CHAR', async () => {
   const source = 'R7: Each Run belongs to exactly one Oven.';
   const { api, preview } = setup([{ why: [{ source, reason: 'run_id is the parent target.' }] },
