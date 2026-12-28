@@ -55,13 +55,17 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const meansSuggestion = text => /^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:add|apply|create|make|do|implement)\s+(?:that|those|it|them|this|(?:this|that|those|the|your|the suggested|your suggested) (?:changes?|recommendations?|suggestions?)|what you suggested|the changes? you suggested)(?:\s+(?:for me|to (?:the|my) model|please))*[\s.?!]*$/i.test(text.trim());
   // shortcut: check explicit qualified references and inline column lists; the provider handles other prose.
   function conflictingKeys(answer) {
-    const text = answer.replace(/[`*]/g, ''), targets = new Map();
+    const text = answer.replace(/[`*]/g, ''), targets = new Map(), lists = new Map();
     for (const [, table, column, to] of text.matchAll(/\b(\w+)\.(\w+)\s+(?:nullable\s+)?(?:references?|refers? to|points? to)\s+(\w+\.\w+)\b/gi)) {
       const source = `${table}.${column}`.toLowerCase(), earlier = targets.get(source);
       if (earlier && earlier.toLowerCase() !== to.toLowerCase()) return [earlier, to];
       targets.set(source, to);
-      const list = new RegExp(`\\b${table}\\s*(?:\\([^\\n)]*\\))?\\s*:\\s*([^.;\\n]+)`, 'i').exec(text)?.[1];
-      const names = list?.split(',').map(field => /^\s*(\w+)\s+\w/.exec(field)?.[1]).filter(Boolean) ?? [];
+      const key = table.toLowerCase();
+      if (!lists.has(key)) {
+        const list = new RegExp(`\\b${table}[ \\t]*(?:\\([^\\n)]*\\)[ \\t]*)?:([^.;\\n]+)`, 'i').exec(text)?.[1];
+        lists.set(key, list?.split(',').map(field => /^\s*(\w+)\s+\w/.exec(field)?.[1]).filter(Boolean) ?? []);
+      }
+      const names = lists.get(key);
       const near = names.find(name => name.toLowerCase().endsWith(`_${column.toLowerCase()}`));
       if (near && !names.some(name => name.toLowerCase() === column.toLowerCase())) return [`${table}.${near}`, `${table}.${column}`];
     }
