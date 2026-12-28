@@ -1,4 +1,4 @@
-const { INSTRUCTIONS } = require('../ai-payload');
+const { INSTRUCTIONS, checkRequestBody } = require('../ai-payload');
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
@@ -15,7 +15,7 @@ test('K-NET-1: each hosted provider has one immutable host and a fixed wire, pat
     return [id, [row.host, row.wire, row.path, row.auth]];
   })), {
     anthropic: ['api.anthropic.com', 'anthropic', '/v1/messages', 'bearer'],
-    openai: ['api.openai.com', 'chat', '/v1/chat/completions', 'bearer'],
+    openai: ['api.openai.com', 'openai', '/v1/chat/completions', 'bearer'],
     google: ['generativelanguage.googleapis.com', 'gemini', '/v1beta/models/{model}:generateContent', 'x-goog-api-key'],
     xai: ['api.x.ai', 'chat', '/v1/chat/completions', 'bearer'],
     openrouter: ['openrouter.ai', 'openrouter', '/api/v1/chat/completions', 'bearer'],
@@ -109,6 +109,28 @@ function assertNoToolKeys(value) {
     assertNoToolKeys(child);
   }
 }
+
+test('OpenAI JSON mode is edit-only on GPT-4.1 mini and scans all non-fixed text', () => {
+  const request = wire('openai').request, plain = wire('chat').request;
+  for (const mode of ['ask', 'propose']) assert.deepEqual(request(payload, history, 'gpt-4o', mode), plain(payload, history, 'gpt-4o', mode));
+  for (const model of ['gpt-4.1-mini', 'gpt-4.1-mini-2025-04-14']) {
+    assert.deepEqual(request(payload, history, model, 'ask'), plain(payload, history, model, 'ask'));
+    const { body, proposalEnvelope } = request(payload, history, model, 'propose'), data = JSON.parse(body);
+    assert.equal(proposalEnvelope, true);
+    assert.deepEqual(data.response_format, { type: 'json_object' });
+    assert.match(data.messages[0].content, /JSON object whose sole field is "operations"/);
+    assert.match(data.messages[0].content, /return only \{"operations":\[\{"clarify":/);
+    assert.deepEqual(data.messages.slice(1), JSON.parse(plain(payload, history, model, 'propose').body).messages.slice(1));
+    assertNoToolKeys(data);
+    const denied = new Set(['operations', 'json_object']);
+    assert.equal(checkRequestBody(body, denied).payload, body);
+    data.messages[2].content = 'Earlier answer names operations.';
+    assert.throws(() => checkRequestBody(JSON.stringify(data), denied), { code: 'EXCLUDED_NAME' });
+    data.messages[2].content = 'Earlier answer.';
+    data.response_format.extra = 'operations';
+    assert.throws(() => checkRequestBody(JSON.stringify(data), denied), { code: 'EXCLUDED_NAME' });
+  }
+});
 
 for (const [name, [path, headers, body]] of Object.entries(golden)) {
   const request = (...args) => wire(name).request(...args);
