@@ -186,6 +186,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         // A proposal is not remembered as a turn: its aliases belong to this preview only.
         if (turn.job && typeof reply.answer === 'string') {
           const reviewed = await review(s, turn, reply.answer, flight.signal);
+          if (turn.lines && reviewed.error && !flight.signal.aborted) return { ...reviewed, specReplyRejected: true };
           return reply.warning && !reviewed.error ? { ...reviewed, warning: reply.warning } : reviewed;
         }
         if (typeof reply.answer === 'string') {

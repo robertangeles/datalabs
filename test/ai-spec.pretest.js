@@ -60,8 +60,33 @@ test('resolve exact requirements after clarification; reject catalog aliases and
   const { trace } = await api.send('doc', p.previewId);
   assert.deepEqual(trace.why.slice(0, 2).map(w => w.line), [4, 5]); assert.equal(trace.gaps[0].line, 6);
   assert.ok([...trace.why.slice(2), ...trace.gaps.slice(1)].every(w => !w.line && w.unverified));
-  assert.doesNotMatch(trace.why[2].reason, /R1/);
+  assert.equal(trace.why[2].reason, 'Reason hidden: its source did not match the document.');
   assert.deepEqual(trace.missing, [2, 3]);
+});
+test('a mandatory FK needs evidence for this pair and cardinality, not a scheduling rule', async () => {
+  const lines = ['Each Firing records a scheduled start date.', 'Each Firing must reference exactly one Kiln.',
+    'Each Firing must reference exactly one Operator.', 'Each Firing may have no Kiln assigned.'];
+  const why = lines.map(source => ({ source, reason: 'The Firing-to-Kiln FK is mandatory.' }));
+  why.push({ source: lines[1], reason: 'Your decision: R9 overrides R3.' });
+  const { api, preview } = setup([{ why }]);
+  const p = await preview({ question: 'Use the mandatory rule.', spec: { ...spec, text: lines.join('\n'), thread: [{ user: 'Build' }] } });
+  const { trace } = await api.send('doc', p.previewId);
+  assert.deepEqual(trace.why.map(w => w.line), [0, 2, 0, 0, 0]);
+  assert.equal(trace.why[4].reason, 'Your decision: Reason hidden: its source did not match the document.');
+  assert.deepEqual(trace.missing, [1, 3, 4]);
+});
+test('cite the many side separately from a clarified nullable FK and preserve the parent and child', async () => {
+  const many = 'A Kiln may have zero or many Firings. Each Firing must reference exactly one Kiln.';
+  const exception = 'A Firing may have no Kiln assigned.';
+  const why = [{ source: many, reason: 'Kiln 1:N Firing, not a bridge.' },
+    { source: exception, reason: 'Your decision: nullable FK permits scheduling.' },
+    { source: many, reason: 'Your decision: nullable FK permits scheduling.' }];
+  const { api, preview } = setup([{ why }, ...['Kiln', 'Firing'].flatMap(n => [
+    { op: 'addEntity', ref: n, n }, { op: 'addAttr', e: n, ref: n+'Id', n: n+'_id', t: 'INT', pk: true }]),
+    { op: 'addRel', p: 'Kiln', c: 'Firing', opt: true, card: '1:N' }]);
+  const p = await preview({ question: 'Allow unassigned firings.', spec: { ...spec, text: many+'\n'+exception, thread: [{ user: 'Build' }] } });
+  const result = await api.send('doc', p.previewId);
+  assert.ok(result.proposalId, result.error); assert.deepEqual(result.trace.why.map(w => w.line), [1, 2, 0]);
 });
 test('no hosted, malformed, empty, binary or oversized specification', async () => {
   const { preview } = setup();

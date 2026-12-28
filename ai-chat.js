@@ -391,7 +391,10 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     if (spec && r.trace) {
       retries.delete(doc);
-      spec.thread.push({ user: pending.text, advice: r.trace });
+      // Keep conversation context, not UI-only trace fields that are invalid in a reply.
+      const { why, gaps, question } = r.trace;
+      const advice = [...why.map(w => w.reason), ...gaps.map(g => `Not added: ${g.reason}`), question].filter(Boolean).join('\n');
+      spec.thread.push({ user: pending.text, advice });
       const reason = openAiReviewDialog.reasons(r.trace, spec.text);
       chats.get(doc).append(reason);
       if (!r.proposalId) { keep(); show('idle', r.warning); reason.scrollIntoView({ block: r.trace.question ? 'end' : 'start' }); return; }
@@ -412,7 +415,13 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       if (dlg.open) { reply.scrollIntoView({ block: 'nearest' }); question.focus({ preventScroll: true }); }
       return;
     }
-    if (spec && r.error && pending) retries.set(doc, pending);
+    if (spec && r.error && pending) {
+      // A refused reply does not erase a sent clarification. Never retain the invalid reply.
+      if (r.specReplyRejected && unchanged() && spec.thread.length && !pending.retry) {
+        spec.thread.push({ user: pending.text, outcome: 'No proposal was applied.' });
+      }
+      retries.set(doc, pending);
+    }
     if (typeof r.answer !== 'string') return show('idle', [r.error, r.warning].filter(Boolean).join(' '));
     const { node: you, text: asked } = keep(), reply = formatAnswer(r.answer, chosen);
     const pane = turns.parentElement, follow = !!partial && pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24;

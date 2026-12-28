@@ -31,12 +31,14 @@ module.exports = test => {
       await send.click(); await dlg.getByText(text, { exact: true }).waitFor(); assert.equal(fake.count, 0);
       assert.ok(await dlg.getByText(/127\.0\.0\.1:/).isHidden());
       fake.script(answer(JSON.stringify([{ why: [{ source: 'Each Reef has a code.', reason: 'Reef code identifies the site' },
-        { source: 'Scheduling exception', reason: 'Mandatory FK' }] },
+        { source: 'Scheduling exception', reason: 'R9 makes this FK mandatory, see line 2.' }] },
         { op: 'addEntity', ref: 'r', n: 'Reef' }, { op: 'addAttr', e: 'r', ref: 'code', n: 'code', t: 'INT', pk: true },
         { op: 'addAttr', e: 'r', ref: 'notes', n: 'notes', t: 'VARCHAR(255)', nn: false }])));
       await send.click(); await review.getByText(`“${text}” · Line 1`).waitFor();
       await review.getByText('No source cited. Check against the document.').waitFor();
       await review.getByText(/AI-suggested source/).waitFor();
+      await review.getByText('Reason hidden: its source did not match the document.').waitFor();
+      assert.doesNotMatch(await review.innerText(), /\[uncited\]/);
       assert.ok(!fake.requests[0].body.toString().includes('private.md'));
       assert.equal(await page.evaluate(() => snap()), before);
       await review.getByRole('button', { name: /Accept all/ }).click();
@@ -59,12 +61,21 @@ module.exports = test => {
       fake.script(answer(JSON.stringify([{ why: [{ source: text, reason: 'Code is the key' }], question: 'Which type?' }])));
       await send.click(); await dlg.getByRole('heading', { name: 'One question before I propose changes' }).waitFor();
       await dlg.locator('strong').filter({ hasText: 'Which type?' }).waitFor();
+      fake.script(answer('not a proposal'));
+      await draft.fill('Use integer.'); await send.click();
+      await dlg.getByText(/not usable as a change/).waitFor();
+      assert.equal(fake.count, 4); assert.equal(await review.count(), 0);
       fake.script(answer(JSON.stringify([{ why: [{ source: text, reason: 'Your decision: integer' }] },
         { op: 'addEntity', ref: 'r', n: 'Reef' }, { op: 'addAttr', e: 'r', ref: 'code', n: 'code', t: 'INT', pk: true }])));
-      await dlg.getByLabel('Question').fill('Use integer.'); await send.click();
+      await draft.fill('Build with my chosen type.'); await send.click();
       await review.getByText('AI-suggested context', { exact: true }).waitFor();
-      await review.getByRole('button', { name: 'Reject' }).click(); assert.match(fake.requests[3].body.toString(), /Which type/);
-      assert.equal(fake.count, 4); assert.deepEqual(content(await page.evaluate(() => snap())), content(before));
+      await review.getByRole('button', { name: 'Reject' }).click();
+      const followUp = JSON.parse(fake.requests[4].body).messages.at(-1).content;
+      assert.match(followUp, /Which type.*Use integer\./s);
+      assert.doesNotMatch(followUp, /not a proposal/);
+      assert.doesNotMatch(followUp, /"(?:missing|unverified|line)":/);
+      assert.match(followUp, /Code is the key/);
+      assert.equal(fake.count, 5); assert.deepEqual(content(await page.evaluate(() => snap())), content(before));
     } finally { await app.close(); await fake.close(); }
   });
 

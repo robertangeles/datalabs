@@ -119,6 +119,37 @@ function parseOps(text) {
   });
 }
 
+// Only cite an explicit child-to-parent rule. Unknown wording stays uncited.
+function linkRule(s) {
+  const m = /\b(\w+)\s+(must (?:reference|belong to|have)|belongs to exactly one|requires?|may have no|can have no)\s+(?:exactly one |one |a |an )?(\w+)/i.exec(s);
+  if (!m) return;
+  const [, child, verb, parent] = m;
+  return { child, parent, optional: /have no$/i.test(verb), pair: `${child} ${parent}`.toLowerCase() };
+}
+
+function supportsLink(reason, passage, links) {
+  const rule = linkRule(passage);
+  if (!rule) return false;
+  const optional = /\b(?:optional|(?<!not )nullable|unassigned|may have no|can have no)\b/i.test(reason);
+  const required = /\b(?:mandatory|required|exactly one|not null|must reference|requires?)\b/i.test(reason);
+  if (optional && !rule.optional || required && rule.optional) return false;
+  const many = /\b(?:1:N|one-to-many)\b/i.test(reason);
+  if (many && !/\b(?:many|1:N)\b/i.test(passage)) return false;
+  if (/\b(?:1:1|one-to-one)\b/i.test(reason) && !/\b(?:1:1|one-to-one)\b/i.test(passage)) return false;
+  const names = [rule.child, rule.parent].map(n => n.toLowerCase());
+  const words = new Set(reason.toLowerCase().match(/\w+/g));
+  if (links.length) {
+    const matches = links.filter(({ child, parent }) => words.has(child) && words.has(parent));
+    const candidates = matches.length ? matches : links;
+    if (candidates.length !== 1) return false;
+    const [link] = candidates;
+    if (link.child !== names[0] || link.parent !== names[1]) return false;
+    // A user can override assignment without changing how many children a parent has.
+    return many && !optional && !required ? link.card === '1:N' : link.optional === rule.optional;
+  }
+  return names.every(n => words.has(n)) || /\bR\d+\b/i.test(reason) || /^(?:Your decision: |Required relationship$|Optional relationship$)/i.test(reason);
+}
+
 // Resolve sources from the approved document, never from a model-generated quotation.
 function explain(ops, lines) {
   const header = ops.shift();
@@ -127,8 +158,8 @@ function explain(ops, lines) {
   if (workerData.firstSpec) {
     const required = new Map(), optional = new Map();
     lines.forEach(s => {
-      const rule = /\b(\w+)\s+(must (?:reference|belong to|have)|may have no|can have no)\s+(?:exactly one |one |a |an )?(\w+)/i.exec(s);
-      if (rule) (rule[2].toLowerCase().startsWith('must') ? required : optional).set(`${rule[1]} ${rule[3]}`.toLowerCase(), s);
+      const rule = linkRule(s);
+      if (rule) (rule.optional ? optional : required).set(rule.pair, s);
     });
     const pair = [...required.keys()].find(k => optional.has(k));
     if (pair || /\byour decision\s*:/i.test(JSON.stringify(header))) {
@@ -141,12 +172,19 @@ function explain(ops, lines) {
   const { why, gaps = [], question } = header;
   if (!Array.isArray(why) || !Array.isArray(gaps) || why.length + gaps.length > 500 || !(why.length || gaps.length || question)) throw new Error(NOT_JSON);
   const used = new Set();
+  const names = new Map(workerData.baseModel.e.map(e => [e.id, e.n.toLowerCase()]));
+  for (const o of ops) if (o?.op === 'addEntity' && typeof o.n === 'string') names.set(o.ref, o.n.toLowerCase());
+  const name = id => names.get(workerData.aliasMap.get(id) ?? id);
+  const links = question ? [] : [...workerData.baseModel.r, ...ops.filter(o => o?.op === 'addRel')]
+    .map(r => ({ child: name(r.c), parent: name(r.p), optional: !!r.opt, card: r.card ?? '1:N' }));
   const cite = ({ source, reason }) => {
     if (typeof reason !== 'string' || !reason.trim() || reason.length > 2000) throw new Error(NOT_JSON);
     // Catalog aliases (R1) and guessed line numbers can contradict even an exact quote.
-    const unsupported = { line: 0, reason: reason.replace(/\b(?:R|lines?\s*)\d+\b/gi, '[uncited]'), unverified: true };
+    const prefix = /^your decision:/i.test(reason) ? 'Your decision: ' : '';
+    const hidden = prefix + 'Reason hidden: its source did not match the document.';
+    const unsupported = { line: 0, reason: /\b(?:R|lines?\s*)\d+\b|\[uncited\]/i.test(reason) ? hidden : reason, unverified: true };
     const ids = reason.match(/\bR\d+\b/gi) || [];
-    if (/\blines?\s*\d+\b/i.test(reason)) return unsupported;
+    if (/\blines?\s*\d+\b|\[uncited\]/i.test(reason)) return unsupported;
     if (source === '' && !ids.length) return { line: 0, reason };
     if (typeof source !== 'string' || !source.trim()) return unsupported;
     const matches = lines.flatMap((s, i) => s.includes(source) ? [i + 1] : []);
@@ -154,8 +192,7 @@ function explain(ops, lines) {
     if (matches.length !== 1 || source.trim().length < 8 && source !== lines[line - 1]) return unsupported;
     const passage = lines[line - 1], requirement = /^\s*(?:[-*+]\s+)?(R\d+)\b/i.exec(passage)?.[1];
     if (ids.some(id => id.toUpperCase() !== requirement?.toUpperCase())) return unsupported;
-    // Reject obvious contradictions; a matching excerpt alone cannot prove relevance.
-    if (/\b(?:mandatory|required (?:relationship|FK|foreign key)|exactly one|not null)\b/i.test(reason) && /\b(?:may have no|can have no|optional|unassigned)\b/i.test(passage)) return unsupported;
+    if (/\b(?:FK|foreign key|relationship|link|exactly one|1:[1N]|one-to-(?:one|many))\b/i.test(reason) && !supportsLink(reason, passage, links)) return unsupported;
     if (/\bunique(?:ness)?\b/i.test(reason) && !/\b(?:unique(?:ness)?|distinct|duplicates?)\b/i.test(passage)) return unsupported;
     if (/\bcheck\b/i.test(reason) && !/\b(?:check|positive|negative|between|greater|less|minimum|maximum)\b|[<>]/i.test(passage)) return unsupported;
     used.add(line);
