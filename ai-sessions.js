@@ -149,6 +149,12 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         const approval = JSON.stringify([provider, modelName, localEndpoint ?? '', share === true, [...excludedIds ?? []].sort(), personality, spec && hash([spec.id, spec.text])]);
         Object.assign(s.pending, { approval, proposing, disclosures, blank: emptyCatalog });
         if (request.proposalEnvelope) s.pending.job.proposalEnvelope = true;
+        if (spec && proposing) {
+          for (const text of [...spec.thread.map(t => t?.user), question]) {
+            const choice = typeof text === 'string' && /^\s*use (R\d+)(?:\s*[.!]|\s*$)/i.exec(text);
+            if (choice) s.pending.job.chosenRule = choice[1].toUpperCase();
+          }
+        }
         const ok = await logged;
         const warning = [mentionsExcluded && 'Your question mentions a name used by an excluded object. Check the preview before sending.',
           question !== typed && MASK_WARNING, !ok && AUDIT_WARNING].filter(Boolean).join(' ');

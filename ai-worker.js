@@ -177,6 +177,11 @@ function explain(ops, lines) {
   const name = id => names.get(workerData.aliasMap.get(id) ?? id);
   const links = question ? [] : [...workerData.baseModel.r, ...ops.filter(o => o?.op === 'addRel')]
     .map(r => ({ child: name(r.c), parent: name(r.p), optional: !!r.opt, card: r.card ?? '1:N' }));
+  // A clarification can override the required parent while leaving the many side intact.
+  const selected = workerData.chosenRule && lines.filter(s => /^\s*(?:[-*+]\s+)?(R\d+)\b/i.exec(s)?.[1].toUpperCase() === workerData.chosenRule);
+  const chosen = selected?.length === 1 && linkRule(selected[0]);
+  const many = chosen && lines.filter(s => linkRule(s)?.pair === chosen.pair &&
+    new RegExp(`\\b${RegExp.escape(chosen.parent)}\\s+(?:may|can) have (?:zero or )?many ${RegExp.escape(chosen.child)}s?\\b`, 'i').test(s));
   const cite = ({ source, reason }) => {
     if (typeof reason !== 'string' || !reason.trim() || reason.length > 2000) throw new Error(NOT_JSON);
     // Catalog aliases (R1) and guessed line numbers can contradict even an exact quote.
@@ -185,6 +190,14 @@ function explain(ops, lines) {
     const unsupported = { line: 0, reason: /\b(?:R|lines?\s*)\d+\b|\[uncited\]/i.test(reason) ? hidden : reason, unverified: true };
     const ids = reason.match(/\bR\d+\b/gi) || [];
     if (/\blines?\s*\d+\b|\[uncited\]/i.test(reason)) return unsupported;
+    if (prefix && !ids.length && chosen?.optional && many.length === 1 && /\b(?:1:N|one-to-many)\b/i.test(reason)
+        && /\b(?:optional|nullable|unassigned)\b/i.test(reason) && !/\b(?:required|mandatory|not null)\b/i.test(reason)
+        && links.some(l => l.optional && l.card === '1:N' && `${l.child} ${l.parent}` === chosen.pair)
+        && chosen.pair.split(' ').every(n => reason.toLowerCase().split(/\W+/).includes(n))) {
+      const line = lines.indexOf(selected[0]) + 1, manyLine = lines.indexOf(many[0]) + 1;
+      used.add(line); used.add(manyLine);
+      return { line, manyLine, reason };
+    }
     if (source === '' && !ids.length) return { line: 0, reason };
     if (typeof source !== 'string' || !source.trim()) return unsupported;
     const matches = lines.flatMap((s, i) => s.includes(source) ? [i + 1] : []);
@@ -192,7 +205,7 @@ function explain(ops, lines) {
     if (matches.length !== 1 || source.trim().length < 8 && source !== lines[line - 1]) return unsupported;
     const passage = lines[line - 1], requirement = /^\s*(?:[-*+]\s+)?(R\d+)\b/i.exec(passage)?.[1];
     if (ids.some(id => id.toUpperCase() !== requirement?.toUpperCase())) return unsupported;
-    if (/\b(?:FK|foreign key|relationship|link|exactly one|1:[1N]|one-to-(?:one|many))\b/i.test(reason) && !supportsLink(reason, passage, links)) return unsupported;
+    if (/\b(?:FK|foreign key|relationship|link|assignment table|exactly one|1:[1N]|one-to-(?:one|many))\b/i.test(reason) && !supportsLink(reason, passage, links)) return unsupported;
     if (/\bunique(?:ness)?\b/i.test(reason) && !/\b(?:unique(?:ness)?|distinct|duplicates?)\b/i.test(passage)) return unsupported;
     if (/\bcheck\b/i.test(reason) && !/\b(?:check|positive|negative|between|greater|less|minimum|maximum)\b|[<>]/i.test(passage)) return unsupported;
     used.add(line);

@@ -138,13 +138,16 @@ globalThis.openAiReviewDialog.reasons = ({ why, gaps, question, missing }, text)
   if (question) add(block, 'h4', 'One question before I propose changes');
   else { block.open = true; add(block, 'summary', 'Why this design'); }
   add(block, 'small', 'AI-generated, unverified');
-  const entry = (parent, { line, reason, unverified }) => {
+  const entry = (parent, { line, manyLine, reason, unverified }) => {
     const row = add(parent, parent === block ? 'p' : 'li');
     add(row, 'strong', reason);
     const decision = /^your decision:/i.test(reason);
     const label = line ? (decision ? 'AI-suggested context' : 'AI-suggested source') : (unverified ? 'No source cited. Check against the document.' : 'Assumption');
     if (!decision || line) add(row, 'small', label).style.display = 'block';
-    if (line) add(row, 'span', `“${lines[line - 1].replace(/^\s*[-*+]\s+/, '')}” · Line ${line}`).style.color = 'var(--muted,inherit)';
+    for (const n of new Set([line, manyLine])) if (n) {
+      const quote = add(row, 'span', `“${lines[n - 1].replace(/^\s*[-*+]\s+/, '')}” · Line ${n}`);
+      quote.style.color = 'var(--muted,inherit)'; quote.style.display = 'block';
+    }
   };
   for (const item of why) entry(block, item);
   if (gaps.length) {

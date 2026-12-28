@@ -88,6 +88,19 @@ test('cite the many side separately from a clarified nullable FK and preserve th
   const result = await api.send('doc', p.previewId);
   assert.ok(result.proposalId, result.error); assert.deepEqual(result.trace.why.map(w => w.line), [1, 2, 0]);
 });
+test('Why: ground a combined decision in the chosen exception and the separate many rule', async () => {
+  const text = 'R1. Kiln has a primary key.\nR3. A Kiln may have zero or many Firings. Each Firing must reference exactly one Kiln.\nR4. A Firing may have no Kiln assigned.';
+  const model = { name: 'Studio', target: 'postgres', e: ['Kiln', 'Firing'].map(id => ({ id, n: id, a: [{ id: id+'k', n: id+'key', t: 'INT', pk: true }] })),
+    r: [{ id: 'kf', p: 'Kiln', c: 'Firing', opt: true, card: '1:N' }] };
+  syncFks(model); syncConcepts(model); syncPhysical(model);
+  const { api, preview } = setup([{ why: [
+    { source: '', reason: 'Your decision: optional 1:N from Kiln to Firing; nullable kiln_id records unassigned Firings without a second table.' },
+    { source: 'Kiln has a primary key.', reason: 'Kiln identifies itself by kiln_id, so no assignment table is needed.' }] }]);
+  const p = await preview({ model, question: 'Why this relationship?', spec: { ...spec, text, thread: [{ user: 'Use R4. Allow unassigned firings.' }] } });
+  const { trace } = await api.send('doc', p.previewId);
+  assert.equal(trace.why[0].line, 3); assert.equal(trace.why[0].manyLine, 2);
+  assert.equal(trace.why[1].line, 0); assert.deepEqual(trace.missing, [1]);
+});
 test('no hosted, malformed, empty, binary or oversized specification', async () => {
   const { preview } = setup();
   assert.ok((await preview({ provider: 'openai' })).error);
