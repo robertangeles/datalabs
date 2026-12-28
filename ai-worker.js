@@ -31,16 +31,24 @@ function selectedItems(question = '') {
 }
 
 const named = name => `(?<![\\p{L}\\p{N}_])${RegExp.escape(name)}(?![\\p{L}\\p{N}_])`;
+const numberedBuild = (model, question) => !model.e.length && !model.r.length && /\bbuild\s+(?:only\s+)?C?\d/i.test(question) && selectedItems(question);
+const logicalName = /^\s*(?:proposed )?logical name\s*:\s*["“]([^"”]+)["”]/i;
 
 // Interpret only labelled headings and their immediate list entries, not alternate designs in surrounding prose.
 function adviceItems(text) {
   const items = new Map();
   let current;
-  for (const line of text.replace(/([.!?])[\t ]+(?=\**C\d+\b)/gi, '$1\n').split(/\r?\n/)) {
+  const lines = text.replace(/([.!?])[\t ]+(?=\**C\d+\b)/gi, '$1\n').split(/\r?\n/);
+  for (const [i, line] of lines.entries()) {
+    // A bare range in prose is not another declaration of its first item.
+    if (/^\s*C\d+\s*[-–—]\s*C\d+(?:\s+\p{L}|[.!?]?\s*$)/iu.test(line)) { current = null; continue; }
     const heading = /^\s*(?:[-+*]|\d+[.)])?\s*\**(C\d+)\b\**(?:\s*[.:)–—-]\s*|\s+)(.+)$/i.exec(line);
     if (heading) {
       const label = heading[1].toUpperCase();
-      current = items.has(label) ? null : { heading: heading[2].replace(/[*`]/g, '').trim(), fields: [] };
+      const detail = i + (/^\s*assumption\s*:/i.test(lines[i + 1] ?? '') ? 2 : 1);
+      const nextName = logicalName.exec(lines[detail] ?? '')?.[1];
+      const repeatedName = nextName && logicalName.test(lines[detail + 1] ?? '');
+      current = items.has(label) || repeatedName ? null : { heading: heading[2].replace(/[*`]/g, '').trim(), nextName, fields: [] };
       items.set(label, current); // duplicate labels are ambiguous, even when only one is selected
     } else if (current && /^\s*[-+*]\s+/.test(line)) {
       const entry = line.replace(/^\s*[-+*]\s+/, '');
@@ -53,7 +61,7 @@ function adviceItems(text) {
 }
 
 function renameDestination(heading) {
-  const destination = /(?:→|->|\blogical name\s*:|^rename\s+.+?\s+to\b)\s*(.+)/i.exec(heading)?.[1];
+  const destination = /(?:→|->|\blogical name\s*:|^(?:logical )?rename\s+.+?\s+to\b)\s*(.+)/i.exec(heading)?.[1];
   if (!destination) return;
   return /^\s*["“]([^"”]+)["”]/.exec(destination)?.[1] ?? destination.split(/[,;]/)[0].trim().replace(/\.$/, '');
 }
@@ -62,9 +70,10 @@ function renameDestination(heading) {
 function additions(ops, items, selected, question, earlierQuestion) {
   const refs = new Map(), textFields = new Set();
   const denied = name => new RegExp(`\\b(?:no|without)\\s+${named(name)}\\s+table\\b`, 'iu').test(question);
-  if ([...items].some(([key, source]) => source && selected(key) && denied(source.heading))) throw new Error(BUILD_CONFLICT);
+  const tableName = source => source.heading.split(/\s+[-–—]\s+|\s*[:(]/, 1)[0].trim();
+  if ([...items].some(([key, source]) => source && selected(key) && denied(tableName(source)))) throw new Error(BUILD_CONFLICT);
   const label = op => [...items].filter(([, source]) => source && typeof op.n === 'string' && !denied(op.n) &&
-    new RegExp(`^${RegExp.escape(op.n)}\\s*(?:[:(]|$)`, 'iu').test(source.heading)).map(([key]) => key);
+    tableName(source).toLowerCase() === op.n.toLowerCase()).map(([key]) => key);
   for (const op of ops) if (op?.op === 'addEntity') {
     const labels = label(op);
     if (labels.length === 1) refs.set(op.ref, { label: labels[0], name: op.n });
@@ -75,6 +84,7 @@ function additions(ops, items, selected, question, earlierQuestion) {
     .map(([, child, parent]) => [child, parent])
     .filter(pair => pair.every(n => label({ n }).some(selected)));
   const mandatory = op => !op.ident && !op.opt && (!op.card || op.card === '1:N');
+  const textRefinement = name => new RegExp(`\\b(?:store|keep) ([\\w ]+?) as text on ${named(name)}`, 'iu').exec(question)?.[1].toLowerCase().split(/\s+/);
   const match = op => {
     if (op.op === 'addEntity') return op.d == null ? label(op) : [];
     const child = refs.get(op.e ?? op.c);
@@ -83,15 +93,15 @@ function additions(ops, items, selected, question, earlierQuestion) {
     if (op.op === 'addAttr' && typeof op.n === 'string' && op.d == null) {
       const field = fields.find(s => new RegExp(`^${named(op.n)}`, 'iu').test(s));
       const afterName = field?.slice(op.n.length).trimStart();
-      const type = /^(int(?:eger)?|text)\b/i.exec(afterName)?.[1];
-      const text = new RegExp(`\\b(?:store|keep) ([\\w ]+?) as text on ${named(child.name)}`, 'iu').exec(question)?.[1].toLowerCase().split(/\s+/);
+      const type = /^(int(?:eger)?|text|date)\b/i.exec(afterName)?.[1]?.toLowerCase();
+      const text = textRefinement(child.name);
       if (text && [text.join('_'), text[0]].includes(op.n.toLowerCase()) && /^text$/i.test(op.t) && !op.pk && !op.nn && !textFields.has(child.label)) {
         textFields.add(child.label);
         return [child.label];
       }
       if (field && !/\b(?:fk|references?)\b/i.test(field) && !!op.pk === /\b(?:pk|primary key)\b/i.test(field) &&
         (op.pk || !!op.nn === /\b(?:nn|not null)\b/i.test(field)) &&
-        (!type || (type.toLowerCase() === 'text' ? /^text$/i : /^int(?:eger)?$/i).test(op.t))) return [child.label];
+        (!type || (/^int/.test(type) ? /^int(?:eger)?$/i.test(op.t) : typeof op.t === 'string' && op.t.toLowerCase() === type))) return [child.label];
     }
     if (op.op === 'addRel' && mandatory(op)) {
       const parent = refs.get(op.p);
@@ -101,6 +111,13 @@ function additions(ops, items, selected, question, earlierQuestion) {
     return [];
   };
   const verify = accepted => {
+    const listed = /\binclude (?:the )?listed ([\w ,]+?) fields\b/i.exec(question)?.[1];
+    for (const name of listed?.split(/\s*,\s*(?:and\s+)?|\s+and\s+/i) ?? []) {
+      if (!accepted.some(op => op.op === 'addAttr' && op.n.toLowerCase() === name.toLowerCase())) throw new Error('Proposal lacks a listed field');
+    }
+    for (const { name, label } of refs.values()) {
+      if (textRefinement(name) && !textFields.has(label)) throw new Error('Proposal lacks a requested text field');
+    }
     if (integerKeys) for (const [ref, { label }] of refs) {
       const keys = accepted.filter(op => op.op === 'addAttr' && op.e === ref && op.pk);
       const fields = items.get(label).fields.filter(s => /\b(?:pk|primary key)\b/i.test(s));
@@ -118,10 +135,11 @@ function additions(ops, items, selected, question, earlierQuestion) {
 
 function checkSelection(ops, selected, { latestAdvice = '', baseModel, aliasMap, question, earlierQuestion = '' }, omitted) {
   const items = adviceItems(latestAdvice);
-  const build = !baseModel.e.length && !baseModel.r.length && /\bbuild\s+(?:only\s+)?C?\d/i.test(question)
+  const build = numberedBuild(baseModel, question)
     ? additions(ops, items, selected, question, earlierQuestion) : null;
   for (const [label, source] of items) {
-    if (!source || !selected(label)) continue;
+    if (!selected(label)) continue;
+    if (!source) throw new Error(`Unmatched recommendation ${label}`);
     const text = [source.heading, ...source.fields].join(' ');
     const rel = /\b(?:verb phrases?|vp|vc)\b/i.test(text) && /\b(R\d+)\b/i.exec(text)?.[1];
     if (rel && ![...omitted].some(note => new RegExp(named(label), 'iu').test(note) && new RegExp(named(rel), 'iu').test(note))) {
@@ -159,7 +177,7 @@ function checkSelection(ops, selected, { latestAdvice = '', baseModel, aliasMap,
         if (!new RegExp(`${named(target)}${op.e ? '(?!\\.[\\p{L}\\p{N}_])' : ''}`, 'iu').test(heading)) return false;
         if (op.op.startsWith('rename')) {
           const destination = renameDestination(item.heading);
-          return verb.test(heading) && op.n === destination;
+          return verb.test(heading) && (!destination || !item.nextName || destination === item.nextName) && op.n === (destination ?? item.nextName);
         }
         const description = verb.test(heading) || quoted && heading.trim().toLowerCase() === target.toLowerCase();
         return description && (!quoted || op.d === quoted[1]);
@@ -219,6 +237,14 @@ function refuseDamage(before, after, { ops, aliasMap, question = '' }) {
 
 // Models wrap valid JSON in a code fence. Only a reply that is the fence and nothing else is unwrapped.
 const unfence = text => /^\s*```(?:json)?[ \t]*\n([\s\S]*?)\n[ \t]*```\s*$/i.exec(text)?.[1] ?? text;
+
+function withoutQuestionEcho(text, question) {
+  const suffix = `\n\n${question.trim()}`;
+  const reply = text.trimEnd();
+  if (!reply.endsWith(suffix)) return text;
+  const array = reply.slice(0, -suffix.length).trim();
+  return array.startsWith('[') && array.endsWith(']') ? array : text;
+}
 
 // The provider's text. Depth is checked first because JSON.parse calls the reviver recursively.
 function parseOps(text) {
@@ -458,12 +484,14 @@ async function propose(job, signal) {
   return offThread('ai-worker.js', job, { ms: 10_000, mb: 512, signal });
 }
 
-if (isMainThread) module.exports = { propose, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED, BUILD_CONFLICT };
+if (isMainThread) module.exports = { propose, numberedBuild, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED, BUILD_CONFLICT };
 else {
   try {
     requireLogical(workerData);
     const { baseModel, text, aliasMap, proposalEnvelope } = workerData;
-    const parsed = text === undefined ? workerData.ops : parseOps(proposalEnvelope ? text : unfence(text));
+    const selected = workerData.allowNotes && selectedItems(workerData.question);
+    const raw = selected && !proposalEnvelope && !workerData.lines && typeof text === 'string' ? withoutQuestionEcho(text, workerData.question) : text;
+    const parsed = raw === undefined ? workerData.ops : parseOps(proposalEnvelope ? raw : unfence(raw));
     if (proposalEnvelope && (!Array.isArray(parsed?.operations) || Object.keys(parsed).length !== 1)) throw new Error(NOT_JSON);
     let ops = proposalEnvelope ? parsed.operations : parsed;
     if (Array.isArray(ops) && jsonBytes(ops) > OPS_MAX) throw new Error('Proposal JSON exceeds 2 MB.');
@@ -479,7 +507,6 @@ else {
       return;
     }
     if (omitted) ops.shift();
-    const selected = workerData.allowNotes && selectedItems(workerData.question);
     if (selected && Array.isArray(ops)) {
       if (ops.length > 500) throw new Error('Expected a list of at most 500 proposal operations');
       // Some providers attach commentary to the first edit; show only its validated operation and app-generated omissions.

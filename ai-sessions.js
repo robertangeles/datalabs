@@ -4,7 +4,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const { build, checkRequestBody } = require('./ai-payload.js');
 const { TARGETS, WIRES, profileBlocked } = require('./ai-providers.js');
 const { redactQuestion } = require('./ai-redact.js');
-const { propose, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED, BUILD_CONFLICT } = require('./ai-worker.js');
+const { propose, numberedBuild, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED, BUILD_CONFLICT } = require('./ai-worker.js');
 const { HAS_DESCRIPTION } = require('./ai-invariant.js');
 const { forbiddenField } = require('./ai-proposal.js');
 
@@ -134,11 +134,13 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         // Document turns never enter ordinary history, including on a later hosted send.
         const lines = spec?.text.split(/\r\n?|\n/);
         const input = spec ? JSON.stringify({ document: lines.map((line, i) => [i + 1, line]), previous: JSON.parse(redactQuestion(JSON.stringify(spec.thread))), request: question }) : question;
-        const request = wire.request(`${modelOmitted ? '' : `${payload}\n\n`}${personality ? `Model Personality:\n\n${personality}\n\n` : ''}${input}`, spec ? [] : s.history, modelName, mode, question, modelOmitted ? undefined : model.target, !!spec);
+        // Only the displayed advice and its question ground a numbered build, not older designs.
+        const history = spec ? [] : proposing && numberedBuild(model, question) ? s.history.slice(-1) : s.history;
+        const request = wire.request(`${modelOmitted ? '' : `${payload}\n\n`}${personality ? `Model Personality:\n\n${personality}\n\n` : ''}${input}`, history, modelName, mode, question, modelOmitted ? undefined : model.target, !!spec);
         const { payload: body, bytes, estimatedTokens } = checkRequestBody(request.body, deniedNames);
         const doc = docPath(docId);
         const { previewId, localEndpoint, error } = admission.preview(docId, { provider, model: modelName, path: request.path, body, catalogValid, parse: (status, bodyText, key) => wire.parse(status, bodyText, key, mode),
-          meta: { ...(doc && { doc }), ...counts, turns: spec ? spec.thread.length : s.history.length, sw: { ...SW, text: !!spec || descriptions.sent > 0 } } });
+          meta: { ...(doc && { doc }), ...counts, turns: spec ? spec.thread.length : history.length, sw: { ...SW, text: !!spec || descriptions.sent > 0 } } });
         if (!previewId) return { error };
         if (spec && !/^127\.0\.0\.1:\d+$/.test(localEndpoint)) { admission.invalidate(docId); return { error: 'Attachments require a local server on this computer.' }; }
         const genericApply = /^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:build\s+the model|(?:add|apply|create|do|make|implement|build)\s+(?:it|this|that|them|those|all|(?:this|that|those|the|your|the suggested|your suggested) (?:changes?|recommendations?|suggestions?)|what you suggested|the changes? you suggested))(?:\s+(?:for me|to (?:the|my) model|please))*[.?!\s]*$/i.test(question.trim());
@@ -146,7 +148,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         const alternatives = proposing && !spec && genericApply && s.history.some(({ answerText }) =>
           /\b(?:alternatives?|choose one)\b/i.test(answerText) || (answerText.match(/\boption\s+[a-z\d]+[.:]/gi)?.length ?? 0) > 1);
         s.pending = { previewId, provider, sentIds, question, modelName, expectedState, lines,
-          shown: { personality: personality.length, bytes, objects: counts.n_sent, modelOmitted, descriptions: descriptions.sent, turns: s.history.length, ...(localEndpoint && { localEndpoint }), ...(shareOnce && { exception }) },
+          shown: { personality: personality.length, bytes, objects: counts.n_sent, modelOmitted, descriptions: descriptions.sent, turns: history.length, ...(localEndpoint && { localEndpoint }), ...(shareOnce && { exception }) },
           ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question, firstSpec: spec?.thread.length === 0, alternatives, latestAdvice: advice?.answerText, earlierQuestion: advice?.question } }) };
         // One-step send: only the destination and the model objects the user last sent, never more.
         const approval = JSON.stringify([provider, modelName, localEndpoint ?? '', share === true, [...excludedIds ?? []].sort(), personality, spec && hash([spec.id, spec.text])]);

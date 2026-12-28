@@ -105,6 +105,34 @@ test('numbered follow-ups bind the rename destination and honor a change of plan
   assert.equal(mixed.omitted, undefined);
 });
 
+test('numbered advice accepts a separate logical name and only the exact trailing question echo', async () => {
+  const question = 'Apply C1 to C4. Keep physical names and keys unchanged.';
+  const latestAdvice = ['C1: Description on Source', '"Inventory."', 'C2: Logical rename of Key',
+    'Logical name: "Legacy Code" — source identifier.', 'Choose one alternative: "External Code".',
+    'C3: Key definition', '"Source identifier."', 'C4: Verb phrases for R3',
+    'Gap: no lines. C1–C4 are metadata or logical only.'].join('\n');
+  const ops = [{ op: 'setEntityDesc', e: 'E1', d: 'Inventory.', item: 'C1' },
+    { op: 'renameAttr', a: 'E1.1', n: 'Legacy Code', item: 'C2' },
+    { op: 'setAttrDesc', a: 'E1.1', d: 'Source identifier.', item: 'C3' }];
+  const run = (text, overrides) => propose({ ...preview(), allowNotes: true, question, latestAdvice, text, ...overrides });
+  const json = JSON.stringify(ops);
+  const result = await run(`${json}\n\n${question}`);
+  assert.equal(result.model.e[0].a[0].n, 'Legacy Code');
+  assert.equal(result.model.e[0].a[0].pn, 'Key');
+  assert.equal(result.model.e[0].a[0].pk, true);
+  assert.match(result.omitted, /C4 verb phrases for R3/);
+  const proposed = latestAdvice.replace('Logical name:', 'Assumption: a key from another system.\nProposed logical name:');
+  assert.equal((await run(json, { latestAdvice: proposed })).model.e[0].a[0].n, 'Legacy Code');
+  await assert.rejects(run(json, { latestAdvice: proposed.replace('Proposed logical name:', 'Alternative logical name:') }), /unselected/);
+  await assert.rejects(run(`${json}\n\n${question}\nextra`), /not JSON/);
+  await assert.rejects(run(`${json}\nextra`), /not JSON/);
+  await assert.rejects(run(`${JSON.stringify({ operations: ops })}\n\n${question}`, { proposalEnvelope: true }), /not JSON/);
+  await assert.rejects(run(json, { latestAdvice: `${latestAdvice}\nC1: Describe Source again.` }), /Unmatched recommendation C1/);
+  await assert.rejects(run(json, { latestAdvice: `${latestAdvice}\nC4: Document another relationship.` }), /Unmatched recommendation C4/);
+  await assert.rejects(run(JSON.stringify(ops.map(op => op.item === 'C2' ? { ...op, n: 'External Code' } : op))), /unselected/);
+  await assert.rejects(run(json, { latestAdvice: latestAdvice.replace('of Key', 'of Key to "External Code"') }), /unselected/);
+});
+
 test('a numbered build adds only selected tables, grounded columns and the directed link', async () => {
   const baseModel = { name: 'Blank', target: 'postgres', e: [], r: [], seq: { e: 0, r: 0 } };
   syncFks(baseModel);
@@ -138,6 +166,22 @@ test('a numbered build adds only selected tables, grounded columns and the direc
   const runFormatted = extra => propose({ ...job, latestAdvice: formatted, text: JSON.stringify([...ops, ...extra]) });
   const withColumns = await runFormatted(columns);
   assert.deepEqual(withColumns.model.e[0].a.slice(1).map(a => [a.n, a.t, a.nn]), columns.map(a => [a.n, a.t, true]));
+  const displayed = formatted.replace('**C1 — BOOK**', 'C1: BOOK — one item per title')
+    .replace('**C2 — LOAN**', 'C2: LOAN — one row per lending')
+    .replace('**C3 — MEMBER**', '- due_on date, nn\nC3: MEMBER — separate borrowers');
+  const displayedJob = { ...job, latestAdvice: displayed, question: `${job.question} Include the listed title, author and isbn fields as shown.` };
+  const date = { op: 'addAttr', e: 'loan', ref: 'date', n: 'due_on', t: 'DATE', nn: true };
+  const fromDisplay = list => propose({ ...displayedJob, text: JSON.stringify(list) });
+  const complete = [...ops, ...columns, date];
+  const candidate = await fromDisplay(complete);
+  assert.deepEqual(candidate.model.e[0].a.slice(1).map(a => a.n), ['ISBN', 'Title', 'Author']);
+  const array = JSON.stringify(complete);
+  await assert.rejects(propose({ ...displayedJob, text: `${array}\n\n${array}` }), /not JSON/);
+  await assert.rejects(fromDisplay(complete.filter(op => op.n !== 'Title')), /lacks a listed field/);
+  await assert.rejects(fromDisplay(complete.filter(op => op.n !== 'borrower_details')), /lacks a requested text field/);
+  await assert.rejects(fromDisplay([...complete.slice(0, -1), { ...date, t: 'TEXT' }]), /unselected/);
+  await assert.rejects(fromDisplay([...complete, { ...ops[4], ref: 'phone', n: 'borrower_phone' }]), /unselected/);
+  await assert.rejects(propose({ ...displayedJob, latestAdvice: displayed.replace('C1: BOOK', 'C1: MEMBER'), text: '[]' }), /also excluded/);
   await assert.rejects(runFormatted([{ ...columns[0], t: 'INTEGER' }]), /unselected/);
   await assert.rejects(runFormatted([{ ...columns[1], nn: false }]), /unselected/);
   for (const invalid of [{ op: 'addEntity', ref: 'member', n: 'Member', item: 'C1' },
