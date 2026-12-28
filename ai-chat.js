@@ -50,6 +50,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       if (/^(?:change|update|convert|replace)\b/i.test(edit) && !/\b(?:to|with|by|from)\s+\p{L}/iu.test(edit)) return 'ask';
       return 'propose';
     }
+    const setDescription = /^set\s+(?:the\s+)?(.+?)\s+description\s+to\s+["“']?[^\s"“'.]/i.exec(words)?.[1];
+    if (setDescription && !typed.endsWith('?') && !/\bor\b|^(?:it|this|that|something|(?:one|any) of)\b|^(?:a |an )?(?:table|entity|column|attribute)$/i.test(setDescription)) return 'propose';
     return 'ask';
   }
   // shortcut: recognize English references to the last reply; do not infer a target from older turns.

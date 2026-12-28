@@ -820,7 +820,7 @@ module.exports = test => {
       const review = page.locator('#ai-review'), accept = review.getByRole('button', { name: 'Accept all (one undo step)' });
       const snapshot = () => page.evaluate(() => [snap(), hi]);
       const before = await snapshot();
-      const advice = '- C1: Describe Sales Order as a submitted sale.\n- C2: Rename Sales Order.ghost_id logically to Ghost Order Marker.\n- C3: Describe Order Status as the order lifecycle stage.\n- C4: Update R3 verb phrases.\n- C5: Which glossary definition should we use?\n- Alternative to C2: Create a Ghost entity instead.\nTo review selected edits, say Apply C1 or C3.';
+      const advice = '**C1 — Sales Order, description:**\n"A submitted sale."\n**C2 — Sales Order.ghost_id, logical name → Ghost Order Marker**\n**C3 — Order Status, definition:**\n"The order lifecycle stage."\n**C4 — R3 verb phrases:** places / is placed by.\n- C5: Which glossary definition should we use?\n- Alternative to C2: Create a Ghost entity instead.\nTo review selected edits, say Apply C1 or C3.';
       const ask = async (text = 'How should I improve the model?', reply = advice) => {
         const replies = dlg.locator('.ai-answer').getByText(reply.split('\n').at(-1), { exact: false });
         const next = replies.nth(await replies.count()), card = dlg.getByRole('heading', { name: 'Check before sending' });
@@ -840,18 +840,18 @@ module.exports = test => {
       await ask();
       assert.strictEqual((await preview()).request.mode, 'ask');
       assert.deepStrictEqual(await snapshot(), before);
-      const submit = async (text, response) => {
+      const submit = async (text, response, history = 'C5: Which glossary definition') => {
         fake.script(answer(JSON.stringify(response))); await question.fill(text); await question.press('Enter');
         const request = await preview();
         assert.strictEqual(request.request.mode, 'propose', text);
-        assert.ok(request.result.body.includes('C5: Which glossary definition'));
+        assert.ok(request.result.body.includes(history));
         if (await dlg.getByRole('heading', { name: 'Check before sending' }).isVisible()) await send.click();
       };
       const descs = [{ op: 'setEntityDesc', e: 'E1', d: 'A submitted sale.' },
         { op: 'setEntityDesc', e: 'E2', d: 'The order lifecycle stage.' }];
       const omitted = 'C4: R3 verb phrases (use the relationship editor).';
       const selected = [{ ...descs[0], item: 'C1' }, { ...descs[1], item: 'C3' }, { op: 'renameAttr', a: 'E1.2', n: 'Ghost Order Marker', item: 'C2' }];
-      await submit('Apply C1–C4', [{ omitted }, ...selected]);
+      await submit('Apply C1 to C4. Keep physical names and keys unchanged.', [{ omitted }, ...selected]);
       await accept.waitFor(); await review.getByText(`Not included: ${omitted}`).waitFor();
       assert.deepStrictEqual(await snapshot(), before);
       await accept.click(); await dlg.getByText('Proposed changes: applied.').waitFor();
@@ -864,18 +864,27 @@ module.exports = test => {
       assert.deepStrictEqual(await snapshot(), before);
 
       await ask();
+      await submit('Apply only C1, the Sales Order description. Do not make any other changes.', [selected[0]]);
+      await accept.waitFor(); await page.keyboard.press('Escape'); await review.waitFor({ state: 'detached' });
+      fake.script(answer(JSON.stringify([{ ...descs[0], d: 'Orders recorded at checkout' }])));
+      await question.fill('Set the Sales Order table description to "Orders recorded at checkout".'); await question.press('Enter');
+      assert.strictEqual((await preview()).request.mode, 'propose');
+      await accept.waitFor(); await review.getByText('Orders recorded at checkout').waitFor();
+      await page.keyboard.press('Escape'); await review.waitFor({ state: 'detached' });
+      await ask();
       await submit('Apply C1 only', [{ ...descs[1], item: 'C3' }]);
-      await dlg.getByText('Proposal includes an item you did not select.', { exact: false }).waitFor();
+      const beyond = dlg.getByText('The reply changed more than you selected', { exact: false });
+      await beyond.waitFor();
       assert.ok(await review.isHidden());
       assert.deepStrictEqual(await snapshot(), before);
       await submit('Apply C1 only', [{ ...selected[2], item: 'C1' }]);
-      await dlg.getByText('Proposal includes an item you did not select.', { exact: false }).waitFor({ timeout: 3000 });
+      await beyond.waitFor({ timeout: 3000 });
       assert.ok(await review.isHidden());
       await submit('Apply C2', [{ ...selected[2], a: 'E2.2' }]);
-      await dlg.getByText('Proposal includes an item you did not select.', { exact: false }).waitFor({ timeout: 3000 });
+      await beyond.waitFor({ timeout: 3000 });
       assert.ok(await review.isHidden());
       await submit('Apply 1 and 3', selected.slice(0, 2));
-      await accept.waitFor(); await page.keyboard.press('Escape'); await dlg.getByText('Proposed changes: rejected.').waitFor();
+      await accept.waitFor(); await page.keyboard.press('Escape'); await dlg.getByText('Proposed changes: rejected.').last().waitFor();
       assert.deepStrictEqual(await snapshot(), before);
       await ask();
       const unresolved = `${omitted} C5: glossary definition is undecided. C2 or a new Ghost entity: choose one.`;
@@ -904,6 +913,30 @@ module.exports = test => {
       await dlg.getByText('Which recommendation should I apply?', { exact: false }).waitFor();
       assert.strictEqual(fake.count, count);
       assert.deepStrictEqual(await snapshot(), before);
+
+      await page.click('#rtabs [data-tab=home]'); await page.click('#bar .rp.on [data-cmd=new]'); await page.click('#nm-ok');
+      await until(page, () => docs.length === 2 && M.e.length === 0);
+      await page.evaluate(() => CMDS.askAssistant());
+      await dlg.getByLabel('Model name').fill('synthetic-model');
+      await ask('Compare a single loan ledger with separate Book and Loan tables. Advice only.', 'Option A: Loan Ledger.\nOption B: Book and Loan.');
+      await ask('I changed my mind from A. One copy per title. Build option B only. Every Loan must reference one Book. Use integer primary keys.',
+        '**C1 — BOOK**\n- `book_id integer pk`\n**C2 — LOAN**\n- `loan_id integer pk; book_id integer fk; member_id integer fk`\n**C3 — MEMBER**\nOne question: store borrowers as text?');
+      const blank = await snapshot();
+      await submit('Build C1 and C2 only. No MEMBER table. Store borrower details as text on Loan.', [
+        { op: 'addEntity', ref: 'book', n: 'Book', item: 'C1' }, { op: 'addEntity', ref: 'loan', n: 'Loan', item: 'C2' },
+        { op: 'addAttr', e: 'book', ref: 'bk', n: 'book_id', t: 'INTEGER', pk: true, item: 'C1' },
+        { op: 'addAttr', e: 'loan', ref: 'lk', n: 'loan_id', t: 'INTEGER', pk: true, item: 'C2' },
+        { op: 'addAttr', e: 'loan', ref: 'b', n: 'borrower_details', t: 'TEXT', item: 'C2' },
+        { op: 'addRel', p: 'book', c: 'loan', item: 'C2' },
+      ], 'C3 — MEMBER');
+      await accept.waitFor(); assert.deepStrictEqual(await snapshot(), blank);
+      await accept.click(); await dlg.getByText('Proposed changes: applied.').waitFor();
+      const built = await page.evaluate(() => [M.e.map(e => e.n), M.r.map(r => [r.p === M.e[0].id, r.c === M.e[1].id, r.card, r.opt]),
+        M.e[1].a.map(a => [a.n, type(M, a), a.fk?.ref === M.e[0].a[0].id]), hi]);
+      assert.deepStrictEqual(built, [['Book', 'Loan'], [[true, true, '1:N', false]],
+        [['loan_id', 'INTEGER', false], ['borrower_details', 'TEXT', false], ['book_id', 'INTEGER', true]], blank[1] + 1], JSON.stringify(built));
+      await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+      assert.deepStrictEqual(await page.evaluate(() => [M.e.length, M.r.length, hi]), [0, 0, blank[1]]);
     } finally { await app.close(); await fake.close(); }
   });
 

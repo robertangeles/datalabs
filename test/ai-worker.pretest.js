@@ -66,6 +66,45 @@ test('wrapped provider operations still honor numbered selection and omissions',
   await assert.rejects(run([{ ...rename, item: 'C3' }]), /unselected recommendation/);
 });
 
+test('dash-labelled advice binds untagged edits only to an unambiguous selected target', async () => {
+  const job = { ...preview(), allowNotes: true, question: 'Apply C1 to C2. Keep physical names and keys unchanged.',
+    latestAdvice: '**C1—Source, description:**\n"Sales source."\n**C2 — R3 verb phrases**\n**C3 — Source.Key, logical name**' };
+  const run = (ops, overrides) => propose({ ...job, ...overrides, text: JSON.stringify(ops) });
+  const edit = { op: 'setEntityDesc', e: 'E1', d: 'Sales source.' };
+  const result = await run([edit]);
+  assert.equal(result.model.e[0].d, edit.d);
+  assert.match(result.omitted, /C2 verb phrases for R3/);
+  await assert.rejects(run([{ op: 'renameAttr', a: 'E1.1', n: 'New key' }]), /unselected recommendation/);
+  await assert.rejects(run([{ ...edit, item: 'C3' }]), /unselected recommendation/);
+  await assert.rejects(run([edit], { latestAdvice: job.latestAdvice + '\nC4: Describe Source.' }), /unselected recommendation/);
+});
+
+test('a numbered build adds only selected tables, grounded columns and the directed link', async () => {
+  const baseModel = { name: 'Blank', target: 'postgres', e: [], r: [], seq: { e: 0, r: 0 } };
+  syncFks(baseModel);
+  const job = { baseModel, ...build(baseModel), namespace: 'logical', allowNotes: true,
+    question: 'Build C1 and C2 only. No MEMBER table. Store borrower details as text on Loan.',
+    latestAdvice: '**C1 — BOOK**\n- `book_id integer pk; title text nn`\n**C2 — LOAN**\n- `loan_id integer pk; book_id fk→BOOK opt false; member_id fk→MEMBER`\n**C3 — MEMBER**' };
+  const ops = [{ op: 'addEntity', ref: 'book', n: 'Book', item: 'C1' }, { op: 'addEntity', ref: 'loan', n: 'Loan', item: 'C2' },
+    { op: 'addAttr', e: 'book', ref: 'bookKey', n: 'book_id', t: 'INTEGER', pk: true, item: 'C1' },
+    { op: 'addAttr', e: 'loan', ref: 'loanKey', n: 'loan_id', t: 'INTEGER', pk: true, item: 'C2' },
+    { op: 'addAttr', e: 'loan', ref: 'borrower', n: 'borrower_details', t: 'TEXT', item: 'C2' },
+    { op: 'addRel', p: 'book', c: 'loan', item: 'C2' }];
+  const run = operations => propose({ ...job, text: JSON.stringify(operations) });
+  const { model } = await run(ops);
+  assert.deepEqual(model.e.map(e => e.n), ['Book', 'Loan']);
+  const [book, loan] = model.e;
+  assert.ok(book.a[0].pk && loan.a[0].pk);
+  assert.equal(loan.a[1].t, 'TEXT');
+  assert.equal(loan.a[2].fk.ref, book.a[0].id);
+  assert.deepEqual(model.r.map(({ p, c, card, opt }) => [p, c, card, opt]), [[book.id, loan.id, '1:N', false]]);
+  for (const invalid of [{ op: 'addEntity', ref: 'member', n: 'Member', item: 'C1' },
+    { ...ops[4], ref: 'memberId', n: 'member_id' }, { ...ops[4], ref: 'extra', n: 'unlisted' },
+    { ...ops[5], p: 'loan', c: 'book' }, { ...ops[5], opt: true }]) {
+    await assert.rejects(run([...ops, invalid]), /unselected recommendation/);
+  }
+});
+
 test('a bad operation or reference rejects the whole job', async () => {
   const job = preview(), before = structuredClone(job.baseModel);
   const ops = [{ op: 'renameEntity', e: 'E1', n: 'Changed' }];

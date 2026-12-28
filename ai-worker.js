@@ -29,30 +29,97 @@ function selectedItems(question = '') {
   };
 }
 
-// shortcut: check numbered descriptions and renames against a named catalog target in the advice.
-function checkSelection(ops, selected, { latestAdvice = '', baseModel, aliasMap }, omitted) {
-  const items = new Map([...latestAdvice.replace(/([.!?])[\t ]+(?=\**C\d+\b)/gi, '$1\n')
-    .matchAll(/^[\t ]*(?:[-+*]|\d+\.)?[\t ]*\**(C\d+)\b\**[.:)\t ]+([^\r\n]+)/gim)]
-    .map(([, item, source]) => [item.toUpperCase(), source]));
+const named = name => `(?<![\\p{L}\\p{N}_])${RegExp.escape(name)}(?![\\p{L}\\p{N}_])`;
+
+// Interpret only labelled headings and their immediate list entries, not alternate designs in surrounding prose.
+function adviceItems(text) {
+  const items = new Map();
+  let current;
+  for (const line of text.replace(/([.!?])[\t ]+(?=\**C\d+\b)/gi, '$1\n').split(/\r?\n/)) {
+    const heading = /^\s*(?:[-+*]|\d+[.)])?\s*\**(C\d+)\b\**(?:\s*[.:)–—-]\s*|\s+)(.+)$/i.exec(line);
+    if (heading) {
+      const label = heading[1].toUpperCase();
+      current = items.has(label) ? null : { heading: heading[2].replace(/[*`]/g, '').trim(), fields: [] };
+      items.set(label, current); // duplicate labels are ambiguous, even when only one is selected
+    } else if (current && /^\s*[-+*]\s+/.test(line)) {
+      current.fields.push(...line.replace(/^\s*[-+*]\s+|`/g, '').split(/[,;]/).map(s => s.trim()));
+    } else if (line.trim()) current = null;
+  }
+  return items;
+}
+
+// shortcut: numbered structural builds require explicitly named tables and listed fields in a blank model.
+function additions(ops, items, question, earlierQuestion) {
+  const refs = new Map(), textFields = new Set();
+  const denied = name => new RegExp(`\\b(?:no|without)\\s+${named(name)}\\s+table\\b`, 'iu').test(question);
+  const label = op => [...items].filter(([, source]) => source && typeof op.n === 'string' && !denied(op.n) &&
+    new RegExp(`^${RegExp.escape(op.n)}\\s*(?:[:(]|$)`, 'iu').test(source.heading)).map(([key]) => key);
+  for (const op of ops) if (op?.op === 'addEntity') {
+    const labels = label(op);
+    if (labels.length === 1) refs.set(op.ref, { label: labels[0], name: op.n });
+  }
+  return op => {
+    if (op.op === 'addEntity') return op.d == null ? label(op) : [];
+    const child = refs.get(op.e ?? op.c);
+    if (!child) return [];
+    const { fields } = items.get(child.label);
+    if (op.op === 'addAttr' && typeof op.n === 'string' && op.d == null) {
+      const field = fields.find(s => new RegExp(`^${named(op.n)}`, 'iu').test(s));
+      const text = new RegExp(`\\b(?:store|keep) ([\\w ]+?) as text on ${named(child.name)}`, 'iu').exec(question)?.[1].toLowerCase().split(/\s+/);
+      if (text && [text.join('_'), text[0]].includes(op.n.toLowerCase()) && /^text$/i.test(op.t) && !op.pk && !op.nn && !textFields.has(child.label)) {
+        textFields.add(child.label);
+        return [child.label];
+      }
+      if (field && !/\b(?:fk|references?)\b/i.test(field) && !!op.pk === /\b(?:pk|primary key)\b/i.test(field) &&
+        (op.pk || !!op.nn === /\b(?:nn|not null)\b/i.test(field))) return [child.label];
+    }
+    if (op.op === 'addRel' && !op.ident && !op.opt && (!op.card || op.card === '1:N')) {
+      const parent = refs.get(op.p);
+      if (parent && parent !== child && (fields.some(s => new RegExp(`\\bfk\\s*(?:→|->|to)\\s*${named(parent.name)}.*\\b(?:nn|not null|opt false)\\b`, 'iu').test(s)) ||
+        new RegExp(`\\bevery ${named(child.name)} must reference one ${named(parent.name)}`, 'iu').test(earlierQuestion))) return [child.label, parent.label];
+    }
+    return [];
+  };
+}
+
+function checkSelection(ops, selected, { latestAdvice = '', baseModel, aliasMap, question, earlierQuestion = '' }, omitted) {
+  const items = adviceItems(latestAdvice);
+  const build = !baseModel.e.length && !baseModel.r.length && /\bbuild\s+(?:only\s+)?C?\d/i.test(question)
+    ? additions(ops, items, question, earlierQuestion) : null;
+  for (const [label, source] of items) {
+    const rel = source?.heading.match(/\b(R\d+)\b.*\bverb phrases?\b/i)?.[1];
+    if (rel && selected(label) && ![...omitted].some(note => new RegExp(named(label), 'iu').test(note) && new RegExp(named(rel), 'iu').test(note))) {
+      omitted.add(`${label} verb phrases for ${rel.toUpperCase()}. Chat cannot edit verb phrases; use the relationship editor.`);
+    }
+  }
   const entities = new Map(baseModel.e.map(e => [e.id, e])), columns = new Map(), counts = new Map();
   for (const e of baseModel.e) for (const a of e.a) {
     columns.set(a.id, { a, e });
     const name = a.n.toLowerCase(); counts.set(name, (counts.get(name) ?? 0) + 1);
   }
   return ops.filter(op => {
-    if (!selected(op?.item)) throw new Error(UNSELECTED);
-    const source = items.get(op.item.toUpperCase())?.replace(/`/g, '');
+    if (!op || (Object.hasOwn(op, 'item') && !selected(op.item))) throw new Error(UNSELECTED);
+    const label = op.item?.toUpperCase();
+    const source = items.get(label)?.heading;
+    if (label && !source) throw new Error(`Unmatched recommendation ${label}`);
     const id = aliasMap.get(op.a ?? op.e), column = columns.get(id);
     const name = op.a ? column?.a.n : entities.get(id)?.n;
     const target = op.a && name && counts.get(name.toLowerCase()) > 1 ? `${column.e.n}.${name}` : name;
     const verb = /^set(?:Entity|Attr)Desc$/.test(op.op) ? /\b(?:describe|description|define|definition|document)\b/i
       : /^rename(?:Entity|Attr)$/.test(op.op) ? /\b(?:rename|name)\b/i : null;
     const structural = /^add/.test(op.op) ? /\b(?:add|build|create|introduce|link)\b/i : /^del/.test(op.op) ? /\b(?:drop|delete|remove)\b/i : null;
-    if (!verb && source && structural?.test(source)) {
-      omitted.add(`${op.item.toUpperCase()}: name the structural change directly to review it.`);
+    if (!verb && !build && source && structural?.test(source)) {
+      omitted.add(`${label}: name the structural change directly to review it.`);
       return false;
     }
-    if (!source || !target || !verb?.test(source) || !new RegExp(`(?<![\\p{L}\\p{N}_])${RegExp.escape(target)}(?![\\p{L}\\p{N}_])`, 'iu').test(source)) throw new Error(UNSELECTED);
+    if (build && structural) {
+      const matched = build(op);
+      if (!matched.length || !matched.every(selected) || label && !matched.includes(label)) throw new Error(UNSELECTED);
+    } else {
+      const matched = [...items].filter(([, item]) => target && item && verb?.test(item.heading) &&
+        new RegExp(`${named(target)}${op.e ? '(?!\\.[\\p{L}\\p{N}_])' : ''}`, 'iu').test(item.heading)).map(([key]) => key);
+      if (label ? !matched.includes(label) : matched.length !== 1 || !selected(matched[0])) throw new Error(UNSELECTED);
+    }
     delete op.item;
     return true;
   });

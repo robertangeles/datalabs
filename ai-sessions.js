@@ -20,11 +20,13 @@ const WHY = {
   [FK_RENAME]: 'The change was refused: it renames a foreign key column, which the assistant cannot do. Your model has not changed. Rename it yourself.',
   [HAS_DESCRIPTION]: 'The assistant cannot delete something that has a description. Your model has not changed. Delete it yourself.',
   [NOT_JSON]: 'The reply was not usable as a change. Your model has not changed. Ask again.',
-  [UNSELECTED]: 'Proposal includes an item you did not select. Your model has not changed. Ask again with the items you want.',
+  [UNSELECTED]: 'The reply changed more than you selected, so it was not opened for review. Your model has not changed. Ask again.',
 };
 // Only fixed wording reaches the page: never the refusal's internal path or IDs.
 function why(message) {
   if (WHY[message]) return WHY[message];
+  const unmatched = /^Unmatched recommendation (C[1-9]\d{0,5})$/.exec(message)?.[1];
+  if (unmatched) return `Could not match ${unmatched} to the advice, so nothing was opened for review. Your model has not changed. Name the change, for example: set the Sales Order description to “…”.`;
   const field = forbiddenField(/^Invalid proposal op \d+: unexpected field: (\w+)$/.exec(message)?.[1]);
   if (field) return `The proposed change was refused: ${field} is not allowed. Your model has not changed.`;
   if (/^Proposal cannot change .*\/d$/.test(message)) return 'The assistant tried to replace a description that was not sent to it. Your model has not changed. Ask again.';
@@ -139,12 +141,12 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         if (!previewId) return { error };
         if (spec && !/^127\.0\.0\.1:\d+$/.test(localEndpoint)) { admission.invalidate(docId); return { error: 'Attachments require a local server on this computer.' }; }
         const genericApply = /^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:build\s+the model|(?:add|apply|create|do|make|implement|build)\s+(?:it|this|that|them|those|all|(?:this|that|those|the|your|the suggested|your suggested) (?:changes?|recommendations?|suggestions?)|what you suggested|the changes? you suggested))(?:\s+(?:for me|to (?:the|my) model|please))*[.?!\s]*$/i.test(question.trim());
-        const latestAdvice = proposing && !spec ? s.history.at(-1)?.answerText : undefined;
+        const advice = proposing && !spec ? s.history.at(-1) : undefined;
         const alternatives = proposing && !spec && genericApply && s.history.some(({ answerText }) =>
           /\b(?:alternatives?|choose one)\b/i.test(answerText) || (answerText.match(/\boption\s+[a-z\d]+[.:]/gi)?.length ?? 0) > 1);
         s.pending = { previewId, provider, sentIds, question, modelName, expectedState, lines,
           shown: { personality: personality.length, bytes, objects: counts.n_sent, modelOmitted, descriptions: descriptions.sent, turns: s.history.length, ...(localEndpoint && { localEndpoint }), ...(shareOnce && { exception }) },
-          ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question, firstSpec: spec?.thread.length === 0, alternatives, latestAdvice } }) };
+          ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question, firstSpec: spec?.thread.length === 0, alternatives, latestAdvice: advice?.answerText, earlierQuestion: advice?.question } }) };
         // One-step send: only the destination and the model objects the user last sent, never more.
         const approval = JSON.stringify([provider, modelName, localEndpoint ?? '', share === true, [...excludedIds ?? []].sort(), personality, spec && hash([spec.id, spec.text])]);
         Object.assign(s.pending, { approval, proposing, disclosures, blank: emptyCatalog });
