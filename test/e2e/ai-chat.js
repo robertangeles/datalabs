@@ -4,6 +4,50 @@ const { launch, stub, tmp, until, trackAiPreviews } = require('../helpers');
 const { createProvider, answer, hang } = require('../ai-fakes/provider');
 
 module.exports = test => {
+  test('ai chat: attached specification requires review and keeps source out of the model', async () => {
+    const fake = await createProvider(), ud = tmp();
+    fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
+    const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1' } });
+    try {
+      await stub(app, 'showMessageBox', { response: 1 });
+      await until(page, () => !!document.getElementById('ai-ask'));
+      await page.evaluate(async () => { await api.ai.enable(); await api.ai.acceptTerms('local'); CMDS.askAssistant(); });
+      const dlg = page.locator('#ai-chat'), pick = dlg.locator('input[type=file]'), review = page.locator('#ai-review');
+      await dlg.getByLabel('Model name').fill('synthetic-model');
+      const before = await page.evaluate(() => snap()), text = 'Each Reef has a code. <b>Never auto-apply</b>';
+      assert.equal(await pick.count(), 1);
+      const load = (buffer, name = 'private.md') => pick.setInputFiles({ name, mimeType: 'text/plain', buffer });
+      await load(Buffer.from(text), 'wrong.pdf'); await dlg.getByText(/Only .txt/).waitFor();
+      await load(Buffer.alloc(32769)); await dlg.getByText(/larger than 32 KB/).waitFor();
+      await load(Buffer.from([255])); await dlg.getByText(/Save it as UTF-8/).waitFor();
+      await load(Buffer.alloc(0)); await dlg.getByText(/is empty/).waitFor();
+      await load(Buffer.from(text)); await dlg.getByLabel('Remove private.md').waitFor();
+      const send = dlg.getByRole('button', { name: 'Send', exact: true });
+      await send.click(); await dlg.getByText(text, { exact: true }).waitFor(); assert.equal(fake.count, 0);
+      fake.script(answer(JSON.stringify([{ why: [{ line: 1, reason: 'Reef code identifies the site' }] },
+        { op: 'addEntity', ref: 'r', n: 'Reef' }, { op: 'addAttr', e: 'r', ref: 'code', n: 'code', t: 'INT', pk: true }])));
+      await send.click(); await review.getByText(/Line 1: Each Reef/).waitFor();
+      assert.ok(!fake.requests[0].body.toString().includes('private.md'));
+      assert.equal(await page.evaluate(() => snap()), before);
+      await review.getByRole('button', { name: /Accept all/ }).click();
+      await dlg.getByText('Proposed changes: applied.').waitFor();
+      assert.deepEqual(await page.evaluate(() => [M.e[0].n, M.e[0].a[0].pk, snap().includes('Never auto-apply')]), ['Reef', true, false]);
+      await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+      const content = s => ({ ...JSON.parse(s), seq: 0 }); // Undo preserves the high-water mark for IDs.
+      assert.deepEqual(content(await page.evaluate(() => snap())), content(before));
+      await dlg.getByLabel('Remove private.md').click(); assert.ok(!(await dlg.textContent()).includes('Never auto-apply'));
+      await load(Buffer.from(text), 'other.txt'); await dlg.getByLabel('Remove other.txt').waitFor();
+      await send.click(); await dlg.getByText(text, { exact: true }).waitFor(); assert.equal(fake.count, 1);
+      fake.script(answer(JSON.stringify([{ why: [{ line: 1, reason: 'Code is the key' }], question: 'Which type?' }])));
+      await send.click(); await dlg.getByText(/Which type/).waitFor();
+      fake.script(answer(JSON.stringify([{ why: [{ line: 1, reason: 'Your decision: integer' }] },
+        { op: 'addEntity', ref: 'r', n: 'Reef' }, { op: 'addAttr', e: 'r', ref: 'code', n: 'code', t: 'INT', pk: true }])));
+      await dlg.getByLabel('Question').fill('Use integer.'); await send.click();
+      await review.getByRole('button', { name: 'Reject' }).click(); assert.match(fake.requests[2].body.toString(), /Which type/);
+      assert.equal(fake.count, 3); assert.deepEqual(content(await page.evaluate(() => snap())), content(before));
+    } finally { await app.close(); await fake.close(); }
+  });
+
   test('ai chat: a normal launch has no panel', async () => {
     const { app, page } = await launch(tmp());
     await page.keyboard.press('F1');

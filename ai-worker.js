@@ -78,6 +78,33 @@ function parseOps(text) {
   });
 }
 
+// Resolve sources from the approved document, never from a model-generated quotation.
+function explain(ops, lines) {
+  const header = ops.shift();
+  if (Object.keys(header).some(key => !['why', 'gaps', 'question'].includes(key)) || jsonBytes(header) > 32768) throw new Error(NOT_JSON);
+  const { why, gaps = [], question } = header;
+  if (!Array.isArray(why) || !Array.isArray(gaps) || why.length + gaps.length > 500 || !(why.length || gaps.length || question)) throw new Error(NOT_JSON);
+  const used = new Set();
+  const cite = ({ line, reason }) => {
+    if (typeof reason !== 'string' || !reason.trim() || reason.length > 2000) throw new Error(NOT_JSON);
+    if (!Number.isInteger(line) || !lines[line - 1]?.trim()) return `Assumption: ${reason}`;
+    if (used.has(line)) return `${reason} (line ${line})`;
+    used.add(line);
+    return `${reason}\nFrom the document · Line ${line}: ${lines[line - 1]}`;
+  };
+  const trace = [...why.map(cite), ...(gaps.length ? ['Not added to the model', ...gaps.map(cite)] : [])];
+  const missing = lines.flatMap((s, i) => s.trim() && !used.has(i + 1) ? [i + 1] : []);
+  if (missing.length) trace.push(`Lines not cited: ${missing.join(', ')}`);
+  if (question) {
+    if (typeof question !== 'string') throw new Error(NOT_JSON);
+    trace.unshift(question); ops.length = 0;
+  }
+  if (/^\s*(?:why|explain|what|how|which)\b/i.test(workerData.question)) ops.length = 0;
+  if (ops.some(o => !['addEntity', 'addAttr', 'addRel', 'setAttrType', 'setAttrNull', 'delRel'].includes(o.op) || 'd' in o
+    || o.op === 'delRel' && !ops.some(r => r.op === 'addRel'))) throw new Error(NOT_JSON);
+  return { trace: trace.join('\n\n'), context: { why, gaps, question } };
+}
+
 function requireLogical({ namespace, baseModel }) {
   if (namespace !== 'logical' || isMounted(baseModel)) throw new Error('Proposals require the logical model.');
 }
@@ -96,6 +123,8 @@ else {
     const { baseModel, text, aliasMap } = workerData;
     const ops = text === undefined ? workerData.ops : parseOps(unfence(text));
     if (Array.isArray(ops) && jsonBytes(ops) > OPS_MAX) throw new Error('Proposal JSON exceeds 2 MB.');
+    const guidance = workerData.lines && explain(ops, workerData.lines);
+    if (guidance && !ops.length) { parentPort.postMessage({ ok: true, reply: guidance }); return; }
     const first = workerData.allowNotes && text !== undefined && Array.isArray(ops) ? ops[0] : undefined;
     const note = key => first && Object.keys(first).length === 1 && typeof first[key] === 'string'
       && first[key].trim() && first[key].length <= 1000 ? first[key].trim() : undefined;
@@ -117,6 +146,6 @@ else {
     if (jsonBytes(candidate) > jsonBytes(baseModel) + GROWTH_MAX) throw new Error('Proposal grows the model too much.');
     const reply = finish(candidate);
     refuseDamage(synced, candidate, { ...workerData, ops });
-    parentPort.postMessage({ ok: true, reply: { ...reply, ...(omitted && { omitted }) } });
+    parentPort.postMessage({ ok: true, reply: { ...reply, ...guidance, ...(omitted && { omitted }) } });
   } catch (e) { parentPort.postMessage({ ok: false, error: e instanceof SyntaxError ? NOT_JSON : String(e?.message || e) }); }
 }

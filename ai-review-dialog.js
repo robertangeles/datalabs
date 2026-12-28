@@ -1,5 +1,5 @@
 // The review of a proposed change: draws main's diff rows as text. No claim, model change or undo here; ai-chat.js does those.
-globalThis.openAiReviewDialog = function (host, { groups, provider, omitted }, { onAccept, onReject }) {
+globalThis.openAiReviewDialog = function (host, { groups, provider, omitted, trace }, { onAccept, onReject }) {
   const doc = host.ownerDocument;
   const add = (parent, tag, text = '', className = '') => {
     const node = doc.createElement(tag);
@@ -48,6 +48,11 @@ globalThis.openAiReviewDialog = function (host, { groups, provider, omitted }, {
   const source = `AI-generated, unverified${provider ? ` · ${name(provider)}` : ''}`;
   diff.setAttribute('aria-label', source);
   add(diff, 'p', source);
+  if (trace) {
+    const reasons = add(diff, 'details'); reasons.open = true;
+    add(reasons, 'summary', 'Why this design');
+    add(reasons, 'div', trace).style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;user-select:text';
+  }
   if (omitted) add(diff, 'p', `Not included: ${name(omitted)}`);
   for (const [i, { risk, label, rows }] of rowsByRisk.entries()) {
     if (!rows.length) continue;
@@ -55,7 +60,7 @@ globalThis.openAiReviewDialog = function (host, { groups, provider, omitted }, {
     const table = add(diff, 'table');
     table.id = `ai-review-group-${i}`;
     fold.setAttribute('aria-controls', table.id);
-    table.hidden = total > 20 && i > 1;
+    table.hidden = !trace && total > 20 && i > 1;
     const reflect = () => fold.setAttribute('aria-expanded', String(!table.hidden));
     reflect();
     fold.addEventListener('click', () => { table.hidden = !table.hidden; reflect(); });
