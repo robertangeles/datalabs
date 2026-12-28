@@ -190,21 +190,24 @@ function explain(ops, lines) {
   const decisions = new Set();
   const aboutLink = /\b(?:relationship|link|foreign key|FK|bridge|assignment table)\b/i.test(workerData.question);
   if (saved.length === 1 && aboutLink) decisions.add(saved[0]);
-  const noRelationship = readOnly && !question && !links.length;
-  let showAbsence = noRelationship && aboutLink;
+  const noRelationship = (readOnly || /\?\s*$/.test(workerData.question)) && !ops.length && !question && !links.length;
+  // With nothing to explain, use passages only for the entire answer. An uncited
+  // follow-up can assert a saved assignment without naming a relationship at all.
+  const linkText = /\b(?:FK|foreign key|relationships?|links?|parent|1:N|one-to-many|optionality|cardinality|assignment table|unassigned|bridge)\b/i;
+  const documentOnly = noRelationship && (aboutLink || chosen || (!names.size && rules.some(Boolean)) ||
+    [...why, ...gaps].some(({ reason, source }) => rules[lines.indexOf(source)] || linkRule(reason) || linkText.test(reason)));
   const fkNames = new Map(workerData.baseModel.e.flatMap(e => e.a.filter(a => a.fk).map(a => [a.fk.rel, a.n.toLowerCase()])));
   function relationship({ source, reason }) {
-    if (!saved.length && !noRelationship) return [];
+    if (!saved.length) return [];
     const text = reason.toLowerCase();
     const words = new Set(text.match(/\w+/g));
     const mentions = n => words.has(n) || words.has(n + 's');
     // Naming both ends identifies a pair, not the subject of the answer.
-    const linkText = /\b(?:FK|foreign key|relationships?|links?|parent|1:N|one-to-many|optionality|cardinality|assignment table|unassigned|bridge)\b/i.test(reason);
+    const mentionsLink = linkText.test(reason);
     const minimum = /\b(?:references?|belongs? to|(?:is|are|be) assigned|without|requires?|needs?|must have|mandatory|optional|nullable|null|blank|omitted|exactly one|zero or one|many)\b/i.test(reason);
-    if (noRelationship) return linkText || linkRule(reason) || (aboutLink && minimum) ? null : [];
     const fk = saved.filter(l => words.has(fkNames.get(l.id)));
     const named = saved.filter(l => mentions(l.parent) && mentions(l.child));
-    if (!linkText && !minimum && !fk.length) {
+    if (!mentionsLink && !minimum && !fk.length) {
       // Count parents ("one Kiln"), not instances of the child ("describes one Firing").
       return named.filter(l => new RegExp(`\\b(?:one|single|no|zero|0|1|(?:has|have|lacks?)(?: (?:an?|the|its))?)\\s+${RegExp.escape(l.parent)}s?\\b`).test(text));
     }
@@ -217,7 +220,7 @@ function explain(ops, lines) {
     if (typeof source === 'string' && /primary key/i.test(source) && !/\b(?:FK|foreign key)\b/i.test(reason)) return [];
     if (fk.length) return fk;
     if (!source && decisions.size === 1 && /^(?:it|this|that|they)\b/i.test(reason.trim())) return [...decisions];
-    if (saved.length === 1 && linkText) return saved;
+    if (saved.length === 1 && mentionsLink) return saved;
     return [];
   }
   const decisionSource = reason => {
@@ -228,17 +231,22 @@ function explain(ops, lines) {
     used.add(manyLine);
     return { line, manyLine, reason };
   };
+  function sourceLine(source) {
+    if (typeof source !== 'string' || !source.trim()) return 0;
+    const matches = lines.flatMap((s, i) => s.includes(source) ? [i + 1] : []);
+    return matches.length === 1 && (source.trim().length >= 8 || source === lines[matches[0] - 1]) ? matches[0] : 0;
+  }
+  function documentPassage(line) {
+    if (!line || used.has(line)) return null;
+    used.add(line);
+    const rule = rules[line - 1];
+    if (!rule) return { line, reason: 'Document context' };
+    return { line, reason: rule.optional ? 'Optional relationship in the document' : 'Required relationship in the document' };
+  }
   const cite = ({ source, reason }) => {
     if (typeof reason !== 'string' || !reason.trim() || reason.length > 2000) throw new Error(NOT_JSON);
+    if (documentOnly) return documentPassage(sourceLine(source));
     const subjects = relationship({ source, reason });
-    if (subjects === null) {
-      showAbsence = true;
-      // A rule is evidence of a requirement, never of a change that reached the model.
-      const i = lines.indexOf(source);
-      if (!rules[i] || lines.lastIndexOf(source) !== i || used.has(i + 1)) return null;
-      used.add(i + 1);
-      return { line: i + 1, reason: rules[i].optional ? 'Optional relationship in the document' : 'Required relationship in the document' };
-    }
     if (subjects.length) {
       for (const link of subjects) decisions.add(link);
       return null;
@@ -256,10 +264,8 @@ function explain(ops, lines) {
       return decisionSource(reason);
     }
     if (source === '' && !ids.length) return { line: 0, reason };
-    if (typeof source !== 'string' || !source.trim()) return unsupported;
-    const matches = lines.flatMap((s, i) => s.includes(source) ? [i + 1] : []);
-    const [line] = matches;
-    if (matches.length !== 1 || source.trim().length < 8 && source !== lines[line - 1]) return unsupported;
+    const line = sourceLine(source);
+    if (!line) return unsupported;
     const passage = lines[line - 1], requirement = /^\s*(?:[-*+]\s+)?(R\d+)\b/i.exec(passage)?.[1];
     if (ids.some(id => id.toUpperCase() !== requirement?.toUpperCase())) return unsupported;
     if (/\b(?:FK|foreign key|relationship|link|assignment table|exactly one|1:[1N]|one-to-(?:one|many))\b/i.test(reason) && !supportsLink(reason, passage, links)) return unsupported;
@@ -268,8 +274,9 @@ function explain(ops, lines) {
     used.add(line);
     return { line, reason };
   };
-  const trace = { why: why.map(cite).filter(Boolean), gaps: gaps.map(cite).filter(Boolean), question };
-  if (showAbsence) trace.noRelationship = true;
+  const choice = documentOnly && chosen && documentPassage(lines.indexOf(selected[0]) + 1);
+  const trace = { why: [choice, ...why.map(cite)].filter(Boolean), gaps: gaps.map(cite).filter(Boolean), question };
+  if (documentOnly) trace.noRelationship = true;
   else {
     if (trace.why.length < why.length) trace.replacedWhy = true;
     if (trace.gaps.length < gaps.length) trace.replacedGaps = true;

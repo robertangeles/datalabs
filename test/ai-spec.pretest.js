@@ -181,6 +181,32 @@ test('Why after an unusable clarification distinguishes document rules from an e
   assert.ok(trace.noRelationship);
 });
 
+test('empty relationship answers show only document evidence, regardless of provider phrasing', async () => {
+  const source = 'R3. Each Firing must reference exactly one Kiln.';
+  const context = 'R6. Retention period is undecided.';
+  const claims = [{ source, reason: 'In the saved model, every Firing always has a Kiln.' },
+    { source: '', reason: 'They are inseparable on the diagram.' },
+    { source: context, reason: 'The diagram enforces the association.' }];
+  for (const question of ['Why this relationship?', 'How are Kiln and Firing connected?']) {
+    const { api, preview } = setup([{ why: claims, gaps: claims.slice(1) }]);
+    const p = await preview({ question, spec: { ...spec, text: source + '\n' + context, thread: [{ user: 'Use R3.' }] } });
+    const { trace, proposalId } = await api.send('doc', p.previewId);
+    assert.ok(!proposalId && trace.noRelationship);
+    assert.deepEqual([...trace.why, ...trace.gaps].map(w => w.line), [1, 2]);
+    assert.doesNotMatch(JSON.stringify(trace), /always has|inseparable|enforces/);
+  }
+});
+
+test('empty model retains the chosen passage even if the answer has no citation', async () => {
+  const text = 'R4. A Firing may have no Kiln assigned.';
+  const { api, preview } = setup([{ why: [{ source: '', reason: 'The diagram already shows them together.' }] }]);
+  const p = await preview({ question: 'Can you explain the design?', spec: { ...spec, text, thread: [{ user: 'Use R4.' }] } });
+  const { trace } = await api.send('doc', p.previewId);
+  assert.deepEqual(trace.why, [{ line: 1, reason: 'Optional relationship in the document' }]);
+  assert.ok(trace.noRelationship);
+  assert.deepEqual(trace.missing, []);
+});
+
 test('no hosted, malformed, empty, binary or oversized specification', async () => {
   const { preview } = setup();
   assert.ok((await preview({ provider: 'openai' })).error);
