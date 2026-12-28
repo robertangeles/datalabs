@@ -126,14 +126,14 @@ function explain(ops, lines) {
   // A document cannot resolve its own conflict on the user's behalf.
   if (workerData.firstSpec) {
     const required = new Map(), optional = new Map();
-    lines.forEach((s, i) => {
+    lines.forEach(s => {
       const rule = /\b(\w+)\s+(must (?:reference|belong to|have)|may have no|can have no)\s+(?:exactly one |one |a |an )?(\w+)/i.exec(s);
-      if (rule) (rule[2].toLowerCase().startsWith('must') ? required : optional).set(`${rule[1]} ${rule[3]}`.toLowerCase(), i + 1);
+      if (rule) (rule[2].toLowerCase().startsWith('must') ? required : optional).set(`${rule[1]} ${rule[3]}`.toLowerCase(), s);
     });
     const pair = [...required.keys()].find(k => optional.has(k));
     if (pair || /\byour decision\s*:/i.test(JSON.stringify(header))) {
-      header.why = pair ? [{ line: required.get(pair), reason: 'Required relationship' }, { line: optional.get(pair), reason: 'Optional relationship' }]
-        : [...new Set(header.why.map(w => w.line))].map(line => ({ line, reason: 'Needs confirmation' }));
+      header.why = pair ? [{ source: required.get(pair), reason: 'Required relationship' }, { source: optional.get(pair), reason: 'Optional relationship' }]
+        : header.why.map(({ source }) => ({ source, reason: 'Needs confirmation' }));
       header.gaps = [];
       header.question = pair ? 'Should this relationship be required or optional?' : 'Which rule should I use?';
     }
@@ -141,19 +141,30 @@ function explain(ops, lines) {
   const { why, gaps = [], question } = header;
   if (!Array.isArray(why) || !Array.isArray(gaps) || why.length + gaps.length > 500 || !(why.length || gaps.length || question)) throw new Error(NOT_JSON);
   const used = new Set();
-  const cite = ({ line, reason }) => {
+  const cite = ({ source, reason }) => {
     if (typeof reason !== 'string' || !reason.trim() || reason.length > 2000) throw new Error(NOT_JSON);
-    if (!Number.isInteger(line) || !lines[line - 1]?.trim()) return { line: 0, reason };
+    // Catalog aliases (R1) and guessed line numbers can contradict even an exact quote.
+    const unsupported = { line: 0, reason: reason.replace(/\b(?:R|lines?\s*)\d+\b/gi, '[uncited]'), unverified: true };
+    const ids = reason.match(/\bR\d+\b/gi) || [];
+    if (/\blines?\s*\d+\b/i.test(reason)) return unsupported;
+    if (source === '' && !ids.length) return { line: 0, reason };
+    if (typeof source !== 'string' || !source.trim()) return unsupported;
+    const matches = lines.flatMap((s, i) => s.includes(source) ? [i + 1] : []);
+    const [line] = matches;
+    if (matches.length !== 1 || source.trim().length < 8 && source !== lines[line - 1]) return unsupported;
+    const passage = lines[line - 1], requirement = /^\s*(?:[-*+]\s+)?(R\d+)\b/i.exec(passage)?.[1];
+    if (ids.some(id => id.toUpperCase() !== requirement?.toUpperCase())) return unsupported;
+    // Reject obvious contradictions; a matching excerpt alone cannot prove relevance.
+    if (/\b(?:mandatory|required (?:relationship|FK|foreign key)|exactly one|not null)\b/i.test(reason) && /\b(?:may have no|can have no|optional|unassigned)\b/i.test(passage)) return unsupported;
+    if (/\bunique(?:ness)?\b/i.test(reason) && !/\b(?:unique(?:ness)?|distinct|duplicates?)\b/i.test(passage)) return unsupported;
+    if (/\bcheck\b/i.test(reason) && !/\b(?:check|positive|negative|between|greater|less|minimum|maximum)\b|[<>]/i.test(passage)) return unsupported;
     used.add(line);
     return { line, reason };
   };
   const trace = { why: why.map(cite), gaps: gaps.map(cite), question };
   trace.missing = lines.flatMap((s, i) => s.trim() && !/^\s*#{1,6}\s/.test(s) && !used.has(i + 1) ? [i + 1] : []);
-  if (question) {
-    if (typeof question !== 'string') throw new Error(NOT_JSON);
-    ops.length = 0;
-  }
-  if (/^\s*(?:why|explain|what|how|which)\b/i.test(workerData.question)) ops.length = 0;
+  if (question && typeof question !== 'string') throw new Error(NOT_JSON);
+  if (question || /^\s*(?:why|explain|what|how|which)\b/i.test(workerData.question)) ops.length = 0;
   if (ops.some(o => !['addEntity', 'addAttr', 'addRel', 'setAttrType', 'setAttrNull'].includes(o.op) || 'd' in o)) throw new Error(NOT_JSON);
   return { trace };
 }

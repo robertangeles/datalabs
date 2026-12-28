@@ -10,7 +10,7 @@ function setup(reply) {
   const audit = { append: async row => { rows.push(row); return { ok: true }; } };
   const admission = createAiAdmission({ audit, localServer: () => server, binding: async () => server,
     send: async (_, wire) => { calls.push(wire.body); return { status: 200, bodyText: JSON.stringify({ choices: [{ message: { content: JSON.stringify(reply || [
-      { why: [{ line: 1, reason: 'Use Reef for the site' }, { line: 99, reason: 'Synthetic key' }], gaps: [{ line: 2, reason: 'Unique rule' }] },
+      { why: [{ source: 'A Reef has a code.', reason: 'Use Reef for the site' }, { source: '', reason: 'Synthetic key' }], gaps: [{ source: 'Codes are unique.', reason: 'Unique rule' }] },
       { op: 'addEntity', ref: 'reef', n: 'Reef' }, { op: 'addAttr', e: 'reef', ref: 'id', n: 'id', t: 'int', pk: true },
     ]) } }] }) }; } });
   const api = createAiSessions({ admission, audit });
@@ -48,6 +48,21 @@ test('a document exception is not a user decision', async () => {
   assert.ok(!result.proposalId && result.trace.question); assert.deepEqual(result.trace.why.map(w => w.line), [1, 2]);
   assert.doesNotMatch(JSON.stringify(result.trace), /your decision/i);
 });
+test('resolve exact requirements after clarification; reject catalog aliases and unrelated scheduling citations', async () => {
+  const required = 'R3. Each Firing must reference exactly one Kiln.', optional = 'R4. Scheduling exception: a Firing may have no Kiln assigned.';
+  const text = `# Shop\nR1. Kiln label\nR2. Firing peak\n${required}\n${optional}\nR5. Unique label and positive peak`;
+  const { api, preview } = setup([{ why: [
+    { line: 3, source: required, reason: 'R3: mandatory FK' }, { source: optional, reason: 'Your decision: nullable FK' },
+    { source: required, reason: 'R1 stays mandatory' }, { line: 3, reason: 'Mandatory FK' }, { source: 'Kiln', reason: 'Ambiguous' },
+    { source: optional, reason: 'Mandatory FK' }], gaps: [{ line: 5, source: 'Unique label and positive peak', reason: 'Unique label' },
+    { source: optional, reason: 'Unique label' }, { source: optional, reason: 'Check peak_c greater than zero' }] }]);
+  const p = await preview({ question: 'Use R4.', spec: { ...spec, text, thread: [{ user: 'Build' }] } });
+  const { trace } = await api.send('doc', p.previewId);
+  assert.deepEqual(trace.why.slice(0, 2).map(w => w.line), [4, 5]); assert.equal(trace.gaps[0].line, 6);
+  assert.ok([...trace.why.slice(2), ...trace.gaps.slice(1)].every(w => !w.line && w.unverified));
+  assert.doesNotMatch(trace.why[2].reason, /R1/);
+  assert.deepEqual(trace.missing, [2, 3]);
+});
 test('no hosted, malformed, empty, binary or oversized specification', async () => {
   const { preview } = setup();
   assert.ok((await preview({ provider: 'openai' })).error);
@@ -56,7 +71,7 @@ test('no hosted, malformed, empty, binary or oversized specification', async () 
 
 test('a conflict or why question cannot smuggle operations into review', async () => {
   for (const question of ['Which key?', '']) {
-    const { api, preview } = setup([{ why: [{ line: 1, reason: 'Reef' }], question }, { op: 'addEntity', ref: 'r', n: 'Reef' }]);
+    const { api, preview } = setup([{ why: [{ source: 'A Reef has a code.', reason: 'Reef' }], question }, { op: 'addEntity', ref: 'r', n: 'Reef' }]);
     const p = await preview({ spec: { ...spec, text: spec.text + '\n# Scope' }, question: question ? 'Build it' : 'Why use Reef?' });
     const response = await api.send('doc', p.previewId);
     assert.ok(!response.proposalId); assert.deepEqual(response.trace.missing, [2]);

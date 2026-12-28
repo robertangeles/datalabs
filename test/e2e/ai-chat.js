@@ -30,10 +30,13 @@ module.exports = test => {
       await dlg.getByText(/New conversation for this file/).waitFor();
       await send.click(); await dlg.getByText(text, { exact: true }).waitFor(); assert.equal(fake.count, 0);
       assert.ok(await dlg.getByText(/127\.0\.0\.1:/).isHidden());
-      fake.script(answer(JSON.stringify([{ why: [{ line: 1, reason: 'Reef code identifies the site' }] },
+      fake.script(answer(JSON.stringify([{ why: [{ source: 'Each Reef has a code.', reason: 'Reef code identifies the site' },
+        { source: 'Scheduling exception', reason: 'Mandatory FK' }] },
         { op: 'addEntity', ref: 'r', n: 'Reef' }, { op: 'addAttr', e: 'r', ref: 'code', n: 'code', t: 'INT', pk: true },
         { op: 'addAttr', e: 'r', ref: 'notes', n: 'notes', t: 'VARCHAR(255)', nn: false }])));
       await send.click(); await review.getByText(`“${text}” · Line 1`).waitFor();
+      await review.getByText('No source cited. Check against the document.').waitFor();
+      await review.getByText(/AI-suggested source/).waitFor();
       assert.ok(!fake.requests[0].body.toString().includes('private.md'));
       assert.equal(await page.evaluate(() => snap()), before);
       await review.getByRole('button', { name: /Accept all/ }).click();
@@ -41,7 +44,7 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => [M.e[0].n, M.e[0].a[0].pk, snap().includes('Never auto-apply')]), ['Reef', true, false]);
       const content = s => ({ ...JSON.parse(s), seq: 0 }); // Undo preserves the high-water mark for IDs.
       const built = content(await page.evaluate(() => snap()));
-      fake.script(answer(JSON.stringify([{ why: [{ line: 0, reason: 'Your decision: require notes.' }] },
+      fake.script(answer(JSON.stringify([{ why: [{ source: '', reason: 'Your decision: require notes.' }] },
         { op: 'setAttrNull', a: 'E1.2', nn: true }])));
       await draft.fill('Make notes required.'); await send.click();
       await review.getByRole('button', { name: /Accept all/ }).click();
@@ -53,12 +56,13 @@ module.exports = test => {
       await dlg.getByLabel('Remove private.md').click(); assert.ok(!(await dlg.textContent()).includes('Never auto-apply'));
       await load(Buffer.from(text), 'other.txt'); await dlg.getByLabel('Remove other.txt').waitFor();
       await send.click(); await dlg.getByText(text, { exact: true }).waitFor(); assert.equal(fake.count, 2);
-      fake.script(answer(JSON.stringify([{ why: [{ line: 1, reason: 'Code is the key' }], question: 'Which type?' }])));
+      fake.script(answer(JSON.stringify([{ why: [{ source: text, reason: 'Code is the key' }], question: 'Which type?' }])));
       await send.click(); await dlg.getByRole('heading', { name: 'One question before I propose changes' }).waitFor();
       await dlg.locator('strong').filter({ hasText: 'Which type?' }).waitFor();
-      fake.script(answer(JSON.stringify([{ why: [{ line: 1, reason: 'Your decision: integer' }] },
+      fake.script(answer(JSON.stringify([{ why: [{ source: text, reason: 'Your decision: integer' }] },
         { op: 'addEntity', ref: 'r', n: 'Reef' }, { op: 'addAttr', e: 'r', ref: 'code', n: 'code', t: 'INT', pk: true }])));
       await dlg.getByLabel('Question').fill('Use integer.'); await send.click();
+      await review.getByText('AI-suggested context', { exact: true }).waitFor();
       await review.getByRole('button', { name: 'Reject' }).click(); assert.match(fake.requests[3].body.toString(), /Which type/);
       assert.equal(fake.count, 4); assert.deepEqual(content(await page.evaluate(() => snap())), content(before));
     } finally { await app.close(); await fake.close(); }

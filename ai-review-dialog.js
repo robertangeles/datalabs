@@ -138,11 +138,12 @@ globalThis.openAiReviewDialog.reasons = ({ why, gaps, question, missing }, text)
   if (question) add(block, 'h4', 'One question before I propose changes');
   else { block.open = true; add(block, 'summary', 'Why this design'); }
   add(block, 'small', 'AI-generated, unverified');
-  const entry = (parent, { line, reason }) => {
+  const entry = (parent, { line, reason, unverified }) => {
     const row = add(parent, parent === block ? 'p' : 'li');
     add(row, 'strong', reason);
     const decision = /^your decision:/i.test(reason);
-    if (!decision || line) add(row, 'small', line ? 'From the document' : 'Assumption').style.display = 'block';
+    const label = line ? (decision ? 'AI-suggested context' : 'AI-suggested source') : (unverified ? 'No source cited. Check against the document.' : 'Assumption');
+    if (!decision || line) add(row, 'small', label).style.display = 'block';
     if (line) add(row, 'span', `“${lines[line - 1].replace(/^\s*[-*+]\s+/, '')}” · Line ${line}`).style.color = 'var(--muted,inherit)';
   };
   for (const item of why) entry(block, item);
@@ -151,7 +152,7 @@ globalThis.openAiReviewDialog.reasons = ({ why, gaps, question, missing }, text)
     const list = add(block, 'ul');
     for (const item of gaps) entry(list, item);
   }
-  if (missing.length) add(block, 'small', `Not used from the document: lines ${missing.join(', ')}`).style.color = 'var(--muted,inherit)';
+  if (missing.length) add(block, 'small', `Not cited from the document: lines ${missing.join(', ')}`).style.color = 'var(--muted,inherit)';
   if (question) add(add(block, 'p'), 'strong', question);
   return block;
 };
