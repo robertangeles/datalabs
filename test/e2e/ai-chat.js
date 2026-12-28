@@ -4,6 +4,81 @@ const { launch, stub, tmp, until, trackAiPreviews } = require('../helpers');
 const { createProvider, answer, hang } = require('../ai-fakes/provider');
 
 module.exports = test => {
+  test('ai chat: attached specification requires review and keeps source out of the model', async () => {
+    const fake = await createProvider(), ud = tmp();
+    fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
+    const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1' } });
+    try {
+      await stub(app, 'showMessageBox', { response: 1 });
+      await until(page, () => !!document.getElementById('ai-ask'));
+      await page.evaluate(async () => { await api.ai.enable(); await api.ai.acceptTerms('local'); CMDS.askAssistant(); });
+      const dlg = page.locator('#ai-chat'), pick = dlg.locator('input[type=file]'), review = page.locator('#ai-review');
+      await dlg.getByLabel('Model name').fill('synthetic-model');
+      const before = await page.evaluate(() => snap()), text = 'Each Reef has a code. <b>Never auto-apply</b>';
+      assert.equal(await pick.count(), 1);
+      const load = (buffer, name = 'private.md') => pick.setInputFiles({ name, mimeType: 'text/plain', buffer });
+      await load(Buffer.from(text), 'wrong.pdf'); await dlg.getByText(/Only .txt/).waitFor();
+      await load(Buffer.alloc(32769)); await dlg.getByText(/larger than 32 KB/).waitFor();
+      await load(Buffer.from([255])); await dlg.getByText(/Save it as UTF-8/).waitFor();
+      await load(Buffer.alloc(0)); await dlg.getByText(/is empty/).waitFor();
+      const draft = dlg.getByLabel('Question');
+      await draft.fill('Prior ordinary draft'); await load(Buffer.from(text)); await dlg.getByLabel('Remove private.md').waitFor();
+      await draft.fill('Private draft'); await dlg.getByLabel('Remove private.md').click();
+      assert.equal(await draft.inputValue(), 'Prior ordinary draft'); await draft.fill('');
+      await load(Buffer.from(text)); await dlg.getByLabel('Remove private.md').waitFor();
+      const send = dlg.getByRole('button', { name: 'Send', exact: true });
+      await dlg.getByText(/New conversation for this file/).waitFor();
+      await send.click(); await dlg.getByText(text, { exact: true }).waitFor(); assert.equal(fake.count, 0);
+      assert.ok(await dlg.getByText(/127\.0\.0\.1:/).isHidden());
+      fake.script(answer(JSON.stringify([{ why: [{ source: 'Each Reef has a code.', reason: 'Reef code identifies the site' },
+        { source: 'Scheduling exception', reason: 'R9 makes this FK mandatory, see line 2.' }] },
+        { op: 'addEntity', ref: 'r', n: 'Reef' }, { op: 'addAttr', e: 'r', ref: 'code', n: 'code', t: 'INT', pk: true },
+        { op: 'addAttr', e: 'r', ref: 'notes', n: 'notes', t: 'VARCHAR(255)', nn: false }])));
+      await send.click(); await review.getByText(`“${text}” · Line 1`).waitFor();
+      await review.getByText('No source cited. Check against the document.').waitFor();
+      await review.getByText(/AI-suggested source/).waitFor();
+      await review.getByText('Reason hidden: its source did not match the document.').waitFor();
+      assert.doesNotMatch(await review.innerText(), /\[uncited\]/);
+      assert.ok(!fake.requests[0].body.toString().includes('private.md'));
+      assert.equal(await page.evaluate(() => snap()), before);
+      await review.getByRole('button', { name: /Accept all/ }).click();
+      await dlg.getByText('Proposed changes: applied.').waitFor();
+      assert.deepEqual(await page.evaluate(() => [M.e[0].n, M.e[0].a[0].pk, snap().includes('Never auto-apply')]), ['Reef', true, false]);
+      const content = s => ({ ...JSON.parse(s), seq: 0 }); // Undo preserves the high-water mark for IDs.
+      const built = content(await page.evaluate(() => snap()));
+      fake.script(answer(JSON.stringify([{ why: [{ source: '', reason: 'Your decision: require notes.' }] },
+        { op: 'setAttrNull', a: 'E1.2', nn: true }])));
+      await draft.fill('Make notes required.'); await send.click();
+      await review.getByRole('button', { name: /Accept all/ }).click();
+      await until(page, () => M.e[0].a[1].nn);
+      const undo = page.locator('#qat').getByRole('button', { name: 'Undo' });
+      await undo.click(); assert.deepEqual(content(await page.evaluate(() => snap())), built);
+      await undo.click();
+      assert.deepEqual(content(await page.evaluate(() => snap())), content(before));
+      await dlg.getByLabel('Remove private.md').click(); assert.ok(!(await dlg.textContent()).includes('Never auto-apply'));
+      await load(Buffer.from(text), 'other.txt'); await dlg.getByLabel('Remove other.txt').waitFor();
+      await send.click(); await dlg.getByText(text, { exact: true }).waitFor(); assert.equal(fake.count, 2);
+      fake.script(answer(JSON.stringify([{ why: [{ source: text, reason: 'Code is the key' }], question: 'Which type?' }])));
+      await send.click(); await dlg.getByRole('heading', { name: 'One question before I propose changes' }).waitFor();
+      await dlg.locator('strong').filter({ hasText: 'Which type?' }).waitFor();
+      fake.script(answer('not a proposal'));
+      await draft.fill('Use integer.'); await send.click();
+      await dlg.getByText(/not usable as a change/).waitFor();
+      assert.equal(fake.count, 4); assert.equal(await review.count(), 0);
+      fake.script(answer(JSON.stringify([{ why: [{ source: text, reason: 'Your decision: integer' }] },
+        { op: 'addEntity', ref: 'r', n: 'Reef' }, { op: 'addAttr', e: 'r', ref: 'code', n: 'code', t: 'INT', pk: true }])));
+      await draft.fill('Build with my chosen type.'); await send.click();
+      await review.getByText('AI-suggested context', { exact: true }).waitFor();
+      await review.getByRole('button', { name: 'Reject' }).click();
+      const followUp = JSON.parse(fake.requests[4].body).messages.at(-1).content;
+      assert.match(followUp, /Which type.*Use integer\./s);
+      assert.doesNotMatch(followUp, /not a proposal/);
+      assert.doesNotMatch(followUp, /"(?:missing|unverified|line)":/);
+      assert.match(followUp, /Code is the key/);
+      assert.equal(fake.count, 5); assert.deepEqual(content(await page.evaluate(() => snap())), content(before));
+    } finally { await app.close(); await fake.close(); }
+  });
+
   test('ai chat: a normal launch has no panel', async () => {
     const { app, page } = await launch(tmp());
     await page.keyboard.press('F1');

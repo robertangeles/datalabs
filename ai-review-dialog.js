@@ -1,5 +1,5 @@
 // The review of a proposed change: draws main's diff rows as text. No claim, model change or undo here; ai-chat.js does those.
-globalThis.openAiReviewDialog = function (host, { groups, provider, omitted }, { onAccept, onReject }) {
+globalThis.openAiReviewDialog = function (host, { groups, provider, omitted, trace, sourceText }, { onAccept, onReject }) {
   const doc = host.ownerDocument;
   const add = (parent, tag, text = '', className = '') => {
     const node = doc.createElement(tag);
@@ -49,6 +49,7 @@ globalThis.openAiReviewDialog = function (host, { groups, provider, omitted }, {
   const source = `AI-generated, unverified${provider ? ` · ${name(provider)}` : ''}`;
   diff.setAttribute('aria-label', source);
   add(diff, 'p', source);
+  if (trace) diff.append(globalThis.openAiReviewDialog.reasons(trace, sourceText));
   if (omitted) add(diff, 'p', `Not included: ${name(omitted)}`);
   for (const [i, { risk, label, rows }] of rowsByRisk.entries()) {
     if (!rows.length) continue;
@@ -56,7 +57,7 @@ globalThis.openAiReviewDialog = function (host, { groups, provider, omitted }, {
     const table = add(diff, 'table');
     table.id = `ai-review-group-${i}`;
     fold.setAttribute('aria-controls', table.id);
-    table.hidden = total > 20 && i > 1;
+    table.hidden = !trace && total > 20 && i > 1;
     const reflect = () => fold.setAttribute('aria-expanded', String(!table.hidden));
     reflect();
     fold.addEventListener('click', () => { table.hidden = !table.hidden; reflect(); });
@@ -129,4 +130,37 @@ globalThis.openAiReviewDialog = function (host, { groups, provider, omitted }, {
   dialog.showModal();
   counts.focus();
   return dialog;
+};
+// The chat and modal quote the same approved source, never assistant-supplied excerpts.
+globalThis.openAiReviewDialog.reasons = ({ why, gaps, question, missing, replacedWhy, replacedGaps, noRelationship }, text) => {
+  const lines = text.split(/\r\n?|\n/), block = document.createElement(question ? 'section' : 'details');
+  const add = (parent, tag, value = '') => parent.appendChild(Object.assign(document.createElement(tag), { textContent: value }));
+  block.style.cssText = 'overflow-wrap:anywhere;user-select:text';
+  if (question) add(block, 'h4', 'One question before I propose changes');
+  else { block.open = true; add(block, 'summary', 'Why this design'); }
+  add(block, 'small', 'AI-generated, unverified');
+  if (noRelationship) add(block, 'p', 'No relationship has been added to this model. The document describes a requirement, not an applied change.');
+  const entry = (parent, { line, manyLine, reason, unverified }) => {
+    const row = add(parent, parent === block ? 'p' : 'li');
+    add(row, 'strong', reason);
+    const decision = /^your decision:/i.test(reason);
+    const label = line ? (decision ? 'AI-suggested context' : 'AI-suggested source') : (unverified ? 'No source cited. Check against the document.' : 'Assumption');
+    if (!decision || line) add(row, 'small', label).style.display = 'block';
+    for (const n of new Set([line, manyLine])) if (n) {
+      const quote = add(row, 'span', `“${lines[n - 1].replace(/^\s*[-*+]\s+/, '')}” · Line ${n}`);
+      quote.style.color = 'var(--muted,inherit)'; quote.style.display = 'block';
+    }
+  };
+  const notice = 'Reason hidden: the app shows the saved relationship instead.';
+  for (const item of why) entry(block, item);
+  if (replacedWhy) add(block, 'p', notice);
+  if (gaps.length || replacedGaps) {
+    add(block, 'h4', 'Not added to the model');
+    const list = add(block, 'ul');
+    for (const item of gaps) entry(list, item);
+    if (replacedGaps) add(list, 'li', notice);
+  }
+  if (missing.length) add(block, 'small', `Not cited from the document: lines ${missing.join(', ')}`).style.color = 'var(--muted,inherit)';
+  if (question) add(add(block, 'p'), 'strong', question);
+  return block;
 };

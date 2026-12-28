@@ -15,10 +15,10 @@ const selectableModel = model => typeof model === 'string' && model.length <= 64
   (simpleModel(model) || /^[\w-][\w.-]*\/[\w-][\w.:-]*$/.test(model) && !model.includes('..') && !/[^\w.:/-]/.test(model)) && redactQuestion(model) === model;
 
 function requester(build, validModel = simpleModel) {
-  return (payload, history, model, mode, question, target) => {
+  return (payload, history, model, mode, question, target, specification) => {
     if (!validModel(model)) throw new TypeError('Invalid model name');
     if (mode !== 'ask' && mode !== 'propose') throw new TypeError('Invalid assistant mode');
-    const instruction = instructionFor(mode, question, history, target);
+    const instruction = instructionFor(mode, question, history, target, specification);
     const messages = history.flatMap(({ question, answerText }) => [
       { role: 'user', content: checkedText(question) }, { role: 'assistant', content: checkedText(answerText) },
     ]);

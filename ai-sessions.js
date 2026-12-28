@@ -69,17 +69,18 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
   }
   const log = async row => { try { return (await audit.append({ v: 1, ts: new Date().toISOString(), app, ...row }))?.ok === true; } catch { return false; } };
   // Checks the reply off the main thread and keeps the result until one claim. Never asks the provider again.
-  async function review(s, { previewId, provider, modelName, job, modelHash, live, who = { provider, model: modelName } }, text, signal) {
+  async function review(s, { previewId, provider, modelName, job, lines, modelHash, live, who = { provider, model: modelName } }, text, signal) {
     let result;
-    try { result = await propose({ ...job, text, allowNotes: !!provider }, signal); } catch (e) { return { error: signal.aborted ? 'Cancelled.' : why(e.message) }; }
+    try { result = await propose({ ...job, text, lines, allowNotes: !!provider }, signal); } catch (e) { return { error: signal.aborted ? 'Cancelled.' : why(e.message) }; }
     if (signal.aborted) return { error: 'Cancelled.' };
     const { model, groups, counts, clarify, omitted } = result;
+    if (result.trace && !model) return { trace: result.trace };
     if (clarify || !model) return clarify ? { clarify } : { omitted };
     const proposalId = randomUUID();
     s.proposal = { proposalId, previewId, who, modelHash, model, live, job };
     const logged = await log({ event: 'proposal', req: previewId, ...who,
       changes: { add: counts.Additions, modify: counts.Changes + counts.Descriptions, rename: counts.Renames, delete: counts.Deletions } });
-    return signal.aborted ? { error: 'Cancelled.' } : { proposalId, groups, counts, ...(omitted && { omitted }), ...(!logged && { warning: AUDIT_WARNING }) };
+    return signal.aborted ? { error: 'Cancelled.' } : { proposalId, groups, counts, ...(result.trace && { trace: result.trace }), ...(omitted && { omitted }), ...(!logged && { warning: AUDIT_WARNING }) };
   }
   function cancel(docId) {
     admission.invalidate(docId);
@@ -89,7 +90,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
 
   return {
     // Only these fields are read. In particular overrideIds and excludeLaw are never taken from the request.
-    async preview(docId, { personality = '', model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed, descriptions: share, shareOnce, readLive, catalogValid }) {
+    async preview(docId, { personality = '', model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed, descriptions: share, shareOnce, readLive, catalogValid, spec }) {
       const s = session(docId);
       if (s.inflight) return { error: 'busy' };
       s.pending = s.proposal = s.unacknowledged = null;
@@ -102,6 +103,14 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         const proposing = mode === 'propose';
         if (proposing && namespace !== 'logical') return { error: 'Changes can be proposed only for the logical model.' };
         if (shareOnce !== undefined && (mode !== 'ask' || typeof shareOnce !== 'string' || !excludedIds?.has(shareOnce) || !readLive)) return { error: 'Choose an eligible excluded table to ask about once.' };
+        if (spec !== undefined) {
+          if (provider !== 'local' || !proposing || shareOnce || scope || share) return { error: 'Attachments require the local model and logical view.' };
+          const { text, thread, id } = spec;
+          if (typeof id !== 'string' || !id || typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > 32768 || !text.isWellFormed()
+            || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(text) || !Array.isArray(thread) || JSON.stringify(thread).length > 65536)
+            return { error: 'Invalid document or conversation too long. Attach a readable UTF-8 file up to 32 KB to start again.' };
+          if (redactQuestion(text) !== text) return { error: 'Not sent. Remove credential-like text from the document first.' };
+        }
         let expectedState;
         if (readLive) {
           const flight = s.inflight = new AbortController();
@@ -116,36 +125,46 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         if (descriptions.blocked !== undefined) return { error: `Not sent. Remove credential-like text from the description of ${descriptions.blocked} and send it again.` };
         if (shareOnce && !overridden.has(shareOnce)) return { error: 'This table cannot be included for this request.' };
         const exception = shareOnce && model.e.find(e => e.id === shareOnce).n;
-        const reason = dropReason(s, provider, sentIds, scope, share === true);
+        const reason = !spec && dropReason(s, provider, sentIds, scope, share === true);
         const logged = reason ? dropHistory(s, reason) : true;
         const modelOmitted = provider !== 'local' && mode === 'ask' && emptyCatalog;
-        const request = wire.request(`${modelOmitted ? '' : `${payload}\n\n`}${personality ? `Model Personality:\n\n${personality}\n\n` : ''}${question}`, s.history, modelName, mode, question, modelOmitted ? undefined : model.target);
+        // Document turns never enter ordinary history, including on a later hosted send.
+        const lines = spec?.text.split(/\r\n?|\n/);
+        const input = spec ? JSON.stringify({ document: lines.map((line, i) => [i + 1, line]), previous: JSON.parse(redactQuestion(JSON.stringify(spec.thread))), request: question }) : question;
+        const request = wire.request(`${modelOmitted ? '' : `${payload}\n\n`}${personality ? `Model Personality:\n\n${personality}\n\n` : ''}${input}`, spec ? [] : s.history, modelName, mode, question, modelOmitted ? undefined : model.target, !!spec);
         const { payload: body, bytes, estimatedTokens } = checkRequestBody(request.body, deniedNames);
         const doc = docPath(docId);
         const { previewId, localEndpoint, error } = admission.preview(docId, { provider, model: modelName, path: request.path, body, catalogValid, parse: (status, bodyText, key) => wire.parse(status, bodyText, key, mode),
-          meta: { ...(doc && { doc }), ...counts, turns: s.history.length, sw: { ...SW, text: descriptions.sent > 0 } } });
+          meta: { ...(doc && { doc }), ...counts, turns: spec ? spec.thread.length : s.history.length, sw: { ...SW, text: !!spec || descriptions.sent > 0 } } });
         if (!previewId) return { error };
+        if (spec && !/^127\.0\.0\.1:\d+$/.test(localEndpoint)) { admission.invalidate(docId); return { error: 'Attachments require a local server on this computer.' }; }
         const genericApply = /^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:build\s+the model|(?:add|apply|create|do|make|implement|build)\s+(?:it|this|that|them|those|all|(?:this|that|those|the|your|the suggested|your suggested) (?:changes?|recommendations?|suggestions?)|what you suggested|the changes? you suggested))(?:\s+(?:for me|to (?:the|my) model|please))*[.?!\s]*$/i.test(question.trim());
-        const latestAdvice = proposing ? s.history.at(-1)?.answerText : undefined;
-        const alternatives = proposing && genericApply && s.history.some(({ answerText }) =>
+        const latestAdvice = proposing && !spec ? s.history.at(-1)?.answerText : undefined;
+        const alternatives = proposing && !spec && genericApply && s.history.some(({ answerText }) =>
           /\b(?:alternatives?|choose one)\b/i.test(answerText) || (answerText.match(/\boption\s+[a-z\d]+[.:]/gi)?.length ?? 0) > 1);
-        s.pending = { previewId, provider, sentIds, question, modelName, expectedState,
+        s.pending = { previewId, provider, sentIds, question, modelName, expectedState, lines,
           shown: { personality: personality.length, bytes, objects: counts.n_sent, modelOmitted, descriptions: descriptions.sent, turns: s.history.length, ...(localEndpoint && { localEndpoint }), ...(shareOnce && { exception }) },
-          ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question, alternatives, latestAdvice } }) };
+          ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question, firstSpec: spec?.thread.length === 0, alternatives, latestAdvice } }) };
         // One-step send: only the destination and the model objects the user last sent, never more.
-        const approval = JSON.stringify([provider, modelName, localEndpoint ?? '', share === true, [...excludedIds ?? []].sort(), personality]);
+        const approval = JSON.stringify([provider, modelName, localEndpoint ?? '', share === true, [...excludedIds ?? []].sort(), personality, spec && hash([spec.id, spec.text])]);
         Object.assign(s.pending, { approval, proposing, disclosures, blank: emptyCatalog });
         if (request.proposalEnvelope) s.pending.job.proposalEnvelope = true;
+        if (spec && proposing) {
+          for (const text of [...spec.thread.map(t => t?.user), question]) {
+            const choice = typeof text === 'string' && /^\s*use (R\d+)(?:\s*[.!]|\s*$)/i.exec(text);
+            if (choice) s.pending.job.chosenRule = choice[1].toUpperCase();
+          }
+        }
         const ok = await logged;
         const warning = [mentionsExcluded && 'Your question mentions a name used by an excluded object. Check the preview before sending.',
           question !== typed && MASK_WARNING, !ok && AUDIT_WARNING].filter(Boolean).join(' ');
         const firstLocal = provider === 'local' && mode === 'ask' && !s.approved && !s.history.length && !personality && !share && !s.dropped && !shareOnce && !warning
           && emptyCatalog && !counts.n_sent && !unknown.length && !unclassified.count;
-        const approved = (provider === 'local' || modelOmitted || counts.n_sent > 0) && s.approved?.key === approval && !s.dropped && !shareOnce && !warning
+        const approved = (provider === 'local' || modelOmitted || counts.n_sent > 0) && s.approved?.key === approval && (spec || !s.dropped) && !shareOnce && !warning
           && (!s.approved.blank || emptyCatalog)
           && (!proposing || s.approved.proposing || (provider === 'local' && counts.n_sent > 0 && !share && !personality))
           && sentIds.isSubsetOf(s.approved.ids) && disclosures.isSubsetOf(s.approved.disclosures);
-        return { previewId, approved, firstLocal, modelOmitted, objects: counts.n_sent, body, bytes, ...(personality && { personality }), estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(shareOnce && { exception }), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
+        return { previewId, approved, firstLocal, modelOmitted, objects: counts.n_sent, body, bytes, ...(personality && { personality }), estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(shareOnce && { exception }), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(!spec && s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
       } catch (e) { return { error: SHOWN.has(e?.code) ? e.message : 'The request could not be prepared.' }; }
     },
     async send(docId, previewId, editorState, movedSince, progress) {
@@ -173,13 +192,17 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         // A proposal is not remembered as a turn: its aliases belong to this preview only.
         if (turn.job && typeof reply.answer === 'string') {
           const reviewed = await review(s, turn, reply.answer, flight.signal);
+          if (turn.lines && reviewed.error && !flight.signal.aborted) return { ...reviewed, specReplyRejected: true };
           return reply.warning && !reviewed.error ? { ...reviewed, warning: reply.warning } : reviewed;
         }
         if (typeof reply.answer === 'string') {
           s.unacknowledged = { previewId, before, answerText: reply.answer, question: turn.question, provider: turn.provider, sentIds: turn.sentIds };
         }
         return reply;
-      } finally { s.inflight = null; }
+      } finally {
+        if (turn.lines) admission.invalidate(docId);
+        s.inflight = null;
+      }
     },
     // A reply can finish in main and still be discarded before the renderer sees it.
     async acknowledge(docId, previewId, editorState) {
