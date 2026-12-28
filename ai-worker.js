@@ -171,6 +171,7 @@ function explain(ops, lines) {
   }
   const { why, gaps = [], question } = header;
   if (!Array.isArray(why) || !Array.isArray(gaps) || why.length + gaps.length > 500 || !(why.length || gaps.length || question)) throw new Error(NOT_JSON);
+  if (question || /^\s*(?:why|explain|what|how|which)\b/i.test(workerData.question)) ops.length = 0;
   const used = new Set();
   const names = new Map(workerData.baseModel.e.map(e => [e.id, e.n.toLowerCase()]));
   for (const o of ops) if (o?.op === 'addEntity' && typeof o.n === 'string') names.set(o.ref, o.n.toLowerCase());
@@ -182,8 +183,23 @@ function explain(ops, lines) {
   const chosen = selected?.length === 1 && linkRule(selected[0]);
   const many = chosen && lines.filter(s => linkRule(s)?.pair === chosen.pair &&
     new RegExp(`\\b${RegExp.escape(chosen.parent)}\\s+(?:may|can) have (?:zero or )?many ${RegExp.escape(chosen.child)}s?\\b`, 'i').test(s));
-  const cite = ({ source, reason }) => {
+  const [link] = links;
+  const resolved = chosen?.optional && links.length === 1 && link.optional && link.card === '1:N'
+    && `${link.child} ${link.parent}` === chosen.pair && /^\s*(?:why|explain)\b.*\b(?:relationship|link|foreign key|FK|bridge|assignment table)\b/i.test(workerData.question);
+  const decisionSource = reason => {
+    const line = lines.indexOf(selected[0]) + 1;
+    used.add(line);
+    if (many.length !== 1) return { line, reason };
+    const manyLine = lines.indexOf(many[0]) + 1;
+    used.add(manyLine);
+    return { line, manyLine, reason };
+  };
+  const cite = ({ source, reason }, replaceLink = false) => {
     if (typeof reason !== 'string' || !reason.trim() || reason.length > 2000) throw new Error(NOT_JSON);
+    // Unsupported and uncited claims still display their prose. Replace link claims before either fallback.
+    if (replaceLink && /\b(?:one-to-many|1:N|exactly one|mandatory|required|must|requires?|not null|non-nullable)\b/i.test(reason)
+        && (/\b(?:one-to-many|1:N|FK|foreign key|relationship|link|parent|assignment|bridge)\b/i.test(reason)
+          || reason.toLowerCase().includes(link.parent))) return null;
     // Catalog aliases (R1) and guessed line numbers can contradict even an exact quote.
     const prefix = /^your decision:/i.test(reason) ? 'Your decision: ' : '';
     const hidden = prefix + 'Reason hidden: its source did not match the document.';
@@ -194,9 +210,7 @@ function explain(ops, lines) {
         && /\b(?:optional|nullable|unassigned)\b/i.test(reason) && !/\b(?:required|mandatory|not null)\b/i.test(reason)
         && links.some(l => l.optional && l.card === '1:N' && `${l.child} ${l.parent}` === chosen.pair)
         && chosen.pair.split(' ').every(n => reason.toLowerCase().split(/\W+/).includes(n))) {
-      const line = lines.indexOf(selected[0]) + 1, manyLine = lines.indexOf(many[0]) + 1;
-      used.add(line); used.add(manyLine);
-      return { line, manyLine, reason };
+      return decisionSource(reason);
     }
     if (source === '' && !ids.length) return { line: 0, reason };
     if (typeof source !== 'string' || !source.trim()) return unsupported;
@@ -211,10 +225,14 @@ function explain(ops, lines) {
     used.add(line);
     return { line, reason };
   };
-  const trace = { why: why.map(cite), gaps: gaps.map(cite), question };
+  const trace = { why: why.map(item => cite(item, resolved)).filter(Boolean), gaps: gaps.map(item => cite(item)), question };
+  if (resolved) {
+    const { parent, child } = chosen;
+    const reason = `Your decision: zero or one ${parent} per ${child}. A nullable foreign key lets you leave ${parent} unassigned without a separate assignment table.`;
+    trace.why.unshift(decisionSource(reason + (many.length === 1 ? ' Only the one-to-many part of the other rule still applies.' : '')));
+  }
   trace.missing = lines.flatMap((s, i) => s.trim() && !/^\s*#{1,6}\s/.test(s) && !used.has(i + 1) ? [i + 1] : []);
   if (question && typeof question !== 'string') throw new Error(NOT_JSON);
-  if (question || /^\s*(?:why|explain|what|how|which)\b/i.test(workerData.question)) ops.length = 0;
   if (ops.some(o => !['addEntity', 'addAttr', 'addRel', 'setAttrType', 'setAttrNull'].includes(o.op) || 'd' in o)) throw new Error(NOT_JSON);
   return { trace };
 }

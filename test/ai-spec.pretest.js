@@ -101,6 +101,31 @@ test('Why: ground a combined decision in the chosen exception and the separate m
   assert.equal(trace.why[0].line, 3); assert.equal(trace.why[0].manyLine, 2);
   assert.equal(trace.why[1].line, 0); assert.deepEqual(trace.missing, [1]);
 });
+test('Why uses the accepted parent minimum even when an uncited bridge argument contradicts it', async () => {
+  const many = 'R3. A Kiln may have zero or many Firings. Each Firing must reference exactly one Kiln via kiln_id.';
+  const exception = 'R4. Scheduling exception: a Firing may have no Kiln assigned.';
+  const key = 'R2. Firing has firing_id INTEGER primary key.';
+  for (const opt of [true, false]) {
+    const base = { ...model, e: ['Kiln', 'Firing'].map(id => ({ id, n: id, a: [{ id: id+'k', n: id+'_id', t: 'INT', pk: true }] })),
+      r: [{ id: 'kf', p: 'Kiln', c: 'Firing', opt, card: '1:N' }] };
+    syncFks(base); syncConcepts(base); syncPhysical(base);
+    const mandatory = 'Exactly one kiln per firing is a single FK; a bridge would permit several kilns and add a join.';
+    const { api, preview } = setup([{ why: [
+      { source: many, reason: mandatory }, { source: '', reason: mandatory },
+      { source: key, reason: 'firing_id identifies each firing alone.' },
+      ...(opt ? [{ source: exception, reason: 'Nullable kiln_id on Firing records unassigned firings.' }] : [])] }]);
+    const p = await preview({ model: base, question: 'Why did you choose this relationship rather than a separate assignment table?',
+      spec: { ...spec, text: [key, many, exception].join('\n'), thread: [{ user: opt ? 'Use R4. Allow unassigned firings.' : 'Use R3.' }] } });
+    const { trace, proposalId } = await api.send('doc', p.previewId);
+    assert.ok(!proposalId); assert.ok(trace.why.some(w => w.line === 1));
+    const reasons = trace.why.map(w => w.reason).join('\n');
+    if (opt) {
+      assert.doesNotMatch(reasons, /exactly one|mandatory/i);
+      assert.ok(trace.why.some(w => w.line === 3 && /zero or one kiln per firing/i.test(w.reason)));
+      assert.match(reasons, /bridge|assignment table/i);
+    } else assert.deepEqual(trace.why[0], { line: 2, reason: mandatory });
+  }
+});
 test('no hosted, malformed, empty, binary or oversized specification', async () => {
   const { preview } = setup();
   assert.ok((await preview({ provider: 'openai' })).error);
