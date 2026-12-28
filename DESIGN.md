@@ -2,6 +2,9 @@
 
 ## Assistant conversation
 
+- Review lists and counts only what the person can judge. Internal counters and ids are never a row.
+- A new outcome line stays fully visible above the status line.
+
 - Acting on advice is typed, never a button or a mode.
 - The question box is at least five lines tall (105px), less on very short windows. Longer drafts scroll inside it.
 - One box. Enter sends, Shift+Enter adds a line. The message shows in the thread at once; if it gets no answer it goes back in the box.

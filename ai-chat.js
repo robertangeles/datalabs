@@ -475,6 +475,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
         if (ok || text.startsWith('Rejected')) advice.delete(doc);
         if (!dlg.open) return toast(text);
         show('idle', text);
+        outcome.scrollIntoView({ block: 'nearest' }); // the status line just took height from the thread
       });
   }
   const applied = 'Changes applied. One Undo restores the model.';

@@ -17,7 +17,7 @@ globalThis.openAiReviewDialog = function (host, { groups, provider, omitted, tra
   const name = text => String(text).replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060\u2066-\u2069\ufeff]/g, escape);
   const value = (v, description) => v === undefined ? '—' : description && typeof v === 'string'
     ? v.split(/\r\n?|\n/).map(name).join('\n') : name(typeof v === 'object' ? JSON.stringify(v) : v);
-  const kinds = { e: 'entity', a: 'attribute', r: 'relationship', idx: 'index', ak: 'alternate key', seq: 'numbering' };
+  const kinds = { e: 'entity', a: 'attribute', r: 'relationship', idx: 'index', ak: 'alternate key' };
   const fields = { t: 'type', pk: 'primary key', nn: 'not null', ident: 'identifying', card: 'cardinality', opt: 'optional', copt: 'child optional', cd: 'child cardinality', d: 'description' };
   // Accept installs every property of an added object, so each one is shown.
   const added = (item, title) => [name(title), ...Object.entries(fields).filter(([key]) => item[key] !== undefined)
@@ -25,7 +25,8 @@ globalThis.openAiReviewDialog = function (host, { groups, provider, omitted, tra
   const order = ['deletion', 'rename', 'change', 'addition', 'description'];
   const rowsByRisk = order.map(risk => {
     const label = risk[0].toUpperCase() + risk.slice(1) + 's';
-    return { risk, label, rows: groups.find(g => g.label === label)?.rows ?? [] };
+    // /seq/ rows are internal numbering counters: Accept installs them, the person has nothing to check.
+    return { risk, label, rows: (groups.find(g => g.label === label)?.rows ?? []).filter(row => !row.path.startsWith('/seq/')) };
   });
   // Entity/index/key rows may omit entityId; their path still identifies the owner.
   const entityKey = row => row.path.startsWith('/e/') ? row.path.split('/')[2] : row.entityId?.replaceAll('~', '~0').replaceAll('/', '~1');
@@ -64,10 +65,10 @@ globalThis.openAiReviewDialog = function (host, { groups, provider, omitted, tra
     for (const title of ['Object', 'Before', 'After']) add(header, 'th', title).scope = 'col';
     const entities = new Map();
     for (const row of rows) {
-      const [, collection, id, field, , attrField] = row.path.split('/');
+      const [, , , field, , attrField] = row.path.split('/');
       const key = entityKey(row);
       if (!entities.has(key)) entities.set(key, []);
-      entities.get(key).push({ row, field: row.kind === 'a' ? attrField : field ?? (collection === 'seq' ? id : undefined) });
+      entities.get(key).push({ row, field: row.kind === 'a' ? attrField : field });
     }
     for (const [key, entityRows] of entities) {
       const body = add(table, 'tbody');

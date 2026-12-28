@@ -592,6 +592,12 @@ module.exports = test => {
       await page.keyboard.press('Enter');
       const rejectFocus = await dismissalFocus('Reject');
       await says('Rejected. Your model has not changed.');
+      // The record in the thread is not cut off by the status line under it.
+      assert.ok(await dlg.getByText('Proposed changes: rejected.').last().evaluate(p => {
+        const line = p.getBoundingClientRect(), pane = p.closest('.ai-chat-content').getBoundingClientRect();
+        return line.top >= pane.top - 1 && line.bottom <= pane.bottom + 1;
+      }), 'the rejection line is fully visible');
+      if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-rejected-${width}.png` });
       for (let i = 0; i < 100 && rows().length === logged; i++) await page.waitForTimeout(50);
       const added = rows().slice(logged);
       assert.deepStrictEqual(added.map(r => [r.event, r.provider, r.model]), [['rejected', 'local', 'synthetic-model']]);
@@ -633,6 +639,15 @@ module.exports = test => {
       { onAccept() {}, onReject() {} }));
       assert.strictEqual(await review.locator('tr.lvl3 td').last().textContent(),
         'region\ntype: INT\nprimary key: true\nnot null: true\ndescription: Sales area');
+
+      // Internal numbering counters are not shown or counted; a real change beside them is.
+      await page.evaluate(() => { document.getElementById('ai-review').remove(); globalThis.openAiReviewDialog(document.body, { groups: [{ label: 'Changes', rows: [
+        { path: '/seq/e', kind: 'seq', before: 2, after: 3 }, { path: '/seq/r', kind: 'seq', before: 0, after: 1 },
+        { path: '/e/t1/a/c1/t', kind: 'a', name: 'order_id', entityName: 'Orders', before: 'INT', after: 'BIGINT' }] }] },
+      { onAccept() {}, onReject() {} }); });
+      assert.match(await review.locator('#ai-review-counts').textContent(), / 1 change ·/);
+      assert.strictEqual(await review.locator('tr.lvl3').count(), 1);
+      assert.doesNotMatch(await review.textContent(), /numbering/);
     } finally { await app.close(); await fake.close(); }
   });
 
