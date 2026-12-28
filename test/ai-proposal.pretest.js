@@ -93,6 +93,34 @@ test('addAttr and edits resolve earlier same-list refs, without adding aliases',
   assert.throws(() => applyOps({ ...input, model: after, ops: [ops.at(-1)] }), /reference/);
 });
 
+const district = { op: 'addEntity', ref: 'NewDistrict', n: 'District' };
+const districtKey = { op: 'addAttr', e: 'District', ref: 'NewDistrictDistrictId', n: 'district_id', t: 'INTEGER', pk: true };
+
+test('a new entity key can refer to its unique name instead of its same-list ref', () => {
+  const input = fixture(), before = structuredClone(input.model);
+  const after = applyOps({ ...input, ops: [district, districtKey] });
+  assert.deepEqual(after.e.at(-1), {
+    id: 'new-1', n: 'District', x: 0, y: 0, a: [{ id: 'new-2', n: 'district_id', t: 'INTEGER', pk: true }],
+  });
+  assert.deepEqual(input.model, before);
+});
+
+test('a name cannot stand in for an existing, ambiguous, forward or reserved reference', () => {
+  for (const ops of [
+    [{ ...districtKey, e: 'Excluded' }],
+    [{ ...district, n: 'Excluded' }, { ...districtKey, e: 'Excluded' }],
+    [district, { ...district, ref: 'OtherDistrict' }, districtKey],
+    [districtKey, district],
+    [district, { ...districtKey, e: 'district' }],
+    [{ ...district, n: 'E99' }, { ...districtKey, e: 'E99' }],
+    [{ ...district, n: 'new-1' }, { ...districtKey, e: 'new-1' }],
+    [{ ...district, n: 'Customer' }, { ...districtKey, e: 'Customer' }, { op: 'delEntity', e: 'NewDistrict' }],
+    [district, { op: 'delEntity', e: 'District' }],
+    [district, { ...districtKey, e: 'NewDistrict' }, { ...district, n: 'NewDistrictDistrictId', ref: 'Other' },
+      { ...districtKey, e: 'NewDistrictDistrictId', ref: 'OtherKey' }],
+  ]) assert.throws(() => applyOps({ ...fixture(), ops }), /unknown or invalid reference/);
+});
+
 test('addRel resolves alias and same-list endpoints without materializing FKs', () => {
   const input = fixture();
   const ops = [
