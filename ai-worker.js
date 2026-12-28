@@ -184,8 +184,10 @@ if (isMainThread) module.exports = { propose, NOT_JSON, KEY_LOST, KEPT, FK_RENAM
 else {
   try {
     requireLogical(workerData);
-    const { baseModel, text, aliasMap } = workerData;
-    let ops = text === undefined ? workerData.ops : parseOps(unfence(text));
+    const { baseModel, text, aliasMap, proposalEnvelope } = workerData;
+    const parsed = text === undefined ? workerData.ops : parseOps(proposalEnvelope ? text : unfence(text));
+    if (proposalEnvelope && (!Array.isArray(parsed?.operations) || Object.keys(parsed).length !== 1)) throw new Error(NOT_JSON);
+    let ops = proposalEnvelope ? parsed.operations : parsed;
     if (Array.isArray(ops) && jsonBytes(ops) > OPS_MAX) throw new Error('Proposal JSON exceeds 2 MB.');
     const guidance = workerData.lines && explain(ops, workerData.lines);
     if (guidance && !ops.length) { parentPort.postMessage({ ok: true, reply: guidance }); return; }

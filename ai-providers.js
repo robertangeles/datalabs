@@ -1,6 +1,6 @@
 // The caller assembles the current user turn and owns transport and the active credential.
 const { redact, redactQuestion } = require('./ai-redact');
-const { instructionFor, PROPOSAL_FORMAT } = require('./ai-payload');
+const { instructionFor, PROPOSAL_FORMAT, OPENAI_PROPOSE, OPENAI_PROPOSAL_FORMAT } = require('./ai-payload');
 function checkedText(value) {
   if (typeof value !== 'string') throw new TypeError('Expected text in the user turn or history');
   return value;
@@ -82,6 +82,8 @@ const completion = (path, local) => requester((model, instruction, messages, mod
   // Only launchers for servers that support array schemas should set this capability.
   ...(local && mode === 'propose' && process.env.ARCHOS_AI_LOCAL_JSON_SCHEMA === '1' && { response_format: PROPOSAL_FORMAT }),
 }), selectableModel);
+const chatRequest = (model, instruction, messages, extra) => jsonRequest('/v1/chat/completions',
+  { model, stream: false, messages: [{ role: 'system', content: instruction }, ...messages], ...extra });
 const WIRES = {
   anthropic: {
     request: requester((model, system, messages) => jsonRequest('/v1/messages',
@@ -92,8 +94,7 @@ const WIRES = {
     }),
   },
   chat: {
-    request: requester((model, instruction, messages) => jsonRequest('/v1/chat/completions',
-      { model, stream: false, messages: [{ role: 'system', content: instruction }, ...messages] })),
+    request: requester((model, instruction, messages) => chatRequest(model, instruction, messages)),
     parse: parser(data => {
       const choice = list(data?.choices)[0], message = choice?.message;
       if (hasText(message?.refusal)) return reply(message.refusal);
@@ -117,6 +118,13 @@ const WIRES = {
 for (const [id, path] of [['local', '/v1/chat/completions'], ['openrouter', '/api/v1/chat/completions']]) {
   WIRES[id] = { request: completion(path, id === 'local'), parse: WIRES.chat.parse };
 }
+WIRES.openai = { parse: WIRES.chat.parse, request: requester((model, instruction, messages, mode) => {
+  // shortcut: only the documented model family; add capability data when more models need JSON mode.
+  const proposalEnvelope = mode === 'propose' && /^gpt-4\.1-mini(?:-2025-04-14)?$/.test(model);
+  return proposalEnvelope
+    ? { ...chatRequest(model, OPENAI_PROPOSE, messages, { response_format: OPENAI_PROPOSAL_FORMAT }), proposalEnvelope }
+    : chatRequest(model, instruction, messages);
+}) };
 
 const hostedTarget = (wire, host, path, auth) => Object.freeze({ wire, host, port: 443, path, auth, enabled: true });
 
@@ -124,7 +132,7 @@ const hostedTarget = (wire, host, path, auth) => Object.freeze({ wire, host, por
 const TARGETS = Object.freeze({
   __proto__: null,
   anthropic: hostedTarget('anthropic', 'api.anthropic.com', '/v1/messages', 'bearer'),
-  openai: hostedTarget('chat', 'api.openai.com', '/v1/chat/completions', 'bearer'),
+  openai: hostedTarget('openai', 'api.openai.com', '/v1/chat/completions', 'bearer'),
   google: hostedTarget('gemini', 'generativelanguage.googleapis.com', '/v1beta/models/{model}:generateContent', 'x-goog-api-key'),
   xai: hostedTarget('chat', 'api.x.ai', '/v1/chat/completions', 'bearer'),
   openrouter: hostedTarget('openrouter', 'openrouter.ai', '/api/v1/chat/completions', 'bearer'),

@@ -53,6 +53,19 @@ test('provider clarification never builds a candidate or mixes with operations',
   assert.equal(proposal.model.e[0].n, 'Changed');
 });
 
+test('wrapped provider operations still honor numbered selection and omissions', async () => {
+  const job = { ...preview(), proposalEnvelope: true, allowNotes: true,
+    question: 'Apply C1 and C2', latestAdvice: 'C1: Rename Source.\nC2: Update relationship verb phrases.' };
+  const omitted = 'C2: Relationship verb phrases are not supported.';
+  const rename = { op: 'renameEntity', e: 'E1', n: 'Changed', item: 'C1' };
+  const run = operations => propose({ ...job, text: JSON.stringify({ operations }) });
+  const result = await run([{ omitted }, rename]);
+  assert.equal(result.omitted, omitted);
+  assert.equal(result.model.e[0].n, 'Changed');
+  assert.equal(result.model.e[0].pn, 'Source');
+  await assert.rejects(run([{ ...rename, item: 'C3' }]), /unselected recommendation/);
+});
+
 test('a bad operation or reference rejects the whole job', async () => {
   const job = preview(), before = structuredClone(job.baseModel);
   const ops = [{ op: 'renameEntity', e: 'E1', n: 'Changed' }];
