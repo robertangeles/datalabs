@@ -120,10 +120,12 @@ function parseOps(text) {
 }
 
 // Only cite an explicit child-to-parent rule. Unknown wording stays uncited.
-function linkRule(s) {
+function linkRule(s, wholeClause = false) {
   const m = /\b(\w+)\s+(must (?:reference|belong to|have)|(?:belongs to|references) exactly one|requires?|(?:may|can) (?:have no|reference zero or one)|may be saved with no)\s+(?:exactly one |one |a |an )?(\w+)/i.exec(s);
   if (!m) return;
   const [, child, verb, parent] = m;
+  if (wholeClause && (!/^(?:an? |each |every |the )?$/i.test(s.slice(0, m.index)) ||
+      !/^(?: assigned| via \w+| through an? (?:optional |required )?\w+ foreign key)?$/i.test(s.slice(m.index + m[0].length)))) return;
   const subject = /saved with no$/i.test(verb) ? child.replace(/s$/, '') : child;
   return { child: subject, parent, optional: /(?: no|zero or one)$/i.test(verb), pair: `${subject} ${parent}`.toLowerCase() };
 }
@@ -186,14 +188,20 @@ function explain(ops, lines) {
   const chosen = selected?.length === 1 && linkRule(selected[0]);
   function manyRules(parent, child) {
     const plural = /[bcdfghjklmnpqrstvwxyz]y$/i.test(child) ? child.slice(0, -1) + 'ies' : child + 's';
-    // Start at an affirmative clause, not inside “No Reservoir can have many Gauges”.
-    const subject = String.raw`(?:^\s*(?:[-*+]\s+)?(?:R\d+\b[.:)-]?)?|[.;])\s*(?:an? |each |every |the )?`;
-    const pattern = new RegExp(`${subject}${RegExp.escape(parent)}\\s+(?:may|can) (?:have|be used on) (?:zero or )?many (?:${RegExp.escape(child)}|${RegExp.escape(plural)})\\b(?![^.;!]*[?？])`, 'i');
-    return lines.filter(s => pattern.test(s));
+    // We quote the entire line. Only accept a complete count and known companion
+    // clauses; an arbitrary prefix or suffix can withdraw or qualify the claim.
+    const subject = '^(?:an? |each |every |the )?';
+    const count = new RegExp(`${subject}${RegExp.escape(parent)}\\s+(?:may|can) (?:have|be used on) (?:zero or )?many (?:${RegExp.escape(child)}|${RegExp.escape(plural)})$`, 'i');
+    const pair = `${child} ${parent}`.toLowerCase();
+    return lines.filter(s => {
+      const clauses = s.replace(/^\s*(?:[-*+]\s+)?(?:R\d+\b[.:)-]?)?/i, '').trim().replace(/[.;!]$/, '').split(/[.;]/).map(c => c.trim());
+      return clauses.some(c => count.test(c)) && clauses.every(c => count.test(c) ||
+        /^No assignment history is needed$/i.test(c) || linkRule(c, true)?.pair === pair);
+    });
   }
   const many = chosen && manyRules(chosen.parent, chosen.child);
   // Read-only answers describe saved links, not a provider's guess at the user's choice.
-  const rules = lines.map(linkRule);
+  const rules = lines.map(s => linkRule(s));
   const visible = new Set(workerData.aliasMap.values());
   const saved = ops.length ? [] : links.filter(l => visible.has(l.id));
   const decisions = new Set();
@@ -383,7 +391,10 @@ function explain(ops, lines) {
       const fact = entry(line, (decision ? 'Your decision: ' : '') + detail.join('\n'));
       if (manyLine && line && manyLine !== line) {
         fact.manyLine = manyLine;
-        fact.reason += '\nOnly the one-to-many part of the other rule still applies.';
+        const other = rules[manyLine - 1];
+        if (decision && other?.pair === pair && other.optional !== chosen.optional) {
+          fact.reason += '\nOnly the one-to-many part of the other rule still applies.';
+        }
       }
       relationships.push(fact);
       if (!manyLine || !line) relationships.push(entry(manyLine, count));

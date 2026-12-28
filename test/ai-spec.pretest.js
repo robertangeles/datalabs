@@ -101,6 +101,7 @@ test('Why: ground a combined decision in the chosen exception and the separate m
   const p = await preview({ model, question: 'Why this relationship?', spec: { ...spec, text, thread: [{ user: 'Use R4. Allow unassigned firings.' }] } });
   const { trace } = await api.send('doc', p.previewId);
   assert.equal(trace.why[0].line, 3); assert.equal(trace.why[0].manyLine, 2);
+  assert.match(trace.why[0].reason, /Only the one-to-many part/);
   assert.equal(trace.why[1].line, 0); assert.deepEqual(trace.missing, [1]);
 });
 test('Why uses the accepted parent minimum even when an uncited bridge argument contradicts it', async () => {
@@ -293,18 +294,25 @@ test('Review and Why preserve entity names and cite only matching facts', async 
   assert.ok(review.trace.why.some(w => w.line === 1 && w.reason.includes('Aisle.pier_id: INTEGER')));
 });
 
-for (const [child, rule, cited] of [
+for (const [child, rule, cited, separate] of [
   ['Category', 'An Aisle can have many Categories.', true],
   ['Policy', 'Each Aisle may have zero or many Policies.', true],
   ['Policy', 'Each Aisle can have many Policies? No. Each Aisle can have at most one Policy.', false],
   ['Policy', 'Each Aisle can have many Policies per year?', false],
+  ['Policy', 'Each Aisle can have many Policies.', true, true],
+  ['Policy', 'Each Aisle can have many Policies; is that correct? No. Each Aisle can have at most one Policy.', false, true],
+  ['Policy', 'Withdrawn draft; Each Aisle can have many Policies. Current rule: each Aisle can have at most one Policy.', false, true],
+  ['Policy', 'Each Aisle can have many Policies. Correction: only one Policy is allowed.', false, true],
+  ['Policy', 'Each Aisle can have many Policies — superseded.', false, true],
+  ['Policy', 'Old proposal. Each Aisle can have many Policies.', false, true],
   ['Tray', 'An Aisle can have many Trays.', true],
   ['Company', 'An Aisle can have many Subsidiaries.', false],
   ['Company', 'An Office can have many Companies.', false],
   ['Gauge', 'No Aisle can have many Gauges: the limit is one Gauge per Aisle.', false],
 ]) test(`Review and Why check the count for ${child}: ${rule}`, async () => {
   const text = `R1: Aisle has a primary key aisle_id INTEGER.\nR2: ${child} has a primary key id INTEGER.\n` +
-    `R3: ${rule} Each ${child} may reference zero or one Aisle.`;
+    (separate ? `R3: Each ${child} may reference zero or one Aisle.\nR4: ${rule}`
+      : `R3: ${rule} Each ${child} may reference zero or one Aisle.`);
   const reply = [{ why: [{ source: '', reason: 'Optional foreign key.' }] },
     ...['Aisle', child].flatMap(n => [{ op: 'addEntity', ref: n, n },
       { op: 'addAttr', e: n, ref: n+'Id', n: n === 'Aisle' ? 'aisle_id' : 'id', t: 'INTEGER', pk: true }]),
@@ -321,6 +329,12 @@ for (const [child, rule, cited] of [
     const counts = trace.why.filter(w => w.reason.includes(`Each Aisle can have many ${child} records.`));
     assert.deepEqual(counts.map(w => w.line), [cited ? 3 : 0]);
     assert.equal(counts[0].reason.includes('Parent key:'), cited);
+    if (separate) {
+      const link = trace.why.find(w => w.reason.includes('Parent key:'));
+      assert.equal(link.line, 3);
+      assert.equal(link.manyLine, cited ? 4 : undefined);
+      assert.doesNotMatch(link.reason, /Your decision|still applies/);
+    }
   }
 });
 
