@@ -1,12 +1,12 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { launch, stub, tmp, until } = require('../helpers');
+const { launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 const { markTyped, descMark } = require('../../model');
 const { build } = require('../../ai-payload');
 const { redactQuestion } = require('../../ai-redact');
 
 module.exports = test => {
-  test('ai consent E6: DR-4 private metadata stays local; reopening a compared model resets description sharing; DR-15 switch off clears history only in that chat; DR-17 protects unsent descriptions', async () => {
+  test('ai consent E6: DR-4 private metadata stays local; descriptions default off; DR-15 narrowing clears history only in that chat; DR-17 protects unsent descriptions', async () => {
     const ud = tmp(), dest = path.join(ud, 'dest.erm'), source = path.join(ud, 'source.erm'), other = path.join(ud, 'other.erm');
     const allowed = 'Orchard harvest schedule', denied = 'Hidden seed schedule', imported = 'Imported crop schedule';
     const entity = (id, cls, d) => {
@@ -31,6 +31,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       const command = id => page.evaluate(i => CMDS[i](), id);
       const open = async (file = dest) => {
         await stub(app, 'showOpenDialog', { canceled: false, filePaths: [file] });
@@ -54,7 +55,6 @@ module.exports = test => {
       const chat = page.locator('#ai-chat');
       // Scenarios from the undocked Assistant still call this action Close.
       const button = name => chat.getByRole('button', { name: name === 'Close' ? 'Collapse' : name, exact: true });
-      const share = chat.getByLabel('Send table and column descriptions typed in DataLabs');
       const showChat = async () => {
         await page.keyboard.press('F1'); await page.click('#ai-ask');
         await chat.getByLabel('Model name').fill('synthetic-model');
@@ -74,38 +74,38 @@ module.exports = test => {
         }
         assert.equal(entities.find(e => e.n === orchard.n).a[0].d, imported);
         await showChat();
-        assert.equal(await share.isChecked(), false, 'sharing starts off on each document open');
       };
       const audit = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
       let sends = 0;
-      const ask = async (optIn, question, reply, outcome = chat.getByText(reply, { exact: true }), table = orchard) => {
-        // null means leave the existing consent untouched.
-        if (optIn !== null) await share.setChecked(optIn);
-        const sharing = await share.isChecked();
+      const ask = async (optIn, question, reply, outcome = chat.getByText(reply, { exact: true }), table = orchard, card = true) => {
+        await capture(optIn ? { descriptions: true } : {});
         await chat.getByLabel('Question').fill(question);
-        await button('Preview').click(); await button('Send').waitFor();
-        const preview = await chat.getByLabel('Exact request').textContent();
-        assert.equal(fake.count, sends, 'preview sends nothing');
         fake.script(answer(reply));
-        await button('Send').click(); await outcome.waitFor();
+        await button('Send').click();
+        if (card) {
+          await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+          assert.equal(fake.count, sends, 'preview sends nothing');
+          await button('Send').click();
+        }
+        await outcome.waitFor();
         sends++;
         assert.equal(fake.count, sends);
+        const preview = (await capture()).result.body;
         const wire = fake.requests.at(-1).body;
         assert.deepEqual(wire, Buffer.from(preview));
         assert.ok(wire.includes(question) && wire.includes(table.n) && wire.includes(table.a[0].n));
-        assert.equal(wire.includes(table.d), sharing, 'typed public description follows consent');
+        assert.equal(wire.includes(table.d), optIn, 'typed public description follows preview scope');
         for (const marker of [vault.n, denied, imported]) assert.ok(!wire.includes(marker), `unexpected ${marker}`);
         if (sends === 1) {
           // K-NET-7 / K-UI-6: replay the actual Send before closing chat or changing documents.
           const { req } = audit().find(row => row.event === 'send');
           assert.ok(req);
           const replay = await page.evaluate(id => api.ai.send(curDoc.id, id), req);
-          assert.deepEqual(replay, { error: 'Not sent. Preview the request again.' });
+          assert.deepEqual(replay, { error: 'Not sent. Send it again.' });
           assert.equal(fake.count, 1);
           assert.equal(fake.connections.length, 1);
           console.log(`Compare: ${wire.length} bytes matched preview; replay refused; ${fake.count} request, ${fake.connections.length} connection`);
         }
-        assert.equal(await share.isChecked(), sharing);
         return wire;
       };
       await openChat();
@@ -131,7 +131,6 @@ module.exports = test => {
       for (const marker of [orchard.n, allowed, ...first]) assert.ok(!otherWire.includes(marker), `B initial request sent A marker: ${marker}`);
       await button('Close').click();
       await switchChat(dest);
-      assert.equal(await share.isChecked(), true, 'A is still opted in before revocation');
 
       // DR-15: revoke only A while B stays open and opted in.
       const notice = chat.getByRole('status').filter({ hasText: 'Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.' });
@@ -146,8 +145,7 @@ module.exports = test => {
       console.log('DR-15 A revoked: exact wire excludes both typed descriptions and earlier turns; restart visible; audit: switch_off');
       await button('Close').click();
       await switchChat(other);
-      assert.equal(await share.isChecked(), true, 'B stays opted in without touching its switch');
-      const otherFollowUp = await ask(null, 'What are the meadow keys?', 'Meadow keys reply.', undefined, meadow);
+      const otherFollowUp = await ask(true, 'What are the meadow keys?', 'Meadow keys reply.', undefined, meadow, false); // B's approved scope is unchanged: one press
       assert.deepEqual(JSON.parse(otherFollowUp).messages.map(m => m.role), ['system', 'user', 'assistant', 'user']);
       for (const marker of otherFirst) assert.ok(otherFollowUp.includes(marker), `B follow-up lost ${marker}`);
       for (const marker of [orchard.n, allowed, ...first, ...second]) assert.ok(!otherFollowUp.includes(marker), `B follow-up sent A marker: ${marker}`);
@@ -156,7 +154,6 @@ module.exports = test => {
       console.log('DR-15 B untouched: exact follow-up wire retains its typed description and prior question and answer; no A markers or restart');
       await button('Close').click();
       await switchChat(dest);
-      assert.equal(await share.isChecked(), false, 'A remains opted out when revisited');
       const wide = await ask(true, 'What are the keys?', 'Here are the keys.');
       for (const marker of second) assert.ok(wide.includes(marker), `missing permitted turn: ${marker}`);
       for (const marker of first) assert.ok(!wide.includes(marker), `restored withdrawn turn: ${marker}`);
@@ -174,7 +171,7 @@ module.exports = test => {
       const before = await state(), review = page.locator('#ai-review');
       const replacement = 'Seasonal picking calendar', question = `Update the description of ${orchard.n} to ${replacement}.`;
       const proposal = JSON.stringify([{ op: 'setEntityDesc', e: 'E2', d: replacement }]);
-      await ask(false, question, proposal, chat.getByText('tried to replace a description that was not sent'));
+      await ask(false, question, proposal, chat.getByText('tried to replace a description that was not sent'), orchard, false);
       assert.equal(await review.isVisible(), false);
       assert.deepEqual(await state(), before);
       console.log('DR-17 off: original absent from request; replacement refused without review, model and history unchanged');

@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
@@ -17,6 +17,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       await stub(app, 'showOpenDialog', { canceled: false, filePaths: [dest] });
       await cmd(page, 'open'); await until(page, file => cur === file, dest);
@@ -39,13 +40,13 @@ module.exports = test => {
         await page.keyboard.press('F1'); await page.click('#ai-ask');
         await chat.getByLabel('Model name').fill('synthetic-model');
         await chat.getByLabel('Question').fill('What tables are in the model?');
-        await button('Preview').click(); await button('Send').waitFor();
+        await button('Send').click(); await button('Send').waitFor();
         const group = chat.locator('#ai-unclassified');
         await group.waitFor();
         const warning = await group.innerText();
         assert.equal(warning, `Included without classification (${expected.length} tables): ${expected.join(', ')}`);
         assert.equal(fake.count, 0);
-        const body = await chat.getByLabel('Exact request').textContent();
+        const body = (await capture()).result.body;
         assert.ok(!body.includes(held.n));
         console.log(`T-7: ${warning}`);
         return body;

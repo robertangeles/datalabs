@@ -55,7 +55,7 @@ async function runSize(W, H, outRoot) {
       // repeatable pixels: no partial repaint or parallel raster, which leave run-dependent anti-aliasing behind
       '--disable-partial-raster', '--num-raster-threads=1', '--disable-skia-runtime-opts', '--disable-threaded-animation', '--disable-checker-imaging', '--disable-lcd-antialiasing',
       '--remote-debugging-port=0', `--window-size=${W},${H}`, ...(demo ? ['-r', '/stub-dialogs.js', '/candidate'] : [])],
-      { env: { ...process.env, ER_USER_DATA: profile, ...(demo && { ARCHOS_AI_PREVIEW: '1', ER_TEST_MSGBOX: '[1]' }) }, stdio: 'ignore' });
+      { env: { ...process.env, ER_USER_DATA: profile, ...(demo && { ARCHOS_AI_PREVIEW: '1', ER_TEST_MSGBOX: '[1]', ER_TEST_VR_PREVIEW: '1' }) }, stdio: 'ignore' });
     app.on('error', e => errors.push(`launch: ${e.message}`)); // the missing port file below then fails the run
     for (let i = 0; i < 300 && !fs.existsSync(portFile); i++) await delay(100);
     const port = fs.readFileSync(portFile, { encoding: 'utf8', flag: fs.constants.O_NOFOLLOW }).split('\n')[0];
@@ -169,10 +169,18 @@ async function runSize(W, H, outRoot) {
   const launcher = () => page.locator('#ai-open');
   const chat = () => page.locator('#ai-chat');
   const button = name => chat().getByRole('button', { name, exact: true });
-  const wire = () => chat().getByLabel('Exact request');
+  const captured = () => JSON.parse(fs.readFileSync(path.join(profile, 'vr-ai-preview.json'), { encoding: 'utf8', flag: fs.constants.O_NOFOLLOW }));
   const review = () => page.locator('#ai-review[open]');
-  const preview = async q => { await chat().getByLabel('Question').fill(q); await button('Preview').click(); };
-  const ask = async q => { await preview(q); await button('Send').waitFor(); };
+  const preview = async q => { await chat().getByLabel('Question').fill(q); await button('Send').click(); };
+  const card = () => chat().getByRole('heading', { name: 'Check before sending', exact: true });
+  // Change only the model name when this scope would otherwise send with one press.
+  const ask = async (q, recheck = false) => {
+    if (recheck) {
+      const model = chat().getByLabel('Model name');
+      await model.fill(await model.inputValue() === 'fixture-model' ? 'fixture-model-review' : 'fixture-model');
+    }
+    await preview(q); await card().waitFor();
+  };
   const send = () => button('Send').click();
   const openPanel = async () => {
     if (!await chat().isVisible()) { await page.keyboard.press('F1'); await page.click('#ai-ask'); await chat().waitFor(); }
@@ -368,13 +376,13 @@ async function runSize(W, H, outRoot) {
     await scenario('ask-preview', async () => {
       await openPanel();
       const before = await snap();
-      await preview('Change something');
-      await button('Just answer').waitFor(); await button('Suggest changes').waitFor();
-      assert.equal(await button('Send').count(), 0);
+      await ask('Change something');
+      assert.equal(captured().mode, 'ask');
+      await button('Cancel').click();
       fake.script('Alpha synthetic answer');
       await ask('Describe the model');
-      await chat().getByText(/Your model will not change/).waitFor();
-      const body = await wire().textContent();
+      assert.equal(captured().mode, 'ask');
+      const { body } = captured();
       assert.match(body, /customer/);
       assert.equal(fake.count, 0, 'sent before confirmation');
       await park(); await shot('11-ask-preview');
@@ -386,7 +394,7 @@ async function runSize(W, H, outRoot) {
     const propose = async () => {
       await openPanel();
       fake.script(PROPOSAL);
-      await ask('Add an invoice entity'); await chat().getByText(/You are asking for changes/).waitFor(); await send();
+      await ask('Add an invoice entity', true); assert.equal(captured().mode, 'propose'); await send();
       await review().waitFor();
     };
     await scenario('proposal-reject', async () => {
@@ -426,14 +434,14 @@ async function runSize(W, H, outRoot) {
       const n = fake.count;
       await preview('Explain ZzVr_restricted_tbl');
       await chat().getByRole('status').filter({ hasText: /excluded object/ }).waitFor();
-      assert.equal(await button('Send').count(), 0); assert.equal(fake.count, n);
+      assert.equal(await card().count(), 0); assert.equal(fake.count, n);
       await park(); await shot('16-excluded-name-refused');
-      // Panel Ask with the classified objects in the model: absent from what is shown AND from what reaches the provider.
+      // Classified objects must be absent from the preview and the provider request.
       // The session object carries no classification and no session exclusion is set here, so it is the positive control.
       const hidden = /ZzVr_(confidential|restricted|pii|law)_tbl|zzvr_(confidential|restricted|pii|law)_col/;
       fake.script('Exclusion synthetic answer');
-      await ask('Describe the model');
-      const body = await wire().textContent();
+      await ask('Describe the model', true);
+      const { body } = captured();
       assert.match(body, /customer/); assert.match(body, /ZzVr_session_tbl/, 'positive control: fixture objects not in scope');
       assert.doesNotMatch(body, hidden, 'classified object in the panel preview');
       await send(); await chat().getByText('Exclusion synthetic answer', { exact: true }).waitFor();
@@ -444,10 +452,10 @@ async function runSize(W, H, outRoot) {
     await scenario('history-reset', async () => {
       await openPanel();
       fake.script('Kept synthetic turn');
-      await ask('Describe the customer'); await send();
+      await ask('Describe the customer', true); await send();
       await chat().getByText('Kept synthetic turn', { exact: true }).waitFor();
-      await ask('What is next?');
-      assert.match(await wire().textContent(), /Kept synthetic turn/, 'positive control: earlier turn not replayed');
+      await ask('What is next?', true);
+      assert.match(captured().body, /Kept synthetic turn/, 'positive control: earlier turn not replayed');
       await closePreview();
       // Temporarily classify orders, then widen again. A refused preview must still drop history.
       await page.evaluate(() => { M.e.find(e => e.n === 'orders').sec = { cls: 'restricted' }; commit(); });
@@ -455,8 +463,8 @@ async function runSize(W, H, outRoot) {
       await chat().getByRole('status').filter({ hasText: /excluded object/ }).waitFor();
       await undo();
       await ask('Describe the model');
-      assert.match(await wire().textContent(), /orders/);
-      assert.doesNotMatch(await wire().textContent(), /Kept synthetic turn/, 'dropped turns came back after widening');
+      assert.match(captured().body, /orders/);
+      assert.doesNotMatch(captured().body, /Kept synthetic turn/, 'dropped turns came back after widening');
       assert.match(await chat().innerText(), /Conversation restarted/, 'no restart notice');
       await closePreview();
     }, hasAI);
@@ -464,10 +472,10 @@ async function runSize(W, H, outRoot) {
       await openPanel();
       const n = fake.count;
       fake.script({ status: 500 }); fake.script('Recovered synthetic answer');
-      await ask('Describe the model'); await send();
+      await ask('Describe the model', true); await send();
       await chat().getByText(/Server error/).waitFor();
       assert.equal(fake.count, n + 1);
-      await ask('Describe the model'); await send();
+      await preview('Describe the model');
       await chat().getByText('Recovered synthetic answer', { exact: true }).waitFor();
       assert.equal(fake.count, n + 2);
     }, hasAI);
@@ -476,8 +484,8 @@ async function runSize(W, H, outRoot) {
       const n = fake.count;
       await preview('Describe ' + 'q'.repeat(3_000_000));
       await chat().getByRole('status').filter({ hasText: /limit|too long/i }).waitFor();
-      assert.equal(fake.count, n); assert.equal(await button('Send').count(), 0);
-      await ask('Describe the model'); await closePreview();
+      assert.equal(fake.count, n); assert.equal(await card().count(), 0);
+      await ask('Describe the model', true); await closePreview();
     }, hasAI);
     await scenario('hostile-proposal', async () => {
       await openPanel();
@@ -485,7 +493,7 @@ async function runSize(W, H, outRoot) {
       for (const bad of ['bad\u202Ename', 'n'.repeat(1_000_000)]) {
         const c = fake.count;
         fake.script(JSON.stringify([{ op: 'addEntity', ref: 'x', n: bad }]));
-        await ask(`Add entity case ${c}`); await send();
+        await ask(`Add entity case ${c}`, true); await send();
         for (let i = 0; i < 50 && fake.count === c; i++) await delay(100);
         assert.equal(fake.count, c + 1, 'the hostile proposal was never requested');
         await delay(1500);
@@ -500,12 +508,12 @@ async function runSize(W, H, outRoot) {
       const fd = fs.openSync(log, fs.constants.O_NOFOLLOW);
       try {
         fs.fchmodSync(fd, 0o400);
-        await ask('Explain the model'); await send();
+        await ask('Explain the model', true); await send();
         await chat().getByText(/Not sent. The AI log cannot be written/).last().waitFor();
         assert.equal(fake.count, n, 'sent without an audit record');
       } finally { fs.fchmodSync(fd, 0o600); fs.closeSync(fd); }
       fake.script('After audit restore');
-      await ask('Describe the model'); await send();
+      await ask('Describe the model', true); await send();
       await chat().getByText('After audit restore', { exact: true }).waitFor();
     }, hasAI);
     await scenario('local-unreachable', async () => {

@@ -39,6 +39,20 @@ exports.until = async (page, fn, arg, ms = 8000) => {
 exports.toast = page => page.evaluate(() => (document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent));
 // Make the next native dialog return `result` (main process). kind: showOpenDialog|showSaveDialog|showMessageBox
 exports.stub = (app, kind, result) => app.evaluate(({ dialog }, [k, r]) => { dialog[k] = async () => r; }, [kind, result]);
+// Capture the real preview without adding request-inspection controls to the app.
+exports.trackAiPreviews = async app => {
+  const state = await app.evaluateHandle(({ ipcMain }) => {
+    const channel = 'ai:preview', handler = ipcMain._invokeHandlers.get(channel), state = { overrides: {} };
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, async (event, input) => {
+      const request = { ...input, ...state.overrides }, result = await handler(event, request);
+      state.last = { request, result };
+      return result;
+    });
+    return state;
+  });
+  return overrides => state.evaluate((s, next) => next === undefined ? s.last : void (s.overrides = next), overrides);
+};
 // Generate Physical Model page 1: the one platform combo lists versions (value: family id, a tab, version name); the default version of a family when ver is omitted.
 exports.platform = async (page, fam, ver) => page.selectOption('#pw-platform', { value: `${fam}\t${ver || await page.evaluate(f => pwDefVer(PLAT.family(f)), fam)}` });
 exports.titleOf = page => page.evaluate(() => document.title);

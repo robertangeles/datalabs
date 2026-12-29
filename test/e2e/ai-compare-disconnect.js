@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, dropMidBody, badContentType, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
@@ -21,6 +21,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       await stub(app, 'showOpenDialog', { canceled: false, filePaths: [dest] });
       await cmd(page, 'open'); await until(page, file => cur === file, dest);
@@ -43,13 +44,13 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       const question = chat.getByLabel('Question'), prompt = 'Describe the compared model';
-      const answers = chat.locator('.ai-answer'), preview = chat.getByLabel('Exact request');
+      const answers = chat.locator('.ai-answer');
       const audit = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(JSON.parse).filter(row => row.req);
       const prefix = response.kind === 'drop' ? 'disconnect' : 'content-type';
       const shot = async name => { if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, `e8-${prefix}-${name}.png`) }); };
       await chat.getByLabel('Model name').fill('synthetic-model'); await question.fill(prompt);
-      await button('Preview').click(); await button('Send').waitFor();
-      const reviewed = await preview.textContent();
+      await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+      const reviewed = (await capture()).result.body;
       assert.ok(reviewed.includes(copied.n), 'preview includes the Compare copy');
       assert.equal(fake.connections.length, 0, 'preview did not connect');
       await button('Send').click();
@@ -59,7 +60,7 @@ module.exports = test => {
       assert.equal(await page.locator('#ai-review').isVisible(), false);
       assert.ok(!(await chat.textContent()).includes(rejected), 'rejected answer text is not shown');
       assert.equal(await question.inputValue(), prompt, 'retry retains the question');
-      assert.ok(await button('Preview').isEnabled());
+      assert.ok(await button('Send').isEnabled());
       assert.equal(fake.count, 1, 'no automatic retry');
       const [first] = fake.requests;
       assert.equal(first.behaviour, response.kind);
@@ -72,11 +73,10 @@ module.exports = test => {
       await shot('error');
       console.log(`E8: Compare copy sent to loopback; ${scenario} (${response.type || first.bytesSent + ' bytes'}), zero answers or proposals, one correlated audit error=server.`);
 
-      await button('Preview').click(); await button('Send').waitFor();
-      assert.equal(fake.count, 1, 'retry preview did not send');
-      assert.equal(await preview.textContent(), reviewed, 'failed turn did not enter history');
-      await button('Send').click();
+      assert.equal(fake.count, 1, 'no resend before the user presses Send');
+      await button('Send').click(); // same approved destination and content: one press sends once
       await answers.getByText(complete, { exact: true }).waitFor();
+      assert.equal((await capture()).result.body, reviewed, 'failed turn did not enter history');
       assert.equal(await answers.count(), 1);
       assert.ok(!(await chat.textContent()).includes(rejected));
       assert.equal(await page.locator('#ai-review').isVisible(), false);
@@ -89,7 +89,7 @@ module.exports = test => {
       assert.notEqual(retried[2].req, failed[0].req);
       assert.equal(retried[3].req, retried[2].req);
       await shot('retry');
-      console.log('E8: manual Preview → Send made exactly one new request; only the complete retry answer appeared and audit recorded a separate successful turn.');
+      console.log('E8: one manual Send made exactly one new request; only the complete retry answer appeared and audit recorded a separate successful turn.');
     } finally {
       try { await app?.close(); } finally { await fake.close(); }
     }

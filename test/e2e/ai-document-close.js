@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
@@ -15,6 +15,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud, ER_TEST_IPC_DELAY: JSON.stringify(queued ? { [channel]: 'gate' } : {}) } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
@@ -31,7 +32,7 @@ module.exports = test => {
       const question = chat.getByLabel('Question'), openChat = () => page.evaluate(() => CMDS.askAssistant());
       const preview = async text => {
         await chat.getByLabel('Model name').fill('synthetic-model'); await question.fill(text);
-        await button('Preview').click(); await button('Send').waitFor();
+        await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
       };
       const snapshot = () => page.evaluate(() => ({ model: snap(), undo: hist, index: hi, dirty }));
       const oldPrompt = queued ? 'Rename FixtureOrders to FixtureRetired' : 'Describe the old fixture';
@@ -94,10 +95,10 @@ module.exports = test => {
         await chat.getByText(reply, { exact: true }).waitFor();
         checkMaple(await chat.innerText());
         const followUp = 'List Maple keys';
-        await preview(followUp);
-        const exact = await chat.getByLabel('Exact request').textContent();
-        await button('Send').click();
+        await question.fill(followUp);
+        await button('Send').click(); // Maple's scope is approved: one press sends
         await chat.getByText(mapleKeys, { exact: true }).waitFor();
+        const exact = (await capture()).result.body;
         assert.equal(fake.count, 3);
         const wire = fake.requests[2].body.toString();
         assert.equal(wire, exact);

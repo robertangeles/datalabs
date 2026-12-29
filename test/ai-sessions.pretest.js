@@ -3,7 +3,7 @@ const test = require('node:test'), assert = require('node:assert/strict'), dns =
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { createAudit } = require('../ai-audit.js');
 const { createAiAdmission } = require('../ai-admission.js'), { createAiSessions } = require('../ai-sessions.js');
 const transport = require('../ai-transport.js'), { createTlsProvider } = require('./ai-fakes/tls-provider');
-const { createProvider } = require('./ai-fakes/provider'), { createAiCredentials } = require('../ai-credentials.js');
+const { createProvider, answer: fakeAnswer } = require('./ai-fakes/provider'), { createAiCredentials } = require('../ai-credentials.js');
 const { PROVIDER_TERMS } = require('../ai-providers.js'), OPTS = require('../options-store.js'), { descMark } = require('../model.js');
 
 const KEY = 'synthetic"key-fixture', HOST = 'api.openai.com';
@@ -62,7 +62,7 @@ test('DR-13: shipped examples pass default sharing; sensitive typed descriptions
     const control = rig();
     const { p: refused } = await control.turn({ model, descriptions: true });
     assert.ok(!JSON.stringify(refused).includes('syntheticExampleOnly'));
-    assert.deepEqual(refused, { error: `Not sent. Remove credential-like text from the description of ${entity.n} and preview again.` });
+    assert.deepEqual(refused, { error: `Not sent. Remove credential-like text from the description of ${entity.n} and send it again.` });
     assert.equal(control.dials.length, 0);
     t.diagnostic(`${name}: typed description refused without its value, no preview or send`);
   }
@@ -290,6 +290,42 @@ test('Local: the loopback server gets exactly the previewed bytes once, without 
   for (const row of l.rows) assert.deepEqual(writer.append(row), { ok: true }, 'the real audit writer accepts the row');
 });
 
+test('Local: a schema-capable server gets a constrained edit and returns a reviewable proposal on the first send', async t => {
+  const flag = 'ARCHOS_AI_LOCAL_JSON_SCHEMA';
+  const saved = process.env[flag];
+  t.after(() => { if (saved === undefined) delete process.env[flag]; else process.env[flag] = saved; });
+  delete process.env[flag];
+  const l = await localRig(t);
+  // Fixed schema metadata is not a disclosure of a table called "array".
+  const model = { name: 'Shop', target: 'postgres', r: [], e: [{ id: 'hidden', n: 'array', x: 0, y: 0, a: [], sec: { cls: 'restricted' } }] };
+  const { syncFks, syncConcepts, syncPhysical } = require('../model.js');
+  syncFks(model); syncConcepts(model); syncPhysical(model);
+  const edit = { mode: 'propose', namespace: 'logical', question: 'Add a Changelog table with an integer primary key.', model };
+  const legacy = await l.preview(edit);
+  assert.ok(legacy.previewId, legacy.error);
+  assert.equal(JSON.parse(legacy.body).response_format, undefined);
+  const hosted = await rig().api.preview('doc', ask(edit));
+  process.env[flag] = '1';
+  assert.equal((await rig().api.preview('doc', ask(edit))).body, hosted.body);
+  assert.equal(JSON.parse((await l.preview()).body).response_format, undefined);
+
+  const supported = { type: 'json_schema', json_schema: { name: 'model_proposal', schema: { type: 'array', items: { type: 'object', additionalProperties: true } } } };
+  const ops = [{ op: 'addEntity', ref: 'new_table', n: 'Changelog' }, { op: 'addAttr', e: 'new_table', ref: 'new_key', n: 'id', t: 'integer', pk: true }];
+  l.fake.script(({ body }) => {
+    const { response_format, stream } = JSON.parse(body);
+    return fakeAnswer(!stream && JSON.stringify(response_format) === JSON.stringify(supported)
+      ? JSON.stringify(ops) : `Proposed changes: ${JSON.stringify(ops)}`);
+  });
+  const p = await l.preview(edit);
+  assert.ok(p.previewId, p.error);
+  assert.equal(l.fake.count, 0);
+  const out = await l.send(p);
+  assert.equal(l.fake.count, 1);
+  assert.deepEqual(l.fake.requests[0].body, Buffer.from(p.body));
+  assert.ok(out.proposalId, out.error);
+  assert.match(JSON.stringify(out.groups), /Changelog/);
+});
+
 test('Local: assistant off, old consent, a changed server or a failed audit write give zero connections', async t => {
   const old = { version: 1, ts: '2026-12-21T00:00:00.000Z' };
   const changes = {
@@ -377,4 +413,72 @@ test('a removed key: Send says the key is missing, before asking to send', async
   saved = null;
   assert.match((await api.send('doc', p.previewId)).error, /No API key is saved for this provider/);
   assert.equal(asked, 0);
+});
+
+test('only a plain first Local question can skip review without prior approval', async () => {
+  const audit = { append: async () => ({ ok: true }) };
+  const admission = createAiAdmission({ audit, localServer: () => ({ host: '127.0.0.1', port: 8080 }) });
+  const api = createAiSessions({ admission, audit });
+  const model = { target: 'postgres', e: [], r: [] };
+  const preview = extra => api.preview('doc', ask({ provider: 'local', model, ...extra }));
+  assert.equal((await preview()).firstLocal, true);
+  for (const extra of [{ provider: 'openai' }, { personality: 'Answer briefly' }, { descriptions: true },
+    { mode: 'propose', namespace: 'logical' }, { question: 'password=syntheticExampleOnly' },
+    { model: { ...model, name: 'Private' } }, { model: { ...model, target: 'mysql' } },
+    { model: { ...model, e: [table('h', { sec: { cls: 'restricted' } })] } }]) {
+    const p = await preview(extra);
+    assert.ok(p.previewId, p.error);
+    assert.equal(p.firstLocal || p.approved, false);
+  }
+});
+
+test('Local: asking for a proposal on already shared project structure needs no second check', async t => {
+  const l = await localRig(t), names = ['Customer', 'Address', 'Sales Order', 'Order Line', 'Ledger'];
+  const model = M();
+  model.e = [...names.map((n, i) => table(`t${i}`, { n })), model.e[2]];
+  const edit = { model, mode: 'propose', namespace: 'logical', question: 'Apply this recommendation please' };
+  assert.equal((await l.preview(edit)).approved, false);
+  const first = await l.preview({ model });
+  assert.equal(first.approved || first.firstLocal, false);
+  assert.deepEqual(first.unclassified, names);
+  assert.equal((await l.send(first)).answer, 'ok');
+  const next = await l.preview(edit);
+  assert.equal(next.approved, true);
+  assert.doesNotMatch(next.body, /Table_h|col_h/);
+  for (const extra of [{ descriptions: true }, { modelName: 'other' }, { question: 'password=syntheticExampleOnly' },
+    { model: { ...model, e: [...model.e, table('new')] } }]) {
+    assert.equal((await l.preview({ ...edit, ...extra })).approved, false);
+  }
+  assert.equal(l.fake.count, 1);
+});
+
+test('one-step send is approved only for the destination and objects last sent', async () => {
+  const r = rig(), local = extra => ({ ...extra });
+  const approved = async extra => (await r.api.preview('doc', ask(local(extra)))).approved;
+  const add = (...ids) => ({ ...M(), e: [...M().e, ...ids.map(id => table(id))] });
+  assert.equal(await approved(), false); // first send of a document
+  assert.equal(await approved(), false); // a preview alone approves nothing
+  await r.turn(local());
+  assert.equal(await approved(), true);
+  for (const field of [m => m.e[0], m => m.e[0].a[0]]) {
+    const model = M();
+    field(model).n = 'Renamed';
+    assert.equal(await approved({ model }), false);
+    const typed = d => Object.assign(field(model), { d, dtyp: descMark(d) });
+    typed('First description');
+    await r.turn({ model, descriptions: true });
+    assert.equal(await approved({ model, descriptions: true }), true);
+    typed('Revised description');
+    assert.equal(await approved({ model, descriptions: true }), false);
+    await r.turn(local());
+  }
+  assert.equal(await approved({ model: add('t3') }), false); // new content
+  assert.equal(await approved({ modelName: 'other-model' }), false);
+  assert.equal(await approved({ provider: 'anthropic' }), false);
+  await r.turn(local());
+  assert.equal(await approved({ descriptions: true }), false);
+  assert.equal(await approved({ mode: 'propose', namespace: 'logical' }), false); // first change request
+  assert.equal(await approved({ question: 'password=syntheticExampleOnly' }), false); // a warning is shown first
+  await r.api.off();
+  assert.equal(await approved(), false);
 });

@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, openDrop, stub, tmp, until } = require('../helpers');
+const { cmd, launch, openDrop, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider } = require('../ai-fakes/provider');
 
 const slots = {
@@ -34,6 +34,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       await stub(app, 'showOpenDialog', { canceled: false, filePaths: [control] });
       await cmd(page, 'open'); await until(page, f => cur === f, control);
@@ -65,22 +66,20 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
-      const share = chat.getByLabel('Send table and column descriptions typed in DataLabs');
-      assert.equal(await share.isChecked(), false);
+      const card = chat.getByRole('heading', { name: 'Check before sending' });
       await chat.getByLabel('Model name').fill('synthetic-model');
       await chat.getByLabel('Question').fill('Describe the inventory schema.');
       async function preview(on) {
-        await share.setChecked(on);
-        assert.equal(await share.isChecked(), on);
-        await button('Preview').click(); await button('Send').waitFor();
-        const wire = await chat.getByLabel('Exact request').textContent();
+        await capture(on ? { descriptions: true } : {});
+        await button('Send').click(); await card.waitFor();
+        const wire = (await capture()).result.body;
         const user = JSON.parse(wire).messages.find(m => m.role === 'user').content;
         for (const token of [...markers, 'ExternalRoot', 'ExternalType']) {
           assert.ok(!wire.includes(token) && !user.includes(token), `${token} leaked with sharing ${on ? 'on' : 'off'}`);
         }
         const catalog = JSON.parse(user.match(/<untrusted_data>\n([\s\S]+?)\n<\/untrusted_data>/)[1]);
         assert.deepEqual(catalog.e.map(({ id, n, a }) => [id, n, a.map(c => [c.id, c.n, c.pk])]), [['E1', 'Stock', [['E1.1', 'Sku', true]]]]);
-        await button('Cancel').click(); await button('Send').waitFor({ state: 'hidden' });
+        await button('Cancel').click(); await card.waitFor({ state: 'hidden' });
         console.log(`Descriptions ${on ? 'on' : 'off'}: ${Buffer.byteLength(wire)} bytes; 0/${markers.length} XSD markers; control table, column and PK retained.`);
         return wire;
       }

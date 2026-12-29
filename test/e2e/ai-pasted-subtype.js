@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider } = require('../ai-fakes/provider');
 const { addSubtypes, validate } = require('../../model');
 
@@ -20,6 +20,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       await stub(app, 'showMessageBox', { response: 1 });
       const source = await page.evaluate(model => { load(model, null, true); return curDoc.id; }, fixture);
@@ -47,15 +48,14 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
-      const share = chat.getByLabel('Send table and column descriptions typed in DataLabs');
-      assert.equal(await share.isChecked(), false);
+      const card = chat.getByRole('heading', { name: 'Check before sending' });
       await chat.getByLabel('Model name').fill('synthetic-model');
       await chat.getByLabel('Question').fill('Describe the plant schema.');
       for (const optIn of [false, true]) {
-        await share.setChecked(optIn);
+        await capture(optIn ? { descriptions: true } : {});
         assert.equal(await page.evaluate(() => curDoc.id), destination);
-        await button('Preview').click(); await button('Send').waitFor();
-        const bytes = Buffer.from(await chat.getByLabel('Exact request').textContent());
+        await button('Send').click(); await card.waitFor();
+        const bytes = Buffer.from((await capture()).result.body);
         assert.ok(!bytes.includes(definition) && !bytes.includes(note), `pasted subtype text leaked with descriptions ${optIn}`);
         const user = JSON.parse(bytes).messages.find(m => m.role === 'user').content;
         const catalog = JSON.parse(user.match(/<untrusted_data>\n([\s\S]+?)\n<\/untrusted_data>/)[1]);
@@ -66,7 +66,7 @@ module.exports = test => {
         assert.deepEqual(catalog.sc.map(({ p, type, mem }) => [p, type, mem]), [['E1', 'i', 'x']]);
         assert.equal(catalog.e[0].d, optIn ? typed : undefined);
         assert.equal(bytes.includes(typed), optIn);
-        await button('Cancel').click(); await button('Send').waitFor({ state: 'hidden' });
+        await button('Cancel').click(); await card.waitFor({ state: 'hidden' });
         console.log(`Descriptions ${optIn ? 'on' : 'off'}: ${bytes.length} exact request bytes; 0/2 pasted markers; both entities, PK/FK and subtype retained; typed control ${optIn ? 'present' : 'absent'}`);
       }
       assert.equal(fake.count, 0);

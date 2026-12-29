@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider } = require('../ai-fakes/provider');
 const { addRel, validate } = require('../../model');
 
@@ -32,6 +32,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       // Stub only selection; File > Open still reads and validates the on-disk .erm in main.
       await stub(app, 'showOpenDialog', { canceled: false, filePaths: [file] });
@@ -49,15 +50,13 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
-      const share = chat.getByLabel('Send table and column descriptions typed in DataLabs');
-      assert.equal(await share.isChecked(), false);
+      const card = chat.getByRole('heading', { name: 'Check before sending' });
       await chat.getByLabel('Model name').fill('synthetic-model');
       await chat.getByLabel('Question').fill('Describe the orchard inventory schema.');
       const preview = async optIn => {
-        await share.setChecked(optIn);
-        assert.equal(await share.isChecked(), optIn);
-        await button('Preview').click(); await button('Send').waitFor();
-        const bytes = Buffer.from(await chat.getByLabel('Exact request').textContent());
+        await capture(optIn ? { descriptions: true } : {});
+        await button('Send').click(); await card.waitFor();
+        const bytes = Buffer.from((await capture()).result.body);
         const user = JSON.parse(bytes).messages.find(m => m.role === 'user').content;
         for (const [keys, marker] of slots) {
           assert.ok(!bytes.includes(marker) && !user.includes(marker), `${keys.join('.')} leaked with description sharing ${optIn}`);
@@ -70,12 +69,12 @@ module.exports = test => {
         assert.deepEqual(catalog.sc.map(({ p, type, mem }) => [p, type, mem]), [['E1', 'c', 'x']]);
         assert.deepEqual(catalog.views.map(({ n }) => n), ['Harvest Summary']);
         assert.deepEqual(catalog.glossary, [{ term: 'Harvest Season', abbr: 'HS' }]);
-        await button('Cancel').click(); await button('Send').waitFor({ state: 'hidden' });
+        await button('Cancel').click(); await card.waitFor({ state: 'hidden' });
         console.log(`Descriptions ${optIn ? 'on' : 'off'}: ${bytes.length} bytes; 0/8 markers; tables, PK/FK, relationships, subtype, view and glossary retained`);
         return bytes;
       };
       const off = await preview(false);
-      assert.deepEqual(await preview(true), off, 'the description toggle must not change native fixture request bytes');
+      assert.deepEqual(await preview(true), off, 'opting in at preview IPC must not change native fixture request bytes');
       assert.equal(fake.count, 0);
       assert.equal(fake.connections.length, 0);
       console.log('Off/on request bytes identical; 0 provider requests, 0 connections');

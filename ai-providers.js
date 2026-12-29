@@ -1,6 +1,6 @@
 // The caller assembles the current user turn and owns transport and the active credential.
 const { redact, redactQuestion } = require('./ai-redact');
-const { instructionFor } = require('./ai-payload');
+const { instructionFor, PROPOSAL_FORMAT, OPENAI_PROPOSE, OPENAI_PROPOSAL_FORMAT } = require('./ai-payload');
 function checkedText(value) {
   if (typeof value !== 'string') throw new TypeError('Expected text in the user turn or history');
   return value;
@@ -15,10 +15,10 @@ const selectableModel = model => typeof model === 'string' && model.length <= 64
   (simpleModel(model) || /^[\w-][\w.-]*\/[\w-][\w.:-]*$/.test(model) && !model.includes('..') && !/[^\w.:/-]/.test(model)) && redactQuestion(model) === model;
 
 function requester(build, validModel = simpleModel) {
-  return (payload, history, model, mode, question, target) => {
+  return (payload, history, model, mode, question, target, specification) => {
     if (!validModel(model)) throw new TypeError('Invalid model name');
     if (mode !== 'ask' && mode !== 'propose') throw new TypeError('Invalid assistant mode');
-    const instruction = instructionFor(mode, question, history, target);
+    const instruction = instructionFor(mode, question, history, target, specification);
     const messages = history.flatMap(({ question, answerText }) => [
       { role: 'user', content: checkedText(question) }, { role: 'assistant', content: checkedText(answerText) },
     ]);
@@ -65,7 +65,7 @@ function parser(read) {
     }
     // Any other error that looks like it shows a masked key, or its last characters, loses its detail.
     if (/\*{3}|•{3}|\w(\.{3}|…)\w/.test(detail) || (key && detail.includes(key.slice(-4)))) detail = '';
-    if ([500, 502, 503, 504].includes(status)) detail = 'Server error. Wait a moment and preview again.' + (detail ? ` ${detail}` : '');
+    if ([500, 502, 503, 504].includes(status)) detail = 'Server error. Wait a moment and send it again.' + (detail ? ` ${detail}` : '');
     const kind = status >= 300 && status < 400 ? 'redirect'
       : status === 401 || status === 403 ? 'auth'
       : status === 413 ? 'toolarge' : status === 429 ? 'rate' : 'server';
@@ -77,8 +77,13 @@ function parser(read) {
   };
 }
 
-const completion = (path, local) => requester((model, instruction, messages, mode) => jsonRequest(path,
-  { model, stream: local && mode === 'ask', messages: [{ role: 'system', content: instruction }, ...messages] }), selectableModel);
+const completion = (path, local) => requester((model, instruction, messages, mode) => jsonRequest(path, {
+  model, stream: local && mode === 'ask', messages: [{ role: 'system', content: instruction }, ...messages],
+  // Only launchers for servers that support array schemas should set this capability.
+  ...(local && mode === 'propose' && process.env.ARCHOS_AI_LOCAL_JSON_SCHEMA === '1' && { response_format: PROPOSAL_FORMAT }),
+}), selectableModel);
+const chatRequest = (model, instruction, messages, extra) => jsonRequest('/v1/chat/completions',
+  { model, stream: false, messages: [{ role: 'system', content: instruction }, ...messages], ...extra });
 const WIRES = {
   anthropic: {
     request: requester((model, system, messages) => jsonRequest('/v1/messages',
@@ -89,8 +94,7 @@ const WIRES = {
     }),
   },
   chat: {
-    request: requester((model, instruction, messages) => jsonRequest('/v1/chat/completions',
-      { model, stream: false, messages: [{ role: 'system', content: instruction }, ...messages] })),
+    request: requester((model, instruction, messages) => chatRequest(model, instruction, messages)),
     parse: parser(data => {
       const choice = list(data?.choices)[0], message = choice?.message;
       if (hasText(message?.refusal)) return reply(message.refusal);
@@ -114,6 +118,13 @@ const WIRES = {
 for (const [id, path] of [['local', '/v1/chat/completions'], ['openrouter', '/api/v1/chat/completions']]) {
   WIRES[id] = { request: completion(path, id === 'local'), parse: WIRES.chat.parse };
 }
+WIRES.openai = { parse: WIRES.chat.parse, request: requester((model, instruction, messages, mode) => {
+  // shortcut: only the documented model family; add capability data when more models need JSON mode.
+  const proposalEnvelope = mode === 'propose' && /^gpt-4\.1-mini(?:-2025-04-14)?$/.test(model);
+  return proposalEnvelope
+    ? { ...chatRequest(model, OPENAI_PROPOSE, messages, { response_format: OPENAI_PROPOSAL_FORMAT }), proposalEnvelope }
+    : chatRequest(model, instruction, messages);
+}) };
 
 const hostedTarget = (wire, host, path, auth) => Object.freeze({ wire, host, port: 443, path, auth, enabled: true });
 
@@ -121,7 +132,7 @@ const hostedTarget = (wire, host, path, auth) => Object.freeze({ wire, host, por
 const TARGETS = Object.freeze({
   __proto__: null,
   anthropic: hostedTarget('anthropic', 'api.anthropic.com', '/v1/messages', 'bearer'),
-  openai: hostedTarget('chat', 'api.openai.com', '/v1/chat/completions', 'bearer'),
+  openai: hostedTarget('openai', 'api.openai.com', '/v1/chat/completions', 'bearer'),
   google: hostedTarget('gemini', 'generativelanguage.googleapis.com', '/v1beta/models/{model}:generateContent', 'x-goog-api-key'),
   xai: hostedTarget('chat', 'api.x.ai', '/v1/chat/completions', 'bearer'),
   openrouter: hostedTarget('openrouter', 'openrouter.ai', '/api/v1/chat/completions', 'bearer'),
@@ -185,8 +196,9 @@ const PROVIDER_TERMS = Object.freeze({
     'That local server may log them or forward them elsewhere. Check its settings.', 'https://docs.ollama.com/faq', { version: 2 }),
 });
 
-// Linux single-install profile (unpackaged preview only): OpenRouter is not offered or accepted anywhere.
-const profileBlocked = provider => provider === 'openrouter' && process.platform === 'linux' && process.env.ARCHOS_AI_SINGLE_INSTALL === '1';
+// Selecting another hosted provider must never switch the single-install app off the broker.
+const singleInstall = () => process.platform === 'linux' && process.env.ARCHOS_AI_SINGLE_INSTALL === '1';
+const profileBlocked = provider => provider === 'openrouter' && singleInstall() && process.env.ARCHOS_AI_SINGLE_OPENROUTER !== '1';
 const pageCards = table => Object.fromEntries(Object.entries(table).filter(([id]) => !profileBlocked(id)));
 const pageOptions = options => options?.['ai.terms'] ? { ...options, 'ai.terms': Object.fromEntries(Object.entries(options['ai.terms']).filter(([id]) => !profileBlocked(id))) } : options;
 
@@ -205,4 +217,4 @@ function isTermsDateCurrent(checked, nowMs) {
   return age >= 0 && age <= 90;
 }
 
-module.exports = { WIRES, TARGETS, PROVIDER_TERMS, profileBlocked, pageCards, pageOptions, isProviderSelectable, isTermsDateCurrent, selectableModel };
+module.exports = { WIRES, TARGETS, PROVIDER_TERMS, singleInstall, profileBlocked, pageCards, pageOptions, isProviderSelectable, isTermsDateCurrent, selectableModel };

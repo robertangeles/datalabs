@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, answer, status } = require('../ai-fakes/provider');
 const { createTlsProvider } = require('../ai-fakes/tls-provider');
 
@@ -17,9 +17,11 @@ module.exports = test => {
     let hosted, app;
     try {
       hosted = await createTlsProvider('trusted');
+      hosted.catalog('gpt-5-mini');
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': local.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app;
+      const capture = await trackAiPreviews(app);
       const { page } = started;
       page.setDefaultTimeout(8000);
       await stub(app, 'showMessageBox', { response: 1 });
@@ -59,13 +61,14 @@ module.exports = test => {
       // The dock collapses; provider setup still has its own Close button.
       const button = (dialog, name) => dialog.getByRole('button', { name: dialog === chat && name === 'Close' ? 'Collapse' : name, exact: true });
       const pick = chat.getByLabel('Provider');
+      const card = chat.getByRole('heading', { name: 'Check before sending' });
       const notice = chat.getByRole('status').filter({ hasText: 'Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.' });
       const audit = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
       const preview = async question => {
         await chat.getByLabel('Question').fill(question);
-        await button(chat, 'Preview').click();
-        await button(chat, 'Send').waitFor();
-        return chat.getByLabel('Exact request').textContent();
+        await button(chat, 'Send').click();
+        await card.waitFor();
+        return (await capture()).result.body;
       };
       const firstQuestion = 'What does the Spring Orchard model represent?';
       const firstAnswer = 'The Spring Orchard model represents fruit inventory.';
@@ -88,7 +91,7 @@ module.exports = test => {
         }
         assert.equal(await tabs.count(), 2);
         await switchTo('first.erm');
-      }
+      } else await page.evaluate(() => { M.name = 'Provider test'; });
       await open('#ai-ask');
       assert.equal(await pick.inputValue(), 'local');
       assert.equal(await pick.locator('option[value=openai]').count(), 0, 'OpenAI is not eligible before terms');
@@ -150,10 +153,14 @@ module.exports = test => {
         assert.deepEqual(audit().map(r => r.event), local.requests.flatMap(() => ['send', 'answer']), 'no history_dropped audit entry');
         return;
       }
+      // Another model name on the same provider needs the check card, and keeps the history.
+      await chat.getByLabel('Model name').fill('synthetic-alternate');
       const replay = await preview(nextQuestion);
       for (const turn of [firstQuestion, firstAnswer]) assert.ok(replay.includes(turn), `same provider retains: ${turn}`);
       assert.equal(await notice.count(), 0);
-      await button(chat, 'Cancel').click(); await button(chat, 'Collapse').click();
+      await button(chat, 'Cancel').click();
+      await chat.getByLabel('Model name').fill('synthetic-model');
+      await button(chat, 'Collapse').click();
 
       const terms = setup.getByText('OpenAI does not train on API inputs or outputs', { exact: false });
       const reviewTerms = async () => {
@@ -211,7 +218,7 @@ module.exports = test => {
       else await pick.selectOption('openai');
       const second = await preview(nextQuestion);
       await notice.waitFor();
-      await chat.getByText('To: synthetic-model, OpenAI (external service)', { exact: true }).waitFor();
+      await chat.getByText('To: gpt-5-mini, OpenAI (external service)', { exact: true }).waitFor();
       assert.deepEqual([local.count, hosted.count], [localTurns, 0], 'preview and consent send nothing');
       if (localChoice) {
         const localModel = 'demo/chosen', question = chat.getByLabel('Question'), model = chat.getByLabel('Model name');
@@ -228,27 +235,28 @@ module.exports = test => {
         };
         await button(chat, 'Collapse').click();
         await open('#ai-ask');
-        assert.equal(await chat.getByLabel('Exact request').textContent(), second, 'ordinary reopen preserves the preview');
+        await card.waitFor();
+        assert.equal((await capture()).result.body, second, 'ordinary reopen preserves the preview');
         await shot('before');
         await useLocal();
         assert.equal(await pick.inputValue(), 'local', 'the explicit Local choice replaces the waiting Cloud preview');
         await chat.getByText('Cancelled. Nothing was sent.', { exact: true }).waitFor();
         assert.equal(await model.inputValue(), localModel);
         assert.equal(await question.inputValue(), nextQuestion);
-        assert.equal(await button(chat, 'Send').isVisible(), false);
+        assert.equal(await card.isVisible(), false);
         assert.deepEqual([local.count, hosted.count], [localTurns + 2, 0], 'only discovery and the fixed Local probe ran');
         assert.deepEqual(JSON.parse(local.requests.at(-1).body).messages, [{ role: 'user', content: 'Reply OK.' }]);
         await shot('after');
 
         await pick.selectOption('openai');
-        await model.fill('synthetic-model');
+        await chat.getByLabel('Model', { exact: true }).selectOption('gpt-5-mini');
         await preview(nextQuestion);
         hosted.pause();
         await button(chat, 'Send').click();
-        await chat.getByText('Waiting for synthetic-model…', { exact: true }).waitFor();
+        await chat.getByText('Waiting for gpt-5-mini…', { exact: true }).waitFor();
         await useLocal();
         assert.equal(await pick.inputValue(), 'openai', 'the in-flight request still belongs to OpenAI');
-        await chat.getByText('Waiting for synthetic-model…', { exact: true }).waitFor();
+        await chat.getByText('Waiting for gpt-5-mini…', { exact: true }).waitFor();
         assert.equal(hosted.count, 1);
         hosted.resume();
         await chat.getByText(nextAnswer, { exact: true }).waitFor();

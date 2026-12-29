@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
@@ -19,6 +19,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port, 'ai.localModel': 'synthetic-model' }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       await stub(app, 'showMessageBox', { response: 1 });
       await until(page, () => !!document.getElementById('ai-ask'));
@@ -31,7 +32,7 @@ module.exports = test => {
       const chat = page.locator('#ai-chat'), answers = chat.locator('.ai-answer');
       const button = name => chat.getByRole('button', { name, exact: true });
       await chat.getByLabel('Question').fill(question);
-      await button('Preview').click(); await button('Send').click();
+      await button('Send').click();
       for (let i = 0; i < 160 && !finish; i++) await new Promise(r => setTimeout(r, 50));
       assert.ok(finish, 'provider flushed the answer prefix');
       assert.equal(JSON.parse(fake.requests[0].body).stream, true);
@@ -41,13 +42,12 @@ module.exports = test => {
         const asked = chat.getByText(`You: ${question}`, { exact: true });
         const checkPartial = async () => {
           assert.equal(await partial.getByText('[redacted]', { exact: true }).count(), 1);
-          assert.deepEqual(await partial.locator('small,h4,strong,code').allTextContents(),
-            ['AI-generated, unverified · the local model · synthetic-model', 'Keys', 'Orchid', 'id']);
+          assert.equal(await partial.locator('header').innerText(), 'Assistant · synthetic-model');
+          assert.deepEqual(await partial.locator('h4,strong,code').allTextContents(), ['Keys', 'Orchid', 'id']);
           assert.equal(await partial.evaluate(a => a.previousElementSibling?.textContent), `You: ${question}`);
         };
         if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, `stream-${action}.png`) });
-        const act = button('Turn into model changes');
-        assert.equal(await act.count(), 0, 'unfinished advice cannot become a proposal');
+        assert.equal(await button('Turn into model changes').count(), 0);
         if (action === 'personality-reset') {
           const original = page.locator('#doctabs [role=tab]').first();
           await button('Collapse').click();
@@ -69,12 +69,12 @@ module.exports = test => {
           finish();
           const next = 'Which tables have foreign keys?', fresh = 'Fresh reply only.';
           await chat.getByLabel('Question').fill(next);
-          await button('Preview').click(); await button('Send').waitFor();
-          const bytes = await chat.getByLabel('Exact request').textContent();
+          await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+          const bytes = (await capture()).result.body;
           assert.deepEqual(JSON.parse(bytes).messages.map(m => m.role), ['system', 'user']);
           assert.ok(!bytes.includes(question) && !bytes.includes(first));
           fake.script(answer(fresh));
-          await button('Send').click(); await button('Preview').waitFor();
+          await button('Send').click(); await answers.filter({ hasText: fresh }).waitFor();
           assert.deepEqual(fake.requests[1].body, Buffer.from(bytes));
           assert.doesNotMatch(await chat.innerText(), /Orchid|GardenId/);
           const nextReply = answers.filter({ hasText: fresh });
@@ -98,27 +98,22 @@ module.exports = test => {
           await answers.getByText(first + last).waitFor();
           assert.equal(await answers.count(), 1);
           assert.equal(await asked.count(), 1);
-          await act.waitFor();
-          await button('Preview').waitFor();
+          await button('Send').waitFor();
           if (action === 'read-up') {
             assert.equal(await pane.evaluate(e => e.scrollTop), 0, 'completing a reply preserves the reader’s scroll');
             return;
           }
-          const { top, bottom } = await act.evaluate(e => {
-            const box = e.getBoundingClientRect(), viewport = e.closest('.ai-chat-content').getBoundingClientRect();
-            return { top: box.top - viewport.top, bottom: box.bottom - viewport.bottom };
-          });
+          const bottom = await answers.evaluate(e => e.getBoundingClientRect().bottom - e.closest('.ai-chat-content').getBoundingClientRect().bottom);
           if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, 'stream-done.png') });
-          assert.ok(top >= 0 && bottom <= 0, `follow-up button is clipped: top offset ${top}, bottom offset ${bottom}`);
-          console.log(`800×600 follow-up: ${bottom}px beyond pane bottom`);
-          const draft = 'my unfinished draft', questionBox = chat.getByLabel('Question');
+          assert.ok(bottom <= 1, `end of the reply is clipped by ${bottom}px`);
+          const apply = 'Apply this recommendation please', questionBox = chat.getByLabel('Question');
           const modelState = () => page.evaluate(() => [M.e.map(e => e.n), hi]);
           const before = await modelState();
-          await questionBox.fill(draft);
-          await act.click();
-          await button('Send').waitFor();
-          const request = await chat.getByLabel('Exact request').textContent();
-          assert.ok(request.includes(first + last) && request.includes('Make the change you suggested.'));
+          await questionBox.fill(apply);
+          await questionBox.press('Enter');
+          await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+          const request = (await capture()).result.body;
+          assert.ok(request.includes(first + last) && request.includes(apply));
           assert.equal(fake.count, 1, 'preview does not send');
           fake.script(answer(JSON.stringify([{ op: 'addEntity', ref: 't', n: 'StreamFollowUp' },
             { op: 'addAttr', e: 't', ref: 'id', n: 'id', t: 'INT', pk: true }])));
@@ -130,7 +125,7 @@ module.exports = test => {
           await accept.click();
           await chat.getByText('Proposed changes: applied.').waitFor();
           assert.deepEqual(await modelState(), [[...before[0], 'StreamFollowUp'], before[1] + 1]);
-          assert.equal(await questionBox.inputValue(), draft);
+          assert.equal(await questionBox.inputValue(), '');
           await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
           assert.deepEqual(await modelState(), before);
         } else {
@@ -177,29 +172,25 @@ module.exports = test => {
       assert.match(await chat.innerText(), /Waiting for synthetic-model…/);
       console.log('L4 paused: JSON fallback, waiting, no answer or prefix');
       if (cancel) {
-        await button('Cancel').click();
-        await chat.getByText(/Cancelled\. The request may already have reached the provider/).waitFor();
+        await button('Stop').click();
+        await chat.getByText(/Stopped\. The request may already have reached the provider/).waitFor();
         finish();
         assert.equal(await answers.count(), 0);
         const next = 'What tables have foreign keys?';
         await chat.getByLabel('Question').fill(next);
-        await button('Preview').click();
-        const request = chat.getByLabel('Exact request');
-        await chat.getByText('Details', { exact: true }).click();
-        await request.waitFor();
-        const preview = await request.textContent();
-        for (const text of [...markers, question]) assert.ok(!preview.includes(text), `preview retained ${text}`);
+        fake.script(answer('Fresh reply only.'));
+        await button('Send').click(); // approved scope: one press sends
+        await answers.getByText('Fresh reply only.', { exact: true }).waitFor();
+        const preview = (await capture()).result.body;
+        for (const text of [...markers, question]) assert.ok(!preview.includes(text), `request retained ${text}`);
         const { messages } = JSON.parse(preview);
         assert.deepEqual(messages.map(m => m.role), ['system', 'user']);
         assert.equal(messages[1].content.split(next).length - 1, 1);
-        fake.script(answer('Fresh reply only.'));
-        await button('Send').click();
-        await answers.getByText('Fresh reply only.', { exact: true }).waitFor();
         assert.equal(fake.count, 2);
         assert.deepEqual(fake.requests[1].body, Buffer.from(preview));
         assert.equal(await watch.evaluate(stop => stop()), false, 'discarded text appeared in chat');
         assert.deepEqual(await answers.locator('p').allTextContents(), ['Fresh reply only.']);
-        console.log('E9 cancelled before final bytes: no discarded text in chat; preview = request, one fresh question, one fresh answer');
+        console.log('E9 cancelled before final bytes: no discarded text in chat; preview matches sent bytes, one fresh question, one fresh answer');
         return;
       }
       assert.equal(await watch.evaluate(stop => stop()), false);

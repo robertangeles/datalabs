@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { launch, stub, tmp, until, cmd } = require('../helpers');
+const { launch, stub, tmp, trackAiPreviews, until, cmd } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
@@ -14,6 +14,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       await stub(app, 'showOpenDialog', { canceled: false, filePaths: [dest] });
       await cmd(page, 'open'); await until(page, f => cur === f, dest);
@@ -35,7 +36,7 @@ module.exports = test => {
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       await chat.getByLabel('Model name').fill('synthetic-model');
       await chat.getByLabel('Question').fill('List the tables in this model.');
-      await chat.getByLabel('Send table and column descriptions typed in DataLabs').check();
+      await capture({ descriptions: true });
       const preview = async value => {
         await button('Collapse').click();
         await page.evaluate(d => {
@@ -43,15 +44,17 @@ module.exports = test => {
           col.d = d; markTyped(col); commit('description');
         }, value);
         await page.click('#ai-chat-reopen');
-        await button('Preview').click();
-        await button('Preview').or(button('Send')).waitFor();
+        await button('Send').click();
+        // Either the check card or the refusal that names the column.
+        await chat.getByRole('heading', { name: 'Check before sending' }).or(chat.getByRole('status').filter({ hasText: 'Orchard.code' })).waitFor();
       };
       const x = 'Synthetic0'.repeat(4);
       const fixtures = [`-----BEGIN PRIVATE KEY-----\n${x}\n-----END PRIVATE KEY-----`, `AKIA${'SYNTHETIC0SYNTHE'}`,
         `AIza${x}`, `password=${x}`, `pwd=${x}`, `eyJ${x}.${x}.${x}`, `postgres://app:${x}@db/shop`];
       for (const value of fixtures) {
         await preview(value);
-        assert.equal(await button('Send').isVisible(), false, 'a sensitive description must prevent Send');
+        assert.equal(await chat.getByRole('heading', { name: 'Check before sending' }).count(), 0, 'a sensitive description must prevent Send');
+        assert.equal(fake.connections.length, 0);
         const notice = await chat.getByRole('status').filter({ hasText: 'Orchard.code' }).innerText();
         assert.match(notice, /description/i);
         assert.doesNotMatch(await chat.innerText(), /Synthetic0|SYNTHETIC0|BEGIN PRIVATE KEY/);
@@ -60,7 +63,7 @@ module.exports = test => {
       console.log(`T-13: ${fixtures.length} refusals named Orchard.code without values; 0 requests.`);
       const corrected = 'Orchard variety code';
       await preview(corrected);
-      const exact = await chat.getByLabel('Exact request').textContent();
+      const exact = (await capture()).result.body;
       assert.equal(fake.count, 0);
       fake.script(answer('Confirmed.'));
       await button('Send').click(); await chat.getByText('Confirmed.', { exact: true }).waitFor();

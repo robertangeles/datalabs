@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, answer, status } = require('../ai-fakes/provider');
 
 module.exports = test => {
@@ -10,7 +10,7 @@ module.exports = test => {
     const maple = 'What columns does this model have? Maple question.';
     const mapleAnswer = 'Maple answer from the loopback provider.';
     const orchidAnswer = 'Orchid recovered answer from the loopback provider.';
-    const recovery = /^HTTP 500: Server error\. Wait a moment and preview again\./;
+    const recovery = /^HTTP 500: Server error\. Wait a moment and send it again\./;
     for (const file of files) fs.writeFileSync(file, JSON.stringify({ name: path.basename(file), target: 'postgres', r: [],
       e: [{ id: 't1', n: 'FixtureTable', x: 0, y: 0, a: [{ id: 'c1', n: 'FixtureKey', t: 'INT', pk: true }] }] }));
     const disk = files.map(file => fs.readFileSync(file));
@@ -21,6 +21,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port, 'ai.localModel': 'synthetic-model' }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       await stub(app, 'showMessageBox', { response: 1 });
       await until(page, () => !!document.getElementById('ai-ask'));
@@ -50,8 +51,8 @@ module.exports = test => {
       const unchanged = async file => assert.deepEqual(await state(), before.get(file), `${path.basename(file)} model and undo unchanged`);
       const preview = async (text, count) => {
         await question.fill(text);
-        await button('Preview').click(); await button('Send').waitFor();
-        const wire = await chat.getByLabel('Exact request').textContent();
+        await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+        const wire = (await capture()).result.body;
         assert.ok(wire.includes(text));
         assert.equal(fake.count, count, 'Preview alone must not send');
         return wire;
@@ -60,7 +61,7 @@ module.exports = test => {
         await answers.getByText(reply, { exact: true }).waitFor();
         assert.equal(await answers.count(), 1, 'exactly one answer in this document');
         await chat.getByText(`You: ${prompt}`, { exact: true }).waitFor();
-        await button('Preview').waitFor();
+        await button('Send').waitFor();
       };
 
       // Complete B first so it has a visible turn to protect from A's failure and recovery.
@@ -75,8 +76,9 @@ module.exports = test => {
       await button('Send').click(); await error.waitFor();
       assert.match(await error.textContent(), recovery);
       assert.equal(await question.inputValue(), orchid);
-      assert.equal(await button('Preview').isEnabled(), true);
-      assert.equal(await button('Send').isVisible(), false);
+      assert.equal(await button('Send').isEnabled(), true);
+      assert.equal(await button('Send').isVisible(), true);
+      assert.equal(await chat.getByRole('heading', { name: 'Check before sending' }).isVisible(), false);
       assert.equal(await answers.count(), 0, 'A has no answer after HTTP 500');
       assert.equal(fake.count, 2, 'A sent once before the recovery action');
       assert.equal(fake.requests[1].behaviour, 'status');
@@ -97,18 +99,21 @@ module.exports = test => {
       console.log('E8/L4 failure: A showed HTTP 500 and Preview guidance; B kept its completed turn. Two requests total (one per document), no automatic resend.');
 
       await select(a); await openChat();
-      // Changing documents clears the editable draft, so re-enter A’s original question.
-      assert.equal(await preview(orchid, 2), original, 'retry previews the original bytes again');
+      // Changing documents clears the editable draft, so re-enter A’s original question. The scope is approved: one press retries.
+      await question.fill(orchid);
+      assert.equal(fake.count, 2, 'typing alone must not send');
       await button('Send').click();
       await ownTurn(orchid, orchidAnswer);
+      assert.equal(fake.count, 3, 'one press, one request');
       assert.equal(await error.isVisible(), false);
       const shown = await chat.innerText();
       assert.ok(!shown.includes(maple) && !shown.includes(mapleAnswer), 'A does not show B’s turn');
-      assert.deepEqual(fake.requests[2].body, Buffer.from(original));
+      assert.deepEqual(fake.requests[2].body, Buffer.from(original), 'retry sends the original bytes again');
+      assert.equal((await capture()).result.body, original);
       await unchanged(a);
       await shot('e8-l4-orchid-recovered.png');
       await closeChat(); await checkB('e8-l4-maple-after-retry.png');
-      assert.equal(fake.count, 3, 'only explicit confirmation sent the third request');
+      assert.equal(fake.count, 3, 'only the explicit retry sent the third request');
       assert.deepEqual(files.map(file => fs.readFileSync(file)), disk, 'both model files unchanged');
       console.log('E8/L4 retry: exactly one confirmed resend; only A showed its recovered turn. B’s chat and both model snapshots, undo histories and disk files were unchanged.');
     } finally {

@@ -1,7 +1,7 @@
 // AI Assistant preview, send and cancel through the real main handlers. Synthetic loopback servers only.
 const assert = require('assert'), fs = require('fs'), path = require('path');
-const { launch, stub, tmp, until } = require('../helpers');
-const { createProvider, answer, hang, echoKeyInBody } = require('../ai-fakes/provider');
+const { launch, stub, tmp, until, trackAiPreviews } = require('../helpers');
+const { createProvider, answer, hang, echoKeyInBody, status } = require('../ai-fakes/provider');
 const { createTlsProvider } = require('../ai-fakes/tls-provider');
 
 const { syncFks, syncConcepts, syncPhysical, descMark } = require('../../model');
@@ -63,21 +63,25 @@ module.exports = test => {
         await page.evaluate(() => CMDS.askAssistant());
         await chat.getByLabel('Model name').fill('synthetic-model');
       };
-      const send = async (question, reply) => {
+      const card = chat.getByRole('heading', { name: 'Check before sending' });
+      const preview = await trackAiPreviews(s.app);
+      // Approved scope needs one press; other sends wait for the review card.
+      const send = async (question, reply, approved) => {
         const index = fake.count;
         await chat.getByLabel('Question').fill(question);
-        await click('Preview');
-        const exact = chat.getByLabel('Exact request');
-        await chat.getByText('Details', { exact: true }).click(); await exact.waitFor();
-        const preview = await exact.textContent();
-        assert.ok(preview.includes(question));
         await click('Send');
+        if (!approved) await card.waitFor();
+        if (approved) await chat.getByText(reply, { exact: true }).waitFor();
+        const { result: { body } } = await preview();
+        if (!approved) await click('Send');
         if (reply) {
-          await chat.getByText(reply, { exact: true }).waitFor();
+          if (!approved) await chat.getByText(reply, { exact: true }).waitFor();
           assert.equal(fake.count, index + 1);
-          assert.deepStrictEqual(fake.requests[index].body, Buffer.from(preview));
+          if (approved) assert.equal(await card.count(), 0);
+          assert.deepStrictEqual(fake.requests[index].body, Buffer.from(body));
         }
-        return preview;
+        assert.ok(body.includes(question));
+        return body;
       };
       const maple = 'List Maple tables.', reply = 'Maple has two tables.';
       const paused = Promise.withResolvers();
@@ -100,8 +104,8 @@ module.exports = test => {
       await send('List Orchid tables.');
       const finish = await paused.promise;
       await chat.getByText(stream ? 'Orchid prefix' : 'Waiting for synthetic-model…', { exact: true }).waitFor();
-      await click(stream ? 'Stop' : 'Cancel');
-      await chat.getByText(stream ? 'Stopped' : /Cancelled\. The request may already have reached the provider/).waitFor();
+      await click('Stop');
+      await chat.getByText(stream ? 'Stopped' : /Stopped\. The request may already have reached the provider/).waitFor();
       const forbidden = stream ? /GardenId|Maple/ : /Orchid prefix|GardenId|Maple/;
       assert.doesNotMatch(await chat.innerText(), forbidden);
       await click('Collapse');
@@ -110,7 +114,7 @@ module.exports = test => {
       finish(); // Release A's final bytes with B active.
       await chat.getByText(`You: ${maple}`, { exact: true }).waitFor();
       await chat.getByText(reply, { exact: true }).waitFor();
-      const b = await send('List Maple keys.', 'Maple keys.');
+      const b = await send('List Maple keys.', 'Maple keys.', true);
       assert.doesNotMatch(b, /Orchid|GardenId|A_Table_/);
       assert.deepStrictEqual(JSON.parse(b).messages.slice(1, -1), [
         { role: 'user', content: maple }, { role: 'assistant', content: reply },
@@ -120,7 +124,7 @@ module.exports = test => {
       await open('A');
       if (stream) await chat.getByText('Orchid prefix', { exact: true }).waitFor();
       assert.doesNotMatch(await chat.innerText(), forbidden);
-      const a = await send('List Cedar keys.', 'Cedar keys.');
+      const a = await send('List Cedar keys.', 'Cedar keys.', true);
       assert.doesNotMatch(a, /Orchid|GardenId|Maple|B_Table_/);
       assert.deepStrictEqual(JSON.parse(a).messages.map(m => m.role), ['system', 'user']);
       assert.doesNotMatch(await chat.innerText(), forbidden);
@@ -136,22 +140,23 @@ module.exports = test => {
       await openPair(s);
       const chat = page.locator('#ai-chat'), click = name => chat.getByRole('button', { name, exact: true }).click();
       const questions = ['List the Orchid tables.', 'List the Maple tables.', 'List remaining Cedar tables.', 'List Birch keys.'];
+      const trackPreview = await trackAiPreviews(s.app), card = chat.getByRole('heading', { name: 'Check before sending' });
       const replies = ['Orchid includes A_Table_t1.', 'Maple includes B_Table_t1.', 'Cedar reply.', 'Birch reply.'];
       fake.script(...replies.map(answer));
       for (const [i, doc] of ['A', 'B', 'A', 'B'].entries()) {
         await page.locator('#doctabs [role=tab]').filter({ hasText: `${doc}.erm` }).locator('.dtl').click();
         await page.evaluate(() => CMDS.askAssistant());
         await chat.getByLabel('Model name').fill('synthetic-model');
-        if (i === 2) {
-          await chat.getByText('Table sharing', { exact: true }).click();
-          await chat.getByLabel('Table sharing').selectOption('t1');
-          await click('Exclude table');
-        }
+        if (i === 2) await page.evaluate(() => api.ai.exclusions(curDoc.id, 't1'));
         await chat.getByLabel('Question').fill(questions[i]);
-        await click('Preview');
-        const request = chat.getByLabel('Exact request');
-        await chat.getByText('Details', { exact: true }).click(); await request.waitFor();
-        const preview = await request.textContent();
+        await click('Send');
+        const approved = i === 3; // B's destination and content were already sent: one press sends
+        if (approved) {
+          await chat.getByText(replies[i], { exact: true }).waitFor();
+          assert.equal(await card.count(), 0);
+          assert.equal(fake.count, i + 1);
+        } else await card.waitFor();
+        const preview = (await trackPreview()).result.body;
         assert.ok(preview.includes(questions[i]) && preview.includes(`${doc}_Table_t2`));
         if (i < 2) assert.ok(preview.includes(`${doc}_Table_t1`));
         if (i === 2) {
@@ -165,8 +170,10 @@ module.exports = test => {
             { role: 'user', content: questions[1] }, { role: 'assistant', content: replies[1] },
           ]);
         }
-        assert.equal(fake.count, i);
-        await click('Send'); await chat.getByText(replies[i], { exact: true }).waitFor();
+        if (!approved) {
+          assert.equal(fake.count, i);
+          await click('Send'); await chat.getByText(replies[i], { exact: true }).waitFor();
+        }
         assert.equal(fake.count, i + 1);
         assert.deepStrictEqual(fake.requests[i].body, Buffer.from(preview));
         await click('Collapse');
@@ -182,20 +189,16 @@ module.exports = test => {
       await openPair(s, true);
       const chat = page.locator('#ai-chat'), click = name => chat.getByRole('button', { name, exact: true }).click();
       const replies = ['Shared A_Table_t1 and A_col_t1.', 'Second reply.', 'Follow-up reply.'];
+      const trackPreview = await trackAiPreviews(s.app), card = chat.getByRole('heading', { name: 'Check before sending' });
       fake.script(...replies.map(answer));
       for (const [i, doc] of ['A', 'B', 'A'].entries()) {
         await page.locator('#doctabs [role=tab]').filter({ hasText: `${doc}.erm` }).locator('.dtl').click();
         await page.evaluate(() => CMDS.askAssistant());
         await chat.getByLabel('Model name').fill('synthetic-model');
         await chat.getByLabel('Question').fill(`List the tables for turn ${i + 1}.`);
-        if (i === 0) {
-          await chat.getByText('Table sharing', { exact: true }).click();
-          await chat.getByLabel('Table sharing').selectOption('t1');
-          await click('Preview with this table once');
-        } else await click('Preview');
-        const request = chat.getByLabel('Exact request');
-        await chat.getByText('Details', { exact: true }).click(); await request.waitFor();
-        const preview = await request.textContent();
+        await trackPreview(i === 0 ? { shareOnce: 't1' } : {});
+        await click('Send'); await card.waitFor();
+        const preview = (await trackPreview()).result.body;
         assert.ok(preview.includes(`${doc}_Table_t2`));
         assert.doesNotMatch(preview, /B_Table_t1|B_col_t1/);
         const mark = chat.getByText(/^Included for this request only:/);
@@ -251,27 +254,27 @@ module.exports = test => {
       const chat = page.locator('#ai-chat'), ask = chat.getByRole('textbox', { name: 'Question' });
       const click = name => chat.getByRole('button', { name, exact: true }).click({ timeout: 2000 });
       await chat.getByRole('textbox', { name: 'Model name' }).fill('synthetic-model');
-      await chat.getByText('Table sharing', { exact: true }).click();
-      assert.equal(await chat.locator('option[value=t2]').count(), 0, 'protected tables are never offered');
-      await chat.getByRole('combobox', { name: 'Table sharing' }).selectOption('t1', { timeout: 2000 });
-      await click('Exclude table');
+      const preview = await trackAiPreviews(s.app), card = chat.getByRole('heading', { name: 'Check before sending' });
+      await page.evaluate(() => api.ai.exclusions(curDoc.id, 't1'));
       const options = path.join(path.dirname(s.log), 'options.json');
       const saved = () => [fs.readFileSync(file), fs.readFileSync(options)];
       const before = saved();
-      const request = chat.getByLabel('Exact request');
       await ask.fill('List the first set of tables.');
-      await click('Preview with this table once');
+      await preview({ shareOnce: 't1' });
+      await click('Send'); await card.waitFor();
       await chat.getByText('Included for this request only: Table_t1 (structure only).', { exact: true }).waitFor();
-      const firstPreview = await request.textContent();
+      const { result: { body: firstPreview, localEndpoint } } = await preview();
       assert.match(firstPreview, /Table_t1/);
       assert.doesNotMatch(firstPreview, /Table_t2|col_t2/);
       const endpoint = `127.0.0.1:${fake.port}`;
-      assert.ok((await chat.getByText(/bytes, about .* tokens/).textContent()).startsWith(`${endpoint} · `));
+      assert.equal(localEndpoint, endpoint);
+      assert.doesNotMatch(await chat.innerText(), /bytes, about .* tokens/);
       if (process.env.AI_SHARE_ONCE_SCREENSHOT) await page.screenshot({ path: process.env.AI_SHARE_ONCE_SCREENSHOT });
       await s.app.evaluate(({ dialog }) => {
         dialog.showMessageBox = async (_win, opts) => { globalThis.shareOnceDialog = opts; return { response: opts.cancelId }; };
       });
       await click('Send'); await chat.getByText('Not sent. Nothing left this computer.', { exact: true }).waitFor();
+      assert.equal(await chat.getByRole('button', { name: 'What was sent' }).count(), 0);
       const confirmation = await s.app.evaluate(() => globalThis.shareOnceDialog);
       assert.equal(confirmation.defaultId, 0);
       assert.equal(fake.connections.length, 0, 'Cancel never dials the Local server');
@@ -279,8 +282,8 @@ module.exports = test => {
       assert.match(confirmation.detail, /^\d+ bytes go to the local server on this computer:/);
       assert.match(confirmation.detail, /Table_t1.*for this request only/);
       await stub(s.app, 'showMessageBox', { response: 1 });
-      await click('Preview with this table once'); await chat.getByText('Details', { exact: true }).click(); await request.waitFor();
-      const first = await request.textContent();
+      await click('Send'); await card.waitFor();
+      const first = (await preview()).result.body;
       assert.match(first, /Table_t1/); assert.match(first, /col_t1/);
       assert.doesNotMatch(first, /Table_t[23]|col_t[23]/);
       assert.deepEqual(saved(), before, 'preview does not persist the override');
@@ -288,8 +291,9 @@ module.exports = test => {
       await click('Send'); await chat.getByText('First synthetic reply: Table_t1', { exact: true }).waitFor();
       assert.deepEqual(s.rows().filter(r => r.event === 'send').map(r => r.n_overridden), [1]);
       assert.deepEqual(saved(), before, 'send does not persist the override');
-      await ask.fill('List the second set of tables.'); await click('Preview'); await chat.getByText('Details', { exact: true }).click(); await request.waitFor();
-      const second = await request.textContent();
+      await preview({});
+      await ask.fill('List the second set of tables.'); await click('Send'); await card.waitFor();
+      const second = (await preview()).result.body;
       assert.doesNotMatch(second, /Table_t[123]|col_t[123]|first set|First synthetic reply/);
       assert.deepEqual(JSON.parse(second).messages.map(m => m.role), ['system', 'user']);
       assert.equal(await chat.getByText('First synthetic reply: Table_t1', { exact: true }).count(), 0);
@@ -323,7 +327,7 @@ module.exports = test => {
     const first = await ask();
     assert.strictEqual(first.counts?.Renames, 1, JSON.stringify(first));
     const { model: next } = await claim(first.proposalId, m);
-    assert.deepStrictEqual(next, { ...m, e: [{ ...m.e[0], n: 'Renamed' }, m.e[1]] });
+    assert.deepStrictEqual(next, { ...m, e: [{ ...m.e[0], n: 'Renamed', pn: m.e[0].pn || m.e[0].n }, m.e[1]] });
     assert.ok((await claim(first.proposalId, m)).error, 'a claim works once');
     const second = await ask();
     assert.match((await claim(second.proposalId, { ...m, name: 'Edited' })).error, /model changed/);
@@ -403,30 +407,128 @@ module.exports = test => {
     });
   }
 
+  for (const [width, height] of [[1280, 800], [800, 600]]) round(test, `OpenAI Region after Undo at ${width}x${height}`, () => createTlsProvider('trusted'), async fake => {
+    const { app, page, rows } = await start(fake, { provider: 'openai' }), modelName = 'gpt-4.1-mini';
+    try {
+      await app.evaluate(({ BrowserWindow }, { port, ca, width, height }) => {
+        const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setMinimumSize(width, height); win.setContentSize(width, height);
+        process.getBuiltinModule('node:os').networkInterfaces = () => ({ fixture: [{ internal: false }] });
+        const dns = process.getBuiltinModule('node:dns/promises'), https = process.getBuiltinModule('node:https'), request = https.request;
+        dns.lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+        https.request = o => {
+          if (o.hostname !== 'api.openai.com' || !['/v1/models', '/v1/chat/completions'].includes(o.path)) throw new Error('Unexpected Cloud destination');
+          return request({ ...o, lookup: undefined, hostname: '127.0.0.1', servername: 'localhost', port, ca });
+        };
+      }, { port: fake.port, ca: String(fake.ca), width, height });
+      assert.deepStrictEqual(await page.evaluate(k => api.ai.setKey('openai', k), KEY), { ok: true });
+      await page.evaluate(() => {
+        M.e.push({ id: 't1', n: 'Sales Order', a: [{ id: 'c1', n: 'order_id', t: 'INT', pk: true }], x: 40, y: 40 }); commit();
+      });
+      const snapshot = () => page.evaluate(() => [snap(), hi, hist.slice()]);
+      const before = await snapshot();
+      const chat = page.locator('#ai-chat'), question = chat.getByLabel('Question'), review = page.locator('#ai-review');
+      fake.script(status(200, { data: [{ id: modelName }] }));
+      await page.evaluate(() => CMDS.askAssistant());
+      await chat.getByRole('combobox', { name: 'Model', exact: true }).locator(`option[value="${modelName}"]`).waitFor({ state: 'attached', timeout: 5000 });
+      const preview = await trackAiPreviews(app);
+      const send = async (text, twice = false) => {
+        const count = fake.count;
+        await question.fill(text); await question.press('Enter');
+        if (twice) await question.press('Enter');
+        const { result } = await preview();
+        assert.ok(result.previewId, result.error);
+        if (!result.approved) {
+          await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+          assert.strictEqual(fake.count, count, 'nothing is sent before confirmation');
+          await chat.getByRole('button', { name: 'Send', exact: true }).click();
+        }
+      };
+      const reply = text => status(200, { choices: [{ message: { content: text } }] });
+      const ops = (n, key) => [{ op: 'addEntity', ref: 'new_table', n }, { op: 'addAttr', ref: 'new_key', e: 'new_table', n: key, t: 'BIGINT', pk: true }];
+      const ghost = 'Create logical Ghost with ghost_id BIGINT PK. Sales Order receives a nullable ghost_id FK.';
+      fake.script(reply(ghost)); await send('How should I model Ghost?'); await chat.getByText(ghost).waitFor();
+      const structured = body => JSON.parse(body).response_format?.type === 'json_object';
+      fake.script(({ body }) => {
+        const operations = [...ops('Ghost', 'ghost_id'), { op: 'addRel', p: 'new_table', c: 'E1', opt: true }];
+        return reply(JSON.stringify(structured(body) ? { operations } : operations));
+      });
+      await send('Apply this recommendation please');
+      await review.getByRole('button', { name: 'Accept all (one undo step)' }).click();
+      await chat.getByText('Proposed changes: applied.').waitFor();
+      assert.deepStrictEqual(await page.evaluate(() => [M.e.at(-1).n, M.r[0].opt, hi]), ['Ghost', true, before[1] + 1]);
+      await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+      const undone = await snapshot(), withoutSeq = ([snap, cursor]) => [{ ...JSON.parse(snap), seq: 0 }, cursor];
+      assert.deepStrictEqual(withoutSeq(undone), withoutSeq(before));
+
+      const region = 'Add a Region entity with region_id BIGINT primary key only. No other changes.';
+      const reviewRegion = async (text, count) => {
+        fake.script(({ body }) => reply(structured(body) ? JSON.stringify({ operations: ops('Region', 'region_id') }) : 'I recommend adding Region.'));
+        await send(text);
+        const reject = review.getByRole('button', { name: 'Reject' });
+        await reject.or(chat.getByText(/reply was not usable as a change/)).first().waitFor();
+        assert.ok(await reject.isVisible(), await chat.getByRole('status').allTextContents());
+        assert.match(await review.innerText(), /Region[\s\S]*region_id[\s\S]*type: BIGINT[\s\S]*primary key: true/);
+        assert.strictEqual(fake.count, count);
+        const { result: { body } } = await preview();
+        assert.deepStrictEqual(fake.requests.at(-1).body, Buffer.from(body));
+        assert.ok(JSON.parse(body).messages.some(m => m.role === 'assistant' && m.content === ghost));
+        assert.deepStrictEqual(await snapshot(), undone);
+        await reject.click(); await chat.getByText('Rejected. Your model has not changed.', { exact: true }).waitFor();
+        assert.deepStrictEqual(await snapshot(), undone);
+      };
+      await reviewRegion(region, 4);
+      for (const [i, bad] of ['{"operations":[', JSON.stringify({ operations: [ops('Invalid', 'id')[0], { ...ops('Invalid', 'id')[1], unexpected: true }] })].entries()) {
+        fake.script(reply(bad)); await send(`Add Invalid table ${i} with an integer key`, true);
+        await chat.getByText(i ? /proposed change was refused/ : /reply was not usable as a change/).waitFor();
+        assert.ok(await review.isHidden());
+        assert.deepStrictEqual(await snapshot(), undone);
+        assert.strictEqual(fake.count, 5 + i);
+      }
+      await reviewRegion('Create Region with only its region_id BIGINT primary key.', 7);
+      assert.deepStrictEqual(rows().filter(r => ['accepted', 'rejected'].includes(r.event)).map(r => r.event), ['accepted', 'rejected', 'rejected']);
+    } finally { await app.close(); }
+  });
+
   round(test, 'T-29: a mocked OpenRouter answer is redacted and shown despite an audit failure', () => createTlsProvider('trusted'), async fake => {
     const s = await start(fake, { provider: 'openrouter' }), modelName = 'fixture/assistant:free';
-    const preview = extra => s.preview({ modelName, ...extra });
     // Only the destination changes; ai-transport.js still uses a real verified TLS socket.
     await s.app.evaluate((_, { port, ca }) => {
       const dns = process.getBuiltinModule('node:dns/promises'), https = process.getBuiltinModule('node:https'), request = https.request;
       dns.lookup = async () => [{ address: '93.184.216.34', family: 4 }];
       https.request = o => {
-        if (o.hostname !== 'openrouter.ai' || o.path !== '/api/v1/chat/completions') throw new Error('Unexpected Cloud destination');
+        if (o.hostname !== 'openrouter.ai' || !['/api/v1/models/user', '/api/v1/chat/completions'].includes(o.path)) throw new Error('Unexpected Cloud destination');
         return request({ ...o, lookup: undefined, hostname: '127.0.0.1', servername: 'localhost', port, ca });
       };
     }, { port: fake.port, ca: String(fake.ca) });
     assert.deepStrictEqual(await s.page.evaluate(k => api.ai.setKey('openrouter', k), KEY), { ok: true });
+    fake.script(status(200, { data: [{ id: modelName, architecture: { input_modalities: ['text'], output_modalities: ['text'] } }] }));
+    const { catalogId, models } = await s.page.evaluate(() => api.ai.hostedModels('openrouter'));
+    assert.deepStrictEqual(models, [{ id: modelName, name: modelName }]);
+    assert.deepStrictEqual(fake.requests.map(({ method, url, body }) => [method, url, body.length]), [['GET', '/api/v1/models/user', 0]]);
+    const discoveryConnections = fake.connections.length;
+    fake.reset();
+    assert.deepStrictEqual(await s.preview({ modelName }), { error: 'Model list changed. Choose the provider and model again.' });
+    const preview = async extra => {
+      const p = await s.preview({ modelName, catalogId, ...extra });
+      assert.ok(p.previewId, p.error);
+      return p;
+    };
     await stub(s.app, 'showMessageBox', { response: 0 }); // Cancel in main's dialog
     assert.deepStrictEqual(await s.send(await preview()), { error: 'Not sent. Nothing left this computer.' });
-    assert.strictEqual(fake.connections.length, 0);
+    assert.strictEqual(fake.connections.length, discoveryConnections);
+    assert.strictEqual(fake.count, 0);
     // The dialog says how many descriptions leave.
     await s.app.evaluate(({ dialog }) => { dialog.showMessageBox = async (_win, o) => { globalThis.hostedDialog = o; return { response: o.cancelId }; }; });
     const m = model(); m.e[0].d = 'Sales orders'; m.e[0].dtyp = descMark(m.e[0].d);
     await s.send(await preview({ model: m, descriptions: true }));
     const confirmation = await s.app.evaluate(() => globalThis.hostedDialog);
-    assert.equal(confirmation.message, 'Send this request to openrouter.ai?');
-    assert.match(confirmation.detail, /^\d+ bytes leave this computer: your question, names and structure of 2 model objects, 1 description, and 0 earlier turns\.$/);
-    assert.strictEqual(fake.connections.length, 0);
+    assert.equal(confirmation.message, 'Send this request to openrouter.ai?\nModel: fixture/assistant:free. Your model will not change.');
+    assert.strictEqual(confirmation.detail, [
+      'This leaves your computer:', '• your question', '• DataLabs’ instructions to the model',
+      '• project details, such as the model name and database type', '• names and structure of 2 model objects', '• 1 description',
+    ].join('\n'));
+    assert.strictEqual(fake.connections.length, discoveryConnections);
+    assert.strictEqual(fake.count, 0);
     await stub(s.app, 'showMessageBox', { response: 1 });
     fake.script(echoKeyInBody()); fake.pause();
     const p = await preview(), flight = s.send(p);

@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
@@ -38,6 +38,7 @@ module.exports = test => {
         ipcMain.removeHandler('ai:preview');
         ipcMain.handle('ai:preview', (event, request) => preview(event, { ...request, scope: scopes.shift() }));
       }, scopes);
+      const capture = await trackAiPreviews(app);
       await stub(app, 'showMessageBox', { response: 1 });
       assert.deepEqual(await page.evaluate(() => api.ai.enable()), { ok: true });
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
@@ -46,7 +47,8 @@ module.exports = test => {
       }
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       const notice = chat.getByRole('status').filter({ hasText: 'Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.' });
-      const turn = async (question, reply, restarted = false) => {
+      const card = chat.getByRole('heading', { name: 'Check before sending' });
+      const turn = async (question, reply, restarted = false, approved = false) => {
         if (!await chat.isVisible()) {
           await page.keyboard.press('F1'); await page.click('#ai-ask');
           await chat.getByLabel('Model name').fill('synthetic-model');
@@ -54,11 +56,19 @@ module.exports = test => {
         fake.script(answer(reply));
         await chat.getByLabel('Question').fill(question);
         const beforeSend = fake.count;
-        await button('Preview').click(); await button('Send').waitFor();
-        assert.equal(fake.count, beforeSend, 'preview sends nothing');
-        assert.equal(await notice.isVisible(), restarted);
-        const preview = await chat.getByLabel('Exact request').textContent();
-        await button('Send').click(); await chat.getByText(reply, { exact: true }).waitFor();
+        await button('Send').click();
+        if (!approved) {
+          await card.waitFor();
+          assert.equal(fake.count, beforeSend, 'preview sends nothing');
+          assert.equal(await notice.isVisible(), restarted);
+          await button('Send').click();
+        }
+        await chat.getByText(reply, { exact: true }).waitFor();
+        if (approved) {
+          assert.equal(await card.count(), 0, 'within the approved scope one press sends');
+          assert.equal(await notice.isVisible(), restarted);
+        }
+        const preview = (await capture()).result.body;
         const wire = fake.requests.at(-1).body;
         assert.deepEqual(wire, Buffer.from(preview));
         assert.equal(fake.count, beforeSend + 1);
@@ -114,7 +124,7 @@ module.exports = test => {
       assert.deepEqual(drops(), narrow ? ['selection_narrowed'] : []);
       if (narrow) {
         await tabs.last().locator('.dtl').click();
-        const secondB = await turn('Describe Maple tables.', 'Maple summary.');
+        const secondB = await turn('Describe Maple tables.', 'Maple summary.', false, true);
         for (const marker of [bQuestion, bReply, 'MapleTable0', 'MapleTable1']) assert.ok(secondB.includes(marker), marker);
         for (const marker of [question, reply, follow, summary, 'FixtureHarbor', 'FixtureOrchard']) assert.ok(!secondB.includes(marker), marker);
         assert.deepEqual(drops(), ['selection_narrowed']);

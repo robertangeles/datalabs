@@ -29,6 +29,19 @@ if (q.length) dialog.showMessageBox = async () => ({ response: q.length > 1 ? q.
     process.__ipcRelease = ch => { const g = gates[ch] || []; delete gates[ch]; g.forEach(f => f()); return g.length; };
     const wait = ch => (hold[ch] === 'gate' ? new Promise(res => (gates[ch] = gates[ch] || []).push(res)) : new Promise(res => setTimeout(res, hold[ch])));
     ipcMain.handle = (ch, fn) => handle(ch, hold[ch] ? async (...a) => { calls[ch] = (calls[ch] || 0) + 1; const r = await fn(...a); if (!hold[ch]) return r; held[ch] = (held[ch] || 0) + 1; await wait(ch); held[ch]--; sent[ch] = (sent[ch] || 0) + 1; return r; } : fn); } }
+// The offline visual runner attaches to renderer CDP only; read its synthetic previews from the disposable profile.
+if (process.env.ER_TEST_VR_PREVIEW === '1') {
+  const { ipcMain } = require('electron'), fs = require('node:fs');
+  const file = require('node:path').join(process.env.ER_USER_DATA, 'vr-ai-preview.json');
+  const handle = ipcMain.handle.bind(ipcMain);
+  ipcMain.handle = (ch, fn) => handle(ch, ch === 'ai:preview' ? async (event, request) => {
+    const result = await fn(event, request);
+    fs.writeFileSync(file, JSON.stringify({ mode: request?.mode, body: result.body }), {
+      mode: 0o600, flag: fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW,
+    });
+    return result;
+  } : fn);
+}
 // A test never opens a real program: the app asks 'Open the report now?' and the stub answers Open, and xdg-open reaches the person's own desktop session even under xvfb (LibreOffice windows on their screen). The calls are recorded for tests that want to see them.
 const opened = process.__opened = [];
 shell.openPath = async f => { opened.push(['openPath', f]); return ''; };

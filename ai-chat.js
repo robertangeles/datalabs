@@ -1,4 +1,4 @@
-// AI Assistant chat: ask, read the exact request, then Send or Cancel. Like ai-ui.js, injected in an unpackaged preview launch only.
+// AI Assistant chat: Enter sends; a new destination or new content shows the check card first. Like ai-ui.js, injected in an unpackaged preview launch only.
 /* global openAiReviewDialog -- ai-review-dialog.js, injected just before this file */
 let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
 (() => {
@@ -31,7 +31,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     if (code) blocks.push(el('pre', { textContent: code.join('\n') }));
     return el('article', { className: 'ai-answer' },
-      el('header', {}, el('b', { textContent: 'Assistant:' }), ' ', el('small', { textContent: source })), ...blocks);
+      el('header', {}, el('b', { textContent: 'Assistant' }), el('small', { textContent: ` · ${source}` })), ...blocks);
   }
   // shortcut: recognize clear English requests locally; ask rather than guessing at the rest.
   function inferIntent(text) {
@@ -41,121 +41,238 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     // A constraint can qualify a concrete edit without turning it into a feasibility question.
     const [edit, constraint] = words.split(/\s+without\s+/i, 2);
     if (polite && /\b(?:if|whether|possible|safely)\b/i.test(edit)) return 'ask';
+    if (/^(?:build|implement|apply)\s+\p{L}/iu.test(edit) && !words.endsWith('?') && !/\bor\b/i.test(edit)) return 'propose';
     if (/^(?:add|create|rename|remove|delete|drop|move|split|merge|replace|change|convert|update|propose)\s+\p{L}/iu.test(edit)) {
       if (polite && constraint && /^\S+\s+(?:a|an)\s+(?:(?:primary|foreign)\s+)?(?:model|table|column|key|relationship|entity|attribute)$/i.test(edit)) return 'ask';
       if (words.endsWith('?') || /\bor\b|^\S+\s+(?:it|this|that|something|(?:one|any) of)\b|\b(?:to|with)\s+(?:something|anything)\b/i.test(edit)
-        || /^\S+\s+(?:(?:the|a|an)\s+)?(?:model|table|column|key|relationship|entity|attribute)(?:\s+please)?[.!\s]*$/i.test(edit)) return '';
-      if (/^rename\b/i.test(edit) && !/^rename\s+.+\s+to\s+\S/i.test(edit)) return '';
-      if (/^(?:change|update|convert|replace)\b/i.test(edit) && !/\b(?:to|with|by|from)\s+\p{L}/iu.test(edit)) return '';
+        || /^\S+\s+(?:(?:the|a|an)\s+)?(?:model|table|column|key|relationship|entity|attribute)(?:\s+please)?[.!\s]*$/i.test(edit)) return 'ask';
+      if (/^rename\b/i.test(edit) && !/^rename\s+.+\s+to\s+\S/i.test(edit)) return 'ask';
+      if (/^(?:change|update|convert|replace)\b/i.test(edit) && !/\b(?:to|with|by|from)\s+\p{L}/iu.test(edit)) return 'ask';
       return 'propose';
     }
-    return /^(?:(?:what|why|how|which|where|when|who|is|are|do|does|did|should|can|could|would|will|explain|describe|list|show|review|compare|summari[sz]e|tell|suggest|recommend)\s+\p{L}|make sense of\s+\p{L})/iu.test(words) ? 'ask' : '';
+    return 'ask';
   }
-  const FOLLOW_UP = 'Make the change you suggested.';
-  // "Can you add that for me?" means the last suggestion, but only when there is one to point at.
-  const meansSuggestion = text => /^(?:(?:can|could|would|will) you\s+)?(?:please\s+)?(?:add|apply|create|make|do)\s+(?:that|those|it|them|this|(?:that|those|the suggested|your suggested) changes?|what you suggested|the changes? you suggested)(?:\s+(?:for me|to (?:the|my) model|please))*[\s.?!]*$/i.test(text.trim());
-  let asking = null; // what the previewed request says; the box keeps the draft when a button wrote the message
-  const chats = new WeakMap(), drafts = new WeakMap(); // per open document, for this run only
+  // shortcut: recognize English references to the last reply; do not infer a target from older turns.
+  const meansSuggestion = text => /^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:add|apply|create|make|do|implement)\s+(?:that|those|it|them|this|(?:this|that|those|the|your|the suggested|your suggested) (?:changes?|recommendations?|suggestions?)|what you suggested|the changes? you suggested)(?:\s+(?:for me|to (?:the|my) model|please))*[\s.?!]*$/i.test(text.trim());
+  // A request to apply a range, option or named subset still refers to the latest advice.
+  const modelReference = text => /^(?:please\s+)?build\s+(?:it|the model)(?:\s+please)?[.?!\s]*$/i.test(text.trim());
+  const appliesAdvice = text => /^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:apply|implement|build)\s+(?:only\s+)?(?:[a-z]?\d+\b|all\b|(?:the\s+)?option\b|the\s+(?:first|second|third|last|chosen|preferred)\b|the\s+(?:descriptions?|renames?|recommendations?|changes?|suggestions?)\b)/i.test(text.trim());
+  // shortcut: check explicit qualified references and inline column lists; the provider handles other prose.
+  function conflictingKeys(answer) {
+    const text = answer.replace(/[`*]/g, ''), targets = new Map(), lists = new Map();
+    for (const [, table, column, to] of text.matchAll(/\b(\w+)\.(\w+)\s+(?:\w+(?:\(\d+(?:,\d+)?\))?[ \t]+)?(?:nullable\s+)?(?:references?|refers? to|points? to)\s+(\w+\.\w+)\b/gi)) {
+      const source = `${table}.${column}`.toLowerCase(), earlier = targets.get(source);
+      if (earlier && earlier.toLowerCase() !== to.toLowerCase()) return [earlier, to];
+      targets.set(source, to);
+      const key = table.toLowerCase();
+      if (!lists.has(key)) {
+        const list = new RegExp(`\\b${table}[ \\t]*(?:\\([^\\n)]*\\)[ \\t]*)?:([^.;\\n]+)`, 'i').exec(text)?.[1];
+        lists.set(key, list?.split(',').map(field => /^\s*(\w+)\s+\w/.exec(field)?.[1]).filter(Boolean) ?? []);
+      }
+      const names = lists.get(key);
+      const near = names.find(name => name.toLowerCase().endsWith(`_${column.toLowerCase()}`));
+      if (near && !names.some(name => name.toLowerCase() === column.toLowerCase())) return [`${table}.${near}`, `${table}.${column}`];
+    }
+  }
+  let asking = null; // what the previewed request says
+  const chats = new WeakMap(), drafts = new WeakMap(), advice = new WeakMap(); // per open document, for this run only
   let doc, base = null, starter = '', previewId = '', step = 0, answered = null, handed = null; // handed: a panel's unsent question and the draft it covered. answered: who else gets the next answer. step: a reply from an earlier step (closed, cancelled) is ignored
   let guideDone, deferred, starterMode, localDefault = '', acceptedTerms = {};
 
   const notice = el('p', { role: 'status' }), said = el('p', { role: 'status' }), turns = el('div', {});
   const provider = el('select', { ariaLabel: 'Provider' }), model = el('input', { ariaLabel: 'Model name', placeholder: 'Model name' });
-  provider.onchange = () => { model.value = provider.value === 'local' && localDefault ? localDefault : model.value === localDefault ? '' : model.value; };
-  const question = el('textarea', { ariaLabel: 'Question', placeholder: 'Ask about the model or describe a change', rows: 3 });
-  const body = el('pre', { tabIndex: 0, ariaLabel: 'Exact request' }), size = el('p', {}), destination = el('p', { id: 'ai-chat-destination' }), intent = el('p', {});
+  const hosted = el('select', { ariaLabel: 'Model' }), search = el('input', { type: 'search', ariaLabel: 'Search models', placeholder: 'Search models' });
+  const catalogStatus = el('p', { role: 'status' }), fixCatalog = button('Try again');
+  const picker = el('div', { className: 'ai-model-picker' }, provider, model, search, hosted, catalogStatus, fixCatalog);
+  const keys = new Map(), lastModel = new Map();
+  let catalogId, modelStep = 0;
+  const cloud = () => !!provider.value && provider.value !== 'local';
+  const modelName = () => (cloud() ? hosted : model).value.trim();
+  const options = (control, label, list) => control.replaceChildren(el('option', { value: '', textContent: label }), ...list);
+  const labelProvider = id => `${AI_HOSTED[id] || 'the local model'}${keys.get(id)?.configured === false && !keys.get(id).unavailable && !keys.get(id).cloudUnavailable ? ' (no key)' : ''}`;
+  let spec, ordinary, filename, reading = false;
+  const prompt = 'Build a detailed model from this document.';
+  const file = el('input', { type: 'file', accept: '.txt,.md', hidden: true });
+  const attach = Object.assign(button('Attach', e => { if (e.isTrusted) file.click(); }), { ariaLabel: 'Attach a text or Markdown file' });
+  const remove = button('×', () => { detach(); show('idle'); question.focus(); });
+  const label = el('span', {}), chip = el('div', { hidden: true }, label, remove);
+  const documentText = el('pre', {}), details = el('details', { hidden: true }, el('summary', { textContent: 'Show document text' }), documentText);
+  documentText.style.cssText = 'white-space:pre-wrap;user-select:text';
+  const info = el('small', {}), technical = el('details', { hidden: true }, el('summary', { textContent: 'Details' }), info);
+  function detach() {
+    file.value = ''; reading = false;
+    if (!spec) return;
+    spec = filename = undefined; chip.hidden = details.hidden = technical.hidden = true;
+    label.title = label.textContent = documentText.textContent = remove.ariaLabel = destination.textContent = line.textContent = '';
+    technical.remove(); info.textContent = said.textContent = '';
+    chats.set(doc, ordinary.chat); turns.replaceChildren(ordinary.chat);
+    [question.value, starterMode, starter, seen, own] = ordinary.draft; ordinary = null;
+    retries.delete(doc); advice.delete(doc);
+  }
+  file.onchange = async () => {
+    const f = file.files[0], target = doc, mine = step;
+    file.value = '';
+    if (!f || !target || attach.disabled || attach.hidden) return;
+    const name = f.name.replace(/[\p{Cc}\p{Cf}]/gu, ''), short = name.length > 28 ? `${name.slice(0, 14)}…${name.slice(-12)}` : name;
+    if (!/\.(txt|md)$/i.test(f.name)) return show('idle', 'Only .txt and .md files can be attached. Export the document as text and try again.');
+    if (f.size > 32768) return show('idle', `${short} is larger than 32 KB. Attach a smaller file.`);
+    reading = true; show('idle', `Reading ${short}…`);
+    let text;
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(await f.arrayBuffer()); } catch { /* unreadable */ }
+    if (target !== doc || mine !== step || !reading) return;
+    reading = false;
+    if (text === undefined || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(text)) return show('idle', `Couldn’t read ${short}. Save it as UTF-8 text and attach it again.`);
+    if (!text.trim()) return show('idle', `${short} is empty.`);
+    spec = { text, id: crypto.randomUUID(), thread: [] };
+    filename = short;
+    ordinary = { chat: chats.get(doc), draft: [question.value === handed?.text ? handed.draft : question.value, starterMode, starter, seen, own] };
+    chats.set(doc, el('div', {}, el('p', { textContent: 'New conversation for this file. Removing the file clears it and brings back your earlier chat.' })));
+    details.before(technical);
+    turns.replaceChildren(chats.get(doc));
+    retries.delete(doc); advice.delete(doc); answered = handed = null;
+    label.title = name; label.textContent = `${short} · ${Math.ceil(f.size / 1024)} KB`;
+    remove.ariaLabel = `Remove ${name}`; chip.hidden = false;
+    if (!question.value.trim()) question.value = prompt;
+    show('idle'); question.focus();
+  };
+  function modelChanged() {
+    attach.disabled = reading || provider.value !== 'local';
+    attach.hidden = !!spec || ask.hidden;
+    ask.disabled = reading || !provider.value || (cloud() && (!!spec || !hosted.value)); drawLine();
+  }
+  async function refreshModels() {
+    const id = provider.value, mine = ++modelStep;
+    catalogId = undefined; search.value = ''; search.hidden = fixCatalog.hidden = true;
+    model.hidden = id !== 'local'; hosted.hidden = !cloud(); hosted.disabled = true;
+    options(hosted, 'Choose a model', []);
+    catalogStatus.textContent = ''; modelChanged();
+    void call(() => api.ai.hostedModels(null));
+    if (!cloud()) return;
+    const name = AI_HOSTED[id];
+    catalogStatus.textContent = `Getting models from ${name}…`;
+    const key = await call(() => api.ai.status(id));
+    if (mine !== modelStep) return;
+    keys.set(id, key); provider.selectedOptions[0].textContent = labelProvider(id);
+    const missing = key.configured === false && !key.unavailable && !key.cloudUnavailable;
+    const r = key.configured ? await call(() => api.ai.hostedModels(id)) : { error: missing ? 'missing' : key.cloudUnavailable ? 'offline' : 'storage' };
+    if (mine !== modelStep) return;
+    if (!r.models?.length) {
+      catalogStatus.textContent = ({ missing: `No ${name} key saved.`, storage: 'Could not check the saved key. Unlock your keyring.',
+        auth: `${name} refused the saved key.`, offline: `Could not reach ${name}. Check your connection.`, dns: `Could not reach ${name}. Check your connection.` })[r.error]
+        || (r.models ? `${name} listed no models that DataLabs can use.` : `${name} did not return its model list.`);
+      fixCatalog.hidden = false; fixCatalog.textContent = missing ? 'Add key' : r.error === 'auth' ? 'Replace key' : 'Try again';
+      return;
+    }
+    catalogId = r.catalogId; const catalogModels = r.models;
+    options(hosted, 'Choose a model', catalogModels.map(m => el('option', { value: m.id, textContent: m.name })));
+    hosted.value = catalogModels.find(m => m.id === lastModel.get(id))?.id || (catalogModels.length === 1 ? catalogModels[0].id : '');
+    hosted.disabled = !stop.hidden; search.hidden = catalogModels.length <= 20;
+    catalogStatus.textContent = '';
+    modelChanged();
+  }
+  fixCatalog.onclick = e => { if (e.isTrusted) fixCatalog.textContent === 'Try again' ? void refreshModels() : window.openAiKeySetup(provider.value); };
+  search.oninput = () => {
+    const text = search.value.trim().toLowerCase();
+    for (const option of hosted.options) option.hidden = !!option.value && !`${option.text} ${option.value}`.toLowerCase().includes(text);
+  };
+  hosted.onchange = modelChanged;
+  model.oninput = () => drawLine();
+  provider.onchange = () => { review.hidden = true; void refreshModels(); };
+  api.ai.onKeyChanged(id => {
+    keys.delete(id); lastModel.delete(id);
+    if (doc && provider.value === id) { if (!stop.hidden) cancel(); void refreshModels(); }
+  });
+  const question = el('textarea', { ariaLabel: 'Question', placeholder: 'Ask about your project', rows: 5 });
+  const destination = el('p', { id: 'ai-chat-destination' });
   const unsorted = el('p', { id: 'ai-unclassified' }), held = el('p', { id: 'ai-held' }), described = el('p', { id: 'ai-descriptions' });
   const exception = el('p', {});
-  const heading = el('h4', {}), summary = el('summary', { textContent: 'Details' });
-  const personal = el('pre', {}), personalNote = el('p', { textContent: 'Model Personality, sent before your question:' });
+  const heading = el('h4', { tabIndex: -1 });
+  const personal = el('pre', {}), personalNote = el('p', { textContent: 'Includes Model Personality' });
   const editPersonal = button('Edit Model Personality', () => window.editAiPersonality?.());
   personal.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;user-select:text';
-  const details = el('details', {}, summary, size, personalNote, personal, editPersonal, body);
-  const review = el('div', {}, heading, destination, intent, exception, held, unsorted, described, details);
+  const review = el('div', {}, heading, destination, exception, held, unsorted, described, personalNote, personal, editPersonal, details);
   review.style.overflowWrap = 'anywhere';
-  // Off by default, kept per open model: a replaced model is a new M.e, so it starts off again.
-  const shared = new WeakSet(), share = el('input', { type: 'checkbox', onchange: () => { shared[share.checked ? 'add' : 'delete'](M.e); } });
-  const shareRow = el('label', { className: 'chk' }, share, ' Send table and column descriptions typed in DataLabs');
-  const table = el('select', { ariaLabel: 'Table sharing' });
-  let excluded = new Set();
-  const exclude = button('Exclude table', async e => {
-    if (!e.isTrusted || !table.value) return;
-    const mine = ++step, target = doc;
-    show('busy');
-    const r = await call(() => api.ai.exclusions(target.id, table.value));
-    if (mine !== step || target !== curDoc) return;
-    if (!r.ids) return show('idle', r.error);
-    refreshTables(r.ids);
-    show('idle', 'Table excluded from Assistant requests until you close this model.');
-  });
-  const once = button('Preview with this table once', e => { if (e.isTrusted) void preview(table.value); });
-  const sharing = el('details', {}, el('summary', { textContent: 'Table sharing' }), table, exclude, once);
-  function tableButtons() {
-    exclude.hidden = !table.value || excluded.has(table.value);
-    once.hidden = !excluded.has(table.value);
-  }
-  table.onchange = tableButtons;
-  function refreshTables(ids) {
-    const value = table.value;
-    excluded = new Set(ids);
-    const eligible = aiView(M).e.filter(e => !e.aiUnknown && !aiMarked(e.sec));
-    table.replaceChildren(el('option', { value: '', textContent: 'Choose a table' }), ...eligible.map(e =>
-      el('option', { value: e.id, textContent: `${e.n}${excluded.has(e.id) ? ' (excluded)' : ''}` })));
-    table.value = eligible.some(e => e.id === value) ? value : '';
-    sharing.hidden = !eligible.length;
-    tableButtons();
-  }
-  const ask = button('Preview', () => preview()), sendIt = button('Send', send), stop = button('Cancel', cancel);
-  const justAnswer = button('Just answer', e => { if (e.isTrusted && !clarify.hidden) void preview(undefined, 'ask'); });
-  justAnswer.setAttribute('aria-describedby', 'ai-intent-question');
-  const clarify = el('article', { hidden: true },
-    el('header', {}, el('b', { textContent: 'Assistant:' })),
-    el('p', { id: 'ai-intent-question', textContent: 'Do you want an answer, or a change to your model? Name the change, for example “Rename Sales Order to Order”.' }),
-    justAnswer, ' ', button('Suggest changes', e => {
-      if (!e.isTrusted || clarify.hidden) return;
-      show('idle', 'Name the change you want to make, including which table or column to change.');
-      question.focus();
-    }));
+  // A double click must not confirm the card that its first click opened.
+  const ask = button('Send', e => e.isTrusted && submit()), sendIt = button('Send', e => e.isTrusted && e.detail < 2 && send()), stop = button('Cancel', e => e.detail < 2 && cancel()); // a double click on Send lands here
+  const submit = () => !ask.hidden && !ask.disabled && preview();
+  question.onkeydown = e => {
+    if (e.key !== 'Enter' || e.shiftKey || e.isComposing || !e.isTrusted) return;
+    e.preventDefault();
+    if (!e.repeat) submit();
+  };
+  const line = el('p', { id: 'ai-chat-line' });
+  line.style.cssText = 'margin:4px 0 0;font-size:12px';
+  api.ai.onSent(id => { if (stream && stream.id === id && !stream.partial) said.textContent = stream.waiting; });
   ask.className = sendIt.className = 'primary'; sendIt.setAttribute('aria-describedby', destination.id);
   const reopen = Object.assign(button('AI Assistant', () => open()), { id: 'ai-chat-reopen' });
   const collapse = Object.assign(button('»', () => { dlg.close(); reopen.focus(); }), { ariaLabel: 'Collapse' });
-  body.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;padding:0 4px 4px 0';
 
-  // idle: edit and preview. review: the form is locked, so what is shown is what Send sends. busy: waiting for main.
+  // The message shows in the thread at once and leaves the box; anything that ends without an answer puts it back.
+  let pending = null; // { node, text, fromBox }
+  function post(text, fromBox) {
+    const retry = fromBox && retries.get(doc)?.text === text;
+    pending = { node: retry ? retries.get(doc).node : youSaid(text), text, fromBox, retry };
+    if (!retry) chats.get(doc).append(pending.node);
+    if (fromBox) question.value = '';
+    pending.node.scrollIntoView({ block: 'start' });
+  }
+  const keep = () => { const p = pending; pending = null; return p; };
+  function restore(p = keep()) {
+    if (!p) return;
+    if (!p.retry && retries.get(doc) !== p) p.node.remove();
+    if (p.fromBox && !question.value) question.value = p.text;
+  }
+  function drawLine() {
+    const to = !provider.value ? '' : provider.value === 'local' ? 'On this computer' : `External · ${AI_HOSTED[provider.value]}`;
+    attach.title = cloud() ? 'Attach works with the local model only.' : 'UTF-8 text or Markdown · up to 32 KB';
+    line.textContent = cloud() && spec ? 'The document stays on this computer. Choose the local model or remove the file.'
+      : to && [modelName(), to, spec && `with ${filename}`].filter(Boolean).join(' · ');
+  }
+  // idle: edit and send. review: the form is locked, so what the card shows is what Send sends. busy: waiting for main.
   function show(state, message = '') {
-    ask.textContent = retries.has(doc) && retries.get(doc) === question.value ? 'Try again' : 'Preview';
-    clarify.hidden = true;
-    for (const c of [provider, model, question, share, table, exclude, once, ...turns.querySelectorAll('button')]) c.disabled = state !== 'idle';
-    ask.hidden = state !== 'idle'; ask.disabled = !provider.value;
-    review.hidden = !previewId;
-    // Keep Send in place while waiting so a second click cannot land on Help.
-    sendIt.hidden = !previewId; sendIt.disabled = state !== 'review';
-    stop.hidden = state === 'idle';
+    if (state === 'idle') { asking = null; restore(); }
+    ask.textContent = retries.get(doc)?.text === question.value ? 'Try again' : 'Send';
+    for (const c of [provider, model, search, fixCatalog, ...turns.querySelectorAll('button')]) c.disabled = state !== 'idle';
+    remove.disabled = state !== 'idle';
+    hosted.disabled = state !== 'idle' || !catalogId;
+    question.readOnly = state !== 'idle'; // not disabled: focus stays, so a second Enter lands here and does nothing
+    ask.hidden = state !== 'idle'; modelChanged();
+    picker.hidden = state === 'busy' && !!stream;
+    review.hidden = state !== 'review';
+    // Keep Send in place while waiting so a second click cannot land on Stop or Help.
+    sendIt.hidden = state === 'idle'; sendIt.disabled = state !== 'review';
+    line.hidden = state === 'review'; // the card says it
+    stop.hidden = state === 'idle'; stop.textContent = state === 'busy' ? 'Stop' : 'Cancel';
+    drawLine();
     reopen.textContent = `AI Assistant${state === 'busy' ? ' · waiting' : state === 'review' || deferred ? ' · review' : ''}`;
     said.textContent = message;
   }
   const call = async run => { try { return await run() || {}; } catch { return { error: 'The request failed.' }; } };
 
-  async function preview(shareOnce, clarifiedMode, written) {
-    const mine = ++step, modelName = model.value.trim();
-    if (!modelName) return show('idle', 'Type the model name first.');
-    const text = written ?? question.value;
+  async function preview() {
+    const mine = ++step, chosen = modelName();
+    if (!chosen || cloud() && !catalogId) return show('idle', cloud() ? 'Choose a model first.' : 'Type the model name first.');
+    const text = question.value;
     if (!text.trim()) return show('idle', 'Type a question first.');
-    const followUp = written !== undefined || chats.get(doc).querySelector('.ai-act') && meansSuggestion(text); // no button: nothing to point at
-    const requestMode = clarifiedMode || (followUp && 'propose') || (text === handed?.text && handed.mode) ||
-      (starter && text.startsWith(starter) && starterMode) || inferIntent(text);
-    if (!requestMode) {
-      show('idle');
-      clarify.hidden = false;
-      justAnswer.focus();
-      return;
+    const whole = !spec && (meansSuggestion(text) || modelReference(text)), followUp = whole || !spec && appliesAdvice(text), last = advice.get(doc);
+    if (followUp && (!last || last.view !== VIEW || last.revision !== editorRevision)) {
+      if (modelReference(text) && !last) return show('idle', 'What should the model cover?');
+      return show('idle', last ? 'The model changed since that suggestion. Ask for fresh advice or describe the change.' : 'Which recommendation should I apply? Describe the change or ask for advice first.');
     }
+    if (whole && last.conflict) {
+      const [a, b] = last.conflict;
+      return show('idle', `The recommendation names both ${a} and ${b}. Which should I use? Describe the intended change.`);
+    }
+    const requestMode = ((spec || followUp) && 'propose') || (text === handed?.text && handed.mode) ||
+      (starter && text.startsWith(starter) && starterMode) ||
+      (last && /^\s*(?:please\s+)?(?:drop|remove|skip)\s+C\d+\b/i.test(text) ? 'ask' : inferIntent(text));
     const change = requestMode === 'propose';
-    if (shareOnce && change) return show('idle', 'Only read-only questions can include a table for one request.');
     if (change && !OPTS.cur['undo.max']) return show('idle', 'Turn Undo on in Options first.');
     const id = provider.value, version = window.AI_CARDS[id]?.version;
-    show('busy', 'Preparing the preview…');
-    stop.focus();
+    previewId = '';
+    post(text, true);
+    show('busy', 'Preparing the request…');
+    question.focus();
     if (version !== undefined && acceptedTerms[id]?.version !== version) {
       const consent = await call(() => api.ai.acceptTerms(id));
       if (mine !== step) return;
@@ -163,29 +280,46 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       acceptedTerms[id] = { version };
     }
     base = change ? snap() : null; // the model the proposal is made against
-    const r = await call(() => api.ai.preview({ docId: doc.id, model: change ? JSON.parse(base) : aiView(M), provider: id, modelName, mode: requestMode,
-      ...(change && { namespace: VIEW }), question: text, descriptions: share.checked, ...(shareOnce && { shareOnce }) }));
+    const r = await call(() => api.ai.preview({ docId: doc.id, model: change ? JSON.parse(base) : aiView(M), provider: id, modelName: chosen, mode: requestMode,
+      ...(cloud() && { catalogId }), ...(change && { namespace: VIEW }), question: text, spec, descriptions: false }));
     if (mine !== step) return;
-    if (!r.previewId) return show('idle', r.error);
+    if (!r.previewId) { show('idle', r.error); if (r.error?.startsWith('Model list changed')) void refreshModels(); return; }
     notice.textContent = r.historyDropped ? AI_RESTARTED : '';
     if (r.historyDropped) {
-      chats.get(doc).replaceChildren();
       retries.delete(doc);
+      advice.delete(doc);
+      pending.retry = false;
+      chats.get(doc).replaceChildren();
+      chats.get(doc).append(pending.node);
       // "That" would now point at nothing.
       if (followUp) { void call(() => api.ai.cancel(doc.id)); return show('idle', 'The earlier suggestion can no longer be sent. Ask again.'); }
     }
-    previewId = r.previewId; asking = { text, fromBox: written === undefined };
-    destination.textContent = `To: ${modelName}, ${id === 'local' ? 'on this computer' : `${provider.selectedOptions[0].textContent} (external service)`}${r.personality ? ' · Model Personality' : ''}`;
+    previewId = r.previewId;
+    const n = r.unclassified.length;
+    const to = `To: ${chosen}, ${id === 'local' ? 'on this computer' : `${AI_HOSTED[id]} (external service)`}`;
+    asking = { r, provider: id, ...(followUp && { advice: last }) };
+    // A plain hosted question has nothing to check in the panel: main's dialog is the one approval.
+    const plainHosted = id !== 'local' && !change && r.modelOmitted && !r.warning && !n && !r.unknown && !r.exception && !r.historyDropped && !r.descriptions && !r.personality;
+    const plainLocal = r.firstLocal && !handed && !(starter && text.startsWith(starter));
+    if ((r.approved || plainHosted || plainLocal) && !pending.retry) return send();
+    renderCard(r, to);
+    show('review', r.warning);
+    pending.node.scrollIntoView({ block: 'start' });
+    review.scrollIntoView({ block: 'nearest' });
+    if (dlg.contains(document.activeElement)) heading.focus({ preventScroll: true }); // a second Enter never confirms
+  }
+
+  function renderCard(r, to) {
+    const n = r.unclassified.length;
+    details.hidden = !spec; details.open = !!spec; documentText.textContent = spec?.text ?? '';
+    technical.hidden = !spec; technical.open = false;
+    info.textContent = spec ? `${r.localEndpoint} · ${r.objects} model objects` : '';
+    destination.style.whiteSpace = 'pre-line';
+    destination.textContent = spec ? `${to}\n${label.textContent} · ${spec.text.split(/\r\n?|\n/).length} lines\nThe local server may log or forward requests.` : to;
     personal.textContent = r.personality ?? ''; personal.hidden = personalNote.hidden = editPersonal.hidden = !r.personality;
-    intent.textContent = change ? 'You are asking for changes. You review them before anything changes.' : 'You are asking a question. Your model will not change.';
-    if (written !== undefined) intent.textContent += ` Your message: “${written}”`;
     heading.textContent = 'Check before sending';
-    details.open = false;
-    size.textContent = `${r.localEndpoint ? `${r.localEndpoint} · ` : ''}${r.bytes} bytes, about ${r.estimatedTokens} tokens.`;
     exception.hidden = !r.exception;
     exception.textContent = r.exception ? `Included for this request only: ${r.exception} (structure only).` : '';
-    body.textContent = r.body;
-    const n = r.unclassified.length;
     unsorted.hidden = !n;
     unsorted.textContent = `Included without classification (${n} ${n === 1 ? 'table' : 'tables'}): ${r.unclassified.join(', ')}`;
     held.hidden = !r.unknown;
@@ -195,26 +329,16 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (ds) described.textContent = [`Descriptions included: ${ds.sent}, including those of unclassified tables.`,
       ds.notTyped && `${ds.notTyped} not sent: not typed in DataLabs (edit one to send it).`,
       ds.omitted.length && `${ds.omitted.length} not sent: excluded name in ${ds.omitted.join(', ')}.`].filter(Boolean).join(' ');
-    show('review', r.warning);
-    body.scrollTop = 0;
-    review.scrollIntoView({ block: 'start' });
-    if (dlg.contains(document.activeElement)) summary.focus({ preventScroll: true }); // a second Enter opens Details, never Send
   }
 
   const retries = new WeakMap();
   let stream;
-  const replySource = () => `AI-generated, unverified · ${provider.selectedOptions[0].textContent} · ${model.value.trim()}`;
-  function appendReply(article, asked) {
-    const you = retries.get(doc) !== asked ? youSaid(asked) : null;
-    if (you) chats.get(doc).append(you);
-    chats.get(doc).append(article);
-    return you;
-  }
   function interrupt(partial, label) {
     const marker = el('b', { textContent: label });
     partial.append(marker);
     stop.textContent = 'Cancel';
-    retries.set(doc, asking.text);
+    const posted = keep();
+    if (posted.fromBox) { question.value = posted.text; retries.set(doc, posted); }
     show('idle', (label === 'Cut off' ? 'The reply was cut off. ' : '') + 'This partial reply won’t be sent as history.');
     if (dlg.open) { question.focus(); marker.scrollIntoView({ block: 'nearest' }); }
   }
@@ -222,11 +346,11 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (!stream || stream.doc !== doc || doc !== curDoc || doc.id !== docId || stream.id !== id || stream.step !== step || !text.trim()) return;
     const { partial } = stream;
     const pane = turns.parentElement, follow = !partial || pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24;
-    const article = formatAnswer(text, replySource());
+    const article = formatAnswer(text, modelName());
     if (partial) partial.replaceWith(article);
     else {
       review.hidden = true;
-      appendReply(article, asking.text);
+      chats.get(doc).append(article);
       stop.textContent = 'Stop';
       said.textContent = 'Replying…';
     }
@@ -235,47 +359,86 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   });
 
   async function send() {
-    const mine = ++step, id = previewId, { text: asked, fromBox } = asking;
+    if (!previewId || !pending) return;
+    if (asking.advice && (asking.advice.view !== VIEW || asking.advice.revision !== editorRevision)) {
+      void call(() => api.ai.cancel(doc.id)); previewId = '';
+      return show('idle', 'The model changed since that suggestion. Ask for fresh advice or describe the change.');
+    }
+    const mine = ++step, id = previewId;
     const sentDoc = doc, sentView = VIEW, sentRevision = editorRevision, sentModel = snap();
-    const pending = stream = { doc: sentDoc, id, step: mine, partial: null };
+    const chosen = modelName(), waiting = spec ? `Analysing ${filename}…` : `Waiting for ${chosen}…`, awaitingApproval = asking.provider !== 'local' || !!asking.r.exception;
+    const active = stream = { doc: sentDoc, id, step: mine, partial: null, waiting };
     const current = () => mine === step && doc === sentDoc && curDoc === sentDoc;
     const unchanged = () => curDoc === sentDoc && VIEW === sentView && editorRevision === sentRevision && snap() === sentModel;
-    const stale = () => { void call(() => api.ai.cancel(sentDoc.id)); show('idle', 'The model changed. Preview again.'); };
-    const source = replySource();
+    const stale = () => { void call(() => api.ai.cancel(sentDoc.id)); show('idle', 'The model changed. Send it again.'); };
+    const source = `AI-generated, unverified · ${provider.selectedOptions[0].textContent} · ${chosen}`;
     // Main can still require confirmation or refuse the request before transmission.
-    heading.textContent = 'Request summary';
-    show('busy', `Waiting for ${model.value.trim()}…`);
-    stop.focus();
+    // Main's dialog comes first for hosted sends and one-time exceptions; onSent says the request has left.
+    show('busy', awaitingApproval ? 'Waiting for your approval. Nothing has been sent.' : waiting);
+    question.focus();
     const r = await call(() => api.ai.send(sentDoc.id, id));
-    if (stream !== pending || !current()) return;
-    const { partial } = pending;
+    if ((typeof r.answer === 'string' || r.proposalId) && current() && cloud()) lastModel.set(provider.value, chosen);
+    if (stream !== active || !current()) return;
+    const { partial } = active;
     stream = null;
     stop.textContent = 'Cancel';
     previewId = '';
     if (partial && typeof r.answer !== 'string') return interrupt(partial, 'Cut off');
     const moved = typeof r.answer === 'string' && aiMovedSince([sentDoc.id, sentView, sentRevision]);
-    if ((r.proposalId || typeof r.answer === 'string' && !moved) && !unchanged()) {
+    if ((r.trace || r.proposalId || r.clarify || r.omitted || typeof r.answer === 'string' && !moved) && !unchanged()) {
       if (partial) interrupt(partial, 'Cut off');
       return stale();
     }
+    if (spec && r.trace) {
+      retries.delete(doc);
+      // Keep conversation context, not UI-only trace fields that are invalid in a reply.
+      const { why, gaps, question } = r.trace;
+      const advice = [...why.map(w => w.reason), ...gaps.map(g => `Not added: ${g.reason}`), question].filter(Boolean).join('\n');
+      spec.thread.push({ user: pending.text, advice });
+      const reason = openAiReviewDialog.reasons(r.trace, spec.text);
+      chats.get(doc).append(reason);
+      if (!r.proposalId) { keep(); show('idle', r.warning); reason.scrollIntoView({ block: r.trace.question ? 'end' : 'start' }); return; }
+    }
     if (r.proposalId) {
-      if (dlg.open) return propose(r, asked, fromBox);
-      deferred = () => unchanged() ? propose(r, asked, fromBox) : stale();
-      return show('idle', 'A proposal is ready to review.');
+      const posted = keep();
+      if (dlg.open) { pending = posted; return propose(r); }
+      deferred = () => unchanged() ? propose(r) : stale();
+      show('idle', 'A proposal is ready to review.');
+      pending = posted; // still unanswered: closing before the review puts the message back
+      return;
+    }
+    if (r.clarify || r.omitted) {
+      keep(); advice.delete(doc); retries.delete(doc);
+      const reply = formatAnswer(r.clarify || `Not included: ${r.omitted}`, chosen);
+      chats.get(doc).append(reply);
+      show('idle', r.warning);
+      if (dlg.open) { reply.scrollIntoView({ block: 'nearest' }); question.focus({ preventScroll: true }); }
+      return;
+    }
+    if (spec && r.error && pending) {
+      // A refused reply does not erase a sent clarification. Never retain the invalid reply.
+      if (r.specReplyRejected && unchanged() && spec.thread.length && !pending.retry) {
+        spec.thread.push({ user: pending.text, outcome: 'No proposal was applied.' });
+      }
+      retries.set(doc, pending);
     }
     if (typeof r.answer !== 'string') return show('idle', [r.error, r.warning].filter(Boolean).join(' '));
-    const reply = formatAnswer(r.answer, source);
+    const { node: you, text: asked } = keep(), reply = formatAnswer(r.answer, chosen);
     const pane = turns.parentElement, follow = !!partial && pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24;
-    chats.get(doc).querySelector('.ai-act')?.remove(); // only the latest suggestion can be acted on
-    if (!moved) reply.append(Object.assign(button('Turn into model changes', e => { if (e.isTrusted) void preview(undefined, undefined, FOLLOW_UP); }), { className: 'ai-act', disabled: true }));
-    let you;
+    advice.delete(doc); // only the latest acknowledged reply can be acted on
     if (partial) partial.replaceWith(reply);
-    else you = appendReply(reply, asked);
+    else chats.get(doc).append(reply);
     retries.delete(doc);
     if (moved) chats.get(doc).append(el('p', { textContent: 'The model changed after you asked.' }));
-    question.value = '';
-    if (!moved) await call(() => api.ai.acknowledge(sentDoc.id, id));
-    else if (!r.moved) await call(() => api.ai.cancel(sentDoc.id)); // a drag after main replied must not retain its pending turn
+    if (!moved) {
+      const ack = await call(() => api.ai.acknowledge(sentDoc.id, id));
+      if (ack.ok && current() && unchanged() && r.answer.length <= 32_768) {
+        // A conflict in one numbered recommendation must not block independent edits.
+        const items = r.answer.match(/^\s*(?:[-+*]\s+)?\*{0,2}C\d+\b/gim);
+        const heldBack = /^\s*(?:forget|discard|abandon|rule out)\b|\b(?:do not|don't|don’t)\s+(?:add|apply|build|create|implement|make (?:any|the) changes?)\b/i.test(asked);
+        if (!heldBack) advice.set(doc, { view: sentView, revision: sentRevision, conflict: (!items || items.length === 1) && conflictingKeys(r.answer) });
+      }
+    } else if (!r.moved) await call(() => api.ai.cancel(sentDoc.id)); // a drag after main replied must not retain its pending turn
     if (!current()) return;
     const focused = dlg.contains(document.activeElement);
     show('idle', r.warning);
@@ -287,30 +450,32 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       deferred = deliver;
     }
     if (follow) pane.scrollTop = pane.scrollHeight;
-    you?.scrollIntoView({ block: 'start' }); if (focused) question.focus(); // a non-streamed answer starts at its question
+    if (!partial) you.scrollIntoView({ block: 'start' });
+    if (focused) question.focus();
   }
   const youSaid = text => el('p', {}, el('b', { textContent: 'You: ' }), text);
 
   // The review is the only way in: Accept claims main's copy once, and installs it only over the unchanged model.
-  function propose({ proposalId, groups, warning }, asked, fromBox) {
+  function propose({ proposalId, groups, warning, omitted, trace }) {
+    const posted = keep();
     const focused = dlg.contains(document.activeElement);
     show('idle', warning);
     if (focused) question.focus();
-    if (!groups.some(g => g.rows.length)) return show('idle', 'The assistant proposed no changes. Treat that fix as advice only.');
+    if (!groups.some(g => g.rows.length)) { restore(posted); return show('idle', omitted || 'The assistant proposed no changes. Treat that fix as advice only.'); }
     // The request and what became of it stay readable in the conversation.
     const outcome = el('p', { textContent: 'Proposed changes: waiting for your review.' }), chat = chats.get(doc);
-    const you = youSaid(asked);
-    chat.append(you, outcome);
-    you.scrollIntoView({ block: 'start' });
+    chat.append(outcome);
+    posted.node.scrollIntoView({ block: 'start' });
     const before = base;
-    openReview({ target: doc, before, model: () => JSON.parse(before), proposalId, groups, provider: provider.selectedOptions[0].textContent },
+    openReview({ target: doc, before, model: () => JSON.parse(before), proposalId, groups, omitted, trace, provider: provider.selectedOptions[0].textContent },
       (text, ok) => {
         // The status line says why; the conversation keeps the short record.
         outcome.textContent = `Proposed changes: ${ok ? 'applied' : text.startsWith('Rejected') ? 'rejected' : 'not applied'}.`;
-        if (ok) chat.querySelector('.ai-act')?.remove(); // applied: do not offer the same change again
+        if (trace && spec && chats.get(doc) === chat) spec.thread.at(-1).outcome = outcome.textContent;
+        if (ok || text.startsWith('Rejected')) advice.delete(doc);
         if (!dlg.open) return toast(text);
-        if (ok && fromBox) question.value = '';
         show('idle', text);
+        outcome.scrollIntoView({ block: 'nearest' }); // the status line just took height from the thread
       });
   }
   const applied = 'Changes applied. One Undo restores the model.';
@@ -318,9 +483,9 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (said.textContent.startsWith(applied)) said.textContent = said.textContent.slice(applied.length).trimStart();
   };
   // say(text, ok) reports the outcome; model() is what main compares with the model it checked.
-  function openReview({ target, before, model, proposalId, groups, provider }, say) {
+  function openReview({ target, before, model, proposalId, groups, provider, omitted, trace }, say) {
     const fresh = () => curDoc === target && VIEW === 'logical' && snap() === before;
-    openAiReviewDialog(document.body, { groups, provider }, {
+    openAiReviewDialog(document.body, { groups, provider, omitted, trace, sourceText: spec?.text }, {
       onReject: async () => {
         const said = 'Rejected. Your model has not changed.';
         say(said);
@@ -348,20 +513,21 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   });
 
   function cancel() {
-    const sent = previewId && sendIt.disabled;
+    const sent = previewId && sendIt.disabled && !sendIt.hidden;
     const partial = stream?.partial;
     stream = null;
     step++; previewId = '';
     call(() => api.ai.cancel(doc.id));
     if (partial) return interrupt(partial, 'Stopped');
-    show('idle', sent ? 'Cancelled. The request may already have reached the provider.' : 'Cancelled. Nothing was sent.');
+    if (spec && sent && pending) retries.set(doc, pending);
+    show('idle', sent ? 'Stopped. The request may already have reached the provider.' : 'Cancelled. Nothing was sent.');
     question.focus();
   }
 
   function closeChat(restoreGuide = true) {
     dlg.close();
     if (!stop.hidden || deferred) cancel(); else step++;
-    deferred = null;
+    deferred = null; detach();
     if (handed && question.value === handed.text) question.value = handed.draft;
     answered = handed = null;
     const done = guideDone; guideDone = null; if (restoreGuide) done?.();
@@ -369,28 +535,28 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const dlg = el('dialog', { id: 'ai-chat', ariaLabel: 'AI Assistant', onkeydown: ev => {
     if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); collapse.click(); }
   } },
-    el('header', {}, el('h3', { textContent: 'AI Assistant' }), Object.assign(button('?', () => openDialogHelp('ai-chat')), { ariaLabel: 'Help' }), collapse), el('div', {}, provider, model),
-    el('div', { className: 'ai-chat-content', role: 'region', tabIndex: 0, ariaLabel: 'Assistant conversation' }, notice, turns, review), said, clarify,
-    el('footer', {}, question, shareRow, sharing, el('menu', {}, ask, sendIt, stop)));
+    el('header', {}, el('h3', { textContent: 'AI Assistant' }), Object.assign(button('?', () => openDialogHelp('ai-chat')), { ariaLabel: 'Help' }), collapse), picker,
+    el('div', { className: 'ai-chat-content', role: 'region', tabIndex: 0, ariaLabel: 'Assistant conversation' }, notice, turns, review), said,
+    el('footer', {}, chip, question, line, el('menu', {}, file, attach, ask, sendIt, stop)));
   $('main').append(dlg, reopen); reopen.setAttribute('aria-controls', dlg.id);
   document.head.append(el('link', { rel: 'stylesheet', href: 'ai-review-dialog.css' }));
 
-  // Other panels fill in the question; the user still previews and sends it here.
-  openAiChat = async (text, mode, to) => { if (await open() && stop.hidden) { handed = { text, draft: question.value, mode }; question.value = text; answered = to; } };
+  // Other panels fill in the question; the user still sends it here.
+  openAiChat = async (text, mode, to) => { if (await open() && stop.hidden) { detach(); show('idle'); handed = { text, draft: question.value, mode }; question.value = text; answered = to; } };
 
   // Turn off closes the chat. The question stays in it; true says there is one, so the user can be told.
   closeAiChat = () => {
-    const kept = doc === curDoc ? (handed && question.value === handed.text ? handed.draft : question.value) : drafts.get(curDoc)?.[0];
-    closeChat();
-    return !!kept?.trim();
+    const here = doc === curDoc;
+    closeChat(); // first: it puts an unanswered message and the covered draft back in the box
+    modelStep++; catalogId = undefined; catalogStatus.textContent = ''; keys.clear(); lastModel.clear();
+    return !!(here ? question.value : drafts.get(curDoc)?.[0])?.trim();
   };
 
   // Which characters are Guide me's starter (s) and which the user's (u), kept per edit: comparing texts cannot tell equal words apart.
   let seen = '', own = '', from = 0;
   question.onbeforeinput = () => { from = question.selectionStart; if (question.value !== seen) { seen = question.value; own = 'u'.repeat(seen.length); } };
   question.oninput = () => {
-    retries.delete(doc); ask.textContent = 'Preview';
-    clarify.hidden = true;
+    retries.delete(doc); ask.textContent = 'Send';
     const now = question.value, end = now.length - question.selectionEnd, at = Math.min(from, question.selectionEnd), tail = seen.length - end;
     const same = at <= tail && now.slice(0, at) === seen.slice(0, at) && now.slice(now.length - end) === seen.slice(tail); // else unclear, such as an undo: all the user's
     own = same ? own.slice(0, at) + 'u'.repeat(now.length - end - at) + own.slice(tail) : 'u'.repeat(now.length);
@@ -405,13 +571,17 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     stream?.partial?.append(el('b', { textContent: 'Stopped' }));
     step++; previewId = ''; deferred = stream = null;
     stop.textContent = 'Cancel';
-    for (const d of docs) if (chats.get(d)?.children.length) chats.get(d).append(el('p', { textContent: 'Model Personality changed. The next question starts fresh; earlier messages are not sent.' }));
+    for (const d of docs) {
+      advice.delete(d);
+      if (chats.get(d)?.children.length) chats.get(d).append(el('p', { textContent: 'Model Personality changed. The next question starts fresh; earlier messages are not sent.' }));
+    }
+    if (spec) detach();
     if (doc) show('idle');
   };
   window.hasAiChat = () => chats.has(curDoc);
   window.leaveAiChat = (replace = false) => {
     closeChat(false);
-    if (replace) { chats.delete(curDoc); drafts.delete(curDoc); }
+    if (replace) { chats.delete(curDoc); drafts.delete(curDoc); advice.delete(curDoc); }
     else if (doc === curDoc) drafts.set(doc, [question.value, starterMode, starter, seen, own]);
     doc = undefined;
     turns.replaceChildren();
@@ -420,14 +590,14 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
 
   function showChat() {
     dlg.show();
-    (stop.hidden ? (provider.value && !model.value ? model : question) : sendIt.disabled ? stop : summary).focus();
+    (stop.hidden ? (!provider.value ? provider : provider.value === 'local' && !model.value ? model : question) : sendIt.disabled ? question : heading).focus();
   }
 
   // start: Guide me's { mode, question, done }. It fills the form and never sends; done runs when the chat closes.
   async function open(start, preferred) {
     if (!docs.includes(curDoc)) return;
     const target = curDoc, mine = step;
-    const [saved, holds] = await Promise.all([api.optionsGet(), call(() => api.ai.exclusions(target.id))]);
+    const saved = await api.optionsGet();
     if (target !== curDoc || mine !== step || (!saved['ai.on'] && (saved['ai.disclosure'] || saved['ai.unsaved']))) return;
     document.documentElement.toggleAttribute('data-ai-on', !!saved['ai.on']);
     const was = provider.value;
@@ -437,10 +607,10 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (doc === target && !stop.hidden && !replacePreview) { showChat(); return; } // keep a send or an unmodified preview in place
     if (doc !== target) {
       [question.value, starterMode, starter, seen, own] = drafts.get(target) || ['', '', '', '', ''];
-      notice.textContent = table.value = ''; sharing.open = false; doc = target;
+      notice.textContent = ''; doc = target;
     }
-    refreshTables(holds.ids || []);
     if (start) { // swap Guide me's last starter text for the new one, and keep what the user typed
+      detach();
       if (handed && question.value === handed.text) question.value = handed.draft;
       answered = handed = null;
       const typed = typedText();
@@ -449,17 +619,20 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     if (!chats.has(doc)) chats.set(doc, el('div', {}));
     turns.replaceChildren(chats.get(doc));
-    share.checked = shared.has(M.e);
     acceptedTerms = { ...(saved['ai.on'] && saved['ai.terms']) };
-    provider.replaceChildren(...Object.entries({ local: 'the local model', ...AI_HOSTED }).filter(([id]) => acceptedTerms[id]).map(([value, textContent]) => el('option', { value, textContent })));
-    if (acceptedTerms[preferred || was]) provider.value = preferred || was;
+    const ids = ['local', ...Object.keys(AI_HOSTED)].filter(id => acceptedTerms[id]);
+    for (const id of ids) if (id !== 'local' && !keys.has(id)) keys.set(id, await call(() => api.ai.status(id)));
+    if (target !== curDoc || mine !== step) return;
+    const configured = ids.filter(id => keys.get(id)?.configured);
+    options(provider, ids.length ? 'Choose a provider' : 'No provider set up', ids.map(value => el('option', { value, textContent: labelProvider(value) })));
+    provider.value = acceptedTerms[preferred || was] ? preferred || was : configured.length === 1 ? configured[0]
+      : !configured.length && ids.includes('local') && (saved['ai.localPort'] || ids.length === 1) ? 'local' : '';
     const nextLocal = saved['ai.localModel'] || '';
-    if (provider.value !== was || (provider.value === 'local' && localDefault !== nextLocal)) {
-      model.value = provider.value === 'local' ? nextLocal : '';
-    }
+    if (localDefault !== nextLocal) model.value = nextLocal;
     localDefault = nextLocal;
     if (replacePreview) cancel();
-    else show('idle', provider.value ? '' : 'Set up a provider first: Help, then AI Assistant setup.');
+    else show('idle', ids.length ? '' : 'Set up a provider first: Help, then AI Assistant setup.');
+    if (provider.value !== was || !cloud() || !catalogId && !catalogStatus.textContent) void refreshModels();
     showChat();
     if (start) { guideDone = start.done; question.focus(); }
     return true;

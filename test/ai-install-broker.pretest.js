@@ -67,11 +67,54 @@ test('send: the broker checks the bound key and supplies the fixed host', async 
   await r.call({ op: 'set', provider: 'openai', key: KEY });
   const reply = await r.call({ op: 'send', provider: 'openai', key: KEY, path: '/v1/chat/completions', body: '{"q":1}' });
   assert.deepEqual(reply, { result: { status: 200, bodyText: '{"ok":1}' } });
-  const [id, wire, binding, signal] = seen[0];
+  const [id, { onSent, ...wire }, binding, signal] = seen[0];
+  assert.equal(typeof onSent, 'function');
   assert.deepEqual([id, wire, binding], ['openai', { path: '/v1/chat/completions', body: '{"q":1}' }, { provider: 'openai', host: 'api.openai.com', value: KEY }]);
   assert.ok(signal instanceof AbortSignal);
   assert.ok((await r.call({ op: 'send', provider: 'openrouter', key: KEY, path: '/api/v1/chat/completions', body: '{}' })).error);
   assert.equal(seen.length, 1);
+});
+
+test('private broker: uses only the OpenRouter slot and exact completion route', async t => {
+  const seen = [], receipts = [], r = await rig(t, { openRouter: true, send: async (id, { onSent, ...wire }, binding) => {
+    seen.push([id, wire, binding]);
+    onSent();
+    return { status: 200, bodyText: '{}' };
+  } });
+  const keys = T.profileKeys(r.file), slot = 'ai:openrouter', send = T.profileSend(r.file);
+  assert.equal(await keys.getSecret(slot), null);
+  assert.deepEqual(await keys.setSecret(slot, KEY), { ok: true });
+  assert.deepEqual(r.calls[1][0].slice(-4), [...ATTR, 'provider', 'openrouter']);
+  const binding = { provider: 'openrouter', host: 'openrouter.ai', value: await keys.getSecret(slot) };
+  const path = '/api/v1/chat/completions', body = '{"q":1}';
+  const submit = path => send('openrouter', { path, body, onSent: () => receipts.push(path) }, binding);
+  assert.equal((await submit(`${path}?extra=1`)).error?.class, 'refused');
+  assert.deepEqual([seen, receipts], [[], []]);
+  assert.equal((await submit(path)).status, 200);
+  assert.deepEqual(seen, [['openrouter', { path, body }, binding]]);
+  assert.deepEqual(receipts, [path]);
+  assert.equal(await keys.getSecret('ai:openai'), null);
+  assert.ok((await r.call({ op: 'get', provider: 'meta' })).error);
+});
+
+test('profile keys distinguish a failed lookup from an empty slot', async t => {
+  const r = await rig(t, { run: async () => ({ code: 1, stderr: 'unavailable' }) });
+  await assert.rejects(T.profileKeys(r.file).getSecret('ai:openai'));
+});
+
+test('catalog uses only the selected provider key and accepts no route, question or body', async t => {
+  const seen = [], r = await rig(t, { catalog: async (provider, binding) => {
+    seen.push([provider, binding]);
+    return { models: [{ id: 'gpt-5-mini', name: 'gpt-5-mini' }] };
+  } });
+  r.store.set('anthropic', 'other-fixture');
+  const get = () => r.call({ op: 'catalog', provider: 'openai', key: KEY });
+  assert.equal((await get()).result?.error, 'changed');
+  assert.deepEqual(seen, []);
+  r.store.set('openai', KEY);
+  for (const field of ['path', 'body', 'question']) assert.equal((await r.call({ op: 'catalog', provider: 'openai', key: KEY, [field]: 'data' })).error, 'invalid');
+  assert.deepEqual((await get()).result, { models: [{ id: 'gpt-5-mini', name: 'gpt-5-mini' }] });
+  assert.deepEqual(seen, [['openai', { provider: 'openai', host: 'api.openai.com', value: KEY }]]);
 });
 
 test('the profile send forwards hosted calls to the broker and leaves local to the normal transport', async t => {
@@ -83,6 +126,50 @@ test('the profile send forwards hosted calls to the broker and leaves local to t
   assert.equal((await send('xai', { path: '/v1/chat/completions', body: '{}' }, { provider: 'xai', host: 'api.x.ai', value: KEY })).error?.class, 'refused');
   assert.equal((await send('local', { path: '/v1/chat/completions', body: '{}' }, undefined, undefined, { host: 'example.com', port: 11434, listenerPorts: [] })).error.class, 'refused');
   assert.equal((await T.profileSend(path.join(os.tmpdir(), 'adl-absent'))('xai', { path: '/', body: '' }, {})).error.class, 'offline');
+});
+
+test('hosted receipts follow each transport write, even before a lost response, never a refusal or pre-send cancellation', async t => {
+  const writes = [], receipts = [], sent = Promise.withResolvers(), reply = Promise.withResolvers();
+  const r = await rig(t, { send: async (_id, wire) => {
+    writes.push(wire.body);
+    wire.onSent?.();
+    return writes.length === 1 ? { status: 200, bodyText: '{}' } : reply.promise;
+  } });
+  r.store.set('openai', KEY);
+  const send = T.profileSend(r.file);
+  const submit = (body, signal) => send('openai', { path: '/v1/chat/completions', body,
+    onSent: () => { receipts.push(body); if (body === second) sent.resolve(); } }, { value: KEY }, signal);
+  const first = '{"doc":"A"}', second = '{"doc":"B"}';
+  assert.equal((await submit(first)).status, 200);
+  const pending = submit(second);
+  await Promise.race([sent.promise, require('node:timers/promises').setTimeout(2000, null, { ref: false })]);
+  assert.deepEqual(receipts, [first, second]);
+  reply.resolve({ error: { class: 'server' } });
+  assert.equal((await pending).error.class, 'server');
+  assert.equal((await submit('cancelled', AbortSignal.abort())).error.class, 'cancelled');
+  r.store.clear();
+  assert.equal((await submit('refused')).error.class, 'refused');
+  assert.deepEqual(writes, [first, second]);
+  assert.deepEqual(receipts, writes);
+});
+
+test('cancel keeps the receipt for a request already written, and adds none for one that was not', async t => {
+  const abort = [new AbortController(), new AbortController()], receipts = [];
+  const r = await rig(t, { send: async (_id, wire) => {
+    const { doc } = JSON.parse(wire.body);
+    if (doc === 'B') wire.onSent(); // written: the receipt is still in flight when the app cancels
+    if (doc !== 'A') abort[doc === 'B' ? 0 : 1].abort();
+    else wire.onSent();
+    return { error: { class: 'server' } };
+  } });
+  r.store.set('openai', KEY);
+  const submit = (doc, signal) => T.profileSend(r.file)('openai', { path: '/v1/chat/completions', body: JSON.stringify({ doc }),
+    onSent: () => receipts.push(doc) }, { value: KEY }, signal);
+  await submit('A');
+  assert.equal((await submit('B', abort[0].signal)).error.class, 'cancelled');
+  assert.deepEqual(receipts, ['A', 'B']);
+  assert.equal((await submit('C', abort[1].signal)).error.class, 'cancelled'); // cancelled before the write
+  assert.deepEqual(receipts, ['A', 'B']);
 });
 
 test('disconnect aborts the send; a stalled client and an oversized request are dropped; concurrency is bounded', async t => {

@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { launch, stub, tmp, until } = require('../helpers');
+const { launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
@@ -28,6 +28,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       const command = id => page.evaluate(i => CMDS[i](), id);
       await stub(app, 'showOpenDialog', { canceled: false, filePaths: [dest] });
@@ -40,12 +41,12 @@ module.exports = test => {
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       const previewRequest = async () => {
         await page.keyboard.press('F1'); await page.click('#ai-ask');
-        assert.equal(await chat.getByLabel('Send table and column descriptions typed in DataLabs').isChecked(), false);
+        assert.equal(await chat.getByLabel('Send table and column descriptions typed in DataLabs').count(), 0);
         await chat.getByLabel('Model name').fill('synthetic-model');
         await chat.getByLabel('Question').fill('List the tables in this model.');
-        await button('Preview').click(); await button('Send').waitFor();
+        await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
         assert.equal(fake.connections.length, 0, 'preview opens no provider connection');
-        return chat.getByLabel('Exact request').textContent();
+        return (await capture()).result.body;
       };
       const markerSet = bytes => [...new Set(bytes.toString().match(/ZZ_[A-Za-z0-9]+_ZZ/g))].sort();
       const shared = [modelName, 'ZZ_Harbor_ZZ', 'ZZ_Dock_ZZ', 'ZZ_Relation_ZZ'];

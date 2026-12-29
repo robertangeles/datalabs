@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { randomBytes } = require('node:crypto');
+const { randomBytes, randomUUID } = require('node:crypto');
 const { redactQuestion } = require('./ai-redact.js');
 const { createAiSetup } = require('./ai-setup.js');
 const { createAiCredentials } = require('./ai-credentials.js');
@@ -12,7 +12,7 @@ const { createAiSessions } = require('./ai-sessions.js');
 const { createAudit } = require('./ai-audit.js');
 const { createAiMcp } = require('./ai-mcp.js');
 const transport = require('./ai-transport.js'), { localModels, testLocalModel } = transport;
-const { PROVIDER_TERMS, TARGETS, selectableModel, profileBlocked, pageCards, pageOptions } = require('./ai-providers.js');
+const { PROVIDER_TERMS, TARGETS, selectableModel, singleInstall, profileBlocked, pageCards, pageOptions } = require('./ai-providers.js');
 // Preview Live's pinned relay and Ollama's default API. Never enumerate ports.
 const LOCAL_DISCOVERY_PORTS = [8888, 11434];
 
@@ -33,7 +33,7 @@ function salt(userData) {
 function createAiHandlers({ app, dialog, window, safeStorage, userData, read, write, getSecret, setSecret, revokeSecret, openDocs }) {
   loadPage(app);
   // Single-install profile: keys and hosted sends use the host broker's fixed socket, not the in-app keyring or network.
-  const profile = profileBlocked('openrouter'), keys = profile && transport.profileKeys(), send = profile ? transport.profileSend() : transport.send;
+  const profile = singleInstall(), keys = profile && transport.profileKeys(), send = profile ? transport.profileSend() : transport.send;
   if (profile) ({ getSecret, setSecret, revokeSecret } = keys);
   // A Turn off that could not be saved still counts as off until a later save works.
   let latched = false, finding, discovered;
@@ -58,15 +58,38 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
   // A loopback-only launch cannot reach Cloud. An interface is not a connection test.
   const cloudAvailable = profile ? transport.profileAvailable : () => Object.values(os.networkInterfaces()).flat().some(address => !address.internal);
   const credentials = createAiCredentials({ read: current, cloudAvailable, keyring, getSecret, setSecret, revokeSecret, localServer });
+  const fetchCatalog = profile ? transport.profileCatalog() : transport.hostedModels;
+  let catalog;
+  const clearCatalog = () => { catalog?.controller.abort(); catalog = undefined; };
+  const keyChange = handler => async request => {
+    const reply = await handler(request);
+    if (reply.ok) {
+      if (catalog?.provider === request.provider) clearCatalog();
+      window()?.webContents.send('ai:keyChanged', request.provider);
+    }
+    return reply;
+  };
   const version = app.getVersion();
   const confirm = async ({ message, detail, button, signal }) => (await dialog.showMessageBox(window(), {
     type: 'question', buttons: ['Cancel', button], defaultId: 0, cancelId: 0, noLink: true, message, detail, signal,
   })).response === 1;
   // Main supplies the destination, counts and the checked table name, not the request's labels.
-  const confirmSend = ({ provider, localEndpoint, bytes, objects, descriptions, turns, exception, personality }) => confirm({
-    message: `Send this request to ${provider === 'local' ? localEndpoint : TARGETS[provider].host}?`,
-    detail: `${bytes} bytes ${provider === 'local' ? 'go to the local server on this computer' : 'leave this computer'}: your question, names and structure of ${objects} model objects, ${descriptions ? `${descriptions} ${descriptions === 1 ? 'description' : 'descriptions'}, ` : ''}${personality ? `your Model Personality (${personality} characters), ` : ''}and ${turns} earlier turns.${exception ? `\n\nInclude the excluded table “${exception}” for this request only (structure only).` : ''}`, button: 'Send' });
-  const sessions = createAiSessions({ confirmSend, noKey: credentials.noKey, admission: createAiAdmission({ binding: credentials.binding, localServer, audit, send, app: version }), audit, app: version,
+  const confirmSend = ({ provider, model, proposing, localEndpoint, bytes, objects, modelOmitted, descriptions, turns, exception, personality }) => {
+    const local = provider === 'local';
+    const extra = exception ? `\n\nInclude the excluded table “${exception}” for this request only (structure only).` : '';
+    const lines = ['your question', 'DataLabs’ instructions to the model',
+      modelOmitted ? 'nothing from your model: it is empty' : 'project details, such as the model name and database type',
+      objects && `names and structure of ${objects} model ${objects === 1 ? 'object' : 'objects'}`,
+      turns && `${turns * 2} earlier messages`,
+      descriptions && `${descriptions} ${descriptions === 1 ? 'description' : 'descriptions'}`, personality && 'your Model Personality'];
+    return confirm({
+      message: `Send this request to ${local ? localEndpoint : TARGETS[provider].host}?${local ? '' : `\nModel: ${model}. ${proposing ? 'You review changes before anything is applied.' : 'Your model will not change.'}`}`,
+      detail: (local ? `${bytes} bytes go to the local server on this computer: your question, names and structure of ${objects} model objects, ${descriptions ? `${descriptions} ${descriptions === 1 ? 'description' : 'descriptions'}, ` : ''}${personality ? `your Model Personality (${personality} characters), ` : ''}and ${turns} earlier turns.`
+        : `This leaves your computer:\n• ${lines.filter(Boolean).join('\n• ')}`) + extra, button: 'Send',
+    });
+  };
+  const onSent = id => { const win = window(); if (win && !win.isDestroyed()) win.webContents.send('ai:sent', id); };
+  const sessions = createAiSessions({ confirmSend, noKey: credentials.noKey, admission: createAiAdmission({ binding: credentials.binding, localServer, audit, send, app: version, onSent }), audit, app: version,
     docPath: id => openDocs.get(id)?.path ?? openDocs.get(id)?.dir ?? undefined });
   const mcp = createAiMcp({ on: () => current()['ai.on'], confirm, window, openDocs, propose: sessions.offer,
     audit: async row => (await audit.append({ v: 1, ts: new Date().toISOString(), app: version, event: 'mcp_call', ...row }))?.ok === true });
@@ -97,6 +120,22 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
 
   const handlers = {
     ...credentials.handlers,
+    'ai:setKey': keyChange(credentials.handlers['ai:setKey']),
+    'ai:revokeKey': keyChange(credentials.handlers['ai:revokeKey']),
+    'ai:hostedModels': async provider => {
+      if (provider === null) { clearCatalog(); return { ok: true }; }
+      if (typeof provider !== 'string' || provider === 'local' || !TARGETS[provider]?.enabled || profileBlocked(provider)) return { error: 'refused' };
+      clearCatalog();
+      const check = catalog = { provider, id: randomUUID(), controller: new AbortController() };
+      const binding = await credentials.binding(provider);
+      if (catalog !== check) return { error: 'changed' };
+      if (!binding) return { error: 'unavailable' };
+      const result = await fetchCatalog(provider, binding, check.controller.signal);
+      if ((await credentials.binding(provider))?.value !== binding.value || catalog !== check) return { error: 'changed' };
+      if (!result.models?.length) return result;
+      Object.assign(check, { models: new Set(result.models.map(m => m.id)), key: binding.value });
+      return { ...result, catalogId: check.id };
+    },
     'ai:exclusions': forDoc(async (docId, { exclude }) => {
       if (exclude !== undefined) {
         const live = await liveModel(docId, false).catch(() => null);
@@ -107,10 +146,19 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
       return { ids: [...(exclusions.get(docId) || [])] };
     }),
     // Raw overrideIds and policy switches remain ignored. A one-request candidate is checked against the live model.
-    'ai:preview': forDoc((docId, { model, scope, provider, modelName, mode, namespace, question, descriptions, shareOnce }) => {
+    'ai:preview': forDoc(async (docId, { model, scope, provider, modelName, mode, namespace, question, descriptions, shareOnce, catalogId, spec }) => {
+      if (spec !== undefined && provider !== 'local') return { error: 'Attachments require Local.' };
+      let catalogValid;
+      if (provider !== 'local') {
+        const check = catalog;
+        if (!check?.models?.has(modelName) || check.id !== catalogId || check.provider !== provider ||
+            (await credentials.binding(provider))?.value !== check.key || check !== catalog || !openDocs.has(docId))
+          return { error: 'Model list changed. Choose the provider and model again.' };
+        catalogValid = key => check === catalog && key.value === check.key;
+      }
       const excludedIds = exclusions.get(docId);
       return sessions.preview(docId, { personality: savedPersonality ?? '', model, scope: Array.isArray(scope) ? new Set(scope) : scope, provider, modelName, mode, namespace, question, descriptions,
-        excludedIds, shareOnce, readLive: excludedIds && (() => liveModel(docId, mode === 'propose')) });
+        spec, excludedIds, shareOnce, catalogValid, readLive: (spec || excludedIds) && (() => liveModel(docId, mode === 'propose')) });
     }),
     'ai:send': forDoc((docId, { previewId }) => {
       const frame = window().webContents.mainFrame;
@@ -144,6 +192,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     'ai:acceptTerms': provider => setup.acceptTerms(provider),
     'ai:turnOff': async () => {
       cancelLocal();
+      clearCatalog();
       const reply = await setup.turnOff();
       if (reply.error) latched = true;
       return reply;

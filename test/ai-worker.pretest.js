@@ -41,6 +41,31 @@ test('the worker applies aliases and new refs to the full root, then normalizes 
   assert.equal(JSON.stringify(after), JSON.stringify(committed));
 });
 
+test('provider clarification never builds a candidate or mixes with operations', async () => {
+  const job = preview(), clarify = 'Does Ghost reference customer_id or matched_customer_id?';
+  const rename = { op: 'renameEntity', e: 'E1', n: 'Changed' };
+  const run = (ops, allowNotes = true) => propose({ ...job, allowNotes, text: JSON.stringify(ops) });
+  assert.deepEqual(await run([{ clarify }]), { clarify });
+  await assert.rejects(run([{ clarify }, rename]), /unknown operation/);
+  await assert.rejects(run([{ clarify }], false), /unknown operation/);
+  const proposal = await run([{ omitted: 'Selecting the physical schema is not supported.' }, rename]);
+  assert.equal(proposal.omitted, 'Selecting the physical schema is not supported.');
+  assert.equal(proposal.model.e[0].n, 'Changed');
+});
+
+test('wrapped provider operations still honor numbered selection and omissions', async () => {
+  const job = { ...preview(), proposalEnvelope: true, allowNotes: true,
+    question: 'Apply C1 and C2', latestAdvice: 'C1: Rename Source.\nC2: Update relationship verb phrases.' };
+  const omitted = 'C2: Relationship verb phrases are not supported.';
+  const rename = { op: 'renameEntity', e: 'E1', n: 'Changed', item: 'C1' };
+  const run = operations => propose({ ...job, text: JSON.stringify({ operations }) });
+  const result = await run([{ omitted }, rename]);
+  assert.equal(result.omitted, omitted);
+  assert.equal(result.model.e[0].n, 'Changed');
+  assert.equal(result.model.e[0].pn, 'Source');
+  await assert.rejects(run([{ ...rename, item: 'C3' }]), /unselected recommendation/);
+});
+
 test('a bad operation or reference rejects the whole job', async () => {
   const job = preview(), before = structuredClone(job.baseModel);
   const ops = [{ op: 'renameEntity', e: 'E1', n: 'Changed' }];

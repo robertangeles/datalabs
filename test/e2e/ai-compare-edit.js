@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
@@ -16,6 +16,7 @@ module.exports = test => {
       const channel = 'ai:send';
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud, ER_TEST_IPC_DELAY: JSON.stringify({ [channel]: 'gate' }) } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       await app.evaluate((_, ch) => process.__ipcGate(ch, false), channel);
       page.setDefaultTimeout(8000);
       await stub(app, 'showOpenDialog', { canceled: false, filePaths: [dest] });
@@ -41,11 +42,15 @@ module.exports = test => {
       await chat.getByLabel('Model name').fill('synthetic-model');
       const late = 'Obsolete fixture answer';
       const rename = 'Rename FixtureOrders to FixtureSales', proposal = JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'FixtureSales' }]);
-      const sendPaused = async (question, reply) => {
+      // Each manual rename needs a new check; layout-only changes do not.
+      const sendPaused = async (question, reply, card = false) => {
         const i = fake.count;
         fake.pause(); fake.script(answer(reply));
         await chat.getByLabel('Question').fill(question);
-        await button('Preview').click(); await button('Send').waitFor();
+        if (card) {
+          await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+          assert.equal(fake.count, i, 'the card has not sent');
+        }
         const send = await button('Send').elementHandle();
         await send.evaluate(button => {
           const run = button.onclick;
@@ -68,7 +73,7 @@ module.exports = test => {
       ]) {
         const queued = i >= 2;
         if (queued) await app.evaluate((_, ch) => process.__ipcGate(ch, true), channel);
-        const { request, send } = await sendPaused(question, reply);
+        const { request, send } = await sendPaused(question, reply, true);
         if (queued) {
           fake.resume();
           const held = () => app.evaluate((_, ch) => process.__ipcHeld[ch], channel);
@@ -90,10 +95,11 @@ module.exports = test => {
         } else fake.resume();
         assert.equal(request.behaviour, 'answer');
         await send.evaluate(button => button.pending.then(() => true));
+        assert.equal(fake.count, i + 1, 'one request per action');
         assert.equal(await chat.locator('.ai-answer').count(), 0, 'obsolete answers must not appear');
         assert.equal(await review.isVisible(), false, 'obsolete proposals must not be offered for Accept');
         assert.equal(await accept.count(), 0);
-        const reason = 'The model changed. Preview again.';
+        const reason = 'The model changed. Send it again.';
         assert.ok(await chat.getByText(reason).isVisible());
         if (reply === proposal) console.log(`K-APPLY-4: ${reason} No review or Accept action.`);
         assert.deepEqual(await state(), edited, 'exact edited model and undo history survive the late reply');
@@ -103,7 +109,7 @@ module.exports = test => {
       const edited = await state(), current = 'Current fixture answer';
       fake.script(answer(current));
       await chat.getByLabel('Question').fill('Describe the updated compared model');
-      await button('Preview').click(); await button('Send').click();
+      await button('Send').click();
       await chat.getByText(current, { exact: true }).waitFor();
       assert.equal(fake.count, 6);
       const wire = fake.requests[5].body.toString();
@@ -134,9 +140,13 @@ module.exports = test => {
       const tab = page.getByRole('button', { name: 'AI Assistant · reply ready', exact: true });
       await tab.click(); await chat.getByText(movedReply, { exact: true }).waitFor();
       await chat.getByText('The model changed after you asked.', { exact: true }).waitFor();
-      await chat.getByLabel('Question').fill('What is in the diagram now?'); await button('Preview').click();
-      await button('Send').waitFor();
-      const newBytes = await chat.getByLabel('Exact request').textContent();
+      const sent = fake.count, now = 'The diagram has two tables.';
+      fake.script(answer(now));
+      await chat.getByLabel('Question').fill('What is in the diagram now?'); await button('Send').click();
+      await chat.getByText(now, { exact: true }).waitFor();
+      assert.equal(fake.count, sent + 1, 'one press, one request');
+      const newBytes = (await capture()).result.body;
+      assert.deepEqual(fake.requests.at(-1).body, Buffer.from(newBytes));
       assert.match(newBytes, /What is in the diagram now/);
       assert.doesNotMatch(newBytes, /before the layout move|still describes the diagram/);
       console.log('Dock: a real drag kept its warned reply on screen only; it was not replayed into the next request.');

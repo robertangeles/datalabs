@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider } = require('../ai-fakes/provider');
 
 module.exports = test => {
@@ -16,6 +16,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': first.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       await stub(app, 'showOpenDialog', { canceled: false, filePaths: [dest] });
       await cmd(page, 'open'); await until(page, file => cur === file, dest);
@@ -43,22 +44,22 @@ module.exports = test => {
       await chat.getByLabel('Model name').fill('synthetic-model');
       await chat.getByLabel('Question').fill('Describe the compared model');
       const preview = async port => {
-        await button('Preview').click(); await button('Send').waitFor();
-        await chat.getByText('Details', { exact: true }).click();
-        await chat.getByText(`127.0.0.1:${port} · `).waitFor();
-        assert.ok((await chat.getByLabel('Exact request').textContent()).includes(copied.n));
+        await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+        const { result } = await capture();
+        assert.equal(result.localEndpoint, `127.0.0.1:${port}`);
+        assert.ok(result.body.includes(copied.n));
       };
       const offline = () => assert.deepEqual([first.connections.length, second.connections.length, second.count], [0, 0, 0]);
       await preview(first.port);
       assert.deepEqual(await page.evaluate(port => api.ai.port(port), second.port), { ok: true });
       await button('Send').click();
-      await chat.getByText('Not sent. Preview the request again.', { exact: true }).waitFor();
+      await chat.getByText('Not sent. Send it again.', { exact: true }).waitFor();
       offline();
       // For Local, the destination preview's Send/Cancel controls are the confirmation.
       await preview(second.port); await button('Cancel').click();
       await chat.getByText('Cancelled. Nothing was sent.', { exact: true }).waitFor();
       offline();
-      console.log('E16: stale Send refused; changed loopback port shown; Cancel left both fakes at zero connections and the new fake at zero requests.');
+      console.log('E16: stale Send refused; preview targeted the changed loopback port; Cancel left both fakes at zero connections and the new fake at zero requests.');
 
       await preview(second.port); offline();
       await second.close();

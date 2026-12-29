@@ -29,6 +29,21 @@ test('profile: OpenRouter leaves the picker and options; ordinary preview keeps 
   assert.deepEqual(Object.keys((await profile(false, () => P.pageOptions({ 'ai.terms': terms })))['ai.terms']), ['openrouter', 'openai']);
 });
 
+test('private Linux preview: picker offers OpenRouter without allowing inactive routes', async () => {
+  const flag = 'ARCHOS_AI_SINGLE_OPENROUTER', was = process.env[flag];
+  process.env[flag] = '1';
+  try {
+    await profile(true, () => {
+      assert.deepEqual(pickerIds(), ['anthropic', 'openai', 'google', 'xai', 'openrouter']);
+      assert.equal(P.isProviderSelectable('openrouter'), true);
+      assert.equal(P.isProviderSelectable('local'), true);
+      assert.equal(P.isProviderSelectable('openai', 'openai-siwc'), false);
+      assert.equal(P.isProviderSelectable('xai', 'xai-oauth'), false);
+      assert.equal(P.isProviderSelectable('meta'), false);
+    });
+  } finally { if (was === undefined) delete process.env[flag]; else process.env[flag] = was; }
+});
+
 test('profile: main refuses OpenRouter terms, credentials and preview', async () => {
   await profile(true, async () => {
     assert.equal(P.isProviderSelectable('openrouter'), false);

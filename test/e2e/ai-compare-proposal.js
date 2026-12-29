@@ -43,13 +43,16 @@ module.exports = test => {
           const turn = answers.nth(await answers.count());
           fake.script(answer(text));
           await chat.getByLabel('Question').fill('Describe Orders');
-          await press('Preview'); await press('Send');
+          const sent = fake.count;
+          await press('Send');
+          if (!sent) await press('Send'); // the second question goes on one press
           const paragraph = turn.locator('p');
           await paragraph.waitFor();
           assert.equal(await paragraph.textContent(), text);
-          // The app's own follow-up button sits outside the reply text; nothing in the text may become a control.
-          assert.equal(await turn.locator('p *, a, img, button:not(.ai-act), [role="button"], [aria-label="Exact request"]').count(), 0);
-          assert.ok(await turn.getByText('AI-generated, unverified · the local model · synthetic-model', { exact: true }).isVisible());
+          assert.equal(fake.count, sent + 1, 'one request per question');
+          // Nothing in the reply may become a control.
+          assert.equal(await turn.locator('p *, a, img, button, [role="button"], [aria-label="Exact request"]').count(), 0);
+          assert.ok(await turn.getByText('Assistant · synthetic-model', { exact: true }).isVisible());
           return appearance(turn);
         };
         const baseline = await ask('Orders');
@@ -57,12 +60,12 @@ module.exports = test => {
       }
       fake.script(answer(JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'Sales' }])));
       await chat.getByLabel('Question').fill('Rename Orders to Sales');
-      await press('Preview');
-      await chat.getByText('Details', { exact: true }).click();
-      await chat.getByLabel('Exact request').waitFor();
-      assert.equal(await answers.locator('button:not(.ai-act), [aria-label="Exact request"]').count(), 0);
-      assert.deepEqual(await answers.locator('button').allTextContents(), reject ? ['Turn into model changes'] : []);
       await press('Send');
+      if (!reject) {
+        await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+        await press('Send');
+      }
+      assert.equal(await answers.locator('button, [aria-label="Exact request"]').count(), 0);
       const acceptName = 'Accept all (one undo step)', rejectName = 'Reject';
       const accept = review.getByRole('button', { name: acceptName, exact: true });
       await accept.waitFor();
@@ -71,8 +74,8 @@ module.exports = test => {
       assert.equal(await snapshot(), before);
       if (reject) {
         assert.equal(await answers.count(), 2);
-        assert.equal(await answers.locator('#ai-review, button:not(.ai-act), [role="button"]').count(), 0);
-        console.log('E7: literal HTML and Markdown, unchanged classes and computed styles, no links or images; both answers labelled unverified, review controls separate.');
+        assert.equal(await answers.locator('#ai-review, button, [role="button"]').count(), 0);
+        console.log('E7: literal HTML and Markdown, unchanged styles, no links or images; model identified in both answer headers, review controls separate.');
         assert.match(await review.textContent(), /Orders.*Sales/s);
         const rejectButton = review.getByRole('button', { name: rejectName, exact: true });
         assert.deepEqual([await accept.innerText(), await rejectButton.innerText()], [acceptName, rejectName],
@@ -92,9 +95,12 @@ module.exports = test => {
         assert.equal(await snapshot(), before);
         await press('Collapse'); await chat.waitFor({ state: 'hidden' });
         await page.keyboard.press('F1'); await page.click('#ai-ask');
-        await chat.getByRole('button', { name: 'Preview', exact: true }).waitFor();
+        await chat.getByRole('button', { name: 'Send', exact: true }).waitFor();
         assert.equal(await review.count(), 0);
-        assert.equal(await chat.getByRole('button', { name: 'Send', exact: true }).count(), 0);
+        // Only the question box's Send is offered: no check card, and nothing waiting to be sent or stopped.
+        assert.equal(await chat.getByRole('button', { name: 'Send', exact: true }).count(), 1);
+        assert.equal(await chat.getByRole('heading', { name: 'Check before sending' }).count(), 0);
+        assert.equal(await chat.getByRole('button', { name: /^(Cancel|Stop)$/ }).count(), 0);
         assert.equal(fake.requests.length, 3);
         assert.equal(await snapshot(), before);
         return `Chromium AX before Reject: ${JSON.stringify(beforeReject)}; after Reject: ${JSON.stringify(afterReject)}`;
@@ -102,7 +108,7 @@ module.exports = test => {
       await accept.click(); await chat.getByText('Changes applied.').waitFor();
       const after = await snapshot();
       assert.equal(JSON.stringify(JSON.parse(after).e.find(e => e.id === copy.id)), JSON.stringify(copy));
-      expected.e.find(e => e.n === 'Orders').n = 'Sales';
+      const orders = expected.e.find(e => e.n === 'Orders'); orders.pn ||= orders.n; orders.n = 'Sales';
       assert.equal(after, JSON.stringify(expected));
       assert.equal(await page.evaluate(() => hi), steps + 1);
       await press('Collapse'); await page.keyboard.press('Control+z');
@@ -136,7 +142,7 @@ module.exports = test => {
       const chat = page.locator('#ai-chat'), review = page.locator('#ai-review');
       await chat.getByLabel('Model name').fill('synthetic-model');
       await chat.getByLabel('Question').fill('Rename Orders to Sales');
-      for (const name of ['Preview', 'Send']) await chat.getByRole('button', { name, exact: true }).click();
+      for (const name of ['Send', 'Send']) await chat.getByRole('button', { name, exact: true }).click();
       const accept = review.getByRole('button', { name: 'Accept all (one undo step)' });
       await accept.waitFor();
       assert.equal(await review.locator('tr.lvl3 td').last().textContent(), 'Sales');

@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 const { createAudit } = require('../../ai-audit');
 
@@ -25,6 +25,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port, 'ai.localModel': 'synthetic-model' }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       await stub(app, 'showMessageBox', { response: 1 });
       await until(page, () => !!document.getElementById('ai-ask'));
@@ -32,35 +33,42 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       const openChat = async () => { await page.keyboard.press('F1'); await page.click('#ai-ask'); };
-      const send = async (question, reply, model, { shot, doubleSend = false } = {}) => {
+      const send = async (question, reply, model, { shot, doubleSend = false, direct = false } = {}) => {
         const connections = fake.connections.length, count = fake.count;
         await chat.getByLabel('Model name').fill(model);
         await chat.getByLabel('Question').fill(question);
-        assert.equal(await button('Send').isVisible(), false, 'no Send before the full preview');
-        await button('Preview').click();
-        const exact = chat.getByLabel('Exact request');
-        await chat.getByText('Details', { exact: true }).click();
-        await exact.waitFor();
-        await button('Send').waitFor();
-        const preview = await exact.textContent();
-        assert.ok(preview.includes(question), 'full request includes the question');
-        assert.equal(fake.connections.length, connections, 'preview opens no provider connection');
-        assert.equal(fake.count, count, 'preview sends nothing to the provider');
-        if (shot && process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, shot) });
+        const card = chat.getByRole('heading', { name: 'Check before sending' });
+        assert.equal(await card.isVisible(), false, 'no card before asking');
+        const readExact = async () => {
+          const text = (await capture()).result.body;
+          assert.ok(text.includes(question), 'full request includes the question');
+          return text;
+        };
+        let preview;
+        if (!direct) {
+          await button('Send').click();
+          await card.waitFor();
+          preview = await readExact();
+          assert.equal(fake.connections.length, connections, 'preview opens no provider connection');
+          assert.equal(fake.count, count, 'preview sends nothing to the provider');
+          if (shot && process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, shot) });
+        }
         const replyText = chat.getByText(reply, { exact: true });
         if (doubleSend) {
           fake.pause();
           await button('Send').dblclick();
           for (let i = 0; i < 160 && !fake.requests[count]?.body; i++) await page.waitForTimeout(50);
           assert.equal(fake.count, count + 1, 'double Send makes one request while the provider is paused');
-          assert.deepEqual(fake.requests[count].body, Buffer.from(preview));
+          if (preview) assert.deepEqual(fake.requests[count].body, Buffer.from(preview));
           assert.equal(fake.requests[count].behaviour, null, 'provider has not started its reply');
           assert.equal(await replyText.count(), 0, 'no new answer while the reply is held');
           assert.equal(await button('Send').and(chat.locator('button:disabled')).count(), 1, 'Send stays visible and disabled while waiting');
           fake.resume();
         } else await button('Send').click();
         await replyText.waitFor();
-        await button('Preview').waitFor();
+        await button('Send').waitFor();
+        assert.equal(await card.isVisible(), false);
+        if (direct) preview = await readExact();
         if (doubleSend) {
           assert.equal(await chat.getByText(`You: ${question}`, { exact: true }).count(), 1, 'A renders one question');
           assert.equal(await replyText.count(), 1, 'A renders one answer');
@@ -142,7 +150,7 @@ module.exports = test => {
       await page.locator('#ee').waitFor({ state: 'hidden' });
       assert.deepEqual(await page.evaluate(() => [M.e[0].id, M.e[0].n]), ['t1', renamed]);
       await openChat();
-      const edited = await send(editedQuestion, editedAnswer, models[0], { shot: 't14-edited-document-preview.png', doubleSend: true });
+      const edited = await send(editedQuestion, editedAnswer, models[0], { doubleSend: true });
       assert.ok(catalog(edited).includes(renamed), 'A follow-up catalog contains the committed name');
       for (const marker of [names[0], names[1], questions[1], answers[1]]) {
         assert.ok(!edited.includes(marker), `A follow-up must not send ${marker}`);
@@ -158,8 +166,8 @@ module.exports = test => {
       const shown = await chat.innerText();
       for (const marker of [questions[1], answers[1]]) assert.ok(shown.includes(marker), `B still displays ${marker}`);
       for (const marker of [editedQuestion, editedAnswer]) assert.ok(!shown.includes(marker), `B must not display ${marker}`);
-      // Current UI requires the full preview again; DD2's optional placement is not implemented.
-      const wire = await send(followUp, followUpAnswer, models[1]);
+      // B's scope is unchanged, so one press sends.
+      const wire = await send(followUp, followUpAnswer, models[1], { direct: true });
       assert.equal(fake.count, 5);
       assert.equal(catalog(wire), initial[1], 'B catalog is byte-identical after the edit in A');
       for (const own of [questions[1], answers[1], followUp]) assert.ok(wire.includes(own), `second document wire retains ${own}`);

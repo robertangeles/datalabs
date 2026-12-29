@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { launch, stub, tmp, until } = require('../helpers');
+const { launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 const { markTyped } = require('../../model');
 
@@ -11,6 +11,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       await until(page, () => !!document.getElementById('ai-ask'));
       // Replace the driver in this Electron process, not the reverse reader or IPC handler.
@@ -66,17 +67,23 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       await chat.getByLabel('Model name').fill('synthetic-model');
-      const share = chat.getByLabel('Send table and column descriptions typed in DataLabs');
       let previous, sends = 0;
       for (const [optIn, question, reply] of [[false, 'List the tables.', 'Two tables.'], [false, 'Which columns?', 'Several columns.'],
         [true, 'Explain the model.', 'A model summary.'], [true, 'What are the keys?', 'A key summary.']]) {
-        await share.setChecked(optIn);
+        await capture(optIn ? { descriptions: true } : {});
         fake.script(answer(reply));
         await chat.getByLabel('Question').fill(question);
-        await button('Preview').click(); await button('Send').waitFor();
-        const preview = await chat.getByLabel('Exact request').textContent();
-        await button('Send').click(); await chat.getByText(reply, { exact: true }).waitFor();
+        // The first turn and the turn that switches descriptions on are checked first; the other two go on one press.
+        const card = sends % 2 === 0;
+        await button('Send').click();
+        if (card) {
+          await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+          assert.equal(fake.count, sends, 'the card has not sent');
+          await button('Send').click();
+        }
+        await chat.getByText(reply, { exact: true }).waitFor();
         assert.equal(fake.count, ++sends);
+        const preview = (await capture()).result.body;
         const { body: wire, url, rawHeaders } = fake.requests.at(-1);
         assert.doesNotMatch(JSON.stringify([url, rawHeaders]), /ROW_ZZ_/);
         assert.deepEqual(wire, Buffer.from(preview));

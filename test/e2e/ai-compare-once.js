@@ -37,7 +37,11 @@ module.exports = test => {
       for (const [question, reply] of [['What tables are in the model?', answer('Late answer')], [change, rename]]) {
         fake.reset(); fake.pause(); fake.script(reply);
         await chat.getByLabel('Question').fill(question);
-        await press('Preview');
+        const card = chat.getByRole('heading', { name: 'Check before sending' });
+        if (question !== change) {
+          await press('Send'); await card.waitFor();
+          assert.equal(fake.count, 0, 'first project approval is still required');
+        }
         // Wait for the actual Send handler to finish, not an arbitrary delay after Cancel.
         const send = await chat.getByRole('button', { name: 'Send', exact: true }).elementHandle();
         await send.evaluate(button => {
@@ -47,8 +51,9 @@ module.exports = test => {
         await press('Send');
         for (let i = 0; i < 160 && !fake.requests[0]?.body; i++) await page.waitForTimeout(50);
         assert.ok(fake.requests[0]?.body);
+        assert.ok(await card.isHidden());
         assert.equal(fake.requests[0].behaviour, null);
-        await press('Cancel');
+        await press('Stop');
         fake.resume();
         assert.equal(fake.requests[0].behaviour, 'answer');
         await send.evaluate(button => button.pending.then(() => true));
@@ -61,9 +66,10 @@ module.exports = test => {
       }
       fake.script(rename);
       await chat.getByLabel('Question').fill(change);
-      await press('Preview'); await press('Send');
+      await press('Send'); // this change request was approved above: one press sends once
       const accept = review.getByRole('button', { name: 'Accept all (one undo step)' });
       await accept.waitFor();
+      assert.equal(fake.count, 2, 'one request for this press, after the cancelled one');
       await accept.dispatchEvent('click');
       assert.equal(await snapshot(), before);
       assert.equal(await page.evaluate(() => hi), steps);
@@ -71,7 +77,7 @@ module.exports = test => {
       await accept.dblclick(); await chat.getByText('Changes applied.').waitFor();
       const after = await snapshot();
       assert.equal(JSON.stringify(JSON.parse(after).e.find(e => e.id === copy.id)), JSON.stringify(copy));
-      expected.e.find(e => e.n === 'Orders').n = 'Sales';
+      const orders = expected.e.find(e => e.n === 'Orders'); orders.pn ||= orders.n; orders.n = 'Sales';
       assert.equal(after, JSON.stringify(expected));
       assert.equal(await page.evaluate(() => hi), steps + 1);
       await press('Collapse'); await page.keyboard.press('Control+z');

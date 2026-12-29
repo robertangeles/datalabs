@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { launch, stub, tmp, until, cmd } = require('../helpers');
+const { launch, stub, tmp, trackAiPreviews, until, cmd } = require('../helpers');
 const { createProvider } = require('../ai-fakes/provider');
 const { REGISTER } = require('../../ai-payload');
 const { descMark, validate } = require('../../model');
@@ -63,6 +63,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       await stub(app, 'showOpenDialog', { canceled: false, filePaths: [file] });
       await cmd(page, 'importModelJson');
@@ -92,15 +93,14 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
-      const share = chat.getByLabel('Send table and column descriptions typed in DataLabs');
-      assert.equal(await share.isChecked(), false);
+      const card = chat.getByRole('heading', { name: 'Check before sending' });
       await chat.getByLabel('Model name').fill('synthetic-model');
       await chat.getByLabel('Question').fill('Summarize the inventory schema.');
       const local = 'Locally entered replenishment notes.';
       const preview = async (optIn, typed) => {
-        await share.setChecked(optIn);
-        await button('Preview').click(); await button('Send').waitFor();
-        const bytes = Buffer.from(await chat.getByLabel('Exact request').textContent());
+        await capture(optIn ? { descriptions: true } : {});
+        await button('Send').click(); await card.waitFor();
+        const bytes = Buffer.from((await capture()).result.body);
         assert.doesNotMatch(bytes.toString(), marker);
         assert.equal(bytes.includes(local), typed === local);
         const user = JSON.parse(bytes).messages.find(message => message.role === 'user').content;
@@ -116,7 +116,7 @@ module.exports = test => {
         assert.equal(product.d, undefined);
         assert.equal(product.a[1].d, undefined);
         assert.equal(fake.connections.length, 0);
-        await button('Cancel').click(); await button('Send').waitFor({ state: 'hidden' });
+        await button('Cancel').click(); await card.waitFor({ state: 'hidden' });
         return bytes;
       };
       const off = await preview(false);

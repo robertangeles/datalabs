@@ -4,7 +4,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const { build, checkRequestBody } = require('./ai-payload.js');
 const { TARGETS, WIRES, profileBlocked } = require('./ai-providers.js');
 const { redactQuestion } = require('./ai-redact.js');
-const { propose, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED } = require('./ai-worker.js');
+const { propose, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED } = require('./ai-worker.js');
 const { HAS_DESCRIPTION } = require('./ai-invariant.js');
 const { forbiddenField } = require('./ai-proposal.js');
 
@@ -20,6 +20,7 @@ const WHY = {
   [FK_RENAME]: 'The change was refused: it renames a foreign key column, which the assistant cannot do. Your model has not changed. Rename it yourself.',
   [HAS_DESCRIPTION]: 'The assistant cannot delete something that has a description. Your model has not changed. Delete it yourself.',
   [NOT_JSON]: 'The reply was not usable as a change. Your model has not changed. Ask again.',
+  [UNSELECTED]: 'Proposal includes an item you did not select. Your model has not changed. Ask again with the items you want.',
 };
 // Only fixed wording reaches the page: never the refusal's internal path or IDs.
 function why(message) {
@@ -44,7 +45,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
   async function confirmed(turn) {
     if (asking) return false;
     asking = true;
-    try { return await confirmSend({ provider: turn.provider, ...turn.shown }) === true; } catch { return false; } finally { asking = false; }
+    try { return await confirmSend({ provider: turn.provider, model: turn.modelName, proposing: turn.proposing, ...turn.shown }) === true; } catch { return false; } finally { asking = false; }
   }
   const session = docId => {
     if (!sessions.has(docId)) sessions.set(docId, { history: [] });
@@ -68,15 +69,18 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
   }
   const log = async row => { try { return (await audit.append({ v: 1, ts: new Date().toISOString(), app, ...row }))?.ok === true; } catch { return false; } };
   // Checks the reply off the main thread and keeps the result until one claim. Never asks the provider again.
-  async function review(s, { previewId, provider, modelName, job, modelHash, live, who = { provider, model: modelName } }, text, signal) {
+  async function review(s, { previewId, provider, modelName, job, lines, modelHash, live, who = { provider, model: modelName } }, text, signal) {
     let result;
-    try { result = await propose({ ...job, text }, signal); } catch (e) { return { error: signal.aborted ? 'Cancelled.' : why(e.message) }; }
+    try { result = await propose({ ...job, text, lines, allowNotes: !!provider }, signal); } catch (e) { return { error: signal.aborted ? 'Cancelled.' : why(e.message) }; }
     if (signal.aborted) return { error: 'Cancelled.' };
-    const { model, groups, counts } = result, proposalId = randomUUID();
-    s.proposal = { proposalId, previewId, who, modelHash, model, live };
+    const { model, groups, counts, clarify, omitted } = result;
+    if (result.trace && !model) return { trace: result.trace };
+    if (clarify || !model) return clarify ? { clarify } : { omitted };
+    const proposalId = randomUUID();
+    s.proposal = { proposalId, previewId, who, modelHash, model, live, job };
     const logged = await log({ event: 'proposal', req: previewId, ...who,
       changes: { add: counts.Additions, modify: counts.Changes + counts.Descriptions, rename: counts.Renames, delete: counts.Deletions } });
-    return signal.aborted ? { error: 'Cancelled.' } : { proposalId, groups, counts, ...(!logged && { warning: AUDIT_WARNING }) };
+    return signal.aborted ? { error: 'Cancelled.' } : { proposalId, groups, counts, ...(result.trace && { trace: result.trace }), ...(omitted && { omitted }), ...(!logged && { warning: AUDIT_WARNING }) };
   }
   function cancel(docId) {
     admission.invalidate(docId);
@@ -86,7 +90,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
 
   return {
     // Only these fields are read. In particular overrideIds and excludeLaw are never taken from the request.
-    async preview(docId, { personality = '', model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed, descriptions: share, shareOnce, readLive }) {
+    async preview(docId, { personality = '', model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed, descriptions: share, shareOnce, readLive, catalogValid, spec }) {
       const s = session(docId);
       if (s.inflight) return { error: 'busy' };
       s.pending = s.proposal = s.unacknowledged = null;
@@ -99,6 +103,14 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         const proposing = mode === 'propose';
         if (proposing && namespace !== 'logical') return { error: 'Changes can be proposed only for the logical model.' };
         if (shareOnce !== undefined && (mode !== 'ask' || typeof shareOnce !== 'string' || !excludedIds?.has(shareOnce) || !readLive)) return { error: 'Choose an eligible excluded table to ask about once.' };
+        if (spec !== undefined) {
+          if (provider !== 'local' || !proposing || shareOnce || scope || share) return { error: 'Attachments require the local model and logical view.' };
+          const { text, thread, id } = spec;
+          if (typeof id !== 'string' || !id || typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > 32768 || !text.isWellFormed()
+            || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(text) || !Array.isArray(thread) || JSON.stringify(thread).length > 65536)
+            return { error: 'Invalid document or conversation too long. Attach a readable UTF-8 file up to 32 KB to start again.' };
+          if (redactQuestion(text) !== text) return { error: 'Not sent. Remove credential-like text from the document first.' };
+        }
         let expectedState;
         if (readLive) {
           const flight = s.inflight = new AbortController();
@@ -107,34 +119,59 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
           if (flight.signal.aborted) return { error: 'Cancelled.' };
         }
         // The selection is applied first; the size limit then measures only what would be sent.
-        const { payload, deniedNames, sentIds, counts, aliasMap, sentText, unclassified, descriptions, unknown, overridden, mentionsExcluded } = build(model, scope, {
+        const { payload, emptyCatalog, deniedNames, sentIds, disclosures, counts, aliasMap, sentText, unclassified, descriptions, unknown, overridden, mentionsExcluded } = build(model, scope, {
           excludedIds, descriptions: share === true, redact: redactQuestion, typedQuestion: typed, ...(shareOnce && { overrideIds: new Set([shareOnce]) }),
         });
-        if (descriptions.blocked !== undefined) return { error: `Not sent. Remove credential-like text from the description of ${descriptions.blocked} and preview again.` };
+        if (descriptions.blocked !== undefined) return { error: `Not sent. Remove credential-like text from the description of ${descriptions.blocked} and send it again.` };
         if (shareOnce && !overridden.has(shareOnce)) return { error: 'This table cannot be included for this request.' };
         const exception = shareOnce && model.e.find(e => e.id === shareOnce).n;
-        const reason = dropReason(s, provider, sentIds, scope, share === true);
+        const reason = !spec && dropReason(s, provider, sentIds, scope, share === true);
         const logged = reason ? dropHistory(s, reason) : true;
-        const request = wire.request(`${payload}\n\n${personality ? `Model Personality:\n\n${personality}\n\n` : ''}${question}`, s.history, modelName, mode, question, model.target);
+        const modelOmitted = provider !== 'local' && mode === 'ask' && emptyCatalog;
+        // Document turns never enter ordinary history, including on a later hosted send.
+        const lines = spec?.text.split(/\r\n?|\n/);
+        const input = spec ? JSON.stringify({ document: lines.map((line, i) => [i + 1, line]), previous: JSON.parse(redactQuestion(JSON.stringify(spec.thread))), request: question }) : question;
+        const request = wire.request(`${modelOmitted ? '' : `${payload}\n\n`}${personality ? `Model Personality:\n\n${personality}\n\n` : ''}${input}`, spec ? [] : s.history, modelName, mode, question, modelOmitted ? undefined : model.target, !!spec);
         const { payload: body, bytes, estimatedTokens } = checkRequestBody(request.body, deniedNames);
         const doc = docPath(docId);
-        const { previewId, localEndpoint, error } = admission.preview(docId, { provider, model: modelName, path: request.path, body, parse: (status, bodyText, key) => wire.parse(status, bodyText, key, mode),
-          meta: { ...(doc && { doc }), ...counts, turns: s.history.length, sw: { ...SW, text: descriptions.sent > 0 } } });
+        const { previewId, localEndpoint, error } = admission.preview(docId, { provider, model: modelName, path: request.path, body, catalogValid, parse: (status, bodyText, key) => wire.parse(status, bodyText, key, mode),
+          meta: { ...(doc && { doc }), ...counts, turns: spec ? spec.thread.length : s.history.length, sw: { ...SW, text: !!spec || descriptions.sent > 0 } } });
         if (!previewId) return { error };
-        s.pending = { previewId, provider, sentIds, question, modelName, expectedState,
-          shown: { personality: personality.length, bytes, objects: counts.n_sent, descriptions: descriptions.sent, turns: s.history.length, ...(localEndpoint && { localEndpoint }), ...(shareOnce && { exception }) },
-          ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question } }) };
+        if (spec && !/^127\.0\.0\.1:\d+$/.test(localEndpoint)) { admission.invalidate(docId); return { error: 'Attachments require a local server on this computer.' }; }
+        const genericApply = /^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:build\s+the model|(?:add|apply|create|do|make|implement|build)\s+(?:it|this|that|them|those|all|(?:this|that|those|the|your|the suggested|your suggested) (?:changes?|recommendations?|suggestions?)|what you suggested|the changes? you suggested))(?:\s+(?:for me|to (?:the|my) model|please))*[.?!\s]*$/i.test(question.trim());
+        const latestAdvice = proposing && !spec ? s.history.at(-1)?.answerText : undefined;
+        const alternatives = proposing && !spec && genericApply && s.history.some(({ answerText }) =>
+          /\b(?:alternatives?|choose one)\b/i.test(answerText) || (answerText.match(/\boption\s+[a-z\d]+[.:]/gi)?.length ?? 0) > 1);
+        s.pending = { previewId, provider, sentIds, question, modelName, expectedState, lines,
+          shown: { personality: personality.length, bytes, objects: counts.n_sent, modelOmitted, descriptions: descriptions.sent, turns: s.history.length, ...(localEndpoint && { localEndpoint }), ...(shareOnce && { exception }) },
+          ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question, firstSpec: spec?.thread.length === 0, alternatives, latestAdvice } }) };
+        // One-step send: only the destination and the model objects the user last sent, never more.
+        const approval = JSON.stringify([provider, modelName, localEndpoint ?? '', share === true, [...excludedIds ?? []].sort(), personality, spec && hash([spec.id, spec.text])]);
+        Object.assign(s.pending, { approval, proposing, disclosures, blank: emptyCatalog });
+        if (request.proposalEnvelope) s.pending.job.proposalEnvelope = true;
+        if (spec && proposing) {
+          for (const text of [...spec.thread.map(t => t?.user), question]) {
+            const choice = typeof text === 'string' && /^\s*use (R\d+)(?:\s*[.!]|\s*$)/i.exec(text);
+            if (choice) s.pending.job.chosenRule = choice[1].toUpperCase();
+          }
+        }
         const ok = await logged;
         const warning = [mentionsExcluded && 'Your question mentions a name used by an excluded object. Check the preview before sending.',
           question !== typed && MASK_WARNING, !ok && AUDIT_WARNING].filter(Boolean).join(' ');
-        return { previewId, body, bytes, ...(personality && { personality }), estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(shareOnce && { exception }), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
+        const firstLocal = provider === 'local' && mode === 'ask' && !s.approved && !s.history.length && !personality && !share && !s.dropped && !shareOnce && !warning
+          && emptyCatalog && !counts.n_sent && !unknown.length && !unclassified.count;
+        const approved = (provider === 'local' || modelOmitted || counts.n_sent > 0) && s.approved?.key === approval && (spec || !s.dropped) && !shareOnce && !warning
+          && (!s.approved.blank || emptyCatalog)
+          && (!proposing || s.approved.proposing || (provider === 'local' && counts.n_sent > 0 && !share && !personality))
+          && sentIds.isSubsetOf(s.approved.ids) && disclosures.isSubsetOf(s.approved.disclosures);
+        return { previewId, approved, firstLocal, modelOmitted, objects: counts.n_sent, body, bytes, ...(personality && { personality }), estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(shareOnce && { exception }), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(!spec && s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
       } catch (e) { return { error: SHOWN.has(e?.code) ? e.message : 'The request could not be prepared.' }; }
     },
     async send(docId, previewId, editorState, movedSince, progress) {
       const s = sessions.get(docId);
       if (s?.inflight) return { error: 'busy' };
       const turn = s?.pending;
-      if (!turn || turn.previewId !== previewId) return { error: 'Not sent. Preview the request again.' };
+      if (!turn || turn.previewId !== previewId) return { error: 'Not sent. Send it again.' };
       s.pending = null;
       const flight = s.inflight = new AbortController();
       try {
@@ -142,25 +179,30 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         if (await noKey(turn.provider)) return { error: 'Not sent. No API key is saved for this provider. Save one in AI Assistant setup.' };
         // Hosted requests and one-time exceptions need explicit confirmation in main.
         if ((turn.provider !== 'local' || Object.hasOwn(turn.shown, 'exception')) && !await confirmed(turn)) return { error: 'Not sent. Nothing left this computer.' };
-        if (turn.expectedState && turn.expectedState !== await editorState?.()) return { error: 'The model changed. Preview again.' };
+        if (turn.expectedState && turn.expectedState !== await editorState?.()) return { error: 'The model changed. Send it again.' };
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // cancelled, closed or turned off while asking
+        s.approved = { key: turn.approval, blank: turn.provider === 'local' && turn.blank && !turn.proposing, ids: turn.sentIds, disclosures: turn.disclosures, proposing: turn.proposing || (s.approved?.key === turn.approval && s.approved.proposing) };
         const reply = await admission.send(docId, previewId, flight.signal, turn.provider === 'local' && !turn.job ? progress : undefined);
         const stale = !flight.signal.aborted && typeof reply.answer === 'string' && editorState && (before === null || before !== await editorState());
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // a late answer is not shown or remembered
         if (stale) {
           if (!turn.job && before && await movedSince?.(before) && !flight.signal.aborted) return { ...reply, moved: true }; // display only, never history
-          return { error: 'The model changed. Preview again.' };
+          return { error: 'The model changed. Send it again.' };
         }
         // A proposal is not remembered as a turn: its aliases belong to this preview only.
         if (turn.job && typeof reply.answer === 'string') {
           const reviewed = await review(s, turn, reply.answer, flight.signal);
+          if (turn.lines && reviewed.error && !flight.signal.aborted) return { ...reviewed, specReplyRejected: true };
           return reply.warning && !reviewed.error ? { ...reviewed, warning: reply.warning } : reviewed;
         }
         if (typeof reply.answer === 'string') {
           s.unacknowledged = { previewId, before, answerText: reply.answer, question: turn.question, provider: turn.provider, sentIds: turn.sentIds };
         }
         return reply;
-      } finally { s.inflight = null; }
+      } finally {
+        if (turn.lines) admission.invalidate(docId);
+        s.inflight = null;
+      }
     },
     // A reply can finish in main and still be discarded before the renderer sees it.
     async acknowledge(docId, previewId, editorState) {
@@ -199,6 +241,12 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
       s.proposal = null;
       if ((!p.live || p.live()) && hash(model) === p.modelHash) {
         const ok = await log({ event: 'accepted', req: p.previewId, ...p.who });
+        // What the user just accepted, by name, in the review does not need a second check.
+        if (s.approved && p.who.provider) {
+          const accepted = build(p.model, p.job.scope, p.job.switches);
+          s.approved.ids = accepted.sentIds;
+          s.approved.disclosures = accepted.disclosures;
+        }
         return { model: p.model, ...(!ok && { warning: AUDIT_WARNING }) };
       }
       const logged = await log({ event: 'refused_stale', req: p.previewId, ...p.who, reason: 'stale' });
@@ -223,7 +271,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
     close(docId) { cancel(docId); sessions.delete(docId); },
     // The assistant was switched off: stop every send and forget every conversation.
     async off() {
-      for (const docId of sessions.keys()) cancel(docId);
+      for (const [docId, s] of sessions) { cancel(docId); s.approved = null; }
       const logged = await Promise.all([...sessions.values()].map(s => dropHistory(s, 'switch_off')));
       return logged.every(Boolean) ? { ok: true } : { ok: true, warning: AUDIT_WARNING };
     },

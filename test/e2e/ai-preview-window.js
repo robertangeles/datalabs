@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { launch, stub, tmp, until } = require('../helpers');
+const { launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
@@ -10,6 +10,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port }));
       const started = await launch(ud, { panel: false, env: { ARCHOS_AI_PREVIEW: '1', HOME: tmp() }, args: ['--force-device-scale-factor=1'] });
       app = started.app; const { page } = started;
+      const previews = await trackAiPreviews(app);
       await stub(app, 'showMessageBox', { response: 1 });
       await until(page, () => !!document.getElementById('ai-ask'));
       await page.evaluate(async () => { await api.ai.enable(); await api.ai.acceptTerms('local'); });
@@ -31,14 +32,16 @@ module.exports = test => {
         return `${actual.join('x')} window on ${display.join('x')} display (${content.join('x')} viewport)`;
       };
       const small = await resize(false);
+      await page.evaluate(() => { M.name = 'Window test'; });
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
-      const send = button('Send'), cancel = button('Cancel'), request = chat.getByLabel('Exact request');
+      const send = button('Send'), cancel = button('Cancel');
+      const card = chat.getByRole('heading', { name: 'Check before sending' });
       await chat.getByLabel('Model name').fill('synthetic-model');
       const preview = async () => {
         await chat.getByLabel('Question').fill('What tables are in the model?');
         const before = fake.connections.length;
-        await button('Preview').click(); await send.waitFor();
+        await button('Send').click(); await card.waitFor();
         assert.equal(fake.connections.length, before, 'Preview opens no provider connection');
       };
       const checkControls = async (label, capture) => {
@@ -60,16 +63,16 @@ module.exports = test => {
       const cancelThenPreview = async () => {
         const before = fake.connections.length;
         await cancel.click(); await chat.getByText('Cancelled. Nothing was sent.', { exact: true }).waitFor();
-        await send.waitFor({ state: 'hidden' });
+        await card.waitFor({ state: 'hidden' });
         assert.equal(fake.connections.length, before, 'Cancel opens no provider connection');
         await preview();
       };
       const approve = async reply => {
-        const wire = await request.textContent(), before = fake.count;
+        const wire = (await previews()).result.body, before = fake.count;
         fake.script(answer(reply));
         await send.click();
         await chat.locator('.ai-answer').getByText(reply, { exact: true }).waitFor();
-        await button('Preview').waitFor();
+        await button('Send').waitFor();
         assert.equal(fake.count, before + 1);
         assert.deepEqual(fake.requests[before].body, Buffer.from(wire), 'Send transmits exactly the previewed request');
       };
@@ -77,6 +80,8 @@ module.exports = test => {
       await preview(); await checkControls(small, 'minimum');
       await cancelThenPreview(); await approve('Synthetic answer at minimum size.');
       console.log(`${small}: Cancel sent nothing; Send received a loopback answer for the exact preview bytes`);
+      // The first model name is approved now; a new name legitimately needs the check card again.
+      await chat.getByLabel('Model name').fill('synthetic-model-2');
       await preview(); // Keep an active preview on screen during the resize.
       const expanded = await resize(true);
       await checkControls(expanded, 'expanded');

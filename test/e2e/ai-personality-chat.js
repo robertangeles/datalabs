@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { cmd, launch, stub, tmp, until } = require('../helpers');
+const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 module.exports = test => {
@@ -13,6 +13,7 @@ module.exports = test => {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port, 'ai.localModel': 'synthetic-model' }));
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
       app = started.app; const { page } = started;
+      const capture = await trackAiPreviews(app);
       page.setDefaultTimeout(8000);
       await until(page, () => !!document.getElementById('ai-ask'));
       await stub(app, 'showMessageBox', { response: 1 });
@@ -31,8 +32,7 @@ module.exports = test => {
       const role = (scope, type, name) => scope.getByRole(type, { name, exact: true });
       const press = name => role(chat, 'button', name).click();
       const question = chat.getByLabel('Question', { exact: true }), send = role(chat, 'button', 'Send');
-      const exact = chat.getByLabel('Exact request', { exact: true });
-      const details = chat.locator('details', { has: page.getByLabel('Exact request', { exact: true }) });
+      const card = chat.getByRole('heading', { name: 'Check before sending' });
       const traffic = n => assert.deepEqual([fake.count, fake.connections.length], [n, n], 'only confirmed previews reach the provider');
       async function save(text, fromPreview = false) {
         if (fromPreview) await press('Edit Model Personality');
@@ -46,10 +46,10 @@ module.exports = test => {
         await role(opt, 'button', 'OK').click(); await opt.waitFor({ state: 'hidden' });
       }
       async function preview(text, preference, history = []) {
-        await press('Preview'); await send.waitFor(); await details.getByText('Details', { exact: true }).click();
-        const disclosure = details.getByText(preference, { exact: true });
-        await disclosure.waitFor(); assert.equal(await disclosure.textContent(), preference);
-        const bytes = await exact.textContent(), messages = JSON.parse(bytes).messages, current = messages.at(-1);
+        await press('Send'); await card.waitFor();
+        const { result } = await capture();
+        assert.equal(result.personality, preference);
+        const bytes = result.body, messages = JSON.parse(bytes).messages, current = messages.at(-1);
         assert.ok(!bytes.includes('DoNotShareFixture'), 'excluded structure stays out');
         assert.equal(current.role, 'user'); assert.ok(current.content.includes(text));
         const section = current.content.split(/(?:^|\n)Model Personality:?\n\n?/);
@@ -75,12 +75,13 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-ask'); await question.fill(q1);
       const reply = text => chat.getByText(text, { exact: true });
       await approve(await preview(q1, first), reply(a1), 1);
-      await question.fill(q2);
+      // Within the approved scope q2 would go at once; another model name keeps the card up.
+      await chat.getByLabel('Model name').fill('synthetic-model-2'); await question.fill(q2);
       const history = (q, a) => [{ role: 'user', content: q }, { role: 'assistant', content: a }];
       await preview(q2, first, history(q1, a1));
       await save(next, true);
       await chat.getByText('Model Personality changed. The next question starts fresh; earlier messages are not sent.', { exact: true }).waitFor();
-      assert.equal(await send.isVisible(), false, 'saving must retire the already-open preview');
+      assert.equal(await card.isVisible(), false, 'saving must retire the already-open preview');
       assert.equal(await question.inputValue(), q2); await reply(a1).waitFor(); traffic(1);
       const refreshed = await preview(q2, next);
       for (const old of [first, 'orchard', q1, a1]) assert.ok(!refreshed.includes(old), `fresh preview omitted ${old}`);
@@ -92,14 +93,13 @@ module.exports = test => {
       assert.deepEqual(await state(), before, 'the preference cannot bypass proposal approval');
       await role(review, 'button', 'Accept all (one undo step)').click();
       await reply('Changes applied. One Undo restores the model.').waitFor();
-      const expected = structuredClone(before); expected.model.e[0].n = 'Sales'; expected.hi++;
+      const expected = structuredClone(before), table = expected.model.e[0]; table.pn ||= table.n; table.n = 'Sales'; expected.hi++;
       assert.deepEqual(await state(), expected);
       await press('Collapse'); await page.keyboard.press('Control+z');
       assert.deepEqual(await state(), before); traffic(3);
       await save(''); await page.click('#ai-chat-reopen'); await reply(a2).waitFor();
-      await question.fill(q1); await press('Preview'); await send.waitFor();
-      await details.getByText('Details', { exact: true }).click();
-      const resetBytes = await exact.textContent();
+      await question.fill(q1); await press('Send'); await card.waitFor();
+      const resetBytes = (await capture()).result.body;
       assert.equal(JSON.parse(resetBytes).messages.length, 2, 'reset starts with no earlier turns');
       for (const old of ['Model Personality', 'harbor', q2]) assert.ok(!resetBytes.includes(old));
       fake.script(reflect); await approve(resetBytes, reply('No preference.'), 4);
