@@ -564,8 +564,10 @@ test('a selected clarification preserves the replacement text constraint in both
   await assert.rejects(run(true, pending), /Clarify replacement text nullability\tLoan\tborrower_name$/);
   for (const draft of [{ question: `${question}\nI have not decided if borrower_name must be filled in.` },
     { question: `${question}\nI have not decided if it must be filled in.` },
+    { question: `${question}\nI have not decided if it must be filled in.`, earlierQuestion: 'Use borrower_name text on Loan. Keep borrower_name required.' },
     { clarifiedAdvice: `${clarifiedAdvice}\nMay borrower_name be left blank?` },
     { clarifiedAdvice: `${clarifiedAdvice}\nPlease confirm if borrower_name must be filled in.` },
+    { clarifiedAdvice: clarifiedAdvice.replace('TEXT, nn', 'TEXT, nn\nPlease confirm if it must be filled in.') },
     { clarifiedAdvice: clarifiedAdvice.replace('TEXT, nn', 'TEXT, nn — pending your confirmation') }]) {
     for (const nn of [true, false]) await assert.rejects(run(nn, draft), /Clarify replacement text nullability\tLoan\tborrower_name$/);
     assert.equal(borrower(await run(true, { ...draft, question: `${question} Require borrower_name TEXT NOT NULL on Loan.` })).nn, true);

@@ -315,15 +315,21 @@ function additions(ops, items, selected, question, earlierQuestion, clarifiedAdv
       return [name.toLowerCase(), value ? requiredText(value[1]) : null];
     });
     // A plain schema declaration can be selected. Additional field prose or an unbound reference needs a direct answer.
-    const pending = clarifiedAdvice.split(/\r?\n/).map(line => unbullet(line).replace(/`/g, ''))
-      .some(line => mentions.test(line) && !listed.includes(line)) ||
-      (declared.length && clauses(intent).some(clause => /\b(?:it|its|they|them|this|that|these|those)\b/i.test(clause) || clause.endsWith('?')));
+    const unbound = clause => /\b(?:it|its|they|them|this|that|these|those)\b/i.test(clause) || clause.endsWith('?');
+    const lines = clarifiedAdvice.split(/\r?\n/).filter(line => line.trim());
+    const pending = lines.some((raw, i) => {
+      const line = unbullet(raw).replace(/`/g, '');
+      if (mentions.test(line) && !listed.includes(line)) return true;
+      const next = lines[i + 1]?.trim();
+      return listed.includes(line) && next && !adviceBoundary(next) && !/^[-+*]\s/.test(next) && unbound(next);
+    });
+    const reopened = (declared.length || stated.length) && clauses(question).some(unbound);
     const decisions = stated.length ? stated : declared;
     const nn = decisions[0]?.[1];
     const tableName = [...refs.values()].find(ref => ref.label === key)?.name ?? table;
     const suffix = name => exampleName.test(tableName) && /^\w{1,120}$/.test(name) ? `\t${tableName}\t${name}` : '';
     if (nn === null || decisions.some(([name, value]) => name !== decisions[0][0] || value !== nn) ||
-      (!stated.length && pending)) throw new Error(TEXT_CHOICE + suffix(decisions[0]?.[0] ?? names[0]));
+      (!current.length && (pending || reopened || (!stated.length && declared.length && clauses(earlierQuestion).some(unbound))))) throw new Error(TEXT_CHOICE + suffix(decisions[0]?.[0] ?? names[0]));
     if (decisions.length) names = [decisions[0][0]];
     refinements.set(key, { words, names, nn, suffix });
   }
