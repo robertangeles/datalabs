@@ -174,7 +174,7 @@ function explain(ops, lines) {
   }
   const { why, gaps = [], question } = header;
   if (!Array.isArray(why) || !Array.isArray(gaps) || why.length + gaps.length > 500 || !(why.length || gaps.length || question)) throw new Error(NOT_JSON);
-  const editRequest = /(?:^\s*is it possible to\s+|[?!.;]\s*(?:(?:can|could|would) you\s+)?)(?:please\s+)?(?:add|create|remove|rename|change|make|set)\b/i;
+  const editRequest = /(?:^\s*is it possible to\s+|[?!.;]\s*(?:(?:can|could|would) you\s+)?)(?:please\s+)?(?:add|create|remove|rename|change|set|make(?!\s+(?:sure\s+(?:that\s+)?)?(?:no|nothing)\b))\b/i;
   const yesNo = /^\s*(?:is|does)\b/i.test(workerData.question) && !editRequest.test(workerData.question);
   const readOnly = yesNo || /^\s*(?:why|explain|what|how|which)\b/i.test(workerData.question);
   if (question || readOnly) ops.length = 0;

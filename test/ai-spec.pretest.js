@@ -268,6 +268,8 @@ test('Review and Why use the actual migrated keys, type and explicit optional ru
   for (const [prompt, line] of [
     ['Is code fixed width or variable width? Do not change the model.', 1],
     ['Is code an INTEGER?', 1], ['Is code required?', 1], ['Does a Berth require a Pier?', 3],
+    ['Is code required? Make no changes.', 1],
+    ['Is code required? Make sure nothing changes.', 1],
     ['Does a Berth require a Pier? Please do not add a Dock.', 3],
     ['Is it possible to leave code unchanged?', 1]
   ]) {
@@ -278,7 +280,8 @@ test('Review and Why use the actual migrated keys, type and explicit optional ru
     assert.equal(JSON.stringify(saved), before);
   }
   for (const prompt of ['Can you add a Dock?', 'Is it possible to add a Dock table?',
-    'Is the Dock missing? Add a Dock table.', 'Does Dock exist? Please create a Dock table.']) {
+    'Is the Dock missing? Add a Dock table.', 'Is Dock missing? Make a Dock table.',
+    'Does Dock exist? Please create a Dock table.']) {
     const result = await ask(prompt);
     assert.ok(result.proposalId, result.error || prompt);
     assert.equal(JSON.stringify(saved), before);
