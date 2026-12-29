@@ -25,7 +25,7 @@ const raw = (file, text) => new Promise(resolve => { // a hostile client: whatev
   s.write(text);
 });
 
-test('credentials: fixed attributes, key on stdin only, four providers', async t => {
+test('credentials: fixed OpenAI attributes and key on stdin only', async t => {
   const r = await rig(t);
   assert.deepEqual(await r.call({ op: 'set', provider: 'openai', key: KEY }), { ok: true });
   assert.deepEqual(await r.call({ op: 'get', provider: 'openai' }), { value: KEY });
@@ -40,6 +40,20 @@ test('credentials: fixed attributes, key on stdin only, four providers', async t
   assert.equal(r.calls.length, 4);
 });
 
+test('unsupported providers cannot touch credentials, catalog or transport even with OpenRouter enabled', async t => {
+  for (const openRouter of [false, true]) {
+    const seen = [], r = await rig(t, { openRouter, send: async () => seen.push('send'), catalog: async () => seen.push('catalog') });
+    for (const provider of ['anthropic', 'google', 'xai', 'meta', 'local', ...(openRouter ? [] : ['openrouter'])]) {
+      r.store.set(provider, KEY);
+      for (const req of [{ op: 'get' }, { op: 'set', key: KEY }, { op: 'clear' }, { op: 'catalog', key: KEY },
+        { op: 'send', key: KEY, path: '/api/v1/chat/completions', body: '{}' }]) {
+        assert.deepEqual(await r.call({ ...req, provider }), { error: 'invalid' }, `${provider}: ${req.op}`);
+      }
+    }
+    assert.deepEqual([r.calls, seen], [[], []]);
+  }
+});
+
 test('schema: unknown ops, extra fields, bad keys and junk are refused without side effects', async t => {
   const r = await rig(t);
   for (const bad of [{ op: 'url', provider: 'openai' }, { op: 'get', provider: 'openai', host: 'evil.example' }, { op: 'set', provider: 'openai', key: 'short' },
@@ -52,7 +66,9 @@ test('schema: unknown ops, extra fields, bad keys and junk are refused without s
 });
 
 test('available: a working keyring is true; a failing or hung one is false', async t => {
-  assert.deepEqual(await (await rig(t)).call({ op: 'available' }), { available: true });
+  const working = await rig(t);
+  assert.deepEqual(await working.call({ op: 'available' }), { available: true });
+  assert.deepEqual(working.calls, [[['lookup', ...ATTR, 'provider', 'openai'], undefined]]);
   for (const result of [{ code: 1, stdout: '', stderr: 'Cannot autolaunch D-Bus' }, { code: 'ENOENT', stdout: '', stderr: '' }, { code: null, stdout: '', stderr: '' }]) {
     const r = await rig(t, { run: async () => result });
     assert.deepEqual(await r.call({ op: 'available' }), { available: false });
@@ -103,11 +119,11 @@ test('profile keys distinguish a failed lookup from an empty slot', async t => {
 });
 
 test('catalog uses only the selected provider key and accepts no route, question or body', async t => {
-  const seen = [], r = await rig(t, { catalog: async (provider, binding) => {
+  const seen = [], r = await rig(t, { openRouter: true, catalog: async (provider, binding) => {
     seen.push([provider, binding]);
     return { models: [{ id: 'gpt-5-mini', name: 'gpt-5-mini' }] };
   } });
-  r.store.set('anthropic', 'other-fixture');
+  r.store.set('openrouter', KEY);
   const get = () => r.call({ op: 'catalog', provider: 'openai', key: KEY });
   assert.equal((await get()).result?.error, 'changed');
   assert.deepEqual(seen, []);
@@ -119,13 +135,13 @@ test('catalog uses only the selected provider key and accepts no route, question
 
 test('the profile send forwards hosted calls to the broker and leaves local to the normal transport', async t => {
   const r = await rig(t, { send: async () => ({ status: 200, bodyText: 'broker' }) });
-  await r.call({ op: 'set', provider: 'xai', key: KEY });
+  await r.call({ op: 'set', provider: 'openai', key: KEY });
   const send = T.profileSend(r.file);
-  assert.deepEqual(await send('xai', { path: '/v1/chat/completions', body: '{}' }, { provider: 'xai', host: 'api.x.ai', value: KEY }), { status: 200, bodyText: 'broker' });
-  r.store.set('xai', 'synthetic-replacement');
-  assert.equal((await send('xai', { path: '/v1/chat/completions', body: '{}' }, { provider: 'xai', host: 'api.x.ai', value: KEY })).error?.class, 'refused');
+  assert.deepEqual(await send('openai', { path: '/v1/chat/completions', body: '{}' }, { provider: 'openai', host: 'api.openai.com', value: KEY }), { status: 200, bodyText: 'broker' });
+  r.store.set('openai', 'synthetic-replacement');
+  assert.equal((await send('openai', { path: '/v1/chat/completions', body: '{}' }, { provider: 'openai', host: 'api.openai.com', value: KEY })).error?.class, 'refused');
   assert.equal((await send('local', { path: '/v1/chat/completions', body: '{}' }, undefined, undefined, { host: 'example.com', port: 11434, listenerPorts: [] })).error.class, 'refused');
-  assert.equal((await T.profileSend(path.join(os.tmpdir(), 'adl-absent'))('xai', { path: '/', body: '' }, {})).error.class, 'offline');
+  assert.equal((await T.profileSend(`${r.file}-absent`)('openai', { path: '/', body: '' }, {})).error.class, 'offline');
 });
 
 test('hosted receipts follow each transport write, even before a lost response, never a refusal or pre-send cancellation', async t => {

@@ -97,10 +97,14 @@ test('bad renderer arguments reach no keyring', async () => {
   assert.deepStrictEqual(calls, []);
 });
 
-test('Meta: no key is stored or bound, even with saved terms', async () => {
-  const options = { ...consent(), 'ai.terms': { meta: { version: PROVIDER_TERMS.meta.version } } };
-  const { ai, calls, h } = fake({ options, secrets: { 'ai:meta': KEY } });
-  assert.deepStrictEqual(await h['ai:setKey']({ provider: 'meta', key: KEY }), { error: 'This provider is not available.' });
-  assert.strictEqual(await ai.binding('meta'), null);
-  assert.deepStrictEqual(calls, []);
+test('retired providers cannot read, change or bind a saved key, even with saved terms', async () => {
+  for (const provider of ['anthropic', 'google', 'xai', 'meta']) {
+    const options = { ...consent(), 'ai.terms': { [provider]: { version: 1 } } };
+    const { ai, calls, h } = fake({ options, secrets: { [`ai:${provider}`]: KEY } });
+    for (const op of ['ai:status', 'ai:revokeKey', 'ai:setKey']) {
+      assert.deepStrictEqual(await h[op](op === 'ai:setKey' ? { provider, key: KEY } : { provider }), { error: 'Invalid AI request' });
+    }
+    assert.strictEqual(await ai.binding(provider), null);
+    assert.deepStrictEqual(calls, []);
+  }
 });
