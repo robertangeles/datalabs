@@ -430,7 +430,10 @@ function explain(ops, documentLines) {
           const prompt = workerData.question.split('?')[0].trim();
           const target = /^does (?:an? |the )?\w+ (?:require|need|reference|have) (?:an? |the )?(\w+)$/i.exec(prompt)?.[1]
             ?? /^is (?:an? |the )?(\w+) (?:required|optional|missing)(?: for (?:an? |the )?\w+)?$/i.exec(prompt)?.[1];
-          const missing = target && !model.e.some(e => [e, ...e.a].some(x => x.n.toLowerCase() === target.toLowerCase()));
+          const named = target && /^[A-Z][a-z_]+$/.test(target) && !/^(Relationship|Key|Parent|Child|Table|Column|Field|Value|Link)s?$/.test(target);
+          const lower = target?.toLowerCase(), candidates = [lower, lower?.replace(/s$/, '')];
+          const missing = named && model.e.every(e => [e, ...e.a].every(x =>
+            visible.has(x.id) && !candidates.includes(x.n.toLowerCase())));
           trace.why.push({ line: 0, reason: missing ? `There is no ${target} in this model.` : 'I can’t tell from this model.' });
         }
       } else if (relationships.length || fields.length) trace.why = [...relationships, ...fields, ...other];

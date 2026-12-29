@@ -264,7 +264,7 @@ test('Review and Why use the actual migrated keys, type and explicit optional ru
   reply.splice(0, reply.length, { why: [{ source: '', reason: 'code stores integers.' }],
     gaps: [{ source: '', reason: 'berth_id is the target.' }] }, { op: 'addEntity', ref: 'dock', n: 'Dock' },
     { op: 'addAttr', e: 'dock', ref: 'id', n: 'dock_id', t: 'INTEGER', pk: true });
-  const ask = async question => api.send('doc', (await preview({ model: saved, question, spec: { ...spec, text, thread: [{ user: 'Build' }] } })).previewId);
+  const ask = async (question, extra = {}) => api.send('doc', (await preview({ model: saved, question, ...extra, spec: { ...spec, text, thread: [{ user: 'Build' }] } })).previewId);
   for (const [prompt, line] of [
     ['Is code fixed width or variable width? Do not change the model.', 1],
     ['Is code an INTEGER?', 1], ['Is code required?', 1], ['Does a Berth require a Pier?', 3],
@@ -287,6 +287,21 @@ test('Review and Why use the actual migrated keys, type and explicit optional ru
     assert.equal(result.trace.question, undefined);
     assert.equal(JSON.stringify(saved), before);
   }
+  const unknown = [{ line: 0, reason: 'I can’t tell from this model.' }];
+  for (const prompt of ['Is a relationship required?', 'Is a Relationship required?', 'Does a Berth need a key?',
+    'Does a Berth have a parent?', 'Does a Berth require an ID?', 'Does a Pier have Berths?',
+    'Does a Berth have a length?', 'Does a Berth need a table?', 'Is a Key required?', 'Is a dock missing?']) {
+    assert.deepEqual((await ask(prompt)).trace.why, unknown, prompt);
+  }
+  const dock = 'Does a Berth require a Dock?';
+  const withDock = structuredClone(saved);
+  withDock.e.push({ id: 'dock', n: 'Dock', a: [] });
+  const partial = structuredClone(saved);
+  partial.e.push({ id: 'hidden', n: 'Harbour', a: [] });
+  const limited = await ask(dock, { model: partial, excludedIds: new Set(['hidden']) });
+  assert.deepEqual(limited.trace?.why, unknown, limited.error || dock);
+  assert.deepEqual((await ask(dock, { model: withDock })).trace.why, unknown);
+  assert.equal(JSON.stringify(saved), before);
   for (const prompt of ['Can you add a Dock?', 'Is it possible to add a Dock table?',
     'Is the Dock missing? Add a Dock table.', 'Is Dock missing? Make a Dock table.',
     'Does Dock exist? Please create a Dock table.']) {
