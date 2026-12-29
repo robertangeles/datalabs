@@ -282,7 +282,6 @@ function additions(ops, items, selected, question, earlierQuestion, clarifiedAdv
   const clauses = text => (text.match(/[^.!?\r\n]+[!?]?/g) ?? []).map(clause => clause.replace(/`/g, '').trim());
   const requiredText = value => /^(?:not null|nn|required|mandatory)$/i.test(value);
   const nullability = '(not null|nullable|null|nn|required|mandatory|optional)';
-  const choices = /\b(?:or|either|whether)\b/i;
   for (const [key, source] of items) {
     if (!source || !selected(key)) continue;
     const table = tableHeading(source);
@@ -312,15 +311,19 @@ function additions(ops, items, selected, question, earlierQuestion, clarifiedAdv
       ? revision.fields.filter(line => field.test(line)) : [];
     const declared = listed.map(line => {
       const name = field.exec(line)[1], detail = line.slice(name.length);
-      const value = /^\s*(?:[:—–-]\s*)?text(?:[ ,]+(not null|nn|nullable|null))?(?:[.!]?$|\s+[—–]\s+.+$)/i.exec(detail);
-      return [name.toLowerCase(), value && !choices.test(detail) ? requiredText(value[1]) : null];
+      const value = /^\s*(?:[:—–-]\s*)?text[ ,]+(not null|nn|nullable|null)[.!]?$/i.exec(detail);
+      return [name.toLowerCase(), value ? requiredText(value[1]) : null];
     });
+    // A plain schema declaration can be selected. Additional field prose or an unbound reference needs a direct answer.
+    const pending = clarifiedAdvice.split(/\r?\n/).map(line => unbullet(line).replace(/`/g, ''))
+      .some(line => mentions.test(line) && !listed.includes(line)) ||
+      (declared.length && clauses(intent).some(clause => /\b(?:it|its|they|them|this|that|these|those)\b/i.test(clause) || clause.endsWith('?')));
     const decisions = stated.length ? stated : declared;
     const nn = decisions[0]?.[1];
     const tableName = [...refs.values()].find(ref => ref.label === key)?.name ?? table;
     const suffix = name => exampleName.test(tableName) && /^\w{1,120}$/.test(name) ? `\t${tableName}\t${name}` : '';
     if (nn === null || decisions.some(([name, value]) => name !== decisions[0][0] || value !== nn) ||
-      (!stated.length && revision && clauses(clarifiedAdvice).some(clause => clause.endsWith('?') && mentions.test(clause)))) throw new Error(TEXT_CHOICE + suffix(decisions[0]?.[0] ?? names[0]));
+      (!stated.length && pending)) throw new Error(TEXT_CHOICE + suffix(decisions[0]?.[0] ?? names[0]));
     if (decisions.length) names = [decisions[0][0]];
     refinements.set(key, { words, names, nn, suffix });
   }
