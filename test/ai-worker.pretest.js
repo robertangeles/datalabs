@@ -237,6 +237,27 @@ test('numbered add-column advice requires the exact field, type, nullability and
   }
 });
 
+test('equivalent add-column headings bind the same exact selected field', async () => {
+  const job = preview();
+  const date = { op: 'addAttr', e: 'E1', ref: 'd', n: 'order_date', t: 'DATE', nn: false };
+  for (const heading of ['C1: Add order_date (DATE, nullable) to Source.',
+    '**C1 — Add `order_date` (DATE, nullable) to Source.**', '### C1\nAdd nullable order_date DATE to Source.']) {
+    const run = (ops, advice = heading) => propose({ ...job, allowNotes: true, question: 'Apply C1 only',
+      latestAdvice: `${advice}\nC2: Add nullable status TEXT to Source.`, text: JSON.stringify(ops) });
+    for (const one of [date, { ...date, item: 'C1' }]) {
+      const { model, counts } = await run([one]);
+      assert.equal(counts?.Additions, 1, heading);
+      assert.deepEqual(model.e[0].a.map(({ n, t, nn }) => [n, t, !!nn]).slice(-1), [['order_date', 'DATE', false]]);
+      await assert.rejects(run([one, { ...date, ref: 's', n: 'status', t: 'TEXT' }]), /unselected/);
+    }
+    for (const change of [{ t: 'TEXT' }, { nn: true }, { e: 'E2' }, { n: 'status' }]) {
+      await assert.rejects(run([{ ...date, ...change }]), /unselected/);
+    }
+    await assert.rejects(run([date], heading.replace('DATE', 'DATE or TEXT')), /unselected/);
+    await assert.rejects(run([date], heading.replace(' to Source.', '.')), /unselected/);
+  }
+});
+
 test('plain destinations are checked for choices before prose is trimmed', async () => {
   const job = preview();
   const run = (advice, n) => propose({ ...job, allowNotes: true, question: 'Apply C2 only',
@@ -278,6 +299,26 @@ test('rename choices are scoped to the whole numbered recommendation', async () 
   assert.equal((await run(`- **Physical name:** \`Key\`\n${single}\n- **Reason:** It is an external identifier.`)).model.e[0].a[0].n, 'Cargo Ref');
   assert.equal((await run('**Logical name**: “Cargo Ref”.')).model.e[0].a[0].n, 'Cargo Ref');
   assert.equal((await run('Logical name:**Cargo Ref**.')).model.e[0].a[0].n, 'Cargo Ref');
+});
+
+test('unrelated follow-up advice does not compete with a selected rename', async () => {
+  const job = preview();
+  const run = (tail, n = 'Cargo Ref') => propose({ ...job, allowNotes: true, question: 'Apply C2 only',
+    latestAdvice: `C2: Rename Source.Key to “Cargo Ref”.\n\n${tail}`,
+    text: JSON.stringify([{ op: 'renameAttr', a: 'E1.1', n, item: 'C2' }]) });
+  const followUps = ['Alternatively, I can draft descriptions.', 'Or ask about indexes.',
+    '**Choose one:**\n- Draft descriptions.\n- Explain indexes.',
+    'Choose one: draft descriptions or explain indexes.'];
+  const results = await Promise.allSettled(followUps.map(tail => run(tail)));
+  for (const [i, result] of results.entries()) {
+    assert.equal(result.status, 'fulfilled', `${followUps[i]}: ${result.reason}`);
+    assert.deepEqual(result.value.model.e[0].a[0], { ...job.baseModel.e[0].a[0], n: 'Cargo Ref', pn: 'Key' });
+  }
+  for (const tail of ['Alternatively, rename to “Parcel Ref”.', 'Alternatively, Parcel Ref.',
+    'Choose one:\n- Cargo Ref\n- Parcel Ref', 'Choose one:\n- Draft descriptions.\n- Rename to “Parcel Ref”.',
+    `${followUps[0]}\nOption B: “Parcel Ref”.`, `${followUps[0]}\n“Parcel Ref”.`]) {
+    for (const name of ['Cargo Ref', 'Parcel Ref']) await assert.rejects(run(tail, name), /Ambiguous rename C2/, tail);
+  }
 });
 
 test('numbered edits bind physical aliases, Markdown destinations and exact labelled definitions', async () => {

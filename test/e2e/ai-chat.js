@@ -833,9 +833,19 @@ module.exports = test => {
       };
       const savedBefore = await saveSales();
       const before = await snapshot();
+      const reopenSales = async (name, expected) => {
+        const reopen = path.join(ud, `${name}.erm`);
+        fs.copyFileSync(salesFile, reopen);
+        await stub(app, 'showOpenDialog', { canceled: false, filePaths: [reopen] });
+        await page.evaluate(() => doOpen());
+        await until(page, file => cur === file, reopen);
+        assert.deepStrictEqual(await page.evaluate(() => [M.e, M.r]), [expected.e, expected.r]);
+        await page.evaluate(() => closeDocs([curDoc]));
+        await until(page, file => cur === file, salesFile);
+      };
       const advice = '**C1 — Sales Order, description:**\n"A submitted sale."\n**C2 — Sales Order.ghost_id, logical rename**\n“Ghost Order Marker” (physical name unchanged). If this is external, use “External Marker” instead.\n**C3 — Order Status, definition:**\n"The order lifecycle stage."\n**C4 — R3 verb phrases:** places / is placed by.\n- C5: Which glossary definition should we use?\n- Alternative to C2: Create a Ghost entity instead.\nTo review selected edits, say Apply C1 or C3.';
       const ask = async (text = 'How should I improve the model?', reply = advice) => {
-        const replies = dlg.locator('.ai-answer').getByText(reply.split('\n').at(-1), { exact: false });
+        const replies = dlg.locator('.ai-answer').getByText(reply.split('\n').at(-1).replace(/^[-*]\s+/, ''), { exact: false });
         const next = replies.nth(await replies.count()), card = dlg.getByRole('heading', { name: 'Check before sending' });
         fake.script(answer(reply)); await question.fill(text); await question.press('Enter');
         await card.and(dlg.locator(':visible')).or(next).first().waitFor();
@@ -946,6 +956,27 @@ module.exports = test => {
         assert.deepStrictEqual(await snapshot(), before);
       }
 
+      const trailing = ['Alternatively, I can draft descriptions.', '**Choose one:**\n- Draft descriptions.\n- Explain indexes.'];
+      for (const [i, tail] of trailing.entries()) {
+        await ask('What changes do you recommend?', `${proposed}\n\n${tail}`);
+        await submit('Apply C2 only', [selected[2]], tail.split('\n').at(-1));
+        await accept.waitFor({ timeout: 5000 });
+        assert.deepStrictEqual(await snapshot(), before);
+        await accept.click();
+        await until(page, () => M.e[0].a[1].n === 'Ghost Order Marker');
+        const renamed = JSON.parse(before[0]);
+        Object.assign(renamed.e[0].a[1], { n: 'Ghost Order Marker', pn: 'ghost_id' });
+        const [current, step] = await snapshot();
+        assert.deepStrictEqual(JSON.parse(current), renamed);
+        assert.equal(step, before[1] + 1);
+        assert.deepStrictEqual(JSON.parse(await saveSales()), { ...JSON.parse(savedBefore), e: renamed.e });
+        await reopenSales(`selected-rename-${i}`, renamed);
+        await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+        assert.deepStrictEqual(await snapshot(), before);
+        assert.deepStrictEqual(await saveSales(), savedBefore);
+        await page.evaluate(() => CMDS.askAssistant());
+      }
+
       for (const wording of ['Verb phrases on R3', 'R3: vp: places, vc: is placed by']) {
         await ask('What changes do you recommend?', advice.replace('R3 verb phrases', wording));
         await submit('Apply C1 and C4', [selected[0]]);
@@ -1025,7 +1056,7 @@ module.exports = test => {
       const dateColumn = { op: 'addAttr', e: 'E1', ref: 'd', n: 'order_date', t: 'DATE', nn: false };
       const statusColumn = { ...dateColumn, ref: 's', n: 'status', t: 'VARCHAR(20)' };
       for (const [one, two] of [[{ ...dateColumn, item: 'C1' }, { ...statusColumn, item: 'C2' }], [dateColumn, statusColumn]]) {
-        await ask('What changes do you recommend?', columns);
+        await ask('What changes do you recommend?', one.item ? columns : columns.replace('nullable order_date DATE', 'order_date (DATE, nullable)'));
         const refusal = beyond.nth(await beyond.count());
         await submit('Apply C1 only.', [one, two], 'C2: Add nullable status VARCHAR(20) to Sales Order.');
         await refusal.or(accept).first().waitFor();
@@ -1051,14 +1082,7 @@ module.exports = test => {
         const onDisk = await saveSales(), savedColumn = JSON.parse(onDisk);
         const acceptedModel = JSON.parse(current);
         assert.deepStrictEqual(savedColumn, { ...JSON.parse(savedBefore), e: acceptedModel.e });
-        const reopen = path.join(ud, `order-date-${one.item ?? 'untagged'}.erm`);
-        fs.copyFileSync(salesFile, reopen);
-        await stub(app, 'showOpenDialog', { canceled: false, filePaths: [reopen] });
-        await page.evaluate(() => doOpen());
-        await until(page, file => cur === file, reopen);
-        assert.deepStrictEqual(await page.evaluate(() => [M.e, M.r]), [acceptedModel.e, acceptedModel.r]);
-        await page.evaluate(() => closeDocs([curDoc]));
-        await until(page, file => cur === file, salesFile);
+        await reopenSales(`order-date-${one.item ?? 'untagged'}`, acceptedModel);
         await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
         assert.deepStrictEqual(await snapshot(), before);
         assert.deepStrictEqual(await saveSales(), savedBefore);
