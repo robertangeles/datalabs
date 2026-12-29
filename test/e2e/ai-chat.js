@@ -807,7 +807,7 @@ module.exports = test => {
       await page.evaluate(async () => {
         await api.ai.enable(); await api.ai.acceptTerms('local');
         M.e.push({ id: 't1', n: 'Sales Order', a: [{ id: 'c1', n: 'order_id', t: 'INT', pk: true },
-          { id: 'c2', n: 'ghost_id', t: 'BIGINT' }], x: 40, y: 40 },
+          { id: 'c2', n: 'ghost_id', t: 'BIGINT', nn: true }], ak: [{ id: 'uk', n: 'uk_sales_ghost', cols: ['c2'] }], x: 40, y: 40 },
         { id: 't2', n: 'Order Status', a: [{ id: 'c3', n: 'status_id', t: 'INT', pk: true },
           { id: 'c4', n: 'ghost_id', t: 'INT' }], x: 300, y: 40 });
         M.r.push({ id: 'r3', no: 3, p: 't2', c: 't1', card: '1:N', opt: true, vp: 'classifies', vc: 'has' });
@@ -819,6 +819,14 @@ module.exports = test => {
       const send = dlg.getByRole('button', { name: 'Send', exact: true });
       const review = page.locator('#ai-review'), accept = review.getByRole('button', { name: 'Accept all (one undo step)' });
       const snapshot = () => page.evaluate(() => [snap(), hi]);
+      const salesFile = path.join(ud, 'selected-sales.erm');
+      const saveSales = async () => {
+        await stub(app, 'showSaveDialog', { canceled: false, filePath: salesFile });
+        assert.strictEqual(await page.evaluate(() => doSave()), true);
+        await until(page, f => cur === f && !dirty, salesFile);
+        return fs.readFileSync(salesFile);
+      };
+      const savedBefore = await saveSales();
       const before = await snapshot();
       const advice = '**C1 — Sales Order, description:**\n"A submitted sale."\n**C2 — Sales Order.ghost_id, logical rename**\n“Ghost Order Marker” (physical name unchanged). If this is external, use “External Marker” instead.\n**C3 — Order Status, definition:**\n"The order lifecycle stage."\n**C4 — R3 verb phrases:** places / is placed by.\n- C5: Which glossary definition should we use?\n- Alternative to C2: Create a Ghost entity instead.\nTo review selected edits, say Apply C1 or C3.';
       const ask = async (text = 'How should I improve the model?', reply = advice) => {
@@ -860,8 +868,22 @@ module.exports = test => {
       Object.assign(expected.e[0].a[1], { n: 'Ghost Order Marker', pn: 'ghost_id' });
       assert.deepStrictEqual(JSON.parse(after), expected);
       assert.strictEqual(history, before[1] + 1);
+      const saved = JSON.parse(await saveSales());
+      assert.deepStrictEqual(saved.e, expected.e);
+      assert.deepStrictEqual(saved.r, expected.r);
       await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
       assert.deepStrictEqual(await snapshot(), before);
+
+      for (const choice of ['“Ghost Order Marker” (physical name unchanged) or “External Marker”.', '“Ghost Order Marker”\nor “External Marker”.']) {
+        await ask('What changes do you recommend?', advice.replace(/^“Ghost Order Marker”.*$/m, choice));
+        const notices = dlg.getByText(/changed more than you selected|Could not match C2/);
+        const next = notices.nth(await notices.count());
+        await submit('Apply C2 only', [selected[2]]);
+        await next.or(accept).first().waitFor();
+        assert.ok(await review.isHidden(), choice);
+        assert.deepStrictEqual(await snapshot(), before);
+        assert.deepStrictEqual(await saveSales(), savedBefore);
+      }
 
       for (const wording of ['Verb phrases on R3', 'R3: vp: places, vc: is placed by']) {
         await ask('What changes do you recommend?', advice.replace('R3 verb phrases', wording));
@@ -944,7 +966,7 @@ module.exports = test => {
       await dlg.getByLabel('Model name').fill('synthetic-model');
       await ask('Compare a single loan ledger with separate Book and Loan tables. Advice only.', 'Option A: Loan Ledger.\nOption B: Book and Loan.');
       await ask('I changed my mind from A. One copy per title. Build option B only. Every Loan must reference one Book. Use integer primary keys.',
-        '**C1 — MEMBER**\n**C2 — BOOK**\n- `book_id integer pk`\n- `ISBN` text, nn, uq.\n- `Title`, `Author` — text, nn.\n**C3 — LOAN**\n- `loan_id integer pk; book_id integer fk; member_id integer fk`\n- `due_on` — DATE, NOT NULL\nOne question: store borrowers as text?');
+        '**C1 — MEMBER**\n**C2 — BOOK**\n- `book_id integer pk`\n- `ISBN` text, nn, uq.\n- `Title`, `Author` — text, nn.\n- Keys: pk book_id; alternate key ISBN.\n**C3 — LOAN**\n- `loan_id integer pk; book_id integer fk; member_id integer fk`\n- `due_on` — DATE, NOT NULL\n- Links: Loan to Book, mandatory.\nOne question: store borrowers as text?');
       const blank = await snapshot();
       const book = { op: 'addEntity', ref: 'book', n: 'Book', item: 'C2' };
       const bookKey = { op: 'addAttr', e: 'book', ref: 'bk', n: 'book_id', t: 'INTEGER', pk: true, item: 'C2' };

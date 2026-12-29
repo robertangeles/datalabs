@@ -105,10 +105,68 @@ test('numbered follow-ups bind the rename destination and honor a change of plan
   assert.equal(mixed.omitted, undefined);
 });
 
+for (const [format, marker] of [
+  ['quoted detail', 'C2: Source.Code, logical rename\n“Legacy Code”'],
+  ['labelled detail', 'C2: Source.Code, logical rename\nProposed logical name: `Legacy Code`'],
+  ['inline destination', 'C2: Rename Source.Code to "Legacy Code"'],
+]) {
+  for (const [placement, tail, ambiguous] of [
+    ['single', ' (physical name unchanged).', false],
+    ['conditional', ' (physical name unchanged).\nIf external, use “External Code” instead.', false],
+    ['adjacent choice', ' or “External Code”.', true],
+    ['choice after annotation', ' (physical name unchanged) or “External Code”.', true],
+    ['choice on continuation line', '\n\nor “External Code”.', true],
+    ['choice across a line wrap', ' (physical name unchanged)\n- or\n  “External Code”.', true],
+  ]) {
+    test(`numbered rename: ${format}, ${placement}`, async () => {
+      const { baseModel } = preview();
+      baseModel.e[0].a.push({ id: 'code', n: 'Code', t: 'BIGINT', nn: true });
+      baseModel.e[0].ak = [{ id: 'uk', n: 'uk_source_code', cols: ['code'] }];
+      syncPhysical(baseModel);
+      const text = JSON.stringify([{ op: 'renameAttr', a: 'E1.2', n: 'Legacy Code', item: 'C2' }]);
+      const result = propose({ ...build(baseModel), baseModel, namespace: 'logical', allowNotes: true, question: 'Apply C2',
+        latestAdvice: `${marker}${tail}\n**C3: Describe Source.**`, text });
+      if (ambiguous) await assert.rejects(result, /unselected|Unmatched recommendation/);
+      else {
+        const { model } = await result;
+        assert.deepStrictEqual(model.e[0].a[1], { ...baseModel.e[0].a[1], n: 'Legacy Code', pn: 'Code' });
+        assert.deepStrictEqual(model.e[0].ak, baseModel.e[0].ak);
+      }
+    });
+  }
+}
+
+test('numbered edits bind physical aliases, Markdown destinations and exact labelled definitions', async () => {
+  const job = preview(), [source] = job.baseModel.e;
+  source.pn = 'source_table';
+  source.a.push({ id: 'legacy', n: 'legacy_id', t: 'BIGINT' }, { id: 'stage', n: 'Stage Name', t: 'TEXT' });
+  syncPhysical(job.baseModel);
+  const edit = { op: 'setEntityDesc', e: 'E1', d: 'One row per intake.', item: 'C1' };
+  const rename = { op: 'renameAttr', a: 'E1.2', n: 'Intake Code', item: 'C2' };
+  const column = { op: 'setAttrDesc', a: 'E1.2', d: 'Upstream identifier.', item: 'C2' };
+  const stage = { op: 'setAttrDesc', a: 'E1.3', d: 'Current state.', item: 'C3' };
+  const advice = '**C1 — table description (source_table)**\n"One row per intake."\n\n**C2 — legacy_id (physical name kept)**\nLogical name: *Intake Code*.\nField d: "Upstream identifier."\n\n**C3 — Stage Name**\nConsider a domain.\nd: "Current state."';
+  const run = (latestAdvice, ops) => propose({ ...job, ...build(job.baseModel), allowNotes: true,
+    question: 'Apply C1 to C3', latestAdvice, text: JSON.stringify(ops) });
+  const control = advice.replace('table description (source_table)', 'Source description')
+    .replace('legacy_id (physical name kept)', 'legacy_id logical rename and description')
+    .replace('*Intake Code*', '"Intake Code"').replace('C3 — Stage Name', 'C3 — Stage Name definition');
+  for (const op of [edit, rename, column, stage]) {
+    assert.equal((await run(control, [op])).counts[op === rename ? 'Renames' : 'Descriptions'], 1);
+  }
+  const { model } = await run(advice, [edit, rename, column, stage]);
+  assert.equal(model.e[0].d, edit.d);
+  assert.deepStrictEqual(model.e[0].a.slice(1).map(a => [a.n, a.pn, a.d]), [[rename.n, 'legacy_id', column.d], ['Stage Name', undefined, stage.d]]);
+  for (const op of [edit, column, stage]) await assert.rejects(run(advice, [{ ...op, d: 'Not in the advice.' }]), /unselected/);
+  await assert.rejects(run(advice.replace('*Intake Code*.', '*Intake Code*\nor *External Code*.'), [rename]), /unselected|Unmatched recommendation/);
+  job.baseModel.e.push({ id: 'other', n: 'source_table', a: [], x: 10, y: 10 });
+  await assert.rejects(run(advice, [edit]), /unselected/);
+});
+
 test('numbered advice accepts a separate logical name and only the exact trailing question echo', async () => {
   const question = 'Apply C1 to C4. Keep physical names and keys unchanged.';
   const latestAdvice = ['C1: Description on Source', '"Inventory."', 'C2: Logical rename of Key',
-    'Logical name: "Legacy Code" — source identifier.', 'Choose one alternative: "External Code".',
+    'Logical name: "Legacy Code" — source identifier.', 'If external, use "External Code" instead.',
     'C3: Key definition', '"Source identifier."', 'C4: Verb phrases for R3',
     'Gap: no lines. C1–C4 are metadata or logical only.'].join('\n');
   const ops = [{ op: 'setEntityDesc', e: 'E1', d: 'Inventory.', item: 'C1' },
@@ -146,7 +204,7 @@ test('numbered advice accepts a separate logical name and only the exact trailin
   await assert.rejects(run(json, { latestAdvice: `${latestAdvice}\nC1: Describe Source again.` }), /Unmatched recommendation C1/);
   await assert.rejects(run(json, { latestAdvice: `${latestAdvice}\nC4: Document another relationship.` }), /Unmatched recommendation C4/);
   await assert.rejects(run(JSON.stringify(ops.map(op => op.item === 'C2' ? { ...op, n: 'External Code' } : op))), /unselected/);
-  await assert.rejects(run(json, { latestAdvice: latestAdvice.replace('of Key', 'of Key to "External Code"') }), /unselected/);
+  await assert.rejects(run(json, { latestAdvice: latestAdvice.replace('of Key', 'of Key to "External Code"') }), /unselected|Unmatched recommendation/);
 });
 
 test('a numbered build adds only selected tables, grounded columns and the directed link', async () => {
@@ -162,6 +220,11 @@ test('a numbered build adds only selected tables, grounded columns and the direc
     { op: 'addRel', p: 'book', c: 'loan', item: 'C2' }];
   const run = operations => propose({ ...job, earlierQuestion: 'Every Loan must reference one Book. Use integer primary keys.', text: JSON.stringify(operations) });
   const { model } = await run(ops);
+  const summaries = job.latestAdvice.replace('**C2 — LOAN**', '- Keys: pk book_id; alternate key isbn.\n**C2 — LOAN**')
+    .replace('**C3 — MEMBER**', '- Links: Loan to Book, mandatory.\n**C3 — MEMBER**');
+  const fromSummaries = operations => propose({ ...job, latestAdvice: summaries, earlierQuestion: 'Every Loan must reference one Book. Use integer primary keys.', text: JSON.stringify(operations) });
+  assert.deepEqual((await fromSummaries(ops)).model.e.map(e => e.a.map(a => a.n)), model.e.map(e => e.a.map(a => a.n)));
+  await assert.rejects(fromSummaries(ops.filter(op => op.ref !== 'bookKey')), /required integer/);
   const reordered = job.latestAdvice.replace('C1 — BOOK', 'C2 — BOOK').replace('C2 — LOAN', 'C3 — LOAN').replace('C3 — MEMBER', 'C1 — MEMBER');
   const bookOnly = ops.filter(op => ['book', 'bookKey'].includes(op.ref)).map(op => ({ ...op, item: 'C2' }));
   await assert.rejects(propose({ ...job, latestAdvice: reordered, text: JSON.stringify(bookOnly) }), /selected table is also excluded/);

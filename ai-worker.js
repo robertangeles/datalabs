@@ -1,6 +1,6 @@
 // Internal only: success returns a validated candidate and its exact review diff.
 const { isMainThread, parentPort, workerData } = require('worker_threads');
-const { isMounted, uid, syncFks, syncConcepts, syncPhysical, typeSrc } = require('./model');
+const { isMounted, uid, syncFks, syncConcepts, syncPhysical, typeSrc, tableNameFor, colNameFor } = require('./model');
 const { offThread } = require('./offthread');
 const { LOGICAL_LIST, ALIAS } = require('./typemap');
 
@@ -35,7 +35,11 @@ const named = name => `(?<![\\p{L}\\p{N}_])${RegExp.escape(name)}(?![\\p{L}\\p{N
 const numberedBuild = (model, question) => !model.e.length && !model.r.length && /\bbuild\s+(?:only\s+)?C?\d/i.test(question) && selectedItems(question);
 const quotedName = /^["“`]([^"”`]+)["”`]/;
 const renameHeading = /\b(?:rename|logical name)\b/i;
-const nameDetails = /^\s*(?:[-+*]\s+)?(?:(?:proposed )?logical name\s*:\s*)?(?=["“`])/i;
+const logicalName = /^(?:proposed )?logical name\s*:\s*/i;
+const unbullet = line => line.trim().replace(/^[-+*]\s+/, '');
+const nameValue = /^(?:["“`]([^"”`]+)["”`]|(\*\*?|__?)([^*_\r\n]+)\2)/;
+const choice = /^(?:[.,;]\s*)?(?:or\b|\/|alternatively\b|alternative\s*:|choose\s+(?:one|between)\b)|^[,;]\s*["“`*_]/i;
+const adviceHeading = /^\s*(?:#{1,6}\s+|[-+*]|\d+[.)])?\s*\**(C\d+)\b\**(?:\s*[.:)–—-]\s*|\s+)(.+)$/i;
 const typeName = new RegExp(`^(${[...LOGICAL_LIST, ...Object.keys(ALIAS)].sort((a, b) => b.length - a.length).map(RegExp.escape).join('|')})\\b(\\s*\\(\\s*\\d+(?:\\s*,\\s*\\d+)?\\s*\\))?`, 'i');
 
 function fieldTypeMatches(afterName, actual) {
@@ -59,23 +63,36 @@ function adviceItems(text) {
   for (const [i, line] of lines.entries()) {
     // A bare range in prose is not another declaration of its first item.
     if (/^\s*C\d+\s*[-–—]\s*C\d+(?:\s+\p{L}|[.!?]?\s*$)/iu.test(line)) { current = null; continue; }
-    const heading = /^\s*(?:#{1,6}\s+|[-+*]|\d+[.)])?\s*\**(C\d+)\b\**(?:\s*[.:)–—-]\s*|\s+)(.+)$/i.exec(line);
+    const heading = adviceHeading.exec(line);
     if (heading) {
       const label = heading[1].toUpperCase();
       let detail = nextDetail(i);
       if (/^\s*assumption\s*:/i.test(lines[detail] ?? '')) detail = nextDetail(detail);
-      const title = heading[2].replace(/[*`]/g, '').trim();
-      const firstDetail = lines[detail]?.trim() ?? '';
-      const nameLine = firstDetail.replace(/^assum(?:ed|ing|ption)\b[^.!?]*[.!]\s+(?=(?:proposed )?logical name\s*:)/i, '');
-      const nextName = renameHeading.test(title) && nameDetails.test(nameLine)
-        ? readDestination(nameLine.replace(nameDetails, '')) : undefined;
-      const repeatedName = nextName && nameDetails.test(lines[nextDetail(detail)] ?? '');
-      const nextQuote = !renameHeading.test(title) && quotedName.exec(firstDetail)?.[1];
+      const rawTitle = line.trimStart().startsWith('**') ? heading[2].trim().replace(/\*\*$/, '') : heading[2].trim();
+      const title = rawTitle.replace(/[*`]/g, '').trim();
+      const firstDetail = adviceHeading.test(lines[detail] ?? '') ? '' : lines[detail]?.trim() ?? '';
+      const nameLine = unbullet(firstDetail).replace(/^assum(?:ed|ing|ption)\b[^.!?]*[.!]\s+(?=(?:proposed )?logical name\s*:)/i, '');
+      const explicitName = logicalName.test(nameLine);
+      const inlineName = /\b(?:rename|name)\b/i.test(title) ? renameDestination(rawTitle) : undefined;
+      const nextName = explicitName || (!inlineName && renameHeading.test(title) && nameValue.test(nameLine))
+        ? readDestination(nameLine.replace(logicalName, '')) : undefined;
+      const destination = inlineName ?? nextName;
+      const continuation = unbullet(lines[nextDetail(nextName !== undefined ? detail : i)] ?? '');
+      const conflictingName = inlineName === null || nextName === null || (inlineName && nextName && inlineName !== nextName) ||
+        (destination && !adviceHeading.test(continuation) && (choice.test(continuation) || logicalName.test(continuation) || nameValue.test(continuation)));
+      const descriptions = new Set();
+      for (let j = detail; lines[j]?.trim() && !adviceHeading.test(lines[j]); j++) {
+        const labelled = /^(?:field\s+)?(?:d|description|definition)\s*:\s*/i.exec(unbullet(lines[j]));
+        const wording = labelled && quotedName.exec(unbullet(lines[j]).slice(labelled[0].length))?.[1];
+        if (wording) descriptions.add(wording);
+      }
+      const nextQuote = !destination && !renameHeading.test(title) && quotedName.exec(firstDetail)?.[1];
       const fields = /^v[pc]\s*:/i.test(firstDetail) ? [firstDetail] : [];
-      current = items.has(label) || nextName === null || repeatedName ? null : { heading: title, nextName, nextQuote, fields };
+      current = items.has(label) || conflictingName ? null : { heading: title, destination, nextQuote, descriptions, fields };
       items.set(label, current); // duplicate labels are ambiguous, even when only one is selected
     } else if (current && /^\s*[-+*]\s+/.test(line)) {
       const entry = line.replace(/^\s*[-+*]\s+/, '');
+      if (/^(?:keys?|links)\s*:/i.test(entry) && !typeName.test(entry.split(':', 2)[1].trim())) continue;
       const group = /^(`[^`]+`(?:,\s*`[^`]+`)+)\s*[—–-]\s*(.+)$/.exec(entry);
       if (group) for (const [, name] of group[1].matchAll(/`([^`]+)`/g)) current.fields.push(`${name} ${group[2]}`);
       else current.fields.push(...entry.replace(/`/g, '').split(/;|,(?![^()]*\)|\s*(?:pk|ai|nn|uq|domain|not null|nullable|opt)\b)/i).map(s => s.trim()));
@@ -91,8 +108,12 @@ function renameDestination(heading) {
 }
 
 function readDestination(text) {
-  const quoted = quotedName.exec(text);
-  if (quoted) return /^\s*(?:or\b|\/|[,;]\s*["“`])/i.test(text.slice(quoted[0].length)) ? null : quoted[1];
+  const quoted = nameValue.exec(text);
+  if (quoted) {
+    const tail = text.slice(quoted[0].length).replace(/^(?:\s*\([^()]*\))*\s*/, '');
+    return choice.test(tail) ? null : quoted[1] ?? quoted[3];
+  }
+  if (/^["“`*_]/.test(text)) return null;
   const plain = text.split(/[,;]/)[0].trim().replace(/\.$/, '');
   return /\s(?:or|\/)\s/i.test(plain) ? null : plain;
 }
@@ -177,19 +198,27 @@ function checkSelection(ops, selected, { latestAdvice = '', baseModel, aliasMap,
       omitted.add(`${label} verb phrases for ${rel.toUpperCase()}. Chat cannot edit verb phrases; use the relationship editor.`);
     }
   }
-  const entities = new Map(baseModel.e.map(e => [e.id, e])), columns = new Map(), counts = new Map();
-  for (const e of baseModel.e) for (const a of e.a) {
-    columns.set(a.id, { a, e });
-    const name = a.n.toLowerCase(); counts.set(name, (counts.get(name) ?? 0) + 1);
+  const targets = new Map(), counts = new Map();
+  const register = (id, kind, names) => {
+    const distinct = [...new Set(names.map(name => name.toLowerCase()))];
+    targets.set(id, distinct);
+    for (const name of distinct) counts.set(kind + name, (counts.get(kind + name) ?? 0) + 1);
+  };
+  for (const e of baseModel.e) {
+    const tables = [e.n, tableNameFor(e)];
+    register(e.id, 'e', tables);
+    for (const a of e.a) {
+      const columns = [a.n, colNameFor(a)];
+      register(a.id, 'a', [...columns, ...tables.flatMap(table => columns.map(column => `${table}.${column}`))]);
+    }
   }
   const accepted = ops.filter(op => {
     if (!op || (Object.hasOwn(op, 'item') && !selected(op.item))) throw new Error(UNSELECTED);
     const label = op.item?.toUpperCase();
     const source = items.get(label)?.heading;
     if (label && !source) throw new Error(`Unmatched recommendation ${label}`);
-    const id = aliasMap.get(op.a ?? op.e), column = columns.get(id);
-    const name = op.a ? column?.a.n : entities.get(id)?.n;
-    const target = op.a && name && counts.get(name.toLowerCase()) > 1 ? `${column.e.n}.${name}` : name;
+    const kind = op.a ? 'a' : 'e';
+    const names = targets.get(aliasMap.get(op.a ?? op.e))?.filter(name => counts.get(kind + name) === 1) ?? [];
     const verb = /^set(?:Entity|Attr)Desc$/.test(op.op) ? /\b(?:describe|description|define|definition|document)\b/i
       : /^rename(?:Entity|Attr)$/.test(op.op) ? /\b(?:rename|name)\b/i : null;
     const structural = /^add/.test(op.op) ? /\b(?:add|build|create|introduce|link)\b/i : /^del/.test(op.op) ? /\b(?:drop|delete|remove)\b/i : null;
@@ -202,17 +231,15 @@ function checkSelection(ops, selected, { latestAdvice = '', baseModel, aliasMap,
       if (!matched.length || !matched.every(selected) || label && !matched.includes(label)) throw new Error(UNSELECTED);
     } else {
       const matched = [...items].filter(([, item]) => {
-        if (!target || !item || !verb) return false;
+        if (!item || !verb) return false;
         const quoted = /:\s*["“]([^"”]+)["”]/.exec(item.heading);
         const heading = quoted ? item.heading.slice(0, quoted.index) : item.heading;
-        if (!new RegExp(`${named(target)}${op.e ? '(?!\\.[\\p{L}\\p{N}_])' : ''}`, 'iu').test(heading)) return false;
-        if (op.op.startsWith('rename')) {
-          const destination = renameDestination(item.heading);
-          return destination !== null && verb.test(heading) && (!destination || !item.nextName || destination === item.nextName) && op.n === (destination ?? item.nextName);
-        }
-        if (verb.test(heading)) return !quoted || op.d === quoted[1];
+        if (!names.some(name => new RegExp(`(?<!\\.)${named(name)}(?!\\.[\\p{L}\\p{N}_])`, 'iu').test(heading))) return false;
+        if (op.op.startsWith('rename')) return !!item.destination && op.n === item.destination;
+        if (item.descriptions.size) return item.descriptions.size === 1 && item.descriptions.has(op.d);
         const wording = quoted?.[1] ?? item.nextQuote;
-        return !!wording && op.d === wording && heading.split(/\s+\(/, 1)[0].trim().toLowerCase() === target.toLowerCase();
+        if (verb.test(heading)) return !wording || op.d === wording;
+        return !!wording && op.d === wording && names.includes(heading.split(/\s+\(/, 1)[0].trim().toLowerCase());
       }).map(([key]) => key);
       if (label ? !matched.includes(label) : matched.length !== 1 || !selected(matched[0])) throw new Error(UNSELECTED);
     }
