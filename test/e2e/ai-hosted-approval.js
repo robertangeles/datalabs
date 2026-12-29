@@ -10,7 +10,7 @@ module.exports = test => {
     let app;
     try {
       fs.writeFileSync(path.join(ud, 'options.json'), '{}');
-      const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
+      const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', ARCHOS_AI_SINGLE_INSTALL: '0', HOME: ud } });
       app = started.app;
       const preview = await trackAiPreviews(app);
       const { page } = started;
@@ -38,7 +38,7 @@ module.exports = test => {
       await until(page, () => !!document.getElementById('ai-ask'));
       assert.deepEqual(await page.evaluate(() => api.ai.enable()), { ok: true });
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('openai')), { ok: true });
-      assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('anthropic')), { ok: true });
+      assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('openrouter')), { ok: true });
       assert.deepEqual(await page.evaluate(k => api.ai.setKey('openai', k), 'k'.repeat(16)), { ok: true });
       hosted.script(status(401), status(200, { data: [{ id: 'text-embedding-3-small' }] }),
         status(200, { data: [MODEL, 'gpt-4o', 'gpt-5.4-mini', 'gpt-4o-realtime-preview'].map(id => ({ id })) }));
@@ -52,9 +52,9 @@ module.exports = test => {
       await chat.getByRole('button', { name: 'Try again', exact: true }).click();
       await said('OpenAI refused the saved key.').waitFor();
       assert.equal(await chat.getByRole('button', { name: 'Replace key' }).isVisible(), true);
-      await provider.selectOption('anthropic');
-      await said('No Anthropic key saved.').waitFor();
-      assert.equal(await provider.locator('option:checked').textContent(), 'Anthropic (no key)');
+      await provider.selectOption('openrouter');
+      await said('No OpenRouter key saved.').waitFor();
+      assert.equal(await provider.locator('option:checked').textContent(), 'OpenRouter (no key)');
       assert.equal(hosted.count, 1, 'missing key never probes with another provider key');
       await provider.selectOption('openai');
       await said('OpenAI listed no models that DataLabs can use.').waitFor();
@@ -64,6 +64,13 @@ module.exports = test => {
       assert.deepEqual(await model.locator('option').evaluateAll(options => options.map(o => o.value)), ['', 'gpt-4o', MODEL, 'gpt-5.4-mini']);
       await model.selectOption(MODEL);
       assert.deepEqual(hosted.requests.map(({ method, url, body }) => [method, url, body.length]), Array(3).fill(['GET', '/v1/models', 0]));
+      hosted.reset();
+      await provider.selectOption('openrouter');
+      await said('No OpenRouter key saved.').waitFor();
+      hosted.script(status(200, { data: [MODEL, 'gpt-4o'].map(id => ({ id })) }));
+      await provider.selectOption('openai');
+      await model.locator(`option[value="${MODEL}"]`).waitFor({ state: 'attached' });
+      assert.equal(await model.inputValue(), MODEL, 'retain the explicit choice before sending');
       hosted.reset();
       const unbound = await page.evaluate(modelName => api.ai.preview({ docId: curDoc.id, model: aiView(M), provider: 'openai',
         mode: 'ask', modelName, question: 'Which tables are in the model?' }), MODEL);
@@ -171,7 +178,7 @@ module.exports = test => {
       assert.equal(hosted.count, 2, 'Cancel must not send the second table');
       await checkLine('cancelled');
 
-      await provider.selectOption('anthropic'); await said('No Anthropic key saved.').waitFor();
+      await provider.selectOption('openrouter'); await said('No OpenRouter key saved.').waitFor();
       hosted.script(status(200, { data: [{ id: 'gpt-stale' }] })); hosted.pause();
       await provider.selectOption('openai'); await said('Getting models from OpenAI…').waitFor();
       for (let i = 0; i < 100 && hosted.count < 3; i++) await new Promise(r => setTimeout(r, 50));

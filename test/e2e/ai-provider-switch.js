@@ -165,8 +165,7 @@ module.exports = test => {
       const terms = setup.getByText('OpenAI does not train on API inputs or outputs', { exact: false });
       const reviewTerms = async () => {
         await open('#ai-open');
-        await button(setup, 'Cloud').click();
-        await setup.getByLabel('Provider', { exact: true }).selectOption('openai');
+        await button(setup, 'OpenAI').click();
         await terms.waitFor();
         assert.match(await terms.textContent(), /Abuse monitoring logs are normally retained for up to 30 days/);
       };

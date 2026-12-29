@@ -57,7 +57,8 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
   const localServer = () => ({ host: '127.0.0.1', port: current()['ai.localPort'], listenerPorts: [] });
   // A loopback-only launch cannot reach Cloud. An interface is not a connection test.
   const cloudAvailable = profile ? transport.profileAvailable : () => Object.values(os.networkInterfaces()).flat().some(address => !address.internal);
-  const credentials = createAiCredentials({ read: current, cloudAvailable, keyring, getSecret, setSecret, revokeSecret, localServer });
+  const table = pageCards(PROVIDER_TERMS);
+  const credentials = createAiCredentials({ table, read: current, cloudAvailable, keyring, getSecret, setSecret, revokeSecret, localServer });
   const fetchCatalog = profile ? transport.profileCatalog() : transport.hostedModels;
   let catalog;
   const clearCatalog = () => { catalog?.controller.abort(); catalog = undefined; };
@@ -94,7 +95,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
   const mcp = createAiMcp({ on: () => current()['ai.on'], confirm, window, openDocs, propose: sessions.offer,
     audit: async row => (await audit.append({ v: 1, ts: new Date().toISOString(), app: version, event: 'mcp_call', ...row }))?.ok === true });
   for (const event of ['will-quit', 'render-process-gone']) app.on(event, () => { void mcp.stop(); }); // closing removes the socket before stop returns
-  const setup = createAiSetup({ read: current, write: save, confirm, off: () => { void mcp.stop(); return sessions.off(); } });
+  const setup = createAiSetup({ table, read: current, write: save, confirm, off: () => { void mcp.stop(); return sessions.off(); } });
 
   // Every document request: the assistant is on and main knows the document as open.
   const forDoc = run => async request => {

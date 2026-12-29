@@ -1,32 +1,67 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { launch, tmp, trackAiPreviews, until, cmd } = require('../helpers');
+const { createProvider } = require('../ai-fakes/provider');
 const { createBroker } = require('../../ai-install-broker');
 const { PROVIDER_TERMS } = require('../../ai-providers');
 const { disclosureVersion } = require('../../options-store');
 
+const stamp = version => ({ version, ts: new Date().toISOString() });
+const retiredTerms = () => ({ anthropic: stamp(2), google: stamp(4), xai: stamp(1) });
+
 module.exports = test => {
+  test('ai install picker: legacy mixed terms leave chat without an automatic provider', async () => {
+    const home = tmp(), local = await createProvider();
+    let app;
+    try {
+      fs.writeFileSync(path.join(home, 'options.json'), JSON.stringify({ 'ai.on': true, 'ai.disclosure': stamp(disclosureVersion),
+        'ai.terms': { ...retiredTerms(), local: stamp(1), openai: stamp(PROVIDER_TERMS.openai.version) },
+        'ai.localPort': local.port, 'ai.localModel': 'legacy-model' }));
+      const started = await launch(home, { env: { HOME: home, ARCHOS_AI_PREVIEW: '1', ARCHOS_AI_SINGLE_INSTALL: '0' } });
+      app = started.app;
+      const { page } = started;
+      await until(page, () => !!document.getElementById('ai-ask'));
+      await page.keyboard.press('F1'); await page.click('#ai-ask');
+      const chat = page.locator('#ai-chat'), picker = chat.getByLabel('Provider');
+      await picker.waitFor();
+      assert.equal(await picker.inputValue(), '', 'neither stale Local terms nor retired consent can choose a provider');
+      assert.equal(await picker.locator('option[value="anthropic"], option[value="google"], option[value="xai"]').count(), 0);
+      assert.equal(await picker.locator('option[value="openai"]').count(), 1, 'current OpenAI consent remains eligible');
+      await chat.getByLabel('Question').fill('Which tables are in the model?');
+      assert.equal(await chat.getByRole('button', { name: 'Send', exact: true }).isDisabled(), true);
+      assert.equal(local.connections.length, 0);
+      for (const id of Object.keys(retiredTerms())) {
+        assert.ok((await page.evaluate(id => api.ai.status(id), id)).error);
+        assert.ok((await page.evaluate(id => api.ai.revokeKey(id), id)).error);
+        assert.ok((await page.evaluate(id => api.ai.hostedModels(id), id)).error);
+      }
+      await chat.getByText('Your earlier provider is no longer available. Choose a provider.', { exact: true }).waitFor();
+      await picker.selectOption('local');
+      assert.equal(await picker.inputValue(), 'local');
+    } finally { try { await app?.close(); } finally { await local.close(); } }
+  });
   if (process.platform !== 'linux') return;
   for (const mode of ['installed', 'ordinary', 'private']) test(`ai install picker: ${mode} provider options`, async () => {
     const installed = mode === 'installed';
-    const home = tmp(), stamp = version => ({ version, ts: new Date().toISOString() });
-    const ids = ['anthropic', 'openai', 'google', 'xai', 'openrouter'];
+    const home = tmp();
+    const ids = ['local', 'openai', 'openrouter'];
     fs.writeFileSync(path.join(home, 'options.json'), JSON.stringify({ 'ai.on': true, 'ai.disclosure': stamp(disclosureVersion),
-      'ai.terms': Object.fromEntries(ids.map(id => [id, stamp(PROVIDER_TERMS[id].version)])) }));
+      'ai.terms': { ...retiredTerms(), ...Object.fromEntries(ids.map(id => [id, stamp(PROVIDER_TERMS[id].version)])) } }));
     const { app, page } = await launch(home, { env: { HOME: home, ARCHOS_AI_PREVIEW: '1', ARCHOS_AI_SINGLE_INSTALL: mode === 'ordinary' ? '0' : '1',
       ARCHOS_AI_SINGLE_OPENROUTER: mode === 'private' ? '1' : '0' } });
     try {
-      const expected = ['Anthropic', 'OpenAI', 'Google', 'xAI', ...(!installed ? ['OpenRouter'] : [])];
+      const expected = ['OpenAI', ...(!installed ? ['OpenRouter'] : [])];
       await until(page, () => !!document.getElementById('ai-open'));
       await page.keyboard.press('F1'); await page.click('#ai-open');
       const setup = page.locator('#ai-dlg');
-      await setup.getByRole('button', { name: 'Cloud', exact: true }).click();
-      assert.deepEqual(await setup.getByLabel('Provider').locator('option').allTextContents(), expected);
+      assert.deepEqual(await setup.locator('.ai-setup-choices button').allTextContents(), ['Local', ...expected]);
+      if (process.env.AI_SHOTS) await setup.screenshot({ path: path.join(process.env.AI_SHOTS, `choices-${mode}.png`) });
       await setup.getByRole('button', { name: 'Close', exact: true }).click();
       await page.keyboard.press('F1');
       await page.getByRole('searchbox', { name: 'Search the help' }).fill('set up a provider');
       await page.locator('#help .hc-row').filter({ hasText: 'AI Assistant: set up a provider' }).click();
-      const cloudHelp = await page.locator('#hc-body p').filter({ hasText: /^Cloud:/ }).innerText();
+      const cloudHelp = await page.locator('#hc-body p').filter({ hasText: /^OpenAI.*:/ }).innerText();
+      assert.equal(cloudHelp.includes('OpenRouter'), !installed);
       assert.match(cloudHelp, /choose a provider, then a model/i);
       await page.keyboard.press('Escape');
       await page.keyboard.press('F1'); await page.click('#ai-ask');
@@ -80,7 +115,7 @@ module.exports = test => {
       }, socket);
       await until(page, () => !!document.getElementById('ai-open'));
       const options = page.locator('#opt'), button = (area, name) => area.getByRole('button', { name, exact: true });
-      const open = async () => { await cmd(page, 'options'); await button(options, 'Cloud').click(); await options.getByLabel('Provider').selectOption(provider); await button(options, 'Continue').click(); };
+      const open = async () => { await cmd(page, 'options'); await button(options, 'OpenRouter').click(); await button(options, 'Continue').click(); };
       const close = () => page.click('#opt-cancel');
       await open(); await options.getByText(/^No saved API key/).waitFor();
       assert.deepEqual(fs.readFileSync(legacy), before, 'ordinary preview storage remains untouched');
@@ -129,10 +164,12 @@ module.exports = test => {
       assert.equal(await question.inputValue(), 'What is a primary key?');
       assert.equal(requests[1].body, refusedBody);
       assert.deepEqual(await picker.locator('option:not([value=""])').evaluateAll(nodes => nodes.map(node => node.value)), [provider]);
-      for (const id of ['anthropic', 'openai', 'google', 'xai', 'local']) assert.deepEqual(
+      for (const id of Object.keys(retiredTerms())) assert.deepEqual(
+        await page.evaluate(id => api.ai.acceptTerms(id), id), { error: 'This provider is not available.' });
+      for (const id of ['openai', 'local']) assert.deepEqual(
         await page.evaluate(id => api.ai.acceptTerms(id), id), { ok: true });
       await page.evaluate(() => CMDS.askAssistant());
-      for (const id of ['anthropic', 'openai', 'google', 'xai', 'local']) {
+      for (const id of ['openai', 'local']) {
         await picker.selectOption(id);
       }
       assert.equal(requests.length, 2, 'switching does not send or retry');
