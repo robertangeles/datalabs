@@ -6,6 +6,9 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const button = (textContent, onclick) => el('button', { type: 'button', textContent, onclick });
   const inline = text => text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__)/).map((s, i) => i % 2
     ? s.startsWith('`') ? el('code', { textContent: s.slice(1, -1) }) : el('strong', {}, ...inline(s.slice(2, -2))) : s);
+  const answerArticle = (blocks, source, context) => el('article', { className: 'ai-answer' },
+    el('header', {}, el('b', { textContent: 'Assistant' }), el('small', { textContent: ` · ${source}` })),
+    ...(/\bC[1-9]\d*\b/i.test(context) ? [el('p', { className: 'ai-no-review', textContent: 'DataLabs: this reply did not open Review or change your model.' })] : []), ...blocks);
   // shortcut: render basic answer markup only; unsupported Markdown stays literal.
   function formatAnswer(text, source, asked = '') {
     const blocks = [];
@@ -30,9 +33,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       if (line.trim()) blocks.push(el(heading ? 'h4' : 'p', {}, ...inline(heading ? heading[1] : line)));
     }
     if (code) blocks.push(el('pre', { textContent: code.join('\n') }));
-    return el('article', { className: 'ai-answer' },
-      el('header', {}, el('b', { textContent: 'Assistant' }), el('small', { textContent: ` · ${source}` })),
-      ...(/\bC[1-9]\d*\b/i.test(`${asked}\n${text}`) ? [el('p', { className: 'ai-no-review', textContent: 'DataLabs: this reply did not open Review or change your model.' })] : []), ...blocks);
+    return answerArticle(blocks, source, `${asked}\n${text}`);
   }
   // shortcut: recognize clear English requests locally; ask rather than guessing at the rest.
   function inferIntent(text) {
@@ -389,7 +390,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     previewId = '';
     if (partial && typeof r.answer !== 'string') return interrupt(partial, 'Cut off');
     const moved = typeof r.answer === 'string' && aiMovedSince([sentDoc.id, sentView, sentRevision]);
-    if ((r.trace || r.proposalId || r.clarify || r.omitted || typeof r.answer === 'string' && !moved) && !unchanged()) {
+    if ((r.trace || r.proposalId || r.clarify || r.omitted || r.assistantNote || typeof r.answer === 'string' && !moved) && !unchanged()) {
       if (partial) interrupt(partial, 'Cut off');
       return stale();
     }
@@ -411,9 +412,12 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       pending = posted; // still unanswered: closing before the review puts the message back
       return;
     }
-    if (r.clarify || r.omitted) {
+    if (r.clarify || r.omitted || r.assistantNote) {
       const posted = keep(); retries.delete(doc);
-      const reply = formatAnswer(r.clarify || `Not included: ${r.omitted}`, chosen, posted.text);
+      const notes = r.assistantNote ? [el('p', { className: 'ai-note', textContent: `Assistant's note: ${r.assistantNote}` })] : [];
+      for (const line of r.omitted?.split('\n') ?? []) notes.push(el('p', { textContent: `Not included: ${line}` }));
+      const reply = r.clarify ? formatAnswer(r.clarify, chosen, posted.text)
+        : answerArticle(notes, chosen, `${posted.text}\n${r.assistantNote ?? ''}\n${r.omitted ?? ''}`);
       chats.get(doc).append(reply);
       if (r.numberedClarification) {
         const ack = await call(() => api.ai.acknowledge(sentDoc.id, id));

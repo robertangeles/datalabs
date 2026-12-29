@@ -94,13 +94,15 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
     if (signal.aborted) return { error: 'Cancelled.' };
     const { model, groups, counts, clarify, omitted, assistantNote } = result;
     if (result.trace && !model) return { trace: result.trace };
-    if (clarify || !model) return clarify ? { clarify } : { omitted };
+    const notes = { ...(omitted && { omitted }), ...(assistantNote && { assistantNote }) };
+    if (clarify) return { clarify };
+    if (!model || (!result.trace && (omitted || assistantNote) && !groups.some(g => g.rows.length))) return notes;
     const proposalId = randomUUID();
     s.proposal = { proposalId, previewId, who, modelHash, model, live, job };
     const logged = await log({ event: 'proposal', req: previewId, ...who,
       changes: { add: counts.Additions, modify: counts.Changes + counts.Descriptions, rename: counts.Renames, delete: counts.Deletions } });
     return signal.aborted ? { error: 'Cancelled.' } : { proposalId, groups, counts, ...(result.trace && { trace: result.trace }),
-      ...(omitted && { omitted }), ...(assistantNote && { assistantNote }), ...(!logged && { warning: AUDIT_WARNING }) };
+      ...notes, ...(!logged && { warning: AUDIT_WARNING }) };
   }
   function cancel(docId) {
     admission.invalidate(docId);
