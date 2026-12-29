@@ -901,12 +901,14 @@ module.exports = test => {
       const alternative = 'External Marker';
       const proposed = `${heading} → Proposed logical name: *Ghost Order Marker* (physical name unchanged).`;
       await ask('What changes do you recommend?', replaceRename(`${proposed}\nAssumption: this identifies an external order. If it is a legacy duplicate, name it “Legacy Order Id” instead.`));
-      await submit('Apply C1 to C4. Keep physical names and keys unchanged.', [{ omitted: assistantNote }, ...selected]);
+      const multilineNote = `${assistantNote}\nThe rename is still open.`;
+      await submit('Apply C1 to C4. Keep physical names and keys unchanged.', [{ omitted: multilineNote }, ...selected]);
       await accept.waitFor();
       const held = await review.locator('.ai-omissions').textContent();
       assert.match(held, /C4 verb phrases for R3[^\n]*\nC2 offers more than one name.*Legacy Order Id/);
       assert.ok(!held.includes(assistantNote));
-      await review.getByText(`Assistant's note: ${assistantNote}`, { exact: true }).waitFor({ timeout: 3000 });
+      const note = review.locator('p').filter({ hasText: /^Assistant's note:/ });
+      assert.equal(await note.innerText({ timeout: 3000 }), `Assistant's note: ${multilineNote}`);
       if (process.env.AI_SHOTS) await review.screenshot({ path: `${process.env.AI_SHOTS}/sales-review-${width}.png` });
       assert.deepStrictEqual(await snapshot(), before);
       await review.getByRole('button', { name: 'Reject', exact: true }).click();

@@ -51,7 +51,7 @@ globalThis.openAiReviewDialog = function (host, { groups, provider, omitted, ass
   add(diff, 'p', source);
   if (trace) diff.append(globalThis.openAiReviewDialog.reasons(trace, sourceText));
   if (omitted) add(diff, 'p', `Not included: ${value(omitted, true)}`, 'ai-omissions');
-  if (assistantNote) add(diff, 'p', `Assistant's note: ${name(assistantNote)}`);
+  if (assistantNote) add(diff, 'p', `Assistant's note: ${value(assistantNote, true)}`, 'ai-note');
   for (const [i, { risk, label, rows }] of rowsByRisk.entries()) {
     if (!rows.length) continue;
     const fold = button(add(diff, 'h4'), `${label} (${rows.length})`);
