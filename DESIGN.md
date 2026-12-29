@@ -1,5 +1,9 @@
 # DataLabs design rules
 
+## Keyboard focus
+
+- Use a solid keyboard focus outline with at least 3:1 contrast against adjacent surfaces.
+
 ## Assistant conversation
 
 - Review lists and counts only what the person can judge. Internal counters and ids are never a row.
