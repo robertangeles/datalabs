@@ -179,7 +179,7 @@ function explain(ops, documentLines) {
     const text = lines[i].trim().replace(/^[-*+]\s+/, '');
     const id = /^(R\d+)\b/i.exec(text)?.[1].toUpperCase();
     if (status.get(id) === 'withdrawn') { lines[i] = ''; continue; }
-    const change = /^(?:R\d+[.:)-]?\s+)?(R\d+)\s+is\s+(withdrawn|reaffirmed)[.!]?$/i.exec(text);
+    const change = /^(?:R\d+[.:)-]?\s+)?(R\d+)\s+(?:is|has\s+been)\s+(withdrawn|reaffirmed)[.!]?$/i.exec(text);
     if (!change) continue;
     const target = change[1].toUpperCase();
     if (!status.has(target)) status.set(target, change[2].toLowerCase());

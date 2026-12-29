@@ -325,6 +325,9 @@ test('Review and Why preserve entity names and cite only matching facts', async 
 
 for (const [child, rule, cited, separate, id = 'R4'] of [
   ['Policy', 'Each Aisle can have many Policies.\nR5: R4 is withdrawn.', false, true],
+  ['Policy', 'Each Aisle can have many Policies.\nR4 has been withdrawn.', false, true],
+  ['Policy', 'Each Aisle can have many Policies.\nR5: R4 has been withdrawn.', false, true],
+  ['Policy', 'Each Aisle can have many Policies.\nR5: R4 has not been withdrawn.', true, true],
   ['Tray', 'Each Aisle can have many Trays.\n- R83: r72 is withdrawn.', false, true, 'R72'],
   ['Tray', 'Each Aisle can have many Trays.\nR83: R720 is withdrawn.', true, true, 'R72'],
   ['Tray', 'Each Aisle can have many Trays.\nR83: R72 is withdrawn.\nR91: R72 is reaffirmed.', true, true, 'R72'],
