@@ -151,4 +151,12 @@ if (require.main === module) {
   createBroker(options).serve(file).catch(() => process.exit(1));
   for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => process.exit(0));
 }
-module.exports = { createBroker };
+// Private IPC to the app's own isolated child only. No caller-supplied attributes or verbs.
+function bindOpenAI(child, run = runTool) {
+  child.on('message', async op => {
+    if (op !== 'lookup') return child.kill();
+    const r = await run(['lookup', 'app', APP, 'provider', 'openai']);
+    if (child.connected) child.send(r.code === 0 && r.stdout ? { code: 0, stdout: r.stdout } : { code: 2 });
+  });
+}
+module.exports = { createBroker, bindOpenAI };

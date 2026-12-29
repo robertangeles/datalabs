@@ -187,6 +187,7 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
         // Fresh, direct agent; omit proxyEnv. Pin validated addresses without changing the TLS identity.
         agent = new https.Agent({ keepAlive: false, maxCachedSessions: 0 });
         start({ servername: host, agent, rejectUnauthorized: true, minVersion: 'TLSv1.2', autoSelectFamily: true,
+          ...(Object.hasOwn(binding, 'qaPin') && { socketPath: '/run/out/egress.sock' }),
           lookup: (_host, options, cb) => options.all ? cb(null, answers) : cb(null, address, family),
         });
       }, () => finish(failure('dns', 'Provider DNS lookup failed'))).catch(() => finish(failed()));

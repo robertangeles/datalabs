@@ -27,6 +27,51 @@ const raw = (file, text) => new Promise(resolve => { // a hostile client: whatev
 
 const completion = text => require('../ai-providers').WIRES.openai.request(text, [], 'synthetic-model', 'ask').body;
 
+test('the old ambient bus slot entry cannot serve a socket', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-'));
+  try {
+    const result = require('node:child_process').spawnSync(process.execPath,
+      [require.resolve('../build/qa-openai-slot'), path.join(dir, 'slot'), '192.0.3.1'],
+      { env: { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/nonexistent' }, timeout: 1500 });
+    assert.equal(result.status, 2);
+    assert.deepEqual(fs.readdirSync(dir), []);
+  } finally { fs.rmSync(dir, { recursive: true }); }
+});
+
+test('slot owner refuses a missing app session, local pin, EOF or stale approval before creating the channel', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-'));
+  const bus = { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/nonexistent' };
+  const pin = '192.0.3.1', review = '1'.repeat(64);
+  try {
+    for (const [ip, env, input, challenge] of [[pin, {}, '', false], ['127.0.0.1', bus, '', false],
+      [pin, bus, '', true], [pin, bus, `approve stale bind ${pin} ${review}\n`, true]]) {
+      const result = require('node:child_process').spawnSync(process.execPath,
+        [require.resolve('../build/qa-openai-owner'), dir, ip, review], { env, input, timeout: 3000 });
+      assert.equal(result.status, 2);
+      assert.equal(result.stderr.toString().includes(` bind ${pin} ${review}`), challenge);
+      assert.deepEqual(fs.readdirSync(dir), []);
+    }
+  } finally { fs.rmSync(dir, { recursive: true }); }
+});
+
+test('app IPC permits only the fixed lookup, never arbitrary operations or diagnostic output', async () => {
+  const { EventEmitter, once } = require('node:events');
+  const child = new EventEmitter(), calls = [];
+  child.connected = true;
+  child.kill = () => { child.connected = false; };
+  child.send = result => child.emit('reply', result);
+  require('../ai-install-broker').bindOpenAI(child, async args => {
+    calls.push(args);
+    return { code: 1, stdout: KEY, stderr: 'diagnostic' };
+  });
+  const reply = once(child, 'reply');
+  child.emit('message', 'lookup');
+  assert.deepEqual(await reply, [{ code: 2 }]);
+  child.emit('message', { op: 'lookup', provider: 'openrouter' });
+  assert.equal(child.connected, false);
+  assert.deepEqual(calls, [['lookup', ...ATTR, 'provider', 'openai']]);
+});
+
 test('QA host refuses a valid completion without trusted approval', async t => {
   let sends = 0;
   const host = await rig(t, { qaPin: '192.0.3.1', send: async () => { sends++; return { status: 200 }; } });

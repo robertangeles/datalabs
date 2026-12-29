@@ -308,6 +308,7 @@ test('QA binding pins one public address without DNS and retains OpenAI TLS iden
   }
   for (const qaPin of ['192.0.3.1', '2000::ad1']) {
     assert.equal((await send('openai', request, { ...key, qaPin })).status, 200);
+    assert.equal(f.req.options.socketPath, '/run/out/egress.sock');
     assert.equal(f.req.options.servername, key.host);
     f.req.options.lookup(key.host, { all: true }, (_, rows) => assert.deepEqual(rows.map(r => r.address), [qaPin]));
   }
