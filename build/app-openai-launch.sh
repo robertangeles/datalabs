@@ -2,6 +2,14 @@
 # Private product entry for a reviewed source stage. Never forwards arguments to Electron.
 set -euo pipefail
 umask 077
+# Only Yama mode 3 permanently denies tracing, including from parent processes.
+policy=/proc/sys/kernel/yama/ptrace_scope
+if [[ $(stat -f -c %T -- "$policy" 2>/dev/null) != proc ]] ||
+   ! awk '$5 ~ /^\/proc\/sys(\/kernel(\/yama(\/ptrace_scope)?)?)?$/ {exit 1}' /proc/self/mountinfo ||
+   ! IFS= read -r scope 2>/dev/null <"$policy" || [[ $scope != 3 ]]; then
+  printf 'OpenAI launcher refused: kernel.yama.ptrace_scope=3 is required.\n' >&2
+  exit 1
+fi
 case ${1-} in
   --isolate)
     [[ $0 == /app/build/app-openai-launch.sh && $2 != "$(readlink /proc/self/ns/net)" ]]
