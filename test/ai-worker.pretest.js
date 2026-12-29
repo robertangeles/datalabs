@@ -79,7 +79,7 @@ test('dash-labelled advice binds untagged edits only to an unambiguous selected 
   await assert.rejects(run([edit], { latestAdvice: job.latestAdvice + '\nC4: Describe Source.' }), /unselected recommendation/);
 });
 
-for (const advice of ['Verb phrases on R3', 'R3: vp: places, vc: is placed by', 'Relationship wording\n- vp: places\n- R3\n- vc: is placed by']) {
+for (const advice of ['Verb phrases on R3', 'Verb-phrases on R3', 'R3: vp: places, vc: is placed by', 'Relationship wording\n- vp: places\n- R3\n- vc: is placed by']) {
   test(`selected verb phrases are listed as not included: ${advice.replaceAll('\n', ' ')}`, async () => {
     const job = { ...preview(), allowNotes: true, latestAdvice: `C1: Describe Source.\nC4: ${advice}` };
     const text = JSON.stringify([{ op: 'setEntityDesc', e: 'E1', d: 'Sales source.', item: 'C1' }]);
