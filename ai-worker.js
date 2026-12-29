@@ -19,6 +19,7 @@ const NO_COLUMNS = 'Proposal adds a table with no columns';
 const REVERSED = 'Proposal moves a column into a new child table, so existing rows lose their link to it';
 const UNSELECTED = 'Proposal includes an unselected recommendation';
 const BUILD_CONFLICT = 'A selected table is also excluded';
+const MISSING_FIELD = 'Proposal lacks a listed field';
 const RENAME_CHOICE = 'Ambiguous rename';
 
 // shortcut: a numbered command can follow a short, unquoted declarative preamble.
@@ -315,14 +316,17 @@ function additions(ops, items, selected, question, earlierQuestion) {
     if (/\ball (?:\w+ )?dates\b/i.test(intent)) for (const [key, fields] of declarations) {
       for (const [, name] of fields.map(field => /^(\w+)\s+DATE\b/i.exec(field)).filter(Boolean)) requested.push([key, name]);
     }
-    for (const [label, name] of requested) {
-      if (!accepted.some(op => op.op === 'addAttr' && refs.get(op.e)?.label === label && op.n.toLowerCase() === name.toLowerCase())) {
-        throw new Error('Proposal lacks a listed field');
+    for (const [key, name] of requested) {
+      if (!accepted.some(op => op.op === 'addAttr' && refs.get(op.e)?.label === key && op.n.toLowerCase() === name.toLowerCase())) {
+        // Only name a selected, grounded table and a field required by the request.
+        const owner = accepted.find(op => op.op === 'addEntity' && label(op).includes(key))?.n;
+        const field = declarations.get(key).map(s => /^\w+/.exec(s)?.[0]).find(n => n?.toLowerCase() === name.toLowerCase()) ?? name;
+        throw new Error(owner && exampleName.test(owner) && exampleName.test(field) ? `${MISSING_FIELD}\t${owner}.${field}` : MISSING_FIELD);
       }
     }
     for (const [, listed] of intent.matchAll(/\binclude (?:the )?listed ([\w ,]+?) fields\b/gi)) {
       for (const name of listed.split(listSeparator)) {
-        if (!accepted.some(op => op.op === 'addAttr' && op.n.toLowerCase() === name.toLowerCase())) throw new Error('Proposal lacks a listed field');
+        if (!accepted.some(op => op.op === 'addAttr' && op.n.toLowerCase() === name.toLowerCase())) throw new Error(MISSING_FIELD);
       }
     }
     for (const { name, label } of refs.values()) {
@@ -856,7 +860,7 @@ async function propose(job, signal) {
   return offThread('ai-worker.js', job, { ms: 10_000, mb: 512, signal });
 }
 
-if (isMainThread) module.exports = { propose, numberedBuild, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED, BUILD_CONFLICT, RENAME_CHOICE };
+if (isMainThread) module.exports = { propose, numberedBuild, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED, BUILD_CONFLICT, MISSING_FIELD, RENAME_CHOICE };
 else {
   try {
     requireLogical(workerData);
