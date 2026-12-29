@@ -1164,7 +1164,7 @@ module.exports = test => {
       const final = 'Due date is independent. Leave the open loan rule unenforced. Apply C1 and C2 only to the diagram now. No Member. No further questions. Show the changes for Review.';
       const requireName = 'Require borrower_name TEXT NOT NULL on Loan.';
       const allowNull = 'Use borrower_name TEXT nullable on Loan.';
-      const recovery = `Ask again and include “${requireName}” or “${allowNull}”`;
+      const recovery = `Send your whole request again with “${requireName}” or “${allowNull}” Remove anything else in it that says or asks whether borrower_name is required or optional.`;
       const dateFields = ['loaned_on', 'due_on', 'returned_on'].map(n => ({ op: 'addAttr', e: 'loan', t: 'DATE', ref: n, n, nn: n !== 'returned_on' }));
       const clarified = [...buildProposal.slice(1).map(({ item, ...op }) => op.op !== 'addAttr' ? op
         : op.n === 'borrower_details' ? { ...op, n: 'borrower_name', nn: true } : { ...op, n: op.n.toLowerCase() }), ...dateFields];
@@ -1212,6 +1212,27 @@ module.exports = test => {
       await review.getByRole('button', { name: 'Reject', exact: true }).click();
       await dlg.getByText('Proposed changes: rejected.').last().waitFor();
       await assertLibraryUnchanged();
+
+      // A conflicting request, then only what the message says: drop the other wording, keep one quoted sentence.
+      const conflicting = 'Should borrower_name be mandatory?';
+      for (const [choice, proposal, notNull] of [[0, clarified, true], [1, nullable, false]]) {
+        await ask('Compare the library designs. Advice only.', library);
+        await submit(clarification, [{ clarify: `${displayed}\nIs the due date independent?` }], 'C3: MEMBER');
+        await dlg.getByText('Is the due date independent?', { exact: true }).last().waitFor();
+        await submit(`${final} ${conflicting}`, proposal, priorClarification);
+        await refusal.waitFor();
+        const shown = await refusal.innerText();
+        assert.ok(shown.endsWith(recovery), shown);
+        assert.ok(await review.isHidden());
+        const sentence = [...shown.matchAll(/“([^”]+)”/g)][choice][1];
+        await submit(`${final} ${sentence}`, proposal, priorClarification);
+        await accept.or(refusal).first().waitFor();
+        assert.ok(await accept.isVisible(), `Retry with ${sentence}: ${await dlg.innerText()}`);
+        assert.match(await borrowerRow.innerText(), new RegExp(`not null: ${notNull}`));
+        await review.getByRole('button', { name: 'Reject', exact: true }).click();
+        await dlg.getByText('Proposed changes: rejected.').last().waitFor();
+        await assertLibraryUnchanged();
+      }
 
       await ask('Compare the library designs. Advice only.', library);
       const pendingName = displayed.replace('borrower_name TEXT, nn', 'borrower_name TEXT, nn\nPlease confirm if it must be filled in.');

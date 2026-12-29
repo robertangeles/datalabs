@@ -31,7 +31,7 @@ function why(message) {
   const [kind, table, columnName] = message.split('\t');
   if (kind === TEXT_CHOICE || kind === TEXT_MISMATCH) {
     if (!table || !columnName) return 'Nothing was opened for review. Your model has not changed. Ask again and say which table and text field should be required or optional.';
-    const ask = `Ask again and include “Require ${columnName} TEXT NOT NULL on ${table}.” or “Use ${columnName} TEXT nullable on ${table}.”`;
+    const ask = `Send your whole request again with “Require ${columnName} TEXT NOT NULL on ${table}.” or “Use ${columnName} TEXT nullable on ${table}.” Remove anything else in it that says or asks whether ${columnName} is required or optional.`;
     return kind === TEXT_CHOICE
       ? `Should ${table}.${columnName} be required or optional? Nothing was opened for review. Your model has not changed. ${ask}`
       : `The reply did not match your required or optional choice for ${table}.${columnName}, so nothing was opened for review. Your model has not changed. ${ask}`;
