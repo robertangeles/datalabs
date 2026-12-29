@@ -4,7 +4,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const { build, checkRequestBody } = require('./ai-payload.js');
 const { TARGETS, WIRES, profileBlocked } = require('./ai-providers.js');
 const { redactQuestion } = require('./ai-redact.js');
-const { propose, numberedBuild, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED, BUILD_CONFLICT, MISSING_FIELD, RENAME_CHOICE } = require('./ai-worker.js');
+const { propose, numberedBuild, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED, BUILD_CONFLICT, MISSING_FIELD, RENAME_CHOICE, TEXT_CHOICE, TEXT_MISMATCH } = require('./ai-worker.js');
 const { HAS_DESCRIPTION } = require('./ai-invariant.js');
 const { forbiddenField } = require('./ai-proposal.js');
 
@@ -22,6 +22,8 @@ const WHY = {
   [NOT_JSON]: 'The reply was not usable as a change. Your model has not changed. Ask again.',
   [UNSELECTED]: 'The reply changed more than you selected, so it was not opened for review. Your model has not changed. Ask again.',
   [BUILD_CONFLICT]: 'You selected a table you also asked to leave out. Your model has not changed. Use the latest advice labels or name the tables to build.',
+  [TEXT_CHOICE]: 'Should the replacement text field be required or nullable? Your model has not changed. Name the field and say NOT NULL or nullable.',
+  [TEXT_MISMATCH]: 'The reply did not match the selected text field’s nullability, so nothing was opened for review. Your model has not changed. Ask again with NOT NULL or nullable.',
 };
 // Only fixed templates and the worker's bounded names reach the page, never internal paths or IDs.
 function why(message) {
@@ -142,7 +144,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         // Document turns never enter ordinary history, including on a later hosted send.
         const lines = spec?.text.split(/\r\n?|\n/);
         const input = spec ? JSON.stringify({ document: lines.map((line, i) => [i + 1, line]), previous: JSON.parse(redactQuestion(JSON.stringify(spec.thread))), request: question }) : question;
-        // Only the displayed advice and its question ground a numbered build, not older designs.
+        // Keep the grounding advice and any acknowledged clarification for this unchanged model.
         const numbered = proposing && !spec && !!numberedBuild(model, question);
         const prior = s.history.at(-1);
         const design = numbered && prior?.design?.hash === hash(model) ? prior.design : undefined;
@@ -160,7 +162,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
           /\b(?:alternatives?|choose one)\b/i.test(answerText) || (answerText.match(/\boption\s+[a-z\d]+[.:]/gi)?.length ?? 0) > 1);
         s.pending = { previewId, provider, sentIds, question, modelName, expectedState, lines,
           shown: { personality: personality.length, bytes, objects: counts.n_sent, modelOmitted, descriptions: descriptions.sent, turns: history.length, ...(localEndpoint && { localEndpoint }), ...(shareOnce && { exception }) },
-          ...(proposing && { modelHash: hash(model), numbered, job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question, firstSpec: spec?.thread.length === 0, alternatives, latestAdvice: advice?.answerText, earlierQuestion: design?.question ?? advice?.question } }) };
+          ...(proposing && { modelHash: hash(model), numbered, job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question, firstSpec: spec?.thread.length === 0, alternatives, latestAdvice: advice?.answerText, clarifiedAdvice: design?.answerText, earlierQuestion: design?.question ?? advice?.question } }) };
         // One-step send: only the destination and the model objects the user last sent, never more.
         const approval = JSON.stringify([provider, modelName, localEndpoint ?? '', share === true, [...excludedIds ?? []].sort(), personality, spec && hash([spec.id, spec.text])]);
         Object.assign(s.pending, { approval, proposing, disclosures, blank: emptyCatalog });

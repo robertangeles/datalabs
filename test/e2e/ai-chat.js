@@ -1144,6 +1144,7 @@ module.exports = test => {
         M.e[1].a.map(a => [a.n, type(M, a), a.fk?.ref === M.e[0].a[0].id]), hi]);
       assert.deepStrictEqual(built, [['Book', 'Loan'], [[true, true, '1:N', false]],
         [['loan_id', 'INTEGER', false], ['borrower_details', 'TEXT', false], ['due_on', 'DATE', false], ['book_id', 'INTEGER', true]], blank[1] + 1], JSON.stringify(built));
+      assert.strictEqual(await page.evaluate(() => !!M.e[1].a.find(a => a.n === 'borrower_details').nn), false);
       assert.deepStrictEqual(await page.evaluate(() => M.e[0].a.slice(1).map(a => [a.n, type(M, a), a.nn])),
         ['ISBN', 'Title', 'Author'].map(n => [n, 'TEXT', n === 'ISBN']));
       await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
@@ -1157,40 +1158,67 @@ module.exports = test => {
       if (process.env.AI_SHOTS) await prose.screenshot({ path: `${process.env.AI_SHOTS}/library-prose-${width}.png` });
       assert.ok(await review.isHidden());
       const clarification = 'Name only. Build C1 and C2 only now. No MEMBER table. Use borrower_name text on Loan. Include ISBN, Title and Author, all three dates, integer primary keys and the mandatory Loan to Book foreign key.';
-      await submit(clarification, [{ clarify: 'Is the due date independent?' }], 'C3: MEMBER');
+      const displayed = library.replace('C3: MEMBER\n- member_private_on DATE', '- borrower_name TEXT, nn\nC3: Choose one open loan rule');
+      await submit(clarification, [{ clarify: `${displayed}\nIs the due date independent?` }], 'C3: MEMBER');
       await dlg.getByText('Is the due date independent?', { exact: true }).waitFor();
       const final = 'Due date is independent. Leave the open loan rule unenforced. Apply C1 and C2 only to the diagram now. No Member. No further questions. Show the changes for Review.';
+      const explicit = `${final} Require borrower_name TEXT NOT NULL on Loan as shown in C2.`;
       const dateFields = ['loaned_on', 'due_on', 'returned_on'].map(n => ({ op: 'addAttr', e: 'loan', t: 'DATE', ref: n, n, nn: n !== 'returned_on' }));
       const clarified = [...buildProposal.slice(1).map(({ item, ...op }) => op.op !== 'addAttr' ? op
-        : { ...op, n: op.n === 'borrower_details' ? 'borrower_name' : op.n.toLowerCase() }), ...dateFields];
+        : op.n === 'borrower_details' ? { ...op, n: 'borrower_name', nn: true } : { ...op, n: op.n.toLowerCase() }), ...dateFields];
       const libraryFile = path.join(ud, 'selected-library.erm');
       await stub(app, 'showSaveDialog', { canceled: false, filePath: libraryFile });
       assert.strictEqual(await page.evaluate(() => doSave()), true);
       const blankBytes = fs.readFileSync(libraryFile), clarifiedBefore = await snapshot();
       const undoBefore = await page.evaluate(() => hist.slice());
-      for (const [column, qualified] of [['title', 'Book.title'], ['due_on', 'Loan.due_on']]) {
-        await submit(final, clarified.filter(op => op.n !== column), 'Use borrower_name text on Loan');
-        const refusal = dlg.getByRole('status').filter({ hasText: 'Your model has not changed.' });
-        await refusal.waitFor({ timeout: 5000 });
-        assert.strictEqual(await refusal.innerText(), `The reply is missing ${qualified}, so nothing was opened for review. Your model has not changed. Ask again with that field.`);
-        if (process.env.AI_SHOTS) await refusal.screenshot({ path: `${process.env.AI_SHOTS}/library-missing-${column}-${width}.png` });
-        assert.ok(await review.isHidden()); assert.deepStrictEqual(await snapshot(), clarifiedBefore);
+      const assertLibraryUnchanged = async () => {
+        assert.deepStrictEqual(await snapshot(), clarifiedBefore);
         assert.deepStrictEqual(await page.evaluate(() => hist.slice()), undoBefore);
         assert.strictEqual(await page.evaluate(() => doSave()), true);
         assert.deepStrictEqual(fs.readFileSync(libraryFile), blankBytes);
+        assert.deepStrictEqual(fs.readFileSync(salesFile), savedBefore);
+      };
+      const refusal = dlg.getByRole('status').filter({ hasText: 'Your model has not changed.' });
+      const priorClarification = 'Use borrower_name text on Loan';
+      for (const [column, qualified] of [['title', 'Book.title'], ['due_on', 'Loan.due_on']]) {
+        await submit(final, clarified.filter(op => op.n !== column), priorClarification);
+        await refusal.waitFor({ timeout: 5000 });
+        assert.strictEqual(await refusal.innerText(), `The reply is missing ${qualified}, so nothing was opened for review. Your model has not changed. Ask again with that field.`);
+        if (process.env.AI_SHOTS) await refusal.screenshot({ path: `${process.env.AI_SHOTS}/library-missing-${column}-${width}.png` });
+        assert.ok(await review.isHidden());
+        await assertLibraryUnchanged();
       }
-      await submit(final, clarified, 'Use borrower_name text on Loan');
+      await submit(explicit, clarified.map(op => op.n === 'borrower_name' ? { ...op, nn: false } : op), priorClarification);
+      await refusal.or(accept).first().waitFor({ timeout: 5000 });
+      assert.ok(await review.isHidden(), 'A nullable Loan.borrower_name opened Review despite the final NOT NULL requirement');
+      await assertLibraryUnchanged();
+
+      await submit(final, clarified, priorClarification);
       await accept.waitFor();
-      assert.ok(await review.getByText('Add attribute borrower_name', { exact: false }).count());
-      assert.deepStrictEqual(await page.evaluate(() => [M.e.length, M.r.length]), [0, 0]);
+      const borrowerRow = review.getByRole('row', { name: /Add attribute borrower_name/ });
+      assert.match(await borrowerRow.innerText(), /type: TEXT\s+primary key: false\s+not null: true/);
+      assert.deepStrictEqual(await snapshot(), clarifiedBefore);
       await accept.click(); await until(page, () => M.r.length === 1);
-      const acceptedLibrary = await page.evaluate(() => [M.e.map(e => e.a.map(a => a.n)), M.r[0].opt]);
-      assert.deepStrictEqual(acceptedLibrary, [[['book_id', 'isbn', 'title', 'author'], ['loan_id', 'borrower_name', 'loaned_on', 'due_on', 'returned_on', 'book_id']], false]);
+      const [accepted, libraryStep] = await snapshot();
+      assert.strictEqual(libraryStep, clarifiedBefore[1] + 1);
+      const { e: tables, r: links } = JSON.parse(accepted);
+      assert.deepStrictEqual(tables.map(e => e.n), ['Book', 'Loan']);
+      assert.strictEqual(links.length, 1);
+      const [savedBook, savedLoan] = tables, [savedLink] = links;
+      assert.deepStrictEqual(savedBook.a.map(a => a.n), ['book_id', 'isbn', 'title', 'author']);
+      assert.deepStrictEqual(savedBook.a.filter(a => a.pk).map(a => [a.n, a.t]), [['book_id', 'INTEGER']]);
+      assert.strictEqual(savedBook.a[1].nn, true);
+      assert.deepStrictEqual(savedLoan.a.map(a => a.n), ['loan_id', 'borrower_name', 'loaned_on', 'due_on', 'returned_on', 'book_id']);
+      assert.deepStrictEqual(savedLoan.a.filter(a => a.pk).map(a => [a.n, a.t]), [['loan_id', 'INTEGER']]);
+      assert.deepStrictEqual(savedLoan.a.slice(1, 5).map(a => [a.t, a.nn]), [['TEXT', true], ['DATE', true], ['DATE', true], ['DATE', false]]);
+      assert.deepStrictEqual([savedLink.p, savedLink.c, savedLink.card, savedLink.opt], [savedBook.id, savedLoan.id, '1:N', false]);
+      assert.deepStrictEqual(savedLoan.a.filter(a => a.fk).map(a => [a.n, a.fk.rel, a.fk.ref]), [['book_id', savedLink.id, savedBook.a[0].id]]);
       assert.strictEqual(await page.evaluate(() => doSave()), true);
       const librarySaved = JSON.parse(fs.readFileSync(libraryFile));
-      assert.deepStrictEqual([librarySaved.e.map(e => e.a.map(a => a.n)), librarySaved.r[0].opt], acceptedLibrary);
+      assert.deepStrictEqual([librarySaved.e, librarySaved.r], [tables, links]);
+      assert.deepStrictEqual(fs.readFileSync(salesFile), savedBefore);
       await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
-      assert.deepStrictEqual(await page.evaluate(() => [M.e.length, M.r.length, hi]), [0, 0, blank[1]]);
+      assert.deepStrictEqual(await page.evaluate(() => [M.e.length, M.r.length, hi]), [0, 0, clarifiedBefore[1]]);
     } finally { await app.close(); await fake.close(); }
   });
 

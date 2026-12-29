@@ -519,6 +519,42 @@ test('a numbered build adds only selected tables, grounded columns and the direc
   }
 });
 
+test('a selected clarification preserves the replacement text constraint in both directions', async () => {
+  const baseModel = { name: 'Blank', target: 'postgres', e: [], r: [], seq: { e: 0, r: 0 } };
+  syncFks(baseModel);
+  const book = 'C1: Book\n- book_id INTEGER pk';
+  const loan = 'C2: Loan\n- loan_id INTEGER pk\n- book_id INTEGER fk to Book nn';
+  const latestAdvice = `${book}\n${loan}\n- member_id INTEGER fk to Member\nC3: Member`;
+  const clarifiedAdvice = `${book}\n${loan}\n- borrower_name TEXT, nn\nC3: Choose one open-loan rule`;
+  const question = 'Apply C1 and C2 only. No Member.';
+  const ops = [
+    { op: 'addEntity', ref: 'b', n: 'Book' }, { op: 'addEntity', ref: 'l', n: 'Loan' },
+    { op: 'addAttr', ref: 'bid', e: 'b', n: 'book_id', t: 'INTEGER', pk: true },
+    { op: 'addAttr', ref: 'lid', e: 'l', n: 'loan_id', t: 'INTEGER', pk: true },
+    { op: 'addRel', p: 'b', c: 'l', opt: false },
+  ];
+  const run = (nn, overrides = {}) => propose({ baseModel, ...build(baseModel), namespace: 'logical', allowNotes: true,
+    latestAdvice, clarifiedAdvice, question, earlierQuestion: 'Use borrower_name text on Loan instead of member_id.',
+    text: JSON.stringify([...ops, { op: 'addAttr', ref: 'borrower', e: 'l', n: 'borrower_name', t: 'TEXT', nn }]), ...overrides });
+  const borrower = result => result.model.e[1].a.find(a => a.n === 'borrower_name');
+  assert.equal(borrower(await run(true)).nn, true);
+  await assert.rejects(run(false));
+  const explicit = { clarifiedAdvice: '', question: `${question} Require borrower_name TEXT NOT NULL on Loan as shown in C2.` };
+  assert.equal(borrower(await run(true, explicit)).nn, true);
+  await assert.rejects(run(false, explicit));
+  const optional = { question: `${question} Use borrower_name TEXT nullable on Loan.` };
+  assert.equal(borrower(await run(false, optional)).nn, false);
+  await assert.rejects(run(true, optional));
+  const displayedOptional = { clarifiedAdvice: clarifiedAdvice.replace('TEXT, nn', 'TEXT, nullable') };
+  assert.equal(borrower(await run(false, displayedOptional)).nn, false);
+  await assert.rejects(run(true, displayedOptional));
+  await assert.rejects(run(true, { clarifiedAdvice: clarifiedAdvice.replace('C2: Loan', 'C3: Loan') }));
+  const unresolved = { clarifiedAdvice: clarifiedAdvice.replace('TEXT, nn', 'TEXT, nullable or NOT NULL') };
+  await assert.rejects(run(false, unresolved), /clarify/i);
+  await assert.rejects(run(true, unresolved), /clarify/i);
+  await assert.rejects(run(false, { question: `${question} Require borrower_name TEXT NOT NULL on Loan?` }), /clarify/i);
+});
+
 test('a bad operation or reference rejects the whole job', async () => {
   const job = preview(), before = structuredClone(job.baseModel);
   const ops = [{ op: 'renameEntity', e: 'E1', n: 'Changed' }];
