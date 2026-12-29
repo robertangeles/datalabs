@@ -40,22 +40,46 @@ const logicalName = /^(?:(?:proposed|suggested) )?logical name\s*:\s*/i;
 const unbullet = line => line.trim().replace(/^[-+*]\s+/, '');
 const nameValue = /^(?:["“`]([^"”`]+)["”`]|(\*\*?|__?)([^*_\r\n]+)\2)/;
 const markedName = match => match?.[1] ?? match?.[3];
-const choice = /^(?:[([]\s*)?(?:\*\*?|__?)?(?:or\b|\/|alternatively\b|alternative\s*:|choose\s+(?:one|between)\b)(?:\*\*?|__?)?\s*/i;
+const connector = /(?:(\*\*?|__?)?(?:and\s*\/\s*or|or|alternatively|alternative\s*:|choose\s+(?:one|between))\1(?![\p{L}\p{N}_])|\/)\s*/iu;
+const directChoice = new RegExp(`^(?:${connector.source})`, 'iu');
+const embeddedChoice = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${connector.source})`, 'iu');
+const annotation = /^\(([^()]*)\)|^\[([^[\]]*)\]/;
 const exampleName = /^[\p{L}\p{N}_][\p{L}\p{M}\p{N}_ -]{0,119}$/u;
 
-// Read a choice before skipping an annotation: a parenthesis can contain the choice itself.
-function readChoice(text) {
+function secondName(text) {
+  const second = text.trimStart();
+  return markedName(nameValue.exec(second)) ?? (/^[\p{L}\p{N}_][^\r\n.;)\]]*/u.exec(second)?.[0].trim() ?? '');
+}
+
+// An unmarked name or annotation can hide a connector; never discard either before checking it.
+function readChoice(text, unmarked = false) {
+  if (unmarked) {
+    const boundary = text.search(/[,;–—([]|$/);
+    const inline = embeddedChoice.exec(text.slice(0, boundary));
+    if (inline) return secondName(text.slice(inline.index + inline[0].length));
+    text = text.slice(boundary);
+  }
   let tail = text.trim();
   while (tail) {
-    const joiner = choice.exec(tail);
-    if (joiner || /^[,;]\s*["“`*_]/.test(tail)) {
-      const second = tail.slice(joiner?.[0].length ?? 1).trimStart();
-      const marked = nameValue.exec(second);
-      return markedName(marked) ?? (/^[\p{L}\p{N}_][^\r\n.;)\]]*/u.exec(second)?.[0].trim() ?? '');
+    const joiner = directChoice.exec(tail);
+    if (joiner) return secondName(tail.slice(joiner[0].length));
+    const note = annotation.exec(tail);
+    if (note) {
+      const inside = note[1] ?? note[2];
+      const inline = embeddedChoice.exec(inside);
+      if (inline) {
+        const before = inside.slice(0, inline.index).trim();
+        const after = inside.slice(inline.index + inline[0].length);
+        if (!before || /[,;–—-]$/.test(before) || nameValue.test(after)) return secondName(after);
+      }
     }
-    const separator = /^(?:\([^()]*\)|[.,;–—-]|\n)\s*/.exec(tail);
+    if (/^[,;]/.test(tail)) {
+      const after = tail.slice(1).trimStart();
+      if (!directChoice.test(after) && nameValue.test(after)) return secondName(after);
+    }
+    const separator = note ?? /^[.,;–—-]/.exec(tail);
     if (!separator) return;
-    tail = tail.slice(separator[0].length);
+    tail = tail.slice(separator[0].length).trimStart();
   }
 }
 const adviceHeading = /^\s*(?:#{1,6}\s+|[-+*]|\d+[.)])?\s*\**(C\d+)\b\**(?:\s*[.:)–—-]\s*|\s+)(.+)$/i;
@@ -137,9 +161,7 @@ function readDestination(text) {
   const marked = nameValue.exec(text);
   if (marked) return { destination: markedName(marked), alternative: readChoice(text.slice(marked[0].length)) };
   if (/^["“`*_]/.test(text)) return null;
-  const split = /\s+(?:or\b|\/)/i.exec(text);
-  if (split) return { alternative: readChoice(text.slice(split.index)) };
-  return { destination: text.split(/[,;]/)[0].trim().replace(/\.$/, '') };
+  return { destination: text.split(/[,;]|\s+[(–—]/, 1)[0].trim().replace(/\.$/, ''), alternative: readChoice(text, true) };
 }
 
 const namesTarget = (heading, name) => new RegExp(`(?<!\\.)${named(name)}(?!\\.[\\p{L}\\p{N}_])`, 'iu').test(heading);

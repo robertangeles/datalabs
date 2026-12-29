@@ -115,14 +115,19 @@ for (const [format, marker] of [
 ]) {
   for (const [placement, tail, ambiguous] of [
     ['single', ' (physical name unchanged).', false],
+    ['single with a two-part rationale', ' (used on open or closed records).', false],
     ['conditional', ' (physical name unchanged).\nIf external, use “External Code” instead.', false],
     ['adjacent choice', ' or “External Code”.', true],
     ['choice after annotation', ' (physical name unchanged) or “External Code”.', true],
     ['choice on continuation line', '\n\nor “External Code”.', true],
     ['choice across a line wrap', ' (physical name unchanged)\n- or\n  “External Code”.', true],
     ['parenthesized choice', ' (or “External Code”).', true],
+    ['annotation introduces a choice', ' (recommended, or “External Code”).', true],
+    ['dash in an annotation', ' (recommended — _or_ “External Code”).', true],
     ['dashed choice', ' — or “External Code”.', true],
     ['bold choice', ' **or** “External Code”.', true],
+    ['italic choice', ' _or_ “External Code”.', true],
+    ['compound choice', ' and/or “External Code”.', true],
     ['wrapped annotation before choice', '\n(physical name unchanged) or “External Code”.', true],
     ['bold choice bullet', ' (physical name unchanged).\n- **Or** *External Code*.', true],
   ]) {
@@ -155,6 +160,21 @@ test('a marked alternative is not a selection of either name', async () => {
   assert.deepStrictEqual((await run(single, 'Intake Token')).model.e[0].a[1], { ...baseModel.e[0].a[1], n: 'Intake Token', pn: 'marker' });
   for (const name of ['Intake Token', 'Legacy Token']) {
     await assert.rejects(run(`${single}\n- **Or** *Legacy Token*.`, name), { message: 'Ambiguous rename C2\tmarker\tLegacy Token' });
+  }
+});
+
+test('plain destinations are checked for choices before prose is trimmed', async () => {
+  const job = preview();
+  const run = (advice, n) => propose({ ...job, allowNotes: true, question: 'Apply C2 only',
+    latestAdvice: `C2: Source.Key\nSuggested logical name: ${advice}`,
+    text: JSON.stringify([{ op: 'renameAttr', a: 'E1.1', n }]) });
+  assert.equal((await run('Intake Token, the upstream identifier.', 'Intake Token')).model.e[0].a[0].n, 'Intake Token');
+  assert.equal((await run('Intake Token (physical name unchanged).', 'Intake Token')).model.e[0].a[0].n, 'Intake Token');
+  for (const choice of ['Intake Token, **or** “Legacy Token”.', 'Intake Token — and/or *Legacy Token*.',
+    'Intake Token (recommended, or “Legacy Token”).']) {
+    for (const name of ['Intake Token', 'Legacy Token']) {
+      await assert.rejects(run(choice, name), { message: 'Ambiguous rename C2\tKey\tLegacy Token' });
+    }
   }
 });
 

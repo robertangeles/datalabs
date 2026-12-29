@@ -887,17 +887,25 @@ module.exports = test => {
         `${heading}\n“Ghost Order Marker” **or** “${alternative}”.`,
         `${heading}\n“Ghost Order Marker”\n(physical name unchanged) or “${alternative}”.`,
         `${proposed}\n- **Or** *${alternative}*.`,
+        `${heading}\nSuggested logical name: Ghost Order Marker, **or** “${alternative}”.`,
+        `${heading}\n“Ghost Order Marker” (recommended, or “${alternative}”).`,
+        `${heading}\n“Ghost Order Marker” and/or “${alternative}”.`,
+        `${heading}\n“Ghost Order Marker” _or_ “${alternative}”.`,
       ];
-      for (const [i, choice] of choices.entries()) {
-        await ask('What changes do you recommend?', replaceRename(choice));
+      for (const choice of choices) {
         const notices = dlg.getByText('C2 offers more than one name, so nothing was opened for review. Your model has not changed. Say which name to use, for example: Rename ghost_id to External Marker.', { exact: true });
-        const next = notices.nth(await notices.count());
-        await submit('Apply C2 only', [{ ...selected[2], n: i % 2 ? alternative : selected[2].n }]);
-        await next.or(accept).first().waitFor();
-        assert.ok(await review.isHidden(), choice);
-        await next.waitFor({ timeout: 3000 });
-        assert.deepStrictEqual(await snapshot(), before);
-        assert.deepStrictEqual(fs.readFileSync(salesFile), savedBefore);
+        for (const n of [selected[2].n, alternative]) {
+          await ask('What changes do you recommend?', replaceRename(choice));
+          const next = notices.nth(await notices.count());
+          await submit('Apply C2 only', [{ ...selected[2], n }]);
+          await next.or(accept).first().waitFor({ timeout: 4000 }).catch(error => {
+            throw new Error(`${choice} (${n}): ${error.message}`);
+          });
+          assert.ok(await review.isHidden(), `${choice} (${n})`);
+          await next.waitFor({ timeout: 3000 });
+          assert.deepStrictEqual(await snapshot(), before);
+          assert.deepStrictEqual(fs.readFileSync(salesFile), savedBefore);
+        }
         assert.deepStrictEqual(await saveSales(), savedBefore);
       }
 
