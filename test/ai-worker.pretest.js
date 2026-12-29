@@ -316,6 +316,7 @@ test('unrelated follow-up advice does not compete with a selected rename', async
   }
   for (const tail of ['Alternatively, rename to “Parcel Ref”.', 'Alternatively, Parcel Ref.',
     'Choose one:\n- Cargo Ref\n- Parcel Ref', 'Choose one:\n- Draft descriptions.\n- Rename to “Parcel Ref”.',
+    'Assumption: this is an external reference. If it is a legacy identifier, name it “Parcel Ref” instead.',
     `${followUps[0]}\nOption B: “Parcel Ref”.`, `${followUps[0]}\n“Parcel Ref”.`]) {
     for (const name of ['Cargo Ref', 'Parcel Ref']) await assert.rejects(run(tail, name), /Ambiguous rename C2/, tail);
   }
@@ -385,7 +386,11 @@ test('numbered advice accepts a separate logical name and only the exact trailin
   await assert.rejects(run(JSON.stringify([note, ...ops, note])), /unselected/);
   await assert.rejects(run(JSON.stringify([...ops, { ...note, n: 'Unexpected' }])), /unselected/);
   for (const competing of ['“Legacy Code” or “External Code”.', '“Legacy Code”\n“External Code”', '“Legacy Code”\n\n“External Code”']) {
-    await assert.rejects(run(json, { latestAdvice: bare.replace(/^“Legacy Code”.*/m, competing) }), /Ambiguous rename C2/);
+    const advice = bare.replace(/^“Legacy Code”.*/m, competing);
+    const result = await run(json, { latestAdvice: advice });
+    assert.equal(result.model.e[0].a[0].n, 'Key');
+    assert.match(result.omitted, /C2 offers more than one name/);
+    await assert.rejects(run(JSON.stringify([ops[1]]), { latestAdvice: advice }), /Ambiguous rename C2/);
   }
   await assert.rejects(run(json, { latestAdvice: proposed.replace('Proposed logical name:', 'Alternative logical name:') }), /unselected/);
   await assert.rejects(run(`${json}\n\n${question}\nextra`), /not JSON/);
@@ -394,7 +399,39 @@ test('numbered advice accepts a separate logical name and only the exact trailin
   await assert.rejects(run(json, { latestAdvice: `${latestAdvice}\nC1: Describe Source again.` }), /Unmatched recommendation C1/);
   await assert.rejects(run(json, { latestAdvice: `${latestAdvice}\nC4: Document another relationship.` }), /Unmatched recommendation C4/);
   await assert.rejects(run(JSON.stringify(ops.map(op => op.item === 'C2' ? { ...op, n: 'External Code' } : op))), /unselected/);
-  await assert.rejects(run(json, { latestAdvice: latestAdvice.replace('of Key', 'of Key to "External Code"') }), /Ambiguous rename C2/);
+  const conditional = latestAdvice.replace('of Key', 'of Key to "External Code"');
+  const mixed = await run(json, { latestAdvice: conditional });
+  assert.equal(mixed.model.e[0].a[0].n, 'Key');
+  assert.match(mixed.omitted, /C2 offers more than one name/);
+});
+
+test('a numbered blank build grounds compact advice and owner-qualified field refinements', async () => {
+  const baseModel = { name: 'Blank', target: 'postgres', e: [], r: [], seq: { e: 0, r: 0 } };
+  syncFks(baseModel);
+  const question = 'Build C2 and C3 only. No MEMBER table. Store borrower details as text on Loan. Include ISBN, Title and Author on Book and due_on DATE on Loan. Use integer primary keys. Every Loan must reference one Book.';
+  const latestAdvice = '- C1 Member: integer surrogate id primary key.\n- C2 Book: integer surrogate id primary key; ISBN as the natural alternate key, not null, unique.\n- C3 Loan: integer id primary key; book_id integer foreign key to Book, not null (each Loan requires a Book); due_on DATE — I assume nullable.';
+  const table = (ref, n) => ({ op: 'addEntity', ref, n });
+  const field = (e, n, t, flags = {}) => ({ op: 'addAttr', e, ref: `${e}_${n}`, n, t, ...flags });
+  const ops = [table('book', 'Book'), table('loan', 'Loan'), field('book', 'id', 'INTEGER', { pk: true }),
+    field('loan', 'id', 'INTEGER', { pk: true }), field('book', 'ISBN', 'TEXT', { nn: true }), field('book', 'Title', 'TEXT'),
+    field('book', 'Author', 'TEXT'), field('loan', 'due_on', 'DATE'), field('loan', 'borrower_details', 'TEXT'),
+    { op: 'addRel', p: 'book', c: 'loan', opt: false }];
+  const run = (operations, q = question) => propose({ baseModel, ...build(baseModel), namespace: 'logical', allowNotes: true,
+    question: q, latestAdvice, text: JSON.stringify(operations) });
+  const { model } = await run(ops);
+  assert.deepEqual(model.e.map(e => e.n), ['Book', 'Loan']);
+  assert.deepEqual(model.e[0].a.map(a => a.n), ['id', 'ISBN', 'Title', 'Author']);
+  assert.deepEqual(model.r.map(r => [r.p, r.c, r.opt]), [[model.e[0].id, model.e[1].id, false]]);
+  assert.equal(model.e[1].a.find(a => a.n === 'due_on').t, 'DATE');
+  await assert.rejects(run(ops, question.replace('C2 and C3', 'C1 and C2')), /selected table is also excluded/);
+  for (const invalid of [table('member', 'Member'), field('loan', 'Author', 'TEXT'), field('loan', 'notes', 'TEXT')]) {
+    await assert.rejects(run([...ops, invalid]), /unselected/);
+  }
+  for (const [n, change] of [['due_on', { t: 'TEXT' }], ['ISBN', { nn: false }]]) {
+    await assert.rejects(run(ops.map(op => op.n === n ? { ...op, ...change } : op)), /unselected/);
+  }
+  await assert.rejects(run(ops.filter(op => op.n !== 'Title')), /lacks a listed field/);
+  await assert.rejects(run(ops.slice(0, -1)), /required relationship/);
 });
 
 test('a numbered build adds only selected tables, grounded columns and the directed link', async () => {
