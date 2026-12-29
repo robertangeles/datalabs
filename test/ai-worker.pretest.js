@@ -416,8 +416,8 @@ test('a numbered blank build grounds compact advice and owner-qualified field re
     field('loan', 'id', 'INTEGER', { pk: true }), field('book', 'ISBN', 'TEXT', { nn: true }), field('book', 'Title', 'TEXT'),
     field('book', 'Author', 'TEXT'), field('loan', 'due_on', 'DATE'), field('loan', 'borrower_details', 'TEXT'),
     { op: 'addRel', p: 'book', c: 'loan', opt: false }];
-  const run = (operations, q = question) => propose({ baseModel, ...build(baseModel), namespace: 'logical', allowNotes: true,
-    question: q, latestAdvice, text: JSON.stringify(operations) });
+  const run = (operations, q = question, earlierQuestion) => propose({ baseModel, ...build(baseModel), namespace: 'logical', allowNotes: true,
+    question: q, earlierQuestion, latestAdvice, text: JSON.stringify(operations) });
   const { model } = await run(ops);
   assert.deepEqual(model.e.map(e => e.n), ['Book', 'Loan']);
   assert.deepEqual(model.e[0].a.map(a => a.n), ['id', 'ISBN', 'Title', 'Author']);
@@ -431,6 +431,10 @@ test('a numbered blank build grounds compact advice and owner-qualified field re
     await assert.rejects(run(ops.map(op => op.n === n ? { ...op, ...change } : op)), /unselected/);
   }
   await assert.rejects(run(ops.filter(op => op.n !== 'Title')), /lacks a listed field/);
+  const current = question.replace('ISBN, Title and Author on Book and ', '');
+  const clarification = 'Include ISBN, Title and Author on Book.';
+  await assert.rejects(run(ops.filter(op => !['Title', 'Author'].includes(op.n)), current, clarification), /lacks a listed field/);
+  assert.deepEqual((await run(ops, current, clarification)).model.e[0].a.map(a => a.n), ['id', 'ISBN', 'Title', 'Author']);
   await assert.rejects(run(ops.slice(0, -1)), /required relationship/);
 });
 

@@ -1162,6 +1162,15 @@ module.exports = test => {
       const final = 'Due date is independent. Leave the open loan rule unenforced. Apply C1 and C2 only to the diagram now. No Member. No further questions. Show the changes for Review.';
       const dateFields = ['loaned_on', 'due_on', 'returned_on'].map(n => ({ op: 'addAttr', e: 'loan', t: 'DATE', ref: n, n, nn: n !== 'returned_on' }));
       const clarified = [...buildProposal.slice(1).map(({ item, ...op }) => ({ ...op, ...(op.n && { n: op.n.toLowerCase() === 'borrower_details' ? 'borrower_name' : op.n.toLowerCase() }) })), ...dateFields];
+      const libraryFile = path.join(ud, 'selected-library.erm');
+      await stub(app, 'showSaveDialog', { canceled: false, filePath: libraryFile });
+      assert.strictEqual(await page.evaluate(() => doSave()), true);
+      const blankBytes = fs.readFileSync(libraryFile), clarifiedBefore = await snapshot();
+      await submit(final, clarified.filter(op => op.n !== 'title'), 'Use borrower_name text on Loan');
+      await dlg.getByRole('status').getByText('The proposed change was refused. Your model has not changed.').waitFor();
+      assert.ok(await review.isHidden()); assert.deepStrictEqual(await snapshot(), clarifiedBefore);
+      assert.strictEqual(await page.evaluate(() => doSave()), true);
+      assert.deepStrictEqual(fs.readFileSync(libraryFile), blankBytes);
       await submit(final, clarified, 'Use borrower_name text on Loan');
       await accept.waitFor();
       assert.ok(await review.getByText('Add attribute borrower_name', { exact: false }).count());
@@ -1169,8 +1178,6 @@ module.exports = test => {
       await accept.click(); await until(page, () => M.r.length === 1);
       const acceptedLibrary = await page.evaluate(() => [M.e.map(e => e.a.map(a => a.n)), M.r[0].opt]);
       assert.deepStrictEqual(acceptedLibrary, [[['book_id', 'isbn', 'title', 'author'], ['loan_id', 'borrower_name', 'loaned_on', 'due_on', 'returned_on', 'book_id']], false]);
-      const libraryFile = path.join(ud, 'selected-library.erm');
-      await stub(app, 'showSaveDialog', { canceled: false, filePath: libraryFile });
       assert.strictEqual(await page.evaluate(() => doSave()), true);
       const librarySaved = JSON.parse(fs.readFileSync(libraryFile));
       assert.deepStrictEqual([librarySaved.e.map(e => e.a.map(a => a.n)), librarySaved.r[0].opt], acceptedLibrary);

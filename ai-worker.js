@@ -231,6 +231,9 @@ function additions(ops, items, selected, question, earlierQuestion) {
   const label = op => [...items].filter(([, source]) => source && typeof op.n === 'string' && !denied(op.n) &&
     tableHeading(source).toLowerCase() === op.n.toLowerCase()).map(([key]) => key);
   const declarations = new Map(), requested = [];
+  const intent = `${earlierQuestion}\n${question}`;
+  const includes = [...intent.matchAll(/(?:^|[.!][ \t]+)include\s+([^.!?\r\n]+)/gim)].map(([, sentence]) => sentence);
+  const listSeparator = /\s*,\s*(?:and\s+)?|\s+and\s+/i;
   for (const [key, source] of items) {
     if (!source || !selected(key)) continue;
     const name = tableHeading(source);
@@ -246,11 +249,10 @@ function additions(ops, items, selected, question, earlierQuestion) {
       return type ? [typed[0].replace(/\s+[–—]\s+(?:or|alternatively)\b/i, ' or')] : [];
     });
     declarations.set(key, [...source.fields, ...compact]);
-    const include = /(?:^|[.!]\s+)include\s+([^.!?]+)/ig;
-    for (const [, sentence] of question.matchAll(include)) {
+    for (const sentence of includes) {
       for (const [, list, owner] of sentence.matchAll(/([^;]+?)\s+on\s+(\w+)(?=\s+and\s+|\s*$)\s*(?:and\s+|$)/gi)) {
         if (owner.toLowerCase() !== name.toLowerCase()) continue;
-        for (const entry of list.split(/\s*,\s*(?:and\s+)?|\s+and\s+/i)) {
+        for (const entry of list.split(listSeparator)) {
           const field = /^(\w+)(?:\s+(.+))?$/.exec(entry.trim());
           if (field && (!field[2] || typeName.exec(field[2])?.[0] === field[2])) requested.push([key, field[1], field[2]]);
         }
@@ -261,7 +263,6 @@ function additions(ops, items, selected, question, earlierQuestion) {
     const labels = label(op);
     if (labels.length === 1) refs.set(op.ref, { label: labels[0], name: op.n });
   }
-  const intent = `${earlierQuestion}\n${question}`;
   const integerKeys = /\binteger primary keys?\b/i.test(intent);
   const required = [...intent.matchAll(/\bevery (\w+) must reference (?:exactly )?one (\w+)\b/gi)]
     .concat([...intent.matchAll(/\bmandatory (\w+) to (\w+) foreign key\b/gi)])
@@ -306,6 +307,11 @@ function additions(ops, items, selected, question, earlierQuestion) {
     return [];
   };
   const verify = accepted => {
+    for (const sentence of includes.filter(text => !/\bon\b/i.test(text))) for (const name of sentence.split(listSeparator)) {
+      if (!/^\w+$/.test(name.trim())) continue;
+      const owners = [...declarations].filter(([, fields]) => fields.some(field => new RegExp(`^${named(name.trim())}`, 'iu').test(field)));
+      if (owners.length === 1) requested.push([owners[0][0], name.trim()]);
+    }
     if (/\ball (?:\w+ )?dates\b/i.test(intent)) for (const [key, fields] of declarations) {
       for (const [, name] of fields.map(field => /^(\w+)\s+DATE\b/i.exec(field)).filter(Boolean)) requested.push([key, name]);
     }
@@ -314,9 +320,10 @@ function additions(ops, items, selected, question, earlierQuestion) {
         throw new Error('Proposal lacks a listed field');
       }
     }
-    const listed = /\binclude (?:the )?listed ([\w ,]+?) fields\b/i.exec(question)?.[1];
-    for (const name of listed?.split(/\s*,\s*(?:and\s+)?|\s+and\s+/i) ?? []) {
-      if (!accepted.some(op => op.op === 'addAttr' && op.n.toLowerCase() === name.toLowerCase())) throw new Error('Proposal lacks a listed field');
+    for (const [, listed] of intent.matchAll(/\binclude (?:the )?listed ([\w ,]+?) fields\b/gi)) {
+      for (const name of listed.split(listSeparator)) {
+        if (!accepted.some(op => op.op === 'addAttr' && op.n.toLowerCase() === name.toLowerCase())) throw new Error('Proposal lacks a listed field');
+      }
     }
     for (const { name, label } of refs.values()) {
       if (textRefinement(name) && !textFields.has(label)) throw new Error('Proposal lacks a requested text field');
