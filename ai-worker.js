@@ -301,6 +301,15 @@ function additions(ops, items, selected, question, earlierQuestion, clarifiedAdv
     const modal = '(?:must|should|may|can|could|would|will)';
     const inversion = new RegExp(`\\b(${modal}|is|was|does)\\s+it\\b`, 'gi');
     const contextual = new RegExp(`\\bit\\s+(?:(?:${modal}|has to|does have to)\\s+)?(?:be|is|was)\\s+(?:not\\s+)?(?:filled in|left blank|required|optional|mandatory|nullable|null)\\b`, 'i');
+    const otherFields = [...declarations.values()].flat().flatMap(line => {
+      const [, name, type] = /^(\w+)\s+(\w+)/.exec(line.toLowerCase()) ?? [];
+      if (!name || mentions.test(name)) return [];
+      return [name, name.replaceAll('_', ' '), ...(type === 'date' ? [name.replace(/_on$/, ' date')] : [])];
+    });
+    const otherSubject = clause => {
+      const subject = /^(?:[^,]+,\s*)?(?:for|about|regarding)\s+(?:the\s+)?([^,]+),/i.exec(clause)?.[1];
+      return subject && otherFields.includes(subject.trim().toLowerCase());
+    };
     // shortcut: only recognized field requests may fall back to the displayed constraint; ask about other wording.
     const decisionsIn = text => {
       let decisions = [];
@@ -315,7 +324,7 @@ function additions(ops, items, selected, question, earlierQuestion, clarifiedAdv
         if (decision) {
           if (decisions[0]?.[1] === null) decisions = [];
           decisions.push(decision);
-        } else if (!neutral.test(clause) && (mentions.test(prose) || contextual.test(clause.replace(inversion, 'it $1')))) {
+        } else if (!neutral.test(clause) && (mentions.test(prose) || (!otherSubject(prose) && contextual.test(clause.replace(inversion, 'it $1'))))) {
           decisions = [[names[0], null]];
         }
       }
