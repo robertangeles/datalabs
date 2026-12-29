@@ -37,7 +37,17 @@ function parse(line, openRouter, qaHost) {
   return q;
 }
 
-function createBroker({ run = runTool, send: sendRequest = send, catalog = hostedModels, readMs = 10_000, maxConnections = 4, openRouter = false, qaPin, qaSocket } = {}) {
+function validCompletion(body) {
+  const { checkRequestBody, OPENAI_PROPOSAL_FORMAT } = require('./ai-payload');
+  const { model, stream, messages, response_format } = JSON.parse(checkRequestBody(body, new Set()).payload);
+  if (!require('./ai-providers').selectableModel(model) || stream !== false || !Array.isArray(messages) ||
+      messages.length < 2 || messages.length % 2 || !messages.every(({ role, content }, i) =>
+        role === (i === 0 ? 'system' : i % 2 ? 'user' : 'assistant') && typeof content === 'string' && content.length)) return false;
+  return body === JSON.stringify({ model, stream, messages: messages.map(({ role, content }) => ({ role, content })),
+    response_format: response_format === undefined ? undefined : OPENAI_PROPOSAL_FORMAT });
+}
+
+function createBroker({ run = runTool, send: sendRequest = send, catalog = hostedModels, readMs = 10_000, maxConnections = 4, openRouter = false, qaPin, qaSocket, approve } = {}) {
   const qa = qaPin !== undefined || qaSocket !== undefined;
   const crypto = require('node:crypto');
   const session = qa && crypto.randomBytes(32);
@@ -80,6 +90,9 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
     const handle = crypto.createHmac('sha256', session).update(value).digest('hex');
     if (q.op === 'get') return { value: handle };
     if (q.key !== handle) return FAIL;
+    if (signal.aborted || (q.op === 'send' && !validCompletion(q.body)) ||
+        await approve?.(q.op, q.body, signal) !== true || signal.aborted ||
+        await lookup('openai', signal) !== value || signal.aborted) return FAIL;
     const binding = { provider: 'openai', host: TARGETS.openai.host, value, qaPin };
     const result = q.op === 'catalog' ? await catalog('openai', binding, signal)
       : await sendRequest('openai', { path: q.path, body: q.body, onSent }, binding, signal);
@@ -100,6 +113,7 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
     const abort = new AbortController(), chunks = [];
     let size = 0, started = false, timer = setTimeout(() => socket.destroy(), readMs);
     socket.on('error', () => {});
+    if (qa) socket.on('end', () => abort.abort());
     socket.on('close', () => { sockets.delete(socket); clearTimeout(timer); abort.abort(); });
     socket.on('data', chunk => {
       if (started) return socket.destroy();
