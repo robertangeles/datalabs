@@ -892,6 +892,8 @@ module.exports = test => {
         `${heading}\n“Ghost Order Marker” and/or “${alternative}”.`,
         `${heading}\n“Ghost Order Marker” _or_ “${alternative}”.`,
         `${heading}\nSuggested logical name: “Ghost Order Marker” (recommended).\n- Alternative name: “${alternative}”.`,
+        ...['Option B: rename to', 'Second choice:'].map(label =>
+          `${heading}\nSuggested logical name: “Ghost Order Marker” (recommended).\n- ${label} “${alternative}”.`),
         `${heading}\nSuggested logical name: “Ghost Order Marker”\n- Physical name: \`ghost_id\`\n- Or “${alternative}”.`,
         ...['and', '*and*', '***or***', '*and*/*or*'].map(joiner => `${heading}\n“Ghost Order Marker” ${joiner} “${alternative}”.`),
         `${heading}\nSuggested logical name: Ghost Order Marker (recommended or ${alternative}).`,
@@ -1013,6 +1015,50 @@ module.exports = test => {
       await dlg.getByText('Which recommendation should I apply?', { exact: false }).waitFor();
       assert.strictEqual(fake.count, count);
       assert.deepStrictEqual(await snapshot(), before);
+
+      const columns = 'C1: Add nullable order_date DATE to Sales Order.\nC2: Add nullable status VARCHAR(20) to Sales Order.';
+      const dateColumn = { op: 'addAttr', e: 'E1', ref: 'd', n: 'order_date', t: 'DATE', nn: false };
+      const statusColumn = { ...dateColumn, ref: 's', n: 'status', t: 'VARCHAR(20)' };
+      for (const [one, two] of [[{ ...dateColumn, item: 'C1' }, { ...statusColumn, item: 'C2' }], [dateColumn, statusColumn]]) {
+        await ask('What changes do you recommend?', columns);
+        const refusal = beyond.nth(await beyond.count());
+        await submit('Apply C1 only.', [one, two], 'C2: Add nullable status VARCHAR(20) to Sales Order.');
+        await refusal.or(accept).first().waitFor();
+        assert.ok(await review.isHidden());
+        assert.deepStrictEqual(await snapshot(), before);
+        assert.deepStrictEqual(await saveSales(), savedBefore);
+
+        const applied = dlg.getByText('Proposed changes: applied.');
+        const nextApplied = applied.nth(await applied.count());
+        await submit('Apply C1 only.', [one], 'C2: Add nullable status VARCHAR(20) to Sales Order.');
+        await accept.waitFor({ timeout: 5000 });
+        const row = review.getByRole('row', { name: /Add attribute order_date/ });
+        assert.match(await row.innerText(), /type: DATE\s+primary key: false\s+not null: false/);
+        assert.equal(await review.locator('tr.lvl3').count(), 1);
+        assert.deepStrictEqual(await snapshot(), before);
+        await accept.click(); await nextApplied.waitFor();
+        const [current, step] = await snapshot(), actual = JSON.parse(current);
+        const column = actual.e[0].a.splice(actual.e[0].a.findIndex(a => a.n === 'order_date'), 1)[0];
+        const { id, ...fields } = column;
+        assert.ok(id); assert.deepStrictEqual(fields, { n: 'order_date', t: 'DATE', pk: false, nn: false });
+        assert.deepStrictEqual(actual, JSON.parse(before[0]));
+        assert.equal(step, before[1] + 1);
+        const onDisk = await saveSales(), savedColumn = JSON.parse(onDisk);
+        const acceptedModel = JSON.parse(current);
+        assert.deepStrictEqual(savedColumn, { ...JSON.parse(savedBefore), e: acceptedModel.e });
+        const reopen = path.join(ud, `order-date-${one.item ?? 'untagged'}.erm`);
+        fs.copyFileSync(salesFile, reopen);
+        await stub(app, 'showOpenDialog', { canceled: false, filePaths: [reopen] });
+        await page.evaluate(() => doOpen());
+        await until(page, file => cur === file, reopen);
+        assert.deepStrictEqual(await page.evaluate(() => [M.e, M.r]), [acceptedModel.e, acceptedModel.r]);
+        await page.evaluate(() => closeDocs([curDoc]));
+        await until(page, file => cur === file, salesFile);
+        await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+        assert.deepStrictEqual(await snapshot(), before);
+        assert.deepStrictEqual(await saveSales(), savedBefore);
+        await page.evaluate(() => CMDS.askAssistant());
+      }
 
       await page.click('#rtabs [data-tab=home]'); await page.click('#bar .rp.on [data-cmd=new]'); await page.click('#nm-ok');
       await until(page, () => docs.length === 2 && M.e.length === 0);

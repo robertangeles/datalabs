@@ -37,9 +37,10 @@ const numberedBuild = (model, question) => !model.e.length && !model.r.length &&
 const quotedName = /^["“`]([^"”`]+)["”`]/;
 const renameHeading = /\b(?:rename|logical name)\b/i;
 const logicalName = /^(\*{1,3}|_{1,3})?(?:(?:proposed|suggested) )?logical name(?:\1\s*:|\s*:\1|\1\s+(?=["“`]))\s*/i;
-const alternativeName = /^(\*{1,3}|_{1,3})?alternat(?:ive|e) (?:logical )?name(?:\1\s*:|\s*:\1)\s*/i;
+const choiceLabel = /^(\*{1,3}|_{1,3})?(?:alternat(?:ive|e) (?:logical )?name|(?:option|choice)\s+[\p{L}\p{N}]+|[\p{L}\p{N}]+\s+(?:option|choice))(?:\1\s*[:–—]|\s*[:–—]\1)\s*/iu;
 const inlineLogicalName = new RegExp(`(?:^|\\s)${logicalName.source.slice(1)}`, 'i');
 const renameTo = /^(?:logical )?rename\s+(.+?)\s+to\s+/i;
+const renameAction = /^(?:logical )?rename\s+(?:[^\n]+?\s+)?to\s+/i;
 const unbullet = line => line.trim().replace(/^[-+*]\s+/, '');
 const nameValue = /^(?:["“`]([^"”`]+)["”`]|(\*\*?|__?)([^*_\r\n]+)\2)/;
 const markedName = match => match?.[1] ?? match?.[3];
@@ -120,7 +121,8 @@ function adviceItems(text) {
       const firstDetail = adviceBoundary(lines[detail] ?? '') ? '' : lines[detail]?.trim() ?? '';
       const inlineName = /\b(?:rename|name)\b/i.test(title) ? renameDestination(rawTitle) : undefined;
       let { destination, alternative } = inlineName ?? {};
-      let conflictingName = inlineName === null, adjacent = detail, labelledAlternative;
+      let conflictingName = inlineName === null, adjacent = detail;
+      const listedNames = new Set();
       for (let j = detail; !(destination && alternative !== undefined) && j < lines.length && !adviceBoundary(lines[j]); j = nextDetail(j)) {
         const raw = unbullet(lines[j]), following = lines[nextDetail(j)] ?? '';
         const stripped = raw.replace(/^assum(?:ed|ing|ption)\b[^.!?]*[.!]\s+/i, '');
@@ -133,14 +135,16 @@ function adviceItems(text) {
           if (destination && candidate?.destination !== destination) alternative ??= secondName(value);
           destination ??= candidate?.destination;
           adjacent = nextDetail(j);
-        } else if (destination || renameHeading.test(title)) {
+        } else {
           const expression = `${line}\n${adviceBoundary(following) ? '' : unbullet(following)}`;
-          if (alternativeName.test(line)) labelledAlternative ??= secondName(expression.replace(alternativeName, ''));
-          else alternative ??= readChoice(expression) ?? (destination && j === adjacent && bare &&
+          const label = choiceLabel.exec(line);
+          if (label || renameAction.test(line)) {
+            listedNames.add(secondName(expression.slice(label?.[0].length ?? 0).trimStart().replace(renameAction, '').replace(logicalName, '')));
+          } else if (destination || renameHeading.test(title)) alternative ??= readChoice(expression) ?? (destination && j === adjacent && bare &&
             /^\.?$/.test(line.slice(marked[0].length).trim()) ? markedName(marked) : undefined);
         }
       }
-      if (destination) alternative ??= labelledAlternative;
+      if (destination) alternative ??= [...listedNames].find(name => name !== destination);
       const descriptions = new Set();
       for (let j = detail; lines[j]?.trim() && !adviceHeading.test(lines[j]); j++) {
         const labelled = /^(?:field\s+)?(?:d|description|definition)\s*:\s*/i.exec(unbullet(lines[j]));
@@ -256,6 +260,15 @@ function additions(ops, items, selected, question, earlierQuestion) {
   return { match, verify };
 }
 
+// shortcut: existing-table additions require one complete Add <nullability> <column> <type> to <table> heading.
+function matchesColumnAddition(op, heading, names) {
+  const decl = /^add\s+(nullable|not null)\s+([\p{L}_][\p{L}\p{N}_]*)\s+(.+?)\s+to\s+(.+?)\.?$/iu.exec(heading);
+  if (!decl || op.pk || op.d != null) return false;
+  const [, nullability, column, type, table] = decl;
+  return column === op.n && names.includes(table.toLowerCase()) && !!op.nn === /^not null$/i.test(nullability) &&
+    typeName.exec(type)?.[0] === type && fieldTypeMatches(type, op.t);
+}
+
 function checkSelection(ops, selected, { latestAdvice = '', baseModel, aliasMap, question, earlierQuestion = '' }, omitted) {
   const items = adviceItems(latestAdvice);
   const build = numberedBuild(baseModel, question)
@@ -275,7 +288,7 @@ function checkSelection(ops, selected, { latestAdvice = '', baseModel, aliasMap,
       omitted.add(`${label} verb phrases for ${rel.toUpperCase()}. Chat cannot edit verb phrases; use the relationship editor.`);
     }
   }
-  const targets = new Map(), counts = new Map();
+  const targets = new Map(), counts = new Map(), addedColumns = new Set();
   const register = (id, kind, names) => {
     const distinct = [...new Set(names.map(name => name.toLowerCase()))];
     targets.set(id, distinct);
@@ -299,13 +312,18 @@ function checkSelection(ops, selected, { latestAdvice = '', baseModel, aliasMap,
     const verb = /^set(?:Entity|Attr)Desc$/.test(op.op) ? /\b(?:describe|description|define|definition|document)\b/i
       : /^rename(?:Entity|Attr)$/.test(op.op) ? /\b(?:rename|name)\b/i : null;
     const structural = /^add/.test(op.op) ? /\b(?:add|build|create|introduce|link)\b/i : /^del/.test(op.op) ? /\b(?:drop|delete|remove)\b/i : null;
-    if (!verb && !build && source && structural?.test(source)) {
+    if (!verb && !build && op.op !== 'addAttr' && source && structural?.test(source)) {
       omitted.add(`${label}: name the structural change directly to review it.`);
       return false;
     }
     if (build && structural) {
       const matched = build.match(op);
       if (!matched.length || !matched.every(selected) || label && !matched.includes(label)) throw new Error(UNSELECTED);
+    } else if (op.op === 'addAttr') {
+      const matches = [...items].filter(([, item]) => item && matchesColumnAddition(op, item.heading, names));
+      const key = matches[0]?.[0], column = `${op.e}\t${op.n}`;
+      if (matches.length !== 1 || !selected(key) || label && label !== key || addedColumns.has(column)) throw new Error(UNSELECTED);
+      addedColumns.add(column);
     } else {
       const matched = [...items].filter(([, item]) => {
         if (!item || !verb || item.alternative !== undefined) return false;

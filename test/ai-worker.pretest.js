@@ -165,8 +165,9 @@ test('a marked alternative is not a selection of either name', async () => {
 
 test('Local, OpenAI JSON mode and OpenRouter apply the same selection constraints', async () => {
   const { WIRES } = require('../ai-providers');
-  const job = preview(), question = 'Apply C2 only';
+  const job = preview(), question = 'Apply C2 and C4 only';
   const rename = { op: 'renameAttr', a: 'E1.1', n: 'Shipment Ref', item: 'C2' };
+  const omitted = { omitted: 'C4: R1 verb phrases need the relationship editor.' };
   const formats = [
     ['local', 'synthetic-local', 'C2: Rename Source.Key to “Shipment Ref”'],
     ['openai', 'gpt-4.1-mini', '**C2 — Logical rename of Key**\n**Logical name:** `Shipment Ref`'],
@@ -181,11 +182,58 @@ test('Local, OpenAI JSON mode and OpenRouter apply the same selection constraint
       const { text } = wire.parse(200, JSON.stringify({ choices: [{ message: { content }, finish_reason: 'stop' }] }));
       return propose({ ...job, allowNotes: true, proposalEnvelope, question, text, latestAdvice: advice });
     };
-    assert.deepEqual((await run([rename])).model.e[0].a[0], { ...job.baseModel.e[0].a[0], pn: 'Key', n: rename.n }, provider);
-    await assert.rejects(run([{ ...rename, n: 'Parcel Ref' }]), /unselected/);
-    for (const name of [rename.n, 'Parcel Ref']) {
-      await assert.rejects(run([{ ...rename, n: name }], `${latestAdvice}\n- Physical name: Key\n- Alternative name: “Parcel Ref”`), /Ambiguous rename C2/);
+    const accepted = await run([omitted, rename], `${latestAdvice}\nC4: R1 verb phrases`);
+    assert.deepEqual(accepted.model.e[0].a[0], { ...job.baseModel.e[0].a[0], pn: 'Key', n: rename.n }, provider);
+    assert.equal(accepted.omitted, omitted.omitted);
+    for (const extra of [{ ...rename, n: 'Parcel Ref' }, { op: 'renameEntity', e: 'E1', n: 'Member', item: 'C2' }]) {
+      await assert.rejects(run([omitted, rename, extra]), /unselected/);
     }
+    await assert.rejects(run([{ op: 'omitted' }, rename]), /unselected|unknown operation/);
+    for (const label of ['Alternative name:', 'Option B: rename to', 'Second choice:', '**Choice 2:**']) {
+      for (const name of [rename.n, 'Parcel Ref']) {
+        await assert.rejects(run([omitted, { ...rename, n: name }],
+          `${latestAdvice}\n- Physical name: Key\n- ${label} “Parcel Ref”.\nC4: R1 verb phrases`), /Ambiguous rename C2/, `${provider}: ${label}, ${name}`);
+      }
+    }
+  }
+});
+
+test('numbered add-column advice requires the exact field, type, nullability and existing table', async () => {
+  const { WIRES } = require('../ai-providers');
+  const job = preview(), question = 'Apply C1 only.';
+  job.baseModel.e[0].n = 'Sales Order';
+  const baseModel = job.baseModel;
+  const baseline = structuredClone(baseModel);
+  const advice = 'C1: Add nullable order_date DATE to Sales Order.\nC2: Add nullable status VARCHAR(20) to Sales Order.';
+  const date = { op: 'addAttr', e: 'E1', ref: 'd', n: 'order_date', t: 'DATE', nn: false };
+  const status = { op: 'addAttr', e: 'E1', ref: 's', n: 'status', t: 'VARCHAR(20)', nn: false };
+  for (const [provider, model] of [['openai', 'gpt-4.1-mini'], ['openrouter', 'example/model']]) {
+    const wire = WIRES[provider];
+    const { proposalEnvelope } = wire.request(question, [], model, 'propose', question);
+    const run = (ops, latestAdvice = advice) => {
+      const content = JSON.stringify(proposalEnvelope ? { operations: ops } : ops);
+      const { text } = wire.parse(200, JSON.stringify({ choices: [{ message: { content }, finish_reason: 'stop' }] }));
+      return propose({ ...job, ...build(baseModel), allowNotes: true, proposalEnvelope, question, text, latestAdvice });
+    };
+    for (const [one, two] of [[{ ...date, item: 'C1' }, { ...status, item: 'C2' }], [date, status]]) {
+      const { model: candidate, counts, omitted } = await run([one]);
+      assert.equal(counts?.Additions, 1, `${provider} must review order_date, not omit it: ${omitted}`);
+      const { id, ...column } = candidate.e[0].a.pop();
+      assert.ok(id);
+      assert.deepEqual(column, { n: 'order_date', t: 'DATE', pk: false, nn: false });
+      assert.deepEqual(candidate, baseline);
+      await assert.rejects(run([one, two]), /unselected recommendation/);
+    }
+    for (const change of [{ t: 'TEXT' }, { nn: true }, { pk: true }, { e: 'E2' }, { n: 'status' }, { d: 'Not selected.' }]) {
+      await assert.rejects(run([{ ...date, ...change, item: 'C1' }]), /unselected recommendation/);
+    }
+    await assert.rejects(run([date, { ...date, ref: 'duplicate' }]), /unselected recommendation/);
+    await assert.rejects(run([date], advice.replace('DATE to', 'DATE or TEXT to')), /unselected recommendation/);
+    const required = advice.replace('Add nullable order_date', 'Add not null order_date');
+    await assert.rejects(run([date], required), /unselected recommendation/);
+    assert.equal((await run([{ ...date, nn: true }], required)).model.e[0].a.at(-1).nn, true);
+    await assert.rejects(run([{ op: 'omitted' }, date]), /unselected|unknown operation/);
+    assert.deepEqual(baseModel, baseline);
   }
 });
 
@@ -214,6 +262,9 @@ test('rename choices are scoped to the whole numbered recommendation', async () 
     `${single}\n- Alternative name: “Parcel Ref”.`,
     `${single}\n- Physical name: \`Key\`\n- Field d: “Source identifier.”\n\n- Or “Parcel Ref”.`,
     `${single}\n- Physical name: \`Key\`\n- **Logical name:** “Parcel Ref”.`,
+    `${single}\n- Physical name: \`Key\`\n- Rename Key to “Parcel Ref”.`,
+    `- Option 2 — rename to “Parcel Ref”.\n${single}`,
+    `${single}\n- Rename to “Parcel Ref”.`,
     ...['and', '*and*', '***or***', '*and*/*or*'].map(connector => `“Cargo Ref” ${connector} “Parcel Ref”.`),
   ]) for (const n of ['Cargo Ref', 'Parcel Ref']) {
     await assert.rejects(run(advice, n), { message: 'Ambiguous rename C2\tKey\tParcel Ref' });
