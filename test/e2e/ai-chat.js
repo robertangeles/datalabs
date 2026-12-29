@@ -977,13 +977,21 @@ module.exports = test => {
         await page.evaluate(() => CMDS.askAssistant());
       }
 
-      for (const wording of ['Verb phrases on R3', 'R3: vp: places, vc: is placed by']) {
+      for (const wording of ['Verb phrases on R3', 'Verb-phrases on R3', 'R3: vp: places, vc: is placed by']) {
         await ask('What changes do you recommend?', advice.replace('R3 verb phrases', wording));
         await submit('Apply C1 and C4', [selected[0]]);
         await accept.waitFor();
         await review.getByText('Not included: C4 verb phrases for R3. Chat cannot edit verb phrases; use the relationship editor.', { exact: true }).waitFor({ timeout: 3000 });
-        await page.keyboard.press('Escape'); await review.waitFor({ state: 'detached' });
         assert.deepStrictEqual(await snapshot(), before);
+        await accept.click(); await review.waitFor({ state: 'detached' });
+        await until(page, () => M.e[0].d === 'A submitted sale.');
+        const expected = JSON.parse(before[0]);
+        expected.e[0].d = selected[0].d;
+        assert.deepStrictEqual(JSON.parse((await snapshot())[0]), expected);
+        assert.deepStrictEqual(JSON.parse(await saveSales()).r, expected.r);
+        await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+        assert.deepStrictEqual(await snapshot(), before);
+        assert.deepStrictEqual(await saveSales(), savedBefore);
       }
       await ask('What other changes do you recommend?', advice.replace('**C1 —', '**C9 —'));
       await submit('Apply C1 only', [selected[0]]);

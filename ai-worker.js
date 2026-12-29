@@ -310,7 +310,7 @@ function checkSelection(ops, selected, { latestAdvice = '', baseModel, aliasMap,
       throw new Error(`${RENAME_CHOICE} ${label}${example}`);
     }
     const text = [source.heading, ...source.fields].join(' ');
-    const rel = /\b(?:verb phrases?|vp|vc)\b/i.test(text) && /\b(R\d+)\b/i.exec(text)?.[1];
+    const rel = /\b(?:verb[ -]phrases?|vp|vc)\b/i.test(text) && /\b(R\d+)\b/i.exec(text)?.[1];
     if (rel && ![...omitted].some(note => new RegExp(named(label), 'iu').test(note) && new RegExp(named(rel), 'iu').test(note))) {
       omitted.add(`${label} verb phrases for ${rel.toUpperCase()}. Chat cannot edit verb phrases; use the relationship editor.`);
     }
