@@ -300,6 +300,20 @@ test('validated path is snapshotted across asynchronous DNS', async t => {
   await pending; assert.equal(f.req.options.path, request.path);
 });
 
+test('QA binding pins one public address without DNS and retains OpenAI TLS identity', async t => {
+  const f = fake(t);
+  dns.lookup = async () => { throw Error('unexpected DNS'); };
+  for (const qaPin of ['', 'localhost', '::1', '127.0.0.1']) {
+    assert.equal((await send('openai', request, { ...key, qaPin })).error.class, 'refused');
+  }
+  for (const qaPin of ['192.0.3.1', '2000::ad1']) {
+    assert.equal((await send('openai', request, { ...key, qaPin })).status, 200);
+    assert.equal(f.req.options.socketPath, '/run/out/egress.sock');
+    assert.equal(f.req.options.servername, key.host);
+    f.req.options.lookup(key.host, { all: true }, (_, rows) => assert.deepEqual(rows.map(r => r.address), [qaPin]));
+  }
+});
+
 test('connection fallback receives all validated DNS addresses without another lookup', async t => {
   const f = fake(t), answers = [{ address: '2001:4860:4860::8888', family: 6 }, ...publicAnswer];
   dns.lookup = async () => answers;

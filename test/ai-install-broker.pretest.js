@@ -25,6 +25,128 @@ const raw = (file, text) => new Promise(resolve => { // a hostile client: whatev
   s.write(text);
 });
 
+const completion = text => require('../ai-providers').WIRES.openai.request(text, [], 'synthetic-model', 'ask').body;
+
+test('the old ambient bus slot entry cannot serve a socket', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-'));
+  try {
+    const result = require('node:child_process').spawnSync(process.execPath,
+      [require.resolve('../build/qa-openai-slot'), path.join(dir, 'slot'), '192.0.3.1'],
+      { env: { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/nonexistent' }, timeout: 1500 });
+    assert.equal(result.status, 2);
+    assert.deepEqual(fs.readdirSync(dir), []);
+  } finally { fs.rmSync(dir, { recursive: true }); }
+});
+
+test('slot refuses missing IPC even with a bus; relay requires default-drop', () => {
+  const pin = '192.0.3.1', review = '1'.repeat(64);
+  for (const env of [{}, { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/nonexistent' }]) {
+    const result = require('node:child_process').spawnSync(process.execPath,
+      [require.resolve('../build/qa-openai-slot'), pin, review], { env, input: '', timeout: 3000 });
+    assert.equal(result.status, 2);
+    assert.equal(result.stderr.length, 0);
+  }
+  const launcher = fs.readFileSync(require.resolve('../build/qa-openai-launch.sh'), 'utf8');
+  assert.doesNotMatch(launcher, /DBUS_SESSION_BUS_ADDRESS=|secret-tool/);
+  assert.match(launcher, /policy drop;.*tcp dport 443 accept/);
+});
+
+test('app IPC permits only the fixed lookup, never arbitrary operations or diagnostic output', async () => {
+  const { EventEmitter, once } = require('node:events');
+  const child = new EventEmitter(), calls = [];
+  assert.throws(() => require('../build/qa-openai-owner').launch(), /slot/);
+  assert.throws(() => require('../ai-install-broker').bindOpenAI(child), /slot/);
+  child.connected = true;
+  child.kill = () => { child.connected = false; };
+  child.send = result => child.emit('reply', result);
+  require('../ai-install-broker').bindOpenAI(child, async args => {
+    calls.push(args);
+    return { code: 1, stdout: KEY, stderr: 'diagnostic' };
+  });
+  const reply = once(child, 'reply');
+  child.emit('message', 'lookup');
+  assert.deepEqual(await reply, [{ code: 2 }]);
+  child.emit('message', { op: 'lookup', provider: 'openrouter' });
+  assert.equal(child.connected, false);
+  assert.deepEqual(calls, [['lookup', ...ATTR, 'provider', 'openai']]);
+});
+
+test('QA host refuses a valid completion without trusted approval', async t => {
+  let sends = 0;
+  const host = await rig(t, { qaPin: '192.0.3.1', send: async () => { sends++; return { status: 200 }; } });
+  host.store.set('openai', KEY);
+  const base = { scope: 'qa-openai', provider: 'openai' };
+  const { value: key } = await host.call({ ...base, op: 'get' });
+  await host.call({ ...base, op: 'send', key, path: '/v1/chat/completions', body: completion('review') });
+  assert.equal(sends, 0);
+});
+
+test('QA profile uses an opaque OpenAI binding through the isolated broker, never the slot value', async t => {
+  const seen = [], qaPin = '192.0.3.1';
+  const { PassThrough } = require('node:stream');
+  const input = new PassThrough(), output = new PassThrough();
+  const approve = require('../build/qa-openai-slot').approvals(input, output);
+  const challenge = async () => String((await require('node:events').once(output, 'data'))[0]).trim().split(' ')[1];
+  const digest = body => require('node:crypto').createHash('sha256').update(body).digest('hex');
+  const reviewed = completion('reviewed'), changed = completion('changed');
+  const host = await rig(t, { qaPin, openRouter: true, approve,
+    catalog: async (_, binding) => { seen.push(binding); return { models: [] }; },
+    send: async (_, wire, binding) => {
+      seen.push(binding); wire.onSent();
+      return { status: 200, bodyText: wire.body === reviewed ? '{}' : '{"error":"fixtur\\u006542"}' };
+    } });
+  const client = await rig(t, { qaSocket: host.file });
+  const keys = T.profileKeys(client.file), slot = 'ai:openai';
+  assert.equal(await keys.getSecret(slot), null);
+  host.store.set('openai', KEY);
+  const binding = { value: await keys.getSecret(slot) };
+  assert.ok(binding.value && !binding.value.includes(KEY));
+  assert.equal(await keys.getSecret(slot), binding.value);
+  const before = host.calls.length;
+  for (const q of [{ op: 'get', provider: 'openrouter' }, { op: 'clear', provider: 'openai' },
+    { op: 'set', provider: 'openai', key: KEY }, { op: 'send', provider: 'openai', path: '/', key: binding.value, body: '{}' }]) {
+    assert.ok((await host.call({ ...q, scope: 'qa-openai' })).error);
+  }
+  assert.ok((await host.call({ op: 'get', provider: 'openai' })).error);
+  assert.equal(host.calls.length, before);
+  const catalog = T.profileCatalog(client.file)('openai', binding);
+  input.write(`approve ${await challenge()} catalog\n`);
+  assert.deepEqual(await catalog, { models: [] });
+  let receipts = 0;
+  const submit = (body, signal) => T.profileSend(client.file)('openai', { body, path: '/v1/chat/completions', onSent: () => receipts++ }, binding, signal);
+  for (const invalid of ['', '{}', 'not JSON', reviewed.replace('false', 'true')]) assert.ok((await submit(invalid)).error);
+  const altered = submit(changed);
+  input.write(`approve ${await challenge()} send ${digest(reviewed)}\n`);
+  assert.ok((await altered).error);
+  const cancelled = submit(reviewed);
+  await challenge(); input.write('cancel\n');
+  assert.ok((await cancelled).error);
+  const controller = new AbortController(), disconnected = submit(reviewed, controller.signal);
+  const stale = await challenge(); controller.abort();
+  assert.ok((await disconnected).error);
+  input.write(`approve ${stale} send ${digest(reviewed)}\n`);
+  const first = submit(reviewed), line = `approve ${await challenge()} send ${digest(reviewed)}\n`;
+  assert.ok((await submit(reviewed)).error);
+  assert.equal(seen.length, 1);
+  input.write(line);
+  assert.deepEqual(await first, { status: 200, bodyText: '{}' });
+  const replay = submit(reviewed);
+  await challenge(); input.write(line);
+  assert.ok((await replay).error);
+  assert.equal(receipts, 1);
+  const echo = submit(changed);
+  input.write(`approve ${await challenge()} send ${digest(changed)}\n`);
+  assert.ok((await echo).error);
+  const rotated = submit(reviewed), id = await challenge();
+  host.store.set('openai', 'replacement');
+  input.write(`approve ${id} send ${digest(reviewed)}\n`);
+  assert.ok((await rotated).error);
+  assert.notEqual(await keys.getSecret(slot), binding.value);
+  assert.deepEqual(seen, Array(3).fill({ provider: 'openai', host: 'api.openai.com', value: KEY, qaPin }));
+  assert.deepEqual(client.calls, []);
+  for (const [args] of host.calls) assert.deepEqual(args, ['lookup', ...ATTR, 'provider', 'openai']);
+});
+
 test('credentials: fixed OpenAI attributes and key on stdin only', async t => {
   const r = await rig(t);
   assert.deepEqual(await r.call({ op: 'set', provider: 'openai', key: KEY }), { ok: true });
