@@ -969,7 +969,7 @@ else {
       : selected && keys(entry) === 2 && entry.op === 'omitted' ? entry.d : undefined);
     let assistantNote = omission(first);
     if (clarify || assistantNote && ops.length === 1) {
-      parentPort.postMessage({ ok: true, reply: clarify ? { clarify } : { omitted: assistantNote } });
+      parentPort.postMessage({ ok: true, reply: clarify ? { clarify } : { assistantNote } });
       return;
     }
     if (assistantNote) ops.shift();
@@ -983,7 +983,7 @@ else {
       ops = checkSelection(ops, selected, workerData, notes, assistantNote);
       omitted = [...notes].join('\n');
       if (!ops.length && (assistantNote || omitted)) {
-        parentPort.postMessage({ ok: true, reply: { omitted: [...new Set([assistantNote, ...notes])].filter(Boolean).join('\n') } });
+        parentPort.postMessage({ ok: true, reply: { ...(omitted && { omitted }), ...(assistantNote && { assistantNote }) } });
         return;
       }
     }

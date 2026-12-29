@@ -871,6 +871,27 @@ module.exports = test => {
         assert.ok(request.result.body.includes(history));
         if (await dlg.getByRole('heading', { name: 'Check before sending' }).isVisible()) await send.click();
       };
+      const noteOnly = 'Use the relationship editor for this change.';
+      const mixedNote = 'The relationship editor can help.\nNo edits were proposed.';
+      const noChangeParagraphs = async (text, note, ops = []) => {
+        await submit(text, [{ omitted: note }, ...ops], 'C4 — R3 verb phrases');
+        const reply = dlg.locator('.ai-answer').filter({ hasText: note.split('\n')[0] });
+        await reply.waitFor();
+        await until(page, () => !document.querySelector('#ai-chat textarea').readOnly);
+        assert.ok(await review.isHidden());
+        assert.deepStrictEqual(await snapshot(), before);
+        if (process.env.AI_SHOTS) await reply.screenshot({ path: `${process.env.AI_SHOTS}/${text.replaceAll(' ', '-')}-${width}.png` });
+        return reply.locator('p:not(.ai-no-review)').allInnerTexts();
+      };
+      const noteParagraphs = await noChangeParagraphs('Apply C5', noteOnly);
+      await ask('What changes do you recommend?', advice.replace('Which glossary definition should we use?', 'Add a glossary definition.'));
+      const mixedParagraphs = await noChangeParagraphs('Apply C4 and C5', mixedNote, [{ op: 'addEntity', n: 'Glossary', item: 'C5' }]);
+      assert.deepStrictEqual([noteParagraphs, mixedParagraphs], [
+        [`Assistant's note: ${noteOnly}`],
+        [`Assistant's note: ${mixedNote}`, 'Not included: C4 verb phrases for R3. Chat cannot edit verb phrases; use the relationship editor.',
+          'Not included: C5: name the structural change directly to review it.'],
+      ]);
+      await ask();
       const descs = [{ op: 'setEntityDesc', e: 'E1', d: 'A submitted sale.' },
         { op: 'setEntityDesc', e: 'E2', d: 'The order lifecycle stage.' }];
       const omitted = 'C4: R3 verb phrases (use the relationship editor).';
