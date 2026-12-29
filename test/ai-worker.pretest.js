@@ -433,7 +433,9 @@ test('a numbered blank build grounds compact advice and owner-qualified field re
   await assert.rejects(run(ops.filter(op => op.n !== 'Title')), /lacks a listed field/);
   const current = question.replace('ISBN, Title and Author on Book and ', '');
   const clarification = 'Include ISBN, Title and Author on Book.';
-  await assert.rejects(run(ops.filter(op => !['Title', 'Author'].includes(op.n)), current, clarification), /lacks a listed field/);
+  await assert.rejects(run(ops.filter(op => !['Title', 'Author'].includes(op.n)), current, clarification), /lacks a listed field\tBook\.Title$/);
+  await assert.rejects(run(ops.filter(op => op.n !== 'due_on'), current, clarification), /lacks a listed field\tLoan\.due_on$/);
+  await assert.rejects(run(ops, current, `${clarification} Include ${'x'.repeat(121)} on Book.`), { message: 'Proposal lacks a listed field' });
   assert.deepEqual((await run(ops, current, clarification)).model.e[0].a.map(a => a.n), ['id', 'ISBN', 'Title', 'Author']);
   await assert.rejects(run(ops.slice(0, -1)), /required relationship/);
 });

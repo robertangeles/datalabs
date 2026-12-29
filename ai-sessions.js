@@ -4,7 +4,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const { build, checkRequestBody } = require('./ai-payload.js');
 const { TARGETS, WIRES, profileBlocked } = require('./ai-providers.js');
 const { redactQuestion } = require('./ai-redact.js');
-const { propose, numberedBuild, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED, BUILD_CONFLICT, RENAME_CHOICE } = require('./ai-worker.js');
+const { propose, numberedBuild, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED, BUILD_CONFLICT, MISSING_FIELD, RENAME_CHOICE } = require('./ai-worker.js');
 const { HAS_DESCRIPTION } = require('./ai-invariant.js');
 const { forbiddenField } = require('./ai-proposal.js');
 
@@ -23,10 +23,11 @@ const WHY = {
   [UNSELECTED]: 'The reply changed more than you selected, so it was not opened for review. Your model has not changed. Ask again.',
   [BUILD_CONFLICT]: 'You selected a table you also asked to leave out. Your model has not changed. Use the latest advice labels or name the tables to build.',
 };
-// Only fixed templates and the worker's bounded name example reach the page, never internal paths or IDs.
+// Only fixed templates and the worker's bounded names reach the page, never internal paths or IDs.
 function why(message) {
   if (WHY[message]) return WHY[message];
   if (message.startsWith(`${UNSELECTED}\t`)) return `The reply also tried to change ${message.split('\t')[1]}, which you did not select, so nothing was opened for review. Your model has not changed. Name the tables and columns to change.`;
+  if (message.startsWith(`${MISSING_FIELD}\t`)) return `The reply is missing ${message.split('\t')[1]}, so nothing was opened for review. Your model has not changed. Ask again with that field.`;
   const choice = new RegExp(`^${RENAME_CHOICE} (C[1-9]\\d{0,5})(?:\\t([^\\t]+)\\t([^\\t]+))?$`).exec(message);
   if (choice) {
     const [, label, column, name] = choice;

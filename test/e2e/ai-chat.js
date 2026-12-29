@@ -1149,7 +1149,7 @@ module.exports = test => {
       await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
       assert.deepStrictEqual(await page.evaluate(() => [M.e.length, M.r.length, hi]), [0, 0, blank[1]]);
 
-      const library = 'C1: BOOK\n- book_id INTEGER pk\n- isbn TEXT nn\n- title TEXT\n- author TEXT\nC2: LOAN\n- loan_id INTEGER pk\n- loaned_on DATE nn\n- due_on DATE nn\n- returned_on DATE nullable\nC3: MEMBER';
+      const library = 'C1: BOOK\n- book_id INTEGER pk\n- isbn TEXT nn\n- title TEXT\n- author TEXT\nC2: LOAN\n- loan_id INTEGER pk\n- loaned_on DATE nn\n- due_on DATE nn\n- returned_on DATE nullable\nC3: MEMBER\n- member_private_on DATE';
       await page.evaluate(() => CMDS.askAssistant());
       await ask('Compare the library designs. Advice only.', `Review open — changes pending.\n${library}`);
       const prose = dlg.locator('.ai-answer').filter({ hasText: 'Review open — changes pending.' }).last();
@@ -1161,16 +1161,24 @@ module.exports = test => {
       await dlg.getByText('Is the due date independent?', { exact: true }).waitFor();
       const final = 'Due date is independent. Leave the open loan rule unenforced. Apply C1 and C2 only to the diagram now. No Member. No further questions. Show the changes for Review.';
       const dateFields = ['loaned_on', 'due_on', 'returned_on'].map(n => ({ op: 'addAttr', e: 'loan', t: 'DATE', ref: n, n, nn: n !== 'returned_on' }));
-      const clarified = [...buildProposal.slice(1).map(({ item, ...op }) => ({ ...op, ...(op.n && { n: op.n.toLowerCase() === 'borrower_details' ? 'borrower_name' : op.n.toLowerCase() }) })), ...dateFields];
+      const clarified = [...buildProposal.slice(1).map(({ item, ...op }) => op.op !== 'addAttr' ? op
+        : { ...op, n: op.n === 'borrower_details' ? 'borrower_name' : op.n.toLowerCase() }), ...dateFields];
       const libraryFile = path.join(ud, 'selected-library.erm');
       await stub(app, 'showSaveDialog', { canceled: false, filePath: libraryFile });
       assert.strictEqual(await page.evaluate(() => doSave()), true);
       const blankBytes = fs.readFileSync(libraryFile), clarifiedBefore = await snapshot();
-      await submit(final, clarified.filter(op => op.n !== 'title'), 'Use borrower_name text on Loan');
-      await dlg.getByRole('status').getByText('The proposed change was refused. Your model has not changed.').waitFor();
-      assert.ok(await review.isHidden()); assert.deepStrictEqual(await snapshot(), clarifiedBefore);
-      assert.strictEqual(await page.evaluate(() => doSave()), true);
-      assert.deepStrictEqual(fs.readFileSync(libraryFile), blankBytes);
+      const undoBefore = await page.evaluate(() => hist.slice());
+      for (const [column, qualified] of [['title', 'Book.title'], ['due_on', 'Loan.due_on']]) {
+        await submit(final, clarified.filter(op => op.n !== column), 'Use borrower_name text on Loan');
+        const refusal = dlg.getByRole('status').filter({ hasText: 'Your model has not changed.' });
+        await refusal.waitFor({ timeout: 5000 });
+        assert.strictEqual(await refusal.innerText(), `The reply is missing ${qualified}, so nothing was opened for review. Your model has not changed. Ask again with that field.`);
+        if (process.env.AI_SHOTS) await refusal.screenshot({ path: `${process.env.AI_SHOTS}/library-missing-${column}-${width}.png` });
+        assert.ok(await review.isHidden()); assert.deepStrictEqual(await snapshot(), clarifiedBefore);
+        assert.deepStrictEqual(await page.evaluate(() => hist.slice()), undoBefore);
+        assert.strictEqual(await page.evaluate(() => doSave()), true);
+        assert.deepStrictEqual(fs.readFileSync(libraryFile), blankBytes);
+      }
       await submit(final, clarified, 'Use borrower_name text on Loan');
       await accept.waitFor();
       assert.ok(await review.getByText('Add attribute borrower_name', { exact: false }).count());
