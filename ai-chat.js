@@ -465,18 +465,18 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const youSaid = text => el('p', {}, el('b', { textContent: 'You: ' }), text);
 
   // The review is the only way in: Accept claims main's copy once, and installs it only over the unchanged model.
-  function propose({ proposalId, groups, warning, omitted, trace }) {
+  function propose({ proposalId, groups, warning, omitted, assistantNote, trace }) {
     const posted = keep();
     const focused = dlg.contains(document.activeElement);
     show('idle', warning);
     if (focused) question.focus();
-    if (!groups.some(g => g.rows.length)) { restore(posted); return show('idle', omitted || 'The assistant proposed no changes. Treat that fix as advice only.'); }
+    if (!groups.some(g => g.rows.length)) { restore(posted); return show('idle', [assistantNote, omitted].filter(Boolean).join(' ') || 'The assistant proposed no changes. Treat that fix as advice only.'); }
     // The request and what became of it stay readable in the conversation.
     const outcome = el('p', { textContent: 'Proposed changes: waiting for your review.' }), chat = chats.get(doc);
     chat.append(outcome);
     posted.node.scrollIntoView({ block: 'start' });
     const before = base;
-    openReview({ target: doc, before, model: () => JSON.parse(before), proposalId, groups, omitted, trace, provider: provider.selectedOptions[0].textContent },
+    openReview({ target: doc, before, model: () => JSON.parse(before), proposalId, groups, omitted, assistantNote, trace, provider: provider.selectedOptions[0].textContent },
       (text, ok) => {
         // The status line says why; the conversation keeps the short record.
         outcome.textContent = `Proposed changes: ${ok ? 'applied' : text.startsWith('Rejected') ? 'rejected' : 'not applied'}.`;
@@ -492,9 +492,9 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (said.textContent.startsWith(applied)) said.textContent = said.textContent.slice(applied.length).trimStart();
   };
   // say(text, ok) reports the outcome; model() is what main compares with the model it checked.
-  function openReview({ target, before, model, proposalId, groups, provider, omitted, trace }, say) {
+  function openReview({ target, before, model, proposalId, groups, provider, omitted, assistantNote, trace }, say) {
     const fresh = () => curDoc === target && VIEW === 'logical' && snap() === before;
-    openAiReviewDialog(document.body, { groups, provider, omitted, trace, sourceText: spec?.text }, {
+    openAiReviewDialog(document.body, { groups, provider, omitted, assistantNote, trace, sourceText: spec?.text }, {
       onReject: async () => {
         const said = 'Rejected. Your model has not changed.';
         say(said);

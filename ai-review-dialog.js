@@ -1,5 +1,5 @@
 // The review of a proposed change: draws main's diff rows as text. No claim, model change or undo here; ai-chat.js does those.
-globalThis.openAiReviewDialog = function (host, { groups, provider, omitted, trace, sourceText }, { onAccept, onReject }) {
+globalThis.openAiReviewDialog = function (host, { groups, provider, omitted, assistantNote, trace, sourceText }, { onAccept, onReject }) {
   const doc = host.ownerDocument;
   const add = (parent, tag, text = '', className = '') => {
     const node = doc.createElement(tag);
@@ -51,6 +51,7 @@ globalThis.openAiReviewDialog = function (host, { groups, provider, omitted, tra
   add(diff, 'p', source);
   if (trace) diff.append(globalThis.openAiReviewDialog.reasons(trace, sourceText));
   if (omitted) add(diff, 'p', `Not included: ${value(omitted, true)}`, 'ai-omissions');
+  if (assistantNote) add(diff, 'p', `Assistant's note: ${value(assistantNote, true)}`, 'ai-note');
   for (const [i, { risk, label, rows }] of rowsByRisk.entries()) {
     if (!rows.length) continue;
     const fold = button(add(diff, 'h4'), `${label} (${rows.length})`);

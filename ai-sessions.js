@@ -92,14 +92,15 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
     let result;
     try { result = await propose({ ...job, text, lines, allowNotes: !!provider }, signal); } catch (e) { return { error: signal.aborted ? 'Cancelled.' : why(e.message) }; }
     if (signal.aborted) return { error: 'Cancelled.' };
-    const { model, groups, counts, clarify, omitted } = result;
+    const { model, groups, counts, clarify, omitted, assistantNote } = result;
     if (result.trace && !model) return { trace: result.trace };
     if (clarify || !model) return clarify ? { clarify } : { omitted };
     const proposalId = randomUUID();
     s.proposal = { proposalId, previewId, who, modelHash, model, live, job };
     const logged = await log({ event: 'proposal', req: previewId, ...who,
       changes: { add: counts.Additions, modify: counts.Changes + counts.Descriptions, rename: counts.Renames, delete: counts.Deletions } });
-    return signal.aborted ? { error: 'Cancelled.' } : { proposalId, groups, counts, ...(result.trace && { trace: result.trace }), ...(omitted && { omitted }), ...(!logged && { warning: AUDIT_WARNING }) };
+    return signal.aborted ? { error: 'Cancelled.' } : { proposalId, groups, counts, ...(result.trace && { trace: result.trace }),
+      ...(omitted && { omitted }), ...(assistantNote && { assistantNote }), ...(!logged && { warning: AUDIT_WARNING }) };
   }
   function cancel(docId) {
     admission.invalidate(docId);

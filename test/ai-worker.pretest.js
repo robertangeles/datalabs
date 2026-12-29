@@ -49,7 +49,7 @@ test('provider clarification never builds a candidate or mixes with operations',
   await assert.rejects(run([{ clarify }, rename]), /unknown operation/);
   await assert.rejects(run([{ clarify }], false), /unknown operation/);
   const proposal = await run([{ omitted: 'Selecting the physical schema is not supported.' }, rename]);
-  assert.equal(proposal.omitted, 'Selecting the physical schema is not supported.');
+  assert.equal(proposal.assistantNote, 'Selecting the physical schema is not supported.');
   assert.equal(proposal.model.e[0].n, 'Changed');
 });
 
@@ -60,7 +60,7 @@ test('wrapped provider operations still honor numbered selection and omissions',
   const rename = { op: 'renameEntity', e: 'E1', n: 'Changed', item: 'C1' };
   const run = operations => propose({ ...job, text: JSON.stringify({ operations }) });
   const result = await run([{ omitted }, rename]);
-  assert.equal(result.omitted, omitted);
+  assert.equal(result.assistantNote, omitted);
   assert.equal(result.model.e[0].n, 'Changed');
   assert.equal(result.model.e[0].pn, 'Source');
   await assert.rejects(run([{ ...rename, item: 'C3' }]), /unselected recommendation/);
@@ -184,7 +184,7 @@ test('Local, OpenAI JSON mode and OpenRouter apply the same selection constraint
     };
     const accepted = await run([omitted, rename], `${latestAdvice}\nC4: R1 verb phrases`);
     assert.deepEqual(accepted.model.e[0].a[0], { ...job.baseModel.e[0].a[0], pn: 'Key', n: rename.n }, provider);
-    assert.equal(accepted.omitted, omitted.omitted);
+    assert.equal(accepted.assistantNote, omitted.omitted);
     for (const extra of [{ ...rename, n: 'Parcel Ref' }, { op: 'renameEntity', e: 'E1', n: 'Member', item: 'C2' }]) {
       await assert.rejects(run([omitted, rename, extra]), /unselected/);
     }
@@ -382,7 +382,7 @@ test('numbered advice accepts a separate logical name and only the exact trailin
   await assert.rejects(run(JSON.stringify(ops.map(op => op.item === 'C3' ? { ...op, d: 'Unrelated text.' } : op)),
     { latestAdvice: reflowed }), /unselected/);
   const note = { omitted: 'C4: R3 verb phrases must be set in the relationship editor.' };
-  assert.equal((await run(JSON.stringify([...ops, note]), { latestAdvice: reflowed })).omitted, note.omitted);
+  assert.equal((await run(JSON.stringify([...ops, note]), { latestAdvice: reflowed })).assistantNote, note.omitted);
   await assert.rejects(run(JSON.stringify([note, ...ops, note])), /unselected/);
   await assert.rejects(run(JSON.stringify([...ops, { ...note, n: 'Unexpected' }])), /unselected/);
   for (const competing of ['“Legacy Code” or “External Code”.', '“Legacy Code”\n“External Code”', '“Legacy Code”\n\n“External Code”']) {
@@ -494,11 +494,11 @@ test('a numbered build adds only selected tables, grounded columns and the direc
     await assert.rejects(runTyped('TEXT'), /unselected/);
   }
   const omission = { op: 'omitted', d: 'Alternate keys cannot be set here.' };
-  assert.equal((await fromDisplay([omission, ...complete])).omitted, omission.d);
+  assert.equal((await fromDisplay([omission, ...complete])).assistantNote, omission.d);
   for (const invalid of [{ op: 'omitted' }, { ...omission, item: 'C3' }, { ...omission, d: '' }, { ...omission, d: 'x'.repeat(1001) }]) {
     await assert.rejects(fromDisplay([invalid, ...complete]), /unselected/);
   }
-  assert.equal((await fromDisplay([...complete, omission])).omitted, omission.d);
+  assert.equal((await fromDisplay([...complete, omission])).assistantNote, omission.d);
   const array = JSON.stringify(complete);
   await assert.rejects(propose({ ...displayedJob, text: `${array}\n\n${array}` }), /not JSON/);
   await assert.rejects(fromDisplay(complete.filter(op => op.n !== 'Title')), /lacks a listed field/);
