@@ -11,6 +11,7 @@ const answer = text => JSON.stringify({ choices: [{ message: { content: text } }
 const table = (id, extra) => ({ id, n: `Table_${id}`, a: [{ id: `${id}_c`, n: `col_${id}`, pk: true }], ...extra });
 const M = () => ({ name: 'Shop', r: [], e: [table('t1'), table('t2'), table('h', { sec: { cls: 'restricted' } })] });
 const ask = extra => ({ model: M(), provider: 'openai', modelName: 'synthetic-model', mode: 'ask', question: 'First question', ...extra });
+const alternate = { provider: 'openrouter', modelName: 'fixture/synthetic-model' };
 
 function rig({ send, appendOk = () => true, writer, confirmSend = async () => true } = {}) {
   const r = { dials: [], rows: [], replies: [] };
@@ -35,6 +36,31 @@ test('the preview is the sent body, and the send row carries the counts', async 
   const { doc, n_sent, n_excluded, n_unclassified, n_overridden, turns, sw } = r.rows[0];
   assert.deepEqual({ doc, n_sent, n_excluded, n_unclassified, n_overridden, turns, sw }, { doc: '/tmp/shop.dl', n_sent: 2, n_excluded: 1,
     n_unclassified: 2, n_overridden: 0, turns: 0, sw: { text: false, imported_text: false, literals_masked: true } });
+});
+
+test('a numbered blank build sends only the latest advice turn and preserves the approved bytes', async () => {
+  const r = rig(), model = { name: 'Blank', e: [], r: [] };
+  const earlier = 'Should I use a ledger or two tables?';
+  r.replies.push(answer('The superseded ledger has borrower_phone.'), answer('C1: BOOK\nC2: LOAN'));
+  await r.turn({ model, question: earlier });
+  await r.turn({ model, question: 'Please refine the two-table option.' });
+  const request = { model, namespace: 'logical', mode: 'propose', question: 'Build C1 and C2 only.' };
+  r.replies.push(answer('[{"clarify":"What is the key?"}]'));
+  const { p, out } = await r.turn(request);
+  assert.equal(out.clarify, 'What is the key?');
+  assert.equal(r.dials.at(-1), p.body);
+  assert.match(p.body, /Please refine the two-table option/);
+  assert.match(p.body, /C1: BOOK/);
+  assert.match(p.body, /Stop after the closing bracket\. Do not repeat the array or echo the request\./);
+  assert.doesNotMatch(p.body, /superseded ledger|borrower_phone/);
+  assert.equal(r.rows.findLast(row => row.event === 'send').turns, 1);
+  assert.equal((await r.api.acknowledge('doc', p.previewId)).ok, true);
+  const follow = await r.api.preview('doc', ask({ ...request, question: 'Keep it simple. Apply C1 and C2 only.' }));
+  assert.match(follow.body, /What is the key/);
+  assert.doesNotMatch(follow.body, /superseded ledger|borrower_phone/);
+  const control = await r.api.preview('doc', ask({ model, question: 'What about the ledger?' }));
+  assert.match(control.body, /superseded ledger/);
+  assert.doesNotMatch(control.body, /What is the key/);
 });
 
 test('DR-13: shipped examples pass default sharing; sensitive typed descriptions stop sharing', async t => {
@@ -125,7 +151,7 @@ test('a key typed into a question is masked in the preview, sent bytes, history 
   assert.equal(next.warning, undefined);
   assert.ok(!JSON.stringify([p, out, next, r.dials, r.rows]).includes(secret));
   const both = rig({ appendOk: row => row.event !== 'history_dropped' }); await both.turn();
-  assert.match((await both.api.preview('doc', ask({ provider: 'xai', question: secret }))).warning, /masked\. The AI log could not be updated/);
+  assert.match((await both.api.preview('doc', ask({ ...alternate, question: secret }))).warning, /masked\. The AI log could not be updated/);
 });
 
 test('overrideIds and policy switches in a request are ignored; excluded names in a question are refused', async () => {
@@ -166,7 +192,7 @@ test('DR-15: narrowing drops history once, before any new send; widening or a ne
 });
 
 test('DR-15: a new exclusion, another provider and switching off each drop history', async () => {
-  for (const [extra, reason] of [[{ excludedIds: new Set(['t1']) }, 'excluded_changed'], [{ provider: 'xai' }, 'provider_changed']]) {
+  for (const [extra, reason] of [[{ excludedIds: new Set(['t1']) }, 'excluded_changed'], [alternate, 'provider_changed']]) {
     const r = rig(); await r.turn();
     const p = await r.api.preview('doc', ask({ question: 'Next', ...extra }));
     assert.equal(p.historyDropped, reason); assert.doesNotMatch(p.body, /First question/);
@@ -251,7 +277,9 @@ test('the real audit writer accepts every row and stores no text or path', { ski
   const userData = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'ses-')); t.after(() => fs.rmSync(userData, { recursive: true, force: true }));
   const r = rig({ writer: createAudit({ userData, salt: Buffer.alloc(32) }) });
   assert.equal((await r.turn()).out.warning, undefined);
-  assert.equal((await r.api.preview('doc', ask({ provider: 'xai' }))).warning, undefined);
+  const next = await r.api.preview('doc', ask(alternate));
+  assert.ok(next.previewId);
+  assert.equal(next.warning, undefined);
   const log = fs.readFileSync(path.join(userData, 'ai-audit.jsonl'), 'utf8');
   assert.deepEqual(log.trim().split('\n').map(x => JSON.parse(x).event), ['send', 'answer', 'history_dropped']);
   assert.doesNotMatch(log, /shop|Table_|question|First/i);
@@ -474,7 +502,9 @@ test('one-step send is approved only for the destination and objects last sent',
   }
   assert.equal(await approved({ model: add('t3') }), false); // new content
   assert.equal(await approved({ modelName: 'other-model' }), false);
-  assert.equal(await approved({ provider: 'anthropic' }), false);
+  const changedProvider = await r.api.preview('doc', ask({ provider: 'openrouter' }));
+  assert.ok(changedProvider.previewId);
+  assert.equal(changedProvider.approved, false);
   await r.turn(local());
   assert.equal(await approved({ descriptions: true }), false);
   assert.equal(await approved({ mode: 'propose', namespace: 'logical' }), false); // first change request

@@ -812,7 +812,7 @@ module.exports = test => {
       await page.evaluate(async () => {
         await api.ai.enable(); await api.ai.acceptTerms('local');
         M.e.push({ id: 't1', n: 'Sales Order', a: [{ id: 'c1', n: 'order_id', t: 'INT', pk: true },
-          { id: 'c2', n: 'ghost_id', t: 'BIGINT' }], x: 40, y: 40 },
+          { id: 'c2', n: 'ghost_id', t: 'BIGINT', nn: true }], ak: [{ id: 'uk', n: 'uk_sales_ghost', cols: ['c2'] }], x: 40, y: 40 },
         { id: 't2', n: 'Order Status', a: [{ id: 'c3', n: 'status_id', t: 'INT', pk: true },
           { id: 'c4', n: 'ghost_id', t: 'INT' }], x: 300, y: 40 });
         M.r.push({ id: 'r3', no: 3, p: 't2', c: 't1', card: '1:N', opt: true, vp: 'classifies', vc: 'has' });
@@ -824,10 +824,28 @@ module.exports = test => {
       const send = dlg.getByRole('button', { name: 'Send', exact: true });
       const review = page.locator('#ai-review'), accept = review.getByRole('button', { name: 'Accept all (one undo step)' });
       const snapshot = () => page.evaluate(() => [snap(), hi]);
+      const salesFile = path.join(ud, 'selected-sales.erm');
+      const saveSales = async () => {
+        await stub(app, 'showSaveDialog', { canceled: false, filePath: salesFile });
+        assert.strictEqual(await page.evaluate(() => doSave()), true);
+        await until(page, f => cur === f && !dirty, salesFile);
+        return fs.readFileSync(salesFile);
+      };
+      const savedBefore = await saveSales();
       const before = await snapshot();
-      const advice = '- C1: Describe Sales Order as a submitted sale.\n- C2: Rename Sales Order.ghost_id logically to Ghost Order Marker.\n- C3: Describe Order Status as the order lifecycle stage.\n- C4: Update R3 verb phrases.\n- C5: Which glossary definition should we use?\n- Alternative to C2: Create a Ghost entity instead.\nTo review selected edits, say Apply C1 or C3.';
+      const reopenSales = async (name, expected) => {
+        const reopen = path.join(ud, `${name}.erm`);
+        fs.copyFileSync(salesFile, reopen);
+        await stub(app, 'showOpenDialog', { canceled: false, filePaths: [reopen] });
+        await page.evaluate(() => doOpen());
+        await until(page, file => cur === file, reopen);
+        assert.deepStrictEqual(await page.evaluate(() => [M.e, M.r]), [expected.e, expected.r]);
+        await page.evaluate(() => closeDocs([curDoc]));
+        await until(page, file => cur === file, salesFile);
+      };
+      const advice = '**C1 — Sales Order, description:**\n"A submitted sale."\n**C2 — Sales Order.ghost_id, logical rename**\n“Ghost Order Marker” (physical name unchanged). If this is external, use “External Marker” instead.\n**C3 — Order Status, definition:**\n"The order lifecycle stage."\n**C4 — R3 verb phrases:** places / is placed by.\n- C5: Which glossary definition should we use?\n- Alternative to C2: Create a Ghost entity instead.\nTo review selected edits, say Apply C1 or C3.';
       const ask = async (text = 'How should I improve the model?', reply = advice) => {
-        const replies = dlg.locator('.ai-answer').getByText(reply.split('\n').at(-1), { exact: false });
+        const replies = dlg.locator('.ai-answer').getByText(reply.split('\n').at(-1).replace(/^[-*]\s+/, ''), { exact: false });
         const next = replies.nth(await replies.count()), card = dlg.getByRole('heading', { name: 'Check before sending' });
         fake.script(answer(reply)); await question.fill(text); await question.press('Enter');
         await card.and(dlg.locator(':visible')).or(next).first().waitFor();
@@ -845,18 +863,18 @@ module.exports = test => {
       await ask();
       assert.strictEqual((await preview()).request.mode, 'ask');
       assert.deepStrictEqual(await snapshot(), before);
-      const submit = async (text, response) => {
+      const submit = async (text, response, history = 'C5: Which glossary definition') => {
         fake.script(answer(JSON.stringify(response))); await question.fill(text); await question.press('Enter');
         const request = await preview();
         assert.strictEqual(request.request.mode, 'propose', text);
-        assert.ok(request.result.body.includes('C5: Which glossary definition'));
+        assert.ok(request.result.body.includes(history));
         if (await dlg.getByRole('heading', { name: 'Check before sending' }).isVisible()) await send.click();
       };
       const descs = [{ op: 'setEntityDesc', e: 'E1', d: 'A submitted sale.' },
         { op: 'setEntityDesc', e: 'E2', d: 'The order lifecycle stage.' }];
       const omitted = 'C4: R3 verb phrases (use the relationship editor).';
       const selected = [{ ...descs[0], item: 'C1' }, { ...descs[1], item: 'C3' }, { op: 'renameAttr', a: 'E1.2', n: 'Ghost Order Marker', item: 'C2' }];
-      await submit('Apply C1–C4', [{ omitted }, ...selected]);
+      await submit('Apply C1 to C4. Keep physical names and keys unchanged.', [{ omitted }, ...selected]);
       await accept.waitFor(); await review.getByText(`Not included: ${omitted}`).waitFor();
       assert.deepStrictEqual(await snapshot(), before);
       await accept.click(); await dlg.getByText('Proposed changes: applied.').waitFor();
@@ -865,22 +883,163 @@ module.exports = test => {
       Object.assign(expected.e[0].a[1], { n: 'Ghost Order Marker', pn: 'ghost_id' });
       assert.deepStrictEqual(JSON.parse(after), expected);
       assert.strictEqual(history, before[1] + 1);
+      const saved = JSON.parse(await saveSales());
+      assert.deepStrictEqual(saved.e, expected.e);
+      assert.deepStrictEqual(saved.r, expected.r);
       await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+      assert.deepStrictEqual(await snapshot(), before);
+      assert.deepStrictEqual(await saveSales(), savedBefore);
+
+      const replaceRename = text => advice.replace(/^\*\*C2[^\n]*\n“Ghost Order Marker”.*$/m, text);
+      const heading = 'C2: Sales Order.ghost_id, logical rename';
+      const alternative = 'External Marker';
+      const proposed = `${heading} → Proposed logical name: *Ghost Order Marker* (physical name unchanged).`;
+      await ask('What changes do you recommend?', replaceRename(`${proposed}\nAssumption: this identifies an external order. If it is a legacy duplicate, name it “Legacy Order Id” instead.`));
+      await submit('Apply C1 to C4. Keep physical names and keys unchanged.', selected);
+      await accept.waitFor();
+      const held = await review.locator('.ai-omissions').textContent();
+      assert.match(held, /C4 verb phrases for R3[^\n]*\nC2 offers more than one name.*Legacy Order Id/);
+      if (process.env.AI_SHOTS) await review.screenshot({ path: `${process.env.AI_SHOTS}/sales-review-${width}.png` });
+      assert.deepStrictEqual(await snapshot(), before);
+      await review.getByRole('button', { name: 'Reject', exact: true }).click();
+      assert.deepStrictEqual(await saveSales(), savedBefore);
+      const choices = [
+        `${heading}\n“Ghost Order Marker” (physical name unchanged) or “${alternative}”.`,
+        `${heading}\n“Ghost Order Marker”\nor “${alternative}”.`,
+        `${heading}\n“Ghost Order Marker” (or “${alternative}”).`,
+        `${heading}\n“Ghost Order Marker” — or “${alternative}”.`,
+        `${heading}\n“Ghost Order Marker” **or** “${alternative}”.`,
+        `${heading}\n“Ghost Order Marker”\n(physical name unchanged) or “${alternative}”.`,
+        `${proposed}\n- **Or** *${alternative}*.`,
+        `${heading}\nSuggested logical name: Ghost Order Marker, **or** “${alternative}”.`,
+        `${heading}\n“Ghost Order Marker” (recommended, or “${alternative}”).`,
+        `${heading}\n“Ghost Order Marker” and/or “${alternative}”.`,
+        `${heading}\n“Ghost Order Marker” _or_ “${alternative}”.`,
+        `${heading}\nSuggested logical name: “Ghost Order Marker” (recommended).\n- Alternative name: “${alternative}”.`,
+        ...['Option B: rename to', 'Second choice:'].map(label =>
+          `${heading}\nSuggested logical name: “Ghost Order Marker” (recommended).\n- ${label} “${alternative}”.`),
+        `${heading}\nSuggested logical name: “Ghost Order Marker”\n- Physical name: \`ghost_id\`\n- Or “${alternative}”.`,
+        ...['and', '*and*', '***or***', '*and*/*or*'].map(joiner => `${heading}\n“Ghost Order Marker” ${joiner} “${alternative}”.`),
+        `${heading}\nSuggested logical name: Ghost Order Marker (recommended or ${alternative}).`,
+        `${heading}\n“Ghost Order Marker”, or keep the current name.`,
+      ];
+      for (const choice of choices) {
+        const example = /recommended or|keep the current name/.test(choice) ? '.' : ', for example: Rename ghost_id to External Marker.';
+        const notices = dlg.getByText(`C2 offers more than one name, so nothing was opened for review. Your model has not changed. Say which name to use${example}`, { exact: true });
+        for (const n of [selected[2].n, alternative]) {
+          await ask('What changes do you recommend?', replaceRename(choice));
+          const next = notices.nth(await notices.count());
+          await submit('Apply C2 only', [{ ...selected[2], n }]);
+          await next.or(accept).first().waitFor({ timeout: 4000 }).catch(error => {
+            throw new Error(`${choice} (${n}): ${error.message}`);
+          });
+          assert.ok(await review.isHidden(), `${choice} (${n})`);
+          await next.waitFor({ timeout: 3000 });
+          assert.deepStrictEqual(await snapshot(), before);
+          assert.deepStrictEqual(fs.readFileSync(salesFile), savedBefore);
+        }
+        assert.deepStrictEqual(await saveSales(), savedBefore);
+      }
+
+      for (const single of [`${heading}\n“Ghost Order Marker”.`, `${heading}\n**Ghost Order Marker**.`,
+        '**C2 — Logical rename of Sales Order.ghost_id:** logical name "Ghost Order Marker", physical name unchanged.',
+        `${heading}\nSuggested logical name: *Ghost Order Marker*.`, proposed]) {
+        await ask('What changes do you recommend?', replaceRename(single));
+        await submit('Apply C2 only', [selected[2]]);
+        await accept.waitFor({ timeout: 5000 }).catch(async error => {
+          throw new Error(`${single}: ${(await dlg.innerText()).slice(-500)}`, { cause: error });
+        });
+        assert.deepStrictEqual(await snapshot(), before);
+        if (single === proposed) {
+          await accept.click();
+          await until(page, () => M.e[0].a[1].n === 'Ghost Order Marker');
+          const renamed = JSON.parse(before[0]);
+          Object.assign(renamed.e[0].a[1], { n: 'Ghost Order Marker', pn: 'ghost_id' });
+          assert.deepStrictEqual(JSON.parse((await snapshot())[0]), renamed);
+          assert.deepStrictEqual(JSON.parse(await saveSales()).e, renamed.e);
+          await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+          assert.deepStrictEqual(await saveSales(), savedBefore);
+        } else {
+          await page.keyboard.press('Escape'); await review.waitFor({ state: 'detached' });
+        }
+        assert.deepStrictEqual(await snapshot(), before);
+      }
+
+      const trailing = ['Alternatively, I can draft descriptions.', '**Choose one:**\n- Draft descriptions.\n- Explain indexes.'];
+      for (const [i, tail] of trailing.entries()) {
+        await ask('What changes do you recommend?', `${proposed}\n\n${tail}`);
+        await submit('Apply C2 only', [selected[2]], tail.split('\n').at(-1));
+        await accept.waitFor({ timeout: 5000 });
+        assert.deepStrictEqual(await snapshot(), before);
+        await accept.click();
+        await until(page, () => M.e[0].a[1].n === 'Ghost Order Marker');
+        const renamed = JSON.parse(before[0]);
+        Object.assign(renamed.e[0].a[1], { n: 'Ghost Order Marker', pn: 'ghost_id' });
+        const [current, step] = await snapshot();
+        assert.deepStrictEqual(JSON.parse(current), renamed);
+        assert.equal(step, before[1] + 1);
+        assert.deepStrictEqual(JSON.parse(await saveSales()), { ...JSON.parse(savedBefore), e: renamed.e });
+        await reopenSales(`selected-rename-${i}`, renamed);
+        await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+        assert.deepStrictEqual(await snapshot(), before);
+        assert.deepStrictEqual(await saveSales(), savedBefore);
+        await page.evaluate(() => CMDS.askAssistant());
+      }
+
+      for (const wording of ['Verb phrases on R3', 'Verb-phrases on R3', 'R3: vp: places, vc: is placed by']) {
+        await ask('What changes do you recommend?', advice.replace('R3 verb phrases', wording));
+        await submit('Apply C1 and C4', [selected[0]]);
+        await accept.waitFor();
+        await review.getByText('Not included: C4 verb phrases for R3. Chat cannot edit verb phrases; use the relationship editor.', { exact: true }).waitFor({ timeout: 3000 });
+        assert.deepStrictEqual(await snapshot(), before);
+        await accept.click(); await review.waitFor({ state: 'detached' });
+        await until(page, () => M.e[0].d === 'A submitted sale.');
+        const expected = JSON.parse(before[0]);
+        expected.e[0].d = selected[0].d;
+        assert.deepStrictEqual(JSON.parse((await snapshot())[0]), expected);
+        assert.deepStrictEqual(JSON.parse(await saveSales()).r, expected.r);
+        await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+        assert.deepStrictEqual(await snapshot(), before);
+        assert.deepStrictEqual(await saveSales(), savedBefore);
+      }
+      await ask('What other changes do you recommend?', advice.replace('**C1 —', '**C9 —'));
+      await submit('Apply C1 only', [selected[0]]);
+      await dlg.getByText('Could not match C1 to the advice, so nothing was opened for review. Your model has not changed. Say which table or column to change, and how.', { exact: true }).waitFor({ timeout: 3000 });
+      assert.ok(await review.isHidden());
       assert.deepStrictEqual(await snapshot(), before);
 
       await ask();
+      const refine = 'Change of plan. Keep ghost_id unchanged. Apply only C3 to Order Status. Leave everything else alone.';
+      await submit(refine, [descs[1], { op: 'renameAttr', a: 'E1.2', n: selected[2].n }]);
+      await dlg.getByText('The reply changed more than you selected', { exact: false }).waitFor({ timeout: 3000 });
+      assert.ok(await review.isHidden());
+      assert.deepStrictEqual(await snapshot(), before);
+      await submit(refine, [descs[1]]);
+      await accept.waitFor(); await review.getByText(descs[1].d).waitFor();
+      await page.keyboard.press('Escape'); await review.waitFor({ state: 'detached' });
+      assert.deepStrictEqual(await snapshot(), before);
+      await ask();
+      await submit('Apply only C1, the Sales Order description. Do not make any other changes.', [selected[0]]);
+      await accept.waitFor(); await page.keyboard.press('Escape'); await review.waitFor({ state: 'detached' });
+      fake.script(answer(JSON.stringify([{ ...descs[0], d: 'Orders recorded at checkout' }])));
+      await question.fill('Set the Sales Order table description to "Orders recorded at checkout".'); await question.press('Enter');
+      assert.strictEqual((await preview()).request.mode, 'propose');
+      await accept.waitFor(); await review.getByText('Orders recorded at checkout').waitFor();
+      await page.keyboard.press('Escape'); await review.waitFor({ state: 'detached' });
+      await ask();
       await submit('Apply C1 only', [{ ...descs[1], item: 'C3' }]);
-      await dlg.getByText('Proposal includes an item you did not select.', { exact: false }).waitFor();
+      const beyond = dlg.getByText('The reply changed more than you selected', { exact: false });
+      await beyond.waitFor();
       assert.ok(await review.isHidden());
       assert.deepStrictEqual(await snapshot(), before);
       await submit('Apply C1 only', [{ ...selected[2], item: 'C1' }]);
-      await dlg.getByText('Proposal includes an item you did not select.', { exact: false }).waitFor({ timeout: 3000 });
+      await beyond.waitFor({ timeout: 3000 });
       assert.ok(await review.isHidden());
       await submit('Apply C2', [{ ...selected[2], a: 'E2.2' }]);
-      await dlg.getByText('Proposal includes an item you did not select.', { exact: false }).waitFor({ timeout: 3000 });
+      await beyond.waitFor({ timeout: 3000 });
       assert.ok(await review.isHidden());
       await submit('Apply 1 and 3', selected.slice(0, 2));
-      await accept.waitFor(); await page.keyboard.press('Escape'); await dlg.getByText('Proposed changes: rejected.').waitFor();
+      await accept.waitFor(); await page.keyboard.press('Escape'); await dlg.getByText('Proposed changes: rejected.').last().waitFor();
       assert.deepStrictEqual(await snapshot(), before);
       await ask();
       const unresolved = `${omitted} C5: glossary definition is undecided. C2 or a new Ghost entity: choose one.`;
@@ -909,6 +1068,211 @@ module.exports = test => {
       await dlg.getByText('Which recommendation should I apply?', { exact: false }).waitFor();
       assert.strictEqual(fake.count, count);
       assert.deepStrictEqual(await snapshot(), before);
+
+      const columns = 'C1: Add nullable order_date DATE to Sales Order.\nC2: Add nullable status VARCHAR(20) to Sales Order.';
+      const dateColumn = { op: 'addAttr', e: 'E1', ref: 'd', n: 'order_date', t: 'DATE', nn: false };
+      const statusColumn = { ...dateColumn, ref: 's', n: 'status', t: 'VARCHAR(20)' };
+      for (const [one, two] of [[{ ...dateColumn, item: 'C1' }, { ...statusColumn, item: 'C2' }], [dateColumn, statusColumn]]) {
+        await ask('What changes do you recommend?', one.item ? columns : columns.replace('nullable order_date DATE', 'order_date (DATE, nullable)'));
+        const refusal = beyond.nth(await beyond.count());
+        await submit('Apply C1 only.', [one, two], 'C2: Add nullable status VARCHAR(20) to Sales Order.');
+        await refusal.or(accept).first().waitFor();
+        assert.ok(await review.isHidden());
+        assert.deepStrictEqual(await snapshot(), before);
+        assert.deepStrictEqual(await saveSales(), savedBefore);
+
+        const applied = dlg.getByText('Proposed changes: applied.');
+        const nextApplied = applied.nth(await applied.count());
+        await submit('Apply C1 only.', [one], 'C2: Add nullable status VARCHAR(20) to Sales Order.');
+        await accept.waitFor({ timeout: 5000 });
+        const row = review.getByRole('row', { name: /Add attribute order_date/ });
+        assert.match(await row.innerText(), /type: DATE\s+primary key: false\s+not null: false/);
+        assert.equal(await review.locator('tr.lvl3').count(), 1);
+        assert.deepStrictEqual(await snapshot(), before);
+        await accept.click(); await nextApplied.waitFor();
+        const [current, step] = await snapshot(), actual = JSON.parse(current);
+        const column = actual.e[0].a.splice(actual.e[0].a.findIndex(a => a.n === 'order_date'), 1)[0];
+        const { id, ...fields } = column;
+        assert.ok(id); assert.deepStrictEqual(fields, { n: 'order_date', t: 'DATE', pk: false, nn: false });
+        assert.deepStrictEqual(actual, JSON.parse(before[0]));
+        assert.equal(step, before[1] + 1);
+        const onDisk = await saveSales(), savedColumn = JSON.parse(onDisk);
+        const acceptedModel = JSON.parse(current);
+        assert.deepStrictEqual(savedColumn, { ...JSON.parse(savedBefore), e: acceptedModel.e });
+        await reopenSales(`order-date-${one.item ?? 'untagged'}`, acceptedModel);
+        await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+        assert.deepStrictEqual(await snapshot(), before);
+        assert.deepStrictEqual(await saveSales(), savedBefore);
+        await page.evaluate(() => CMDS.askAssistant());
+      }
+
+      await page.click('#rtabs [data-tab=home]'); await page.click('#bar .rp.on [data-cmd=new]'); await page.click('#nm-ok');
+      await until(page, () => docs.length === 2 && M.e.length === 0);
+      await page.evaluate(() => CMDS.askAssistant());
+      await dlg.getByLabel('Model name').fill('synthetic-model');
+      await ask('Compare a single loan ledger with separate Book and Loan tables. Advice only.', 'Option A: Loan Ledger.\nOption B: Book and Loan.');
+      await ask('I changed my mind from A. One copy per title. Build option B only. Every Loan must reference one Book. Use integer primary keys.',
+        '- C1 Member: integer id primary key.\n- C2 Book: integer surrogate book_id primary key; ISBN as the natural alternate key, not null, unique.\n- C3 Loan: integer loan_id primary key; book_id integer foreign key to Book, not null; due_on DATE — I assume nullable.\nOne question: store borrowers as text?');
+      const blank = await snapshot();
+      const book = { op: 'addEntity', ref: 'book', n: 'Book', item: 'C2' };
+      const bookKey = { op: 'addAttr', e: 'book', ref: 'bk', n: 'book_id', t: 'INTEGER', pk: true, item: 'C2' };
+      const request = 'Build C1 and C2 only. No MEMBER table. Store borrower details as text on Loan.';
+      await submit(request, [book, bookKey], 'C1 Member');
+      await dlg.getByText('You selected a table you also asked to leave out.', { exact: false }).waitFor({ timeout: 3000 });
+      assert.ok(await review.isHidden()); assert.deepStrictEqual(await snapshot(), blank);
+      const buildRequest = `${request.replace('C1 and C2', 'C2 and C3')} Include ISBN, Title and Author on Book and due_on DATE on Loan. Use integer primary keys. Every Loan must reference one Book.`;
+      const date = { op: 'addAttr', e: 'loan', ref: 'due', n: 'due_on', t: 'DATE' };
+      const buildProposal = [
+        { op: 'omitted', d: 'The alternate key is not editable here.' },
+        book, bookKey, { op: 'addEntity', ref: 'loan', n: 'Loan', item: 'C3' },
+        ...['ISBN', 'Title', 'Author'].map(n => ({ op: 'addAttr', e: 'book', ref: n, n, t: 'TEXT', nn: n === 'ISBN' })),
+        { op: 'addAttr', e: 'loan', ref: 'lk', n: 'loan_id', t: 'INTEGER', pk: true, item: 'C3' },
+        { op: 'addAttr', e: 'loan', ref: 'b', n: 'borrower_details', t: 'TEXT', item: 'C3' },
+        { op: 'addRel', p: 'book', c: 'loan', item: 'C3' },
+      ];
+      const typeRefusal = beyond.nth(await beyond.count());
+      await submit(buildRequest, [...buildProposal, date, { op: 'addEntity', ref: 'member', n: 'Member', item: 'C1' }], 'C1 Member');
+      await dlg.getByText(/tried to change Member, which you did not select/).waitFor();
+      assert.ok(await review.isHidden()); assert.deepStrictEqual(await snapshot(), blank);
+      await submit(buildRequest, [...buildProposal, { ...date, t: 'TEXT' }], 'C1 Member');
+      await typeRefusal.waitFor(); assert.ok(await review.isHidden()); assert.deepStrictEqual(await snapshot(), blank);
+      await submit(buildRequest, [...buildProposal, date], 'C1 Member');
+      await accept.waitFor(); assert.deepStrictEqual(await snapshot(), blank);
+      await review.getByText('Not included: The alternate key is not editable here.').waitFor();
+      await accept.click(); await dlg.getByText('Proposed changes: applied.').waitFor();
+      const built = await page.evaluate(() => [M.e.map(e => e.n), M.r.map(r => [r.p === M.e[0].id, r.c === M.e[1].id, r.card, r.opt]),
+        M.e[1].a.map(a => [a.n, type(M, a), a.fk?.ref === M.e[0].a[0].id]), hi]);
+      assert.deepStrictEqual(built, [['Book', 'Loan'], [[true, true, '1:N', false]],
+        [['loan_id', 'INTEGER', false], ['borrower_details', 'TEXT', false], ['due_on', 'DATE', false], ['book_id', 'INTEGER', true]], blank[1] + 1], JSON.stringify(built));
+      assert.strictEqual(await page.evaluate(() => !!M.e[1].a.find(a => a.n === 'borrower_details').nn), false);
+      assert.deepStrictEqual(await page.evaluate(() => M.e[0].a.slice(1).map(a => [a.n, type(M, a), a.nn])),
+        ['ISBN', 'Title', 'Author'].map(n => [n, 'TEXT', n === 'ISBN']));
+      await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+      assert.deepStrictEqual(await page.evaluate(() => [M.e.length, M.r.length, hi]), [0, 0, blank[1]]);
+
+      const library = 'C1: BOOK\n- book_id INTEGER pk\n- isbn TEXT nn\n- title TEXT\n- author TEXT\nC2: LOAN\n- loan_id INTEGER pk\n- loaned_on DATE nn\n- due_on DATE nn\n- returned_on DATE nullable\nC3: MEMBER\n- member_private_on DATE';
+      await page.evaluate(() => CMDS.askAssistant());
+      await ask('Compare the library designs. Advice only.', `Review open — changes pending.\n${library}`);
+      const prose = dlg.locator('.ai-answer').filter({ hasText: 'Review open — changes pending.' }).last();
+      assert.match(await prose.innerText(), /DataLabs: this reply did not open Review or change your model\.\s+Review open/);
+      if (process.env.AI_SHOTS) await prose.screenshot({ path: `${process.env.AI_SHOTS}/library-prose-${width}.png` });
+      assert.ok(await review.isHidden());
+      const clarification = 'Name only. Build C1 and C2 only now. No MEMBER table. Use borrower_name text on Loan. Include ISBN, Title and Author, all three dates, integer primary keys and the mandatory Loan to Book foreign key.';
+      const displayed = library.replace('C3: MEMBER\n- member_private_on DATE', '- borrower_name TEXT, nn\nC3: Choose one open loan rule');
+      await submit(clarification, [{ clarify: `${displayed}\nIs the due date independent?` }], 'C3: MEMBER');
+      await dlg.getByText('Is the due date independent?', { exact: true }).waitFor();
+      const final = 'Due date is independent. Leave the open loan rule unenforced. Apply C1 and C2 only to the diagram now. No Member. No further questions. Show the changes for Review.';
+      const requireName = 'Require borrower_name TEXT NOT NULL on Loan.';
+      const allowNull = 'Use borrower_name TEXT nullable on Loan.';
+      const recovery = `Send your whole request again with “${requireName}” or “${allowNull}” Remove anything else in it that says or asks whether borrower_name is required or optional.`;
+      const dateFields = ['loaned_on', 'due_on', 'returned_on'].map(n => ({ op: 'addAttr', e: 'loan', t: 'DATE', ref: n, n, nn: n !== 'returned_on' }));
+      const clarified = [...buildProposal.slice(1).map(({ item, ...op }) => op.op !== 'addAttr' ? op
+        : op.n === 'borrower_details' ? { ...op, n: 'borrower_name', nn: true } : { ...op, n: op.n.toLowerCase() }), ...dateFields];
+      const libraryFile = path.join(ud, 'selected-library.erm');
+      await stub(app, 'showSaveDialog', { canceled: false, filePath: libraryFile });
+      assert.strictEqual(await page.evaluate(() => doSave()), true);
+      const blankBytes = fs.readFileSync(libraryFile), clarifiedBefore = await snapshot();
+      const undoBefore = await page.evaluate(() => hist.slice());
+      const assertLibraryUnchanged = async () => {
+        assert.deepStrictEqual(await snapshot(), clarifiedBefore);
+        assert.deepStrictEqual(await page.evaluate(() => hist.slice()), undoBefore);
+        assert.strictEqual(await page.evaluate(() => doSave()), true);
+        assert.deepStrictEqual(fs.readFileSync(libraryFile), blankBytes);
+        assert.deepStrictEqual(fs.readFileSync(salesFile), savedBefore);
+      };
+      const refusal = dlg.getByRole('status').filter({ hasText: 'Your model has not changed.' });
+      const priorClarification = 'Use borrower_name text on Loan';
+      for (const [column, qualified] of [['title', 'Book.title'], ['due_on', 'Loan.due_on']]) {
+        await submit(final, clarified.filter(op => op.n !== column), priorClarification);
+        await refusal.waitFor({ timeout: 5000 });
+        assert.strictEqual(await refusal.innerText(), `The reply is missing ${qualified}, so nothing was opened for review. Your model has not changed. Ask again with that field.`);
+        if (process.env.AI_SHOTS) await refusal.screenshot({ path: `${process.env.AI_SHOTS}/library-missing-${column}-${width}.png` });
+        assert.ok(await review.isHidden());
+        await assertLibraryUnchanged();
+      }
+      const nullable = clarified.map(op => op.n === 'borrower_name' ? { ...op, nn: false } : op);
+      await submit(`${final} ${requireName}`, nullable, priorClarification);
+      await refusal.or(accept).first().waitFor({ timeout: 5000 });
+      assert.ok(await review.isHidden(), 'A nullable Loan.borrower_name opened Review despite the final NOT NULL requirement');
+      assert.strictEqual(await refusal.innerText(), `The reply did not match your required or optional choice for Loan.borrower_name, so nothing was opened for review. Your model has not changed. ${recovery}`);
+      await assertLibraryUnchanged();
+
+      await submit(`${final} Should borrower_name be mandatory?`, clarified, priorClarification);
+      await refusal.waitFor();
+      assert.strictEqual(await refusal.innerText(), `Should Loan.borrower_name be required or optional? Nothing was opened for review. Your model has not changed. ${recovery}`);
+      assert.ok(await review.isHidden());
+      await assertLibraryUnchanged();
+      if (process.env.AI_SHOTS) await refusal.screenshot({ path: `${process.env.AI_SHOTS}/library-choice-${width}.png` });
+
+      const borrowerRow = review.getByRole('row', { name: /Add attribute borrower_name/ });
+      await submit(`${final} ${allowNull}`, nullable, priorClarification);
+      await accept.or(refusal).first().waitFor();
+      assert.ok(await accept.isVisible(), `Nullable retry: ${await dlg.innerText()}`);
+      assert.match(await borrowerRow.innerText(), /type: TEXT\s+primary key: false\s+not null: false/);
+      await review.getByRole('button', { name: 'Reject', exact: true }).click();
+      await dlg.getByText('Proposed changes: rejected.').last().waitFor();
+      await assertLibraryUnchanged();
+
+      // A conflicting request, then only what the message says: drop the other wording, keep one quoted sentence.
+      const conflicting = 'Should borrower_name be mandatory?';
+      for (const [choice, proposal, notNull] of [[0, clarified, true], [1, nullable, false]]) {
+        await ask('Compare the library designs. Advice only.', library);
+        await submit(clarification, [{ clarify: `${displayed}\nIs the due date independent?` }], 'C3: MEMBER');
+        await dlg.getByText('Is the due date independent?', { exact: true }).last().waitFor();
+        await submit(`${final} ${conflicting}`, proposal, priorClarification);
+        await refusal.waitFor();
+        const shown = await refusal.innerText();
+        assert.ok(shown.endsWith(recovery), shown);
+        assert.ok(await review.isHidden());
+        const sentence = [...shown.matchAll(/“([^”]+)”/g)][choice][1];
+        await submit(`${final} ${sentence}`, proposal, priorClarification);
+        await accept.or(refusal).first().waitFor();
+        assert.ok(await accept.isVisible(), `Retry with ${sentence}: ${await dlg.innerText()}`);
+        assert.match(await borrowerRow.innerText(), new RegExp(`not null: ${notNull}`));
+        await review.getByRole('button', { name: 'Reject', exact: true }).click();
+        await dlg.getByText('Proposed changes: rejected.').last().waitFor();
+        await assertLibraryUnchanged();
+      }
+
+      await ask('Compare the library designs. Advice only.', library);
+      const pendingName = displayed.replace('borrower_name TEXT, nn', 'borrower_name TEXT, nn\nPlease confirm if it must be filled in.');
+      await submit(clarification, [{ clarify: `${pendingName}\nShould the due date be stored independently?` }], 'C3: MEMBER');
+      await dlg.getByText('Should the due date be stored independently?', { exact: true }).waitFor();
+      for (const [choice, proposal, followup] of [[requireName, clarified, 'should it be filled in?'],
+        [allowNull, nullable, 'is it required or optional?']]) {
+        await submit(`${final} ${choice} Actually, ${followup}`, proposal, priorClarification);
+        await refusal.or(accept).first().waitFor({ timeout: 5000 });
+        assert.ok(await review.isHidden());
+        assert.match(await refusal.innerText(), /^Should Loan\.borrower_name be required or optional\?/);
+        await assertLibraryUnchanged();
+      }
+      await submit(`For the borrower’s name, yes, it must be filled in. ${final}`, clarified, priorClarification);
+      await accept.waitFor({ timeout: 5000 }).catch(async error => {
+        throw new Error(`Required retry: ${await dlg.getByRole('status').allTextContents()}`, { cause: error });
+      });
+      assert.match(await borrowerRow.innerText(), /type: TEXT\s+primary key: false\s+not null: true/);
+      assert.deepStrictEqual(await snapshot(), clarifiedBefore);
+      await accept.click(); await until(page, () => M.r.length === 1);
+      const [accepted, libraryStep] = await snapshot();
+      assert.strictEqual(libraryStep, clarifiedBefore[1] + 1);
+      const { e: tables, r: links } = JSON.parse(accepted);
+      assert.deepStrictEqual(tables.map(e => e.n), ['Book', 'Loan']);
+      assert.strictEqual(links.length, 1);
+      const [savedBook, savedLoan] = tables, [savedLink] = links;
+      assert.deepStrictEqual(savedBook.a.map(a => a.n), ['book_id', 'isbn', 'title', 'author']);
+      assert.deepStrictEqual(savedBook.a.filter(a => a.pk).map(a => [a.n, a.t]), [['book_id', 'INTEGER']]);
+      assert.strictEqual(savedBook.a[1].nn, true);
+      assert.deepStrictEqual(savedLoan.a.map(a => a.n), ['loan_id', 'borrower_name', 'loaned_on', 'due_on', 'returned_on', 'book_id']);
+      assert.deepStrictEqual(savedLoan.a.filter(a => a.pk).map(a => [a.n, a.t]), [['loan_id', 'INTEGER']]);
+      assert.deepStrictEqual(savedLoan.a.slice(1, 5).map(a => [a.t, a.nn]), [['TEXT', true], ['DATE', true], ['DATE', true], ['DATE', false]]);
+      assert.deepStrictEqual([savedLink.p, savedLink.c, savedLink.card, savedLink.opt], [savedBook.id, savedLoan.id, '1:N', false]);
+      assert.deepStrictEqual(savedLoan.a.filter(a => a.fk).map(a => [a.n, a.fk.rel, a.fk.ref]), [['book_id', savedLink.id, savedBook.a[0].id]]);
+      assert.strictEqual(await page.evaluate(() => doSave()), true);
+      const librarySaved = JSON.parse(fs.readFileSync(libraryFile));
+      assert.deepStrictEqual([librarySaved.e, librarySaved.r], [tables, links]);
+      assert.deepStrictEqual(fs.readFileSync(salesFile), savedBefore);
+      await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+      assert.deepStrictEqual(await page.evaluate(() => [M.e.length, M.r.length, hi]), [0, 0, clarifiedBefore[1]]);
     } finally { await app.close(); await fake.close(); }
   });
 
