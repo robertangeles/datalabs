@@ -261,6 +261,35 @@ test('Review and Why use the actual migrated keys, type and explicit optional ru
     assert.doesNotMatch(JSON.stringify(trace), /fixed-width|parent-side|assumption/i);
     assert.ok(!trace.missing.includes(3));
   }
+  reply.splice(0, reply.length, { why: [{ source: '', reason: 'code stores integers.' }],
+    gaps: [{ source: '', reason: 'berth_id is the target.' }] }, { op: 'addEntity', ref: 'dock', n: 'Dock' },
+    { op: 'addAttr', e: 'dock', ref: 'id', n: 'dock_id', t: 'INTEGER', pk: true });
+  const ask = async question => api.send('doc', (await preview({ model: saved, question, spec: { ...spec, text, thread: [{ user: 'Build' }] } })).previewId);
+  for (const [prompt, line] of [
+    ['Is code fixed width or variable width? Do not change the model.', 1],
+    ['Is code an INTEGER?', 1], ['Is code required?', 1], ['Does a Berth require a Pier?', 3],
+    ['Is code required? Make no changes.', 1],
+    ['Is code required? Make sure nothing changes.', 1],
+    ['Does a Berth require a Pier? Please do not add a Dock.', 3],
+    ['Is it possible to leave code unchanged?', 1]
+  ]) {
+    const result = await ask(prompt);
+    assert.ok(!result.proposalId && result.trace?.followUp, result.error || prompt);
+    assert.deepEqual(result.trace.why, why.trace.why.filter(w => w.line === line));
+    assert.deepEqual(result.trace.gaps, []);
+    assert.equal(JSON.stringify(saved), before);
+  }
+  for (const prompt of ['Can you add a Dock?', 'Is it possible to add a Dock table?',
+    'Is the Dock missing? Add a Dock table.', 'Is Dock missing? Make a Dock table.',
+    'Does Dock exist? Please create a Dock table.']) {
+    const result = await ask(prompt);
+    assert.ok(result.proposalId, result.error || prompt);
+    assert.equal(JSON.stringify(saved), before);
+  }
+  reply.splice(0, reply.length, { why: [], question: 'Is berth_id the parent key?' });
+  const direct = await ask('Does a Berth require a Pier?');
+  assert.equal(direct.trace.question, undefined);
+  assert.deepEqual(direct.trace.why, why.trace.why.filter(w => w.line === 3));
 });
 
 test('Review and Why preserve entity names and cite only matching facts', async () => {
