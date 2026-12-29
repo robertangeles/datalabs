@@ -1,21 +1,15 @@
 // First-run setup for the preview. Main owns consent, connections and storage.
-const AI_HOSTED = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google', xai: 'xAI', openrouter: 'OpenRouter' };
+const AI_HOSTED = { openai: 'OpenAI', openrouter: 'OpenRouter' };
 const AI_UNSAVED = 'AI Assistant is off until you close DataLabs, but that could not be saved. Choose Turn off to try again.';
 const AI_RESTARTED = 'Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.';
 
-function createAiFirstRun(root, { ai, cards, previous = '', using = '', manage = '', localModel = '', on = false, unsaved = false, done = () => {}, useLocal = () => {} }) {
+function createAiFirstRun(root, { ai, cards, previous = '', manage = '', localModel = '', on = false, unsaved = false, done = () => {}, useLocal = () => {} }) {
   const node = (tag, text = '', props = {}) => Object.assign(root.ownerDocument.createElement(tag), { textContent: text }, props);
   const status = node('p', '', { tabIndex: -1 }), notice = node('p'), body = node('div');
   for (const el of [status, notice]) el.setAttribute('role', 'status');
   const button = (text, onclick) => node('button', text, { type: 'button', onclick });
   const group = (title, ...items) => { const box = node('fieldset', '', { className: 'ai-setup-group' }); box.append(node('legend', title), ...items); return box; };
-  const pickProvider = id => {
-    const pick = node('select', '', { ariaLabel: 'Provider' });
-    const eligible = Object.keys(AI_HOSTED).filter(value => cards[value]?.verified === true);
-    pick.append(...eligible.map(value => node('option', AI_HOSTED[value], { value })));
-    pick.value = eligible.includes(id) ? id : eligible[0] || '';
-    return pick;
-  };
+  const eligible = Object.keys(AI_HOSTED).filter(id => cards[id]?.verified === true);
   const enter = act => e => { if (e.key === 'Enter') { e.preventDefault(); act(); } };
   const call = async run => { try { return await run() || {}; } catch { return {}; } };
   const say = async (run, ok, bad) => {
@@ -30,11 +24,11 @@ function createAiFirstRun(root, { ai, cards, previous = '', using = '', manage =
 
   function start(message = '') {
     status.textContent = message;
-    const cards = node('div', '', { className: 'ai-setup-choices' });
-    cards.append(group('On this computer', node('p', 'Use a local model server without an API key.'), button('Local', () => review('local'))),
-      group('Over the internet', node('p', 'Choose a Cloud provider. An API key is required.'),
-        button('Cloud', () => review(AI_HOSTED[using] ? using : 'anthropic'))));
-    body.replaceChildren(node('p', 'Choose where the assistant runs. Nothing changes until you confirm.'), cards,
+    const choices = node('div', '', { className: 'ai-setup-choices' });
+    choices.append(...(cards.local?.verified === true ? [group('On this computer', node('p', 'Use a local model server without an API key.'), button('Local', () => review('local')))] : []),
+      group('Over the internet', node('p', 'An API key is required.'),
+        ...eligible.map(id => button(AI_HOSTED[id], () => review(id)))));
+    body.replaceChildren(node('p', 'Choose where the assistant runs. Nothing changes until you confirm.'), choices,
       ...(on || unsaved ? [turn()] : []), clear());
   }
 
@@ -170,19 +164,13 @@ function createAiFirstRun(root, { ai, cards, previous = '', using = '', manage =
     return group(`Cloud · ${AI_HOSTED[id]}`, storage, key, saveButton, remove);
   }
 
-  function review(first) {
-    const local = first === 'local', card = node('p'), source = node('p'), pick = pickProvider(first);
-    const next = button('Continue', () => confirm(local ? first : pick.value, [next, cancel, pick])), cancel = button('Cancel', () => start('Cancelled. Nothing was changed.'));
-    const show = () => {
-      const c = cards[local ? first : pick.value];
-      card.textContent = c ? c.text : 'The data terms for this provider are not available.';
-      source.textContent = c ? [c.sourceUrl, c.retentionSourceUrl, c.logsSourceUrl, `Checked ${c.checked}`].filter(Boolean).join('\n') : '';
-      next.disabled = c?.verified !== true; status.textContent = '';
-    };
+  function review(id) {
+    const c = cards[id], card = node('p', c.text);
+    const source = node('p', [c.sourceUrl, c.retentionSourceUrl, `Checked ${c.checked}`].filter(Boolean).join('\n'));
+    const next = button('Continue', () => confirm(id, [next, cancel])), cancel = button('Cancel', () => start('Cancelled. Nothing was changed.'));
+    status.textContent = '';
     card.style.whiteSpace = source.style.whiteSpace = 'pre-line';
-    pick.onchange = show;
-    body.replaceChildren(group(local ? 'Local data terms' : 'Cloud data terms', ...(local ? [] : [pick]), card, source, next, cancel));
-    show();
+    body.replaceChildren(group(id === 'local' ? 'Local data terms' : 'Cloud data terms', card, source, next, cancel));
   }
 
   async function confirm(id, controls) {
@@ -193,7 +181,6 @@ function createAiFirstRun(root, { ai, cards, previous = '', using = '', manage =
     if ((await call(() => ai.enable())).ok !== true) return start('AI Assistant was not turned on.');
     on = true;
     if ((await call(() => ai.acceptTerms(id))).ok !== true) return start(`AI Assistant is on, but the data terms for ${name} were not accepted.`);
-    using = id;
     body.replaceChildren(id === 'local' ? localSettings() : cloudSettings(id), button('Back', () => {
       if (id === 'local') void call(() => ai.cancelLocalCheck());
       start();
@@ -204,7 +191,7 @@ function createAiFirstRun(root, { ai, cards, previous = '', using = '', manage =
   }
 
   root.replaceChildren(status, notice, body);
-  if (on && manage && AI_HOSTED[manage]) body.replaceChildren(cloudSettings(manage), button('Back', () => start()));
+  if (on && eligible.includes(manage)) body.replaceChildren(cloudSettings(manage), button('Back', () => start()));
   else start(unsaved ? AI_UNSAVED : '');
 }
 

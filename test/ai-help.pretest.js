@@ -10,12 +10,12 @@ test('dormant: no page or Help index reaches the articles', () => {
 
 test('labels, F10 local wording and data scope match the code; no Cloud probe or secrets', () => {
   const ui = src('ai-first-run.js') + src('ai-setup.js');
-  for (const label of ['Local', 'Cloud', 'Continue', 'Cancel', 'Turn on', 'Accept', 'Find models', 'Use this model', 'Try again', 'Advanced']) {
+  for (const label of ['Local', 'OpenAI', 'OpenRouter', 'Continue', 'Cancel', 'Turn on', 'Accept', 'Find models', 'Use this model', 'Try again', 'Advanced']) {
     assert.ok(all.includes(`**${label}`) && ui.includes(`'${label}'`), label);
   }
   for (const line of PROVIDER_TERMS.local.text.split('\n')) assert.ok(all.includes(line), line);
   assert.ok(DISCLOSURE.includes('excluding restricted classifications') && all.includes('excluding restricted classifications'));
-  assert.match(all, /does not contact the Cloud provider/);
+  assert.match(all, /does not contact the provider/);
   assert.doesNotMatch(all, /sk-[A-Za-z0-9]{8}|AIza[\w-]{10}/);
 });
 

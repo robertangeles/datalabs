@@ -199,8 +199,13 @@ const PROVIDER_TERMS = Object.freeze({
 // Selecting another hosted provider must never switch the single-install app off the broker.
 const singleInstall = () => process.platform === 'linux' && process.env.ARCHOS_AI_SINGLE_INSTALL === '1';
 const profileBlocked = provider => provider === 'openrouter' && singleInstall() && process.env.ARCHOS_AI_SINGLE_OPENROUTER !== '1';
-const pageCards = table => Object.fromEntries(Object.entries(table).filter(([id]) => !profileBlocked(id)));
-const pageOptions = options => options?.['ai.terms'] ? { ...options, 'ai.terms': Object.fromEntries(Object.entries(options['ai.terms']).filter(([id]) => !profileBlocked(id))) } : options;
+const supported = id => ['local', 'openai', 'openrouter'].includes(id);
+const pageCards = table => Object.fromEntries(Object.entries(table).filter(([id]) => supported(id) && !profileBlocked(id)));
+function pageOptions(options) {
+  if (!options) return options;
+  const terms = options['ai.terms'] ?? {};
+  return { ...options, 'ai.retired': Object.keys(terms).some(id => !supported(id)), 'ai.terms': pageCards(terms) };
+}
 
 function isProviderSelectable(provider, route = provider) {
   if (typeof provider !== 'string' || typeof route !== 'string' || TARGETS[provider]?.enabled !== true || profileBlocked(provider)) return false;

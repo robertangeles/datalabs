@@ -17,45 +17,40 @@ function rig({ answers = [], ai, cards = PROVIDER_TERMS, previous, on, off = asy
   r.text = () => all(r.root).map(e => e.textContent).filter(Boolean).join('\n');
   r.find = name => all(r.root).find(e => e.tag === 'button' && e.textContent === name);
   r.click = name => { assert.ok(!r.find(name).disabled, name); return r.find(name).onclick(); };
-  r.pick = id => { const s = all(r.root).find(e => e.tag === 'select'); s.value = id; s.onchange(); };
   return r;
 }
 
-test('a clean profile offers Local and Cloud, and choosing or cancelling asks main nothing', () => {
+test('a clean profile offers Local, OpenAI and OpenRouter, and choosing or cancelling asks main nothing', () => {
   const r = rig();
-  for (const choice of ['Local', 'Cloud']) { r.click(choice); r.click('Cancel'); }
+  for (const choice of ['Local', 'OpenAI', 'OpenRouter']) { r.click(choice); r.click('Cancel'); }
   assert.match(r.text(), /Cancelled\. Nothing was changed/);
   assert.deepEqual([r.calls, r.disk], [[], {}]);
 });
 
 test('F10 wording: every card is shown whole, warning first, with sources and date', () => {
   const r = rig();
-  r.click('Cloud');
-  for (const id of ['anthropic', 'openai', 'google', 'xai', 'openrouter']) {
+  for (const [id, label] of [['openai', 'OpenAI'], ['openrouter', 'OpenRouter']]) {
     const c = PROVIDER_TERMS[id];
-    r.pick(id);
+    r.click(label);
     for (const part of [c.text, c.sourceUrl, c.retentionSourceUrl || '', c.logsSourceUrl || '', `Checked ${c.checked}`]) assert.ok(r.text().includes(part), `${id}: ${part}`);
+    r.click('Cancel');
   }
-  r.pick('google');
-  assert.match(all(r.root).find(e => e.textContent === PROVIDER_TERMS.google.text).textContent, /^Warning: Google may use/);
-  const ids = all(r.root).filter(e => e.tag === 'option').map(e => e.value);
-  assert.deepEqual(ids, ['anthropic', 'openai', 'google', 'xai', 'openrouter'], 'unverified routes and Meta are not offered');
-  r.click('Cancel'); r.click('Local');
+  r.click('Local');
   assert.match(r.text(), /may log them or forward them elsewhere/);
 });
 
 test('cancelling the main dialog leaves the assistant off and nothing stored', async () => {
   const r = rig({ answers: [false] });
-  r.click('Cloud'); await r.click('Continue');
+  r.click('OpenAI'); await r.click('Continue');
   assert.deepEqual([r.disk, r.done, r.asked.length], [{}, [], 1]);
   assert.match(r.text(), /was not turned on/);
 });
 
 test('declined terms are reported as on but not accepted', async () => {
   const r = rig({ answers: [true, false] });
-  r.click('Cloud'); await r.click('Continue');
+  r.click('OpenAI'); await r.click('Continue');
   assert.deepEqual([r.disk['ai.on'], r.disk['ai.terms'], r.done], [true, {}, []]);
-  assert.match(r.text(), /is on, but the data terms for Anthropic were not accepted/);
+  assert.match(r.text(), /is on, but the data terms for OpenAI were not accepted/);
 });
 
 test('declined terms, then Turn off: off on disk, no confirmation, and a later send makes no network call', async () => {
@@ -65,7 +60,7 @@ test('declined terms, then Turn off: off on disk, no confirmation, and a later s
     send: async () => { dials.push(1); return { status: 200, bodyText: '{}' }; } });
   const sessions = createAiSessions({ admission, audit, app: '1.0.0' });
   r = rig({ answers: [true, false], off: sessions.off });
-  r.click('Cloud'); await r.click('Continue');
+  r.click('OpenAI'); await r.click('Continue');
   const before = await sessions.preview('doc', { model: { name: 'Shop', e: [], r: [] }, provider: 'openai', modelName: 'synthetic-model', mode: 'ask', question: 'Hi' });
   assert.ok(before.previewId, before.error);
   await r.click('Turn off');
@@ -82,7 +77,7 @@ test('Turn off is offered when saved on, and after acceptance', async () => {
   assert.ok(rig({ on: true }).find('Turn off'));
   const r = rig({ answers: [true, true] });
   assert.equal(r.find('Turn off'), undefined);
-  r.click('Cloud'); await r.click('Continue');
+  r.click('OpenAI'); await r.click('Continue');
   await r.click('Turn off');
   assert.equal(r.disk['ai.on'], false);
 });
@@ -90,14 +85,14 @@ test('Turn off is offered when saved on, and after acceptance', async () => {
 test('a failed save reports an error, still stops sends, and Turn off stays available', async () => {
   let stopped = 0;
   const r = rig({ answers: [true, false], off: async () => { stopped++; return { ok: true }; } });
-  r.click('Cloud'); await r.click('Continue');
+  r.click('OpenAI'); await r.click('Continue');
   r.fail = true;
   await r.click('Turn off');
   assert.deepEqual([r.disk['ai.on'], stopped], [true, 1]);
   assert.match(r.text(), /could not be saved/);
   assert.doesNotMatch(r.text(), /is off\./);
   assert.ok(!r.find('Turn off').disabled);
-  r.click('Cloud'); r.click('Cancel');
+  r.click('OpenAI'); r.click('Cancel');
   assert.ok(r.find('Turn off'), 'still offered after looking again');
 });
 
@@ -110,18 +105,18 @@ test('Local follows main: accepted only once its route is enabled', async () => 
 
 test('acceptance sends only a provider id and stores only versions and times', async () => {
   const r = rig({ answers: [true, true] });
-  r.click('Cloud'); r.pick('google'); await r.click('Continue');
+  r.click('OpenAI'); await r.click('Continue');
   const ts = new Date(NOW).toISOString();
-  assert.deepEqual(r.calls, [['enable'], ['acceptTerms', 'google']]);
-  assert.deepEqual(r.disk, { ...OPTS.defaults(), 'ai.on': true, 'ai.disclosure': { version: OPTS.disclosureVersion, ts }, 'ai.terms': { google: { version: PROVIDER_TERMS.google.version, ts } } });
-  assert.deepEqual(r.done, ['google']);
+  assert.deepEqual(r.calls, [['enable'], ['acceptTerms', 'openai']]);
+  assert.deepEqual(r.disk, { ...OPTS.defaults(), 'ai.on': true, 'ai.disclosure': { version: OPTS.disclosureVersion, ts }, 'ai.terms': { openai: { version: PROVIDER_TERMS.openai.version, ts } } });
+  assert.deepEqual(r.done, ['openai']);
   assert.ok(!r.text().includes(AI_RESTARTED), 'nothing to restart on a first run');
 });
 
 test('restart notice: shown only when an accepted provider replaces another', async () => {
-  for (const [previous, answers, shown] of [['openai', [true, true], true], ['anthropic', [true, true], false], ['openai', [true, false], false]]) {
+  for (const [previous, answers, shown] of [['openrouter', [true, true], true], ['openai', [true, true], false], ['openrouter', [true, false], false]]) {
     const r = rig({ previous, answers });
-    r.click('Cloud'); await r.click('Continue');
+    r.click('OpenAI'); await r.click('Continue');
     assert.equal(r.text().includes(AI_RESTARTED), shown, `${previous} ${answers}`);
   }
 });
@@ -137,8 +132,7 @@ test('missing handlers, malformed replies and a missing card fail closed; contro
     assert.doesNotMatch(r.text(), /secret/);
   }
   const r = rig({ cards: {} });
-  r.click('Local');
-  assert.ok(r.find('Continue').disabled);
+  assert.equal(r.find('Local'), undefined);
 });
 
 test('dormant: no page or main script loads it, and it has no generic write or storage', () => {
@@ -156,7 +150,7 @@ test('Cloud credential entry is locked until a successful availability check', a
     let finish, writes = 0;
     const r = rig({ ai: { enable: async () => ({ ok: true }), acceptTerms: async () => ({ ok: true }),
       status: () => new Promise(resolve => { finish = resolve; }), setKey: () => { writes++; } } });
-    r.click('Cloud'); r.pick('openrouter'); await r.click('Continue');
+    r.click('OpenRouter'); await r.click('Continue');
     const key = all(r.root).find(el => el.type === 'password'), save = r.find('Save key');
     assert.ok(key.disabled && save.disabled, 'disabled before the asynchronous check completes');
     finish(reply); await new Promise(setImmediate);
@@ -173,7 +167,7 @@ test('Cloud credential entry is locked until a successful availability check', a
 
 test('a saved Cloud key is offered for replacement, not called connected', async () => {
   const r = rig({ ai: { enable: async () => ({ ok: true }), acceptTerms: async () => ({ ok: true }), status: async () => ({ configured: true }) } });
-  r.click('Cloud'); r.pick('openrouter'); await r.click('Continue');
+  r.click('OpenRouter'); await r.click('Continue');
   await new Promise(setImmediate);
   assert.ok(!r.find('Replace key').disabled);
   assert.equal(all(r.root).find(el => el.type === 'password').placeholder, 'New key (replaces the saved key)');
@@ -181,12 +175,8 @@ test('a saved Cloud key is offered for replacement, not called connected', async
   assert.match(r.text(), /^API key saved\. Connection not tested\.$/m);
 });
 
-test('the Cloud chooser starts on the provider in use', () => {
-  const picked = using => {
-    const root = doc.createElement('div');
-    createAiFirstRun(root, { ai: {}, cards: PROVIDER_TERMS, on: true, using });
-    all(root).find(e => e.tag === 'button' && e.textContent === 'Cloud').onclick();
-    return all(root).find(e => e.tag === 'select').value;
-  };
-  assert.deepEqual(['openai', 'xai', 'local', ''].map(picked), ['openai', 'xai', 'anthropic', 'anthropic']);
+test('only verified providers have setup buttons; none is selected', () => {
+  const r = rig({ cards: { ...PROVIDER_TERMS, openrouter: { verified: false }, google: { verified: true } } });
+  assert.deepEqual(all(r.root).filter(e => e.tag === 'button').map(e => e.textContent), ['Local', 'OpenAI', 'Clear log']);
+  assert.equal(all(r.root).some(e => e.tag === 'select'), false);
 });

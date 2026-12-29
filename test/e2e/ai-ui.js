@@ -30,11 +30,11 @@ module.exports = test => {
 
     // accept "Turn on", decline the terms, then turn it off
     await app.evaluate(({ dialog }) => { let n = 0; dialog.showMessageBox = async () => ({ response: n++ ? 0 : 1 }); });
-    await press('Cloud'); await dlg.getByRole('combobox').selectOption('openai');
+    await press('OpenAI');
     await press('Help'); // Help opens over the setup, which keeps the choice
     assert.match(await page.locator('#hc-dialog[open] #hc-body h3').textContent(), /set up a provider/);
     await page.click('#hc-close');
-    assert.strictEqual(await dlg.getByRole('combobox').inputValue(), 'openai');
+    await dlg.getByText(/^OpenAI does not train/).waitFor();
     await press('Continue');
     await says('AI Assistant is on, but the data terms for OpenAI were not accepted.');
     await stub(app, 'showMessageBox', { response: 1 });
@@ -50,7 +50,7 @@ module.exports = test => {
     await cmd(page, 'options');
     const opt = page.locator('#opt');
     assert.strictEqual(await opt.locator('#opt-nav button').first().textContent(), 'AI Assistant');
-    await opt.getByRole('button', { name: 'Cloud', exact: true }).waitFor();
+    await opt.getByRole('button', { name: 'OpenAI', exact: true }).waitFor();
     await opt.getByRole('button', { name: 'Local', exact: true }).click();
     await opt.getByText('may log them or forward them elsewhere').waitFor();
     await opt.getByRole('button', { name: 'Continue', exact: true }).scrollIntoViewIfNeeded();
