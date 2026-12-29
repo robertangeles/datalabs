@@ -19,6 +19,7 @@ const NO_COLUMNS = 'Proposal adds a table with no columns';
 const REVERSED = 'Proposal moves a column into a new child table, so existing rows lose their link to it';
 const UNSELECTED = 'Proposal includes an unselected recommendation';
 const BUILD_CONFLICT = 'A selected table is also excluded';
+const RENAME_CHOICE = 'Ambiguous rename';
 
 // shortcut: validate leading label selections and declarative change-of-plan preambles.
 function selectedItems(question = '') {
@@ -35,10 +36,28 @@ const named = name => `(?<![\\p{L}\\p{N}_])${RegExp.escape(name)}(?![\\p{L}\\p{N
 const numberedBuild = (model, question) => !model.e.length && !model.r.length && /\bbuild\s+(?:only\s+)?C?\d/i.test(question) && selectedItems(question);
 const quotedName = /^["“`]([^"”`]+)["”`]/;
 const renameHeading = /\b(?:rename|logical name)\b/i;
-const logicalName = /^(?:proposed )?logical name\s*:\s*/i;
+const logicalName = /^(?:(?:proposed|suggested) )?logical name\s*:\s*/i;
 const unbullet = line => line.trim().replace(/^[-+*]\s+/, '');
 const nameValue = /^(?:["“`]([^"”`]+)["”`]|(\*\*?|__?)([^*_\r\n]+)\2)/;
-const choice = /^(?:[.,;]\s*)?(?:or\b|\/|alternatively\b|alternative\s*:|choose\s+(?:one|between)\b)|^[,;]\s*["“`*_]/i;
+const markedName = match => match?.[1] ?? match?.[3];
+const choice = /^(?:[([]\s*)?(?:\*\*?|__?)?(?:or\b|\/|alternatively\b|alternative\s*:|choose\s+(?:one|between)\b)(?:\*\*?|__?)?\s*/i;
+const exampleName = /^[\p{L}\p{N}_][\p{L}\p{M}\p{N}_ -]{0,119}$/u;
+
+// Read a choice before skipping an annotation: a parenthesis can contain the choice itself.
+function readChoice(text) {
+  let tail = text.trim();
+  while (tail) {
+    const joiner = choice.exec(tail);
+    if (joiner || /^[,;]\s*["“`*_]/.test(tail)) {
+      const second = tail.slice(joiner?.[0].length ?? 1).trimStart();
+      const marked = nameValue.exec(second);
+      return markedName(marked) ?? (/^[\p{L}\p{N}_][^\r\n.;)\]]*/u.exec(second)?.[0].trim() ?? '');
+    }
+    const separator = /^(?:\([^()]*\)|[.,;–—-]|\n)\s*/.exec(tail);
+    if (!separator) return;
+    tail = tail.slice(separator[0].length);
+  }
+}
 const adviceHeading = /^\s*(?:#{1,6}\s+|[-+*]|\d+[.)])?\s*\**(C\d+)\b\**(?:\s*[.:)–—-]\s*|\s+)(.+)$/i;
 const typeName = new RegExp(`^(${[...LOGICAL_LIST, ...Object.keys(ALIAS)].sort((a, b) => b.length - a.length).map(RegExp.escape).join('|')})\\b(\\s*\\(\\s*\\d+(?:\\s*,\\s*\\d+)?\\s*\\))?`, 'i');
 
@@ -71,15 +90,22 @@ function adviceItems(text) {
       const rawTitle = line.trimStart().startsWith('**') ? heading[2].trim().replace(/\*\*$/, '') : heading[2].trim();
       const title = rawTitle.replace(/[*`]/g, '').trim();
       const firstDetail = adviceHeading.test(lines[detail] ?? '') ? '' : lines[detail]?.trim() ?? '';
-      const nameLine = unbullet(firstDetail).replace(/^assum(?:ed|ing|ption)\b[^.!?]*[.!]\s+(?=(?:proposed )?logical name\s*:)/i, '');
+      const nameLine = unbullet(firstDetail).replace(/^assum(?:ed|ing|ption)\b[^.!?]*[.!]\s+(?=(?:(?:proposed|suggested) )?logical name\s*:)/i, '');
       const explicitName = logicalName.test(nameLine);
       const inlineName = /\b(?:rename|name)\b/i.test(title) ? renameDestination(rawTitle) : undefined;
       const nextName = explicitName || (!inlineName && renameHeading.test(title) && nameValue.test(nameLine))
         ? readDestination(nameLine.replace(logicalName, '')) : undefined;
-      const destination = inlineName ?? nextName;
-      const continuation = unbullet(lines[nextDetail(nextName !== undefined ? detail : i)] ?? '');
-      const conflictingName = inlineName === null || nextName === null || (inlineName && nextName && inlineName !== nextName) ||
-        (destination && !adviceHeading.test(continuation) && (choice.test(continuation) || logicalName.test(continuation) || nameValue.test(continuation)));
+      const destination = inlineName?.destination ?? nextName?.destination;
+      const j = nextDetail(nextName !== undefined ? detail : i);
+      const continuation = unbullet(lines[j] ?? '');
+      const wrapped = unbullet(lines[nextDetail(j)] ?? '');
+      const alternative = inlineName?.alternative ?? nextName?.alternative ??
+        (inlineName?.destination && nextName?.destination && inlineName.destination !== nextName.destination ? nextName.destination : undefined) ??
+        (destination && !adviceHeading.test(continuation)
+          ? readChoice(`${continuation}\n${adviceHeading.test(wrapped) ? '' : wrapped}`) ?? markedName(nameValue.exec(continuation))
+            ?? (logicalName.test(continuation) ? readDestination(continuation.replace(logicalName, ''))?.destination ?? '' : undefined)
+          : undefined);
+      const conflictingName = inlineName === null || nextName === null;
       const descriptions = new Set();
       for (let j = detail; lines[j]?.trim() && !adviceHeading.test(lines[j]); j++) {
         const labelled = /^(?:field\s+)?(?:d|description|definition)\s*:\s*/i.exec(unbullet(lines[j]));
@@ -88,7 +114,7 @@ function adviceItems(text) {
       }
       const nextQuote = !destination && !renameHeading.test(title) && quotedName.exec(firstDetail)?.[1];
       const fields = /^v[pc]\s*:/i.test(firstDetail) ? [firstDetail] : [];
-      current = items.has(label) || conflictingName ? null : { heading: title, destination, nextQuote, descriptions, fields };
+      current = items.has(label) || (conflictingName && alternative === undefined) ? null : { heading: title, destination, alternative, nextQuote, descriptions, fields };
       items.set(label, current); // duplicate labels are ambiguous, even when only one is selected
     } else if (current && /^\s*[-+*]\s+/.test(line)) {
       const entry = line.replace(/^\s*[-+*]\s+/, '');
@@ -104,18 +130,26 @@ function adviceItems(text) {
 function renameDestination(heading) {
   const destination = /(?:→|->|\blogical name\s*:|^(?:logical )?rename\s+.+?\s+to\b)\s*(.+)/i.exec(heading)?.[1];
   if (!destination) return;
-  return readDestination(destination);
+  return readDestination(destination.replace(logicalName, ''));
 }
 
 function readDestination(text) {
-  const quoted = nameValue.exec(text);
-  if (quoted) {
-    const tail = text.slice(quoted[0].length).replace(/^(?:\s*\([^()]*\))*\s*/, '');
-    return choice.test(tail) ? null : quoted[1] ?? quoted[3];
-  }
+  const marked = nameValue.exec(text);
+  if (marked) return { destination: markedName(marked), alternative: readChoice(text.slice(marked[0].length)) };
   if (/^["“`*_]/.test(text)) return null;
-  const plain = text.split(/[,;]/)[0].trim().replace(/\.$/, '');
-  return /\s(?:or|\/)\s/i.test(plain) ? null : plain;
+  const split = /\s+(?:or\b|\/)/i.exec(text);
+  if (split) return { alternative: readChoice(text.slice(split.index)) };
+  return { destination: text.split(/[,;]/)[0].trim().replace(/\.$/, '') };
+}
+
+const namesTarget = (heading, name) => new RegExp(`(?<!\\.)${named(name)}(?!\\.[\\p{L}\\p{N}_])`, 'iu').test(heading);
+
+function renameExample(heading, baseModel, aliasMap) {
+  heading = heading.split(/→|->|\blogical name\s*:|\s+to\s+/i, 1)[0];
+  const visible = new Set(aliasMap.values());
+  const candidates = baseModel.e.flatMap(e => e.a.filter(a => visible.has(a.id) && [a.n, colNameFor(a)].some(column =>
+    [column, `${e.n}.${column}`, `${tableNameFor(e)}.${column}`].some(name => namesTarget(heading, name)))).map(a => a.n));
+  return candidates.length === 1 ? candidates[0] : undefined;
 }
 
 // shortcut: numbered structural builds require explicitly named tables and listed fields in a blank model.
@@ -192,6 +226,12 @@ function checkSelection(ops, selected, { latestAdvice = '', baseModel, aliasMap,
   for (const [label, source] of items) {
     if (!selected(label)) continue;
     if (!source) throw new Error(`Unmatched recommendation ${label}`);
+    if (source.alternative !== undefined) {
+      const column = renameExample(source.heading, baseModel, aliasMap);
+      const second = source.alternative;
+      const example = column && exampleName.test(column) && exampleName.test(second) ? `\t${column}\t${second}` : '';
+      throw new Error(`${RENAME_CHOICE} ${label}${example}`);
+    }
     const text = [source.heading, ...source.fields].join(' ');
     const rel = /\b(?:verb phrases?|vp|vc)\b/i.test(text) && /\b(R\d+)\b/i.exec(text)?.[1];
     if (rel && ![...omitted].some(note => new RegExp(named(label), 'iu').test(note) && new RegExp(named(rel), 'iu').test(note))) {
@@ -231,10 +271,10 @@ function checkSelection(ops, selected, { latestAdvice = '', baseModel, aliasMap,
       if (!matched.length || !matched.every(selected) || label && !matched.includes(label)) throw new Error(UNSELECTED);
     } else {
       const matched = [...items].filter(([, item]) => {
-        if (!item || !verb) return false;
+        if (!item || !verb || item.alternative !== undefined) return false;
         const quoted = /:\s*["“]([^"”]+)["”]/.exec(item.heading);
         const heading = quoted ? item.heading.slice(0, quoted.index) : item.heading;
-        if (!names.some(name => new RegExp(`(?<!\\.)${named(name)}(?!\\.[\\p{L}\\p{N}_])`, 'iu').test(heading))) return false;
+        if (!names.some(name => namesTarget(heading, name))) return false;
         if (op.op.startsWith('rename')) return !!item.destination && op.n === item.destination;
         if (item.descriptions.size) return item.descriptions.size === 1 && item.descriptions.has(op.d);
         const wording = quoted?.[1] ?? item.nextQuote;
@@ -543,7 +583,7 @@ async function propose(job, signal) {
   return offThread('ai-worker.js', job, { ms: 10_000, mb: 512, signal });
 }
 
-if (isMainThread) module.exports = { propose, numberedBuild, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED, BUILD_CONFLICT };
+if (isMainThread) module.exports = { propose, numberedBuild, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED, BUILD_CONFLICT, RENAME_CHOICE };
 else {
   try {
     requireLogical(workerData);

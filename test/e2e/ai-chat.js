@@ -873,16 +873,53 @@ module.exports = test => {
       assert.deepStrictEqual(saved.r, expected.r);
       await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
       assert.deepStrictEqual(await snapshot(), before);
+      assert.deepStrictEqual(await saveSales(), savedBefore);
 
-      for (const choice of ['“Ghost Order Marker” (physical name unchanged) or “External Marker”.', '“Ghost Order Marker”\nor “External Marker”.']) {
-        await ask('What changes do you recommend?', advice.replace(/^“Ghost Order Marker”.*$/m, choice));
-        const notices = dlg.getByText(/changed more than you selected|Could not match C2/);
+      const replaceRename = text => advice.replace(/^\*\*C2[^\n]*\n“Ghost Order Marker”.*$/m, text);
+      const heading = 'C2: Sales Order.ghost_id, logical rename';
+      const alternative = 'External Marker';
+      const proposed = `${heading} → Proposed logical name: *Ghost Order Marker* (physical name unchanged).`;
+      const choices = [
+        `${heading}\n“Ghost Order Marker” (physical name unchanged) or “${alternative}”.`,
+        `${heading}\n“Ghost Order Marker”\nor “${alternative}”.`,
+        `${heading}\n“Ghost Order Marker” (or “${alternative}”).`,
+        `${heading}\n“Ghost Order Marker” — or “${alternative}”.`,
+        `${heading}\n“Ghost Order Marker” **or** “${alternative}”.`,
+        `${heading}\n“Ghost Order Marker”\n(physical name unchanged) or “${alternative}”.`,
+        `${proposed}\n- **Or** *${alternative}*.`,
+      ];
+      for (const [i, choice] of choices.entries()) {
+        await ask('What changes do you recommend?', replaceRename(choice));
+        const notices = dlg.getByText('C2 offers more than one name, so nothing was opened for review. Your model has not changed. Say which name to use, for example: Rename ghost_id to External Marker.', { exact: true });
         const next = notices.nth(await notices.count());
-        await submit('Apply C2 only', [selected[2]]);
+        await submit('Apply C2 only', [{ ...selected[2], n: i % 2 ? alternative : selected[2].n }]);
         await next.or(accept).first().waitFor();
         assert.ok(await review.isHidden(), choice);
+        await next.waitFor({ timeout: 3000 });
         assert.deepStrictEqual(await snapshot(), before);
+        assert.deepStrictEqual(fs.readFileSync(salesFile), savedBefore);
         assert.deepStrictEqual(await saveSales(), savedBefore);
+      }
+
+      for (const single of [`${heading}\n“Ghost Order Marker”.`, `${heading}\n**Ghost Order Marker**.`,
+        `${heading}\nSuggested logical name: *Ghost Order Marker*.`, proposed]) {
+        await ask('What changes do you recommend?', replaceRename(single));
+        await submit('Apply C2 only', [selected[2]]);
+        await accept.waitFor();
+        assert.deepStrictEqual(await snapshot(), before);
+        if (single === proposed) {
+          await accept.click();
+          await until(page, () => M.e[0].a[1].n === 'Ghost Order Marker');
+          const renamed = JSON.parse(before[0]);
+          Object.assign(renamed.e[0].a[1], { n: 'Ghost Order Marker', pn: 'ghost_id' });
+          assert.deepStrictEqual(JSON.parse((await snapshot())[0]), renamed);
+          assert.deepStrictEqual(JSON.parse(await saveSales()).e, renamed.e);
+          await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+          assert.deepStrictEqual(await saveSales(), savedBefore);
+        } else {
+          await page.keyboard.press('Escape'); await review.waitFor({ state: 'detached' });
+        }
+        assert.deepStrictEqual(await snapshot(), before);
       }
 
       for (const wording of ['Verb phrases on R3', 'R3: vp: places, vc: is placed by']) {

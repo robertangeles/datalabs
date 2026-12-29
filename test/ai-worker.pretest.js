@@ -109,6 +109,9 @@ for (const [format, marker] of [
   ['quoted detail', 'C2: Source.Code, logical rename\n“Legacy Code”'],
   ['labelled detail', 'C2: Source.Code, logical rename\nProposed logical name: `Legacy Code`'],
   ['inline destination', 'C2: Rename Source.Code to "Legacy Code"'],
+  ['bold detail', 'C2: Source.Code, logical rename\n**Legacy Code**'],
+  ['suggested name', 'C2: Source.Code\nSuggested logical name: *Legacy Code*'],
+  ['inline proposed name', 'C2: Source.Code, logical rename → Proposed logical name: *Legacy Code*'],
 ]) {
   for (const [placement, tail, ambiguous] of [
     ['single', ' (physical name unchanged).', false],
@@ -117,6 +120,11 @@ for (const [format, marker] of [
     ['choice after annotation', ' (physical name unchanged) or “External Code”.', true],
     ['choice on continuation line', '\n\nor “External Code”.', true],
     ['choice across a line wrap', ' (physical name unchanged)\n- or\n  “External Code”.', true],
+    ['parenthesized choice', ' (or “External Code”).', true],
+    ['dashed choice', ' — or “External Code”.', true],
+    ['bold choice', ' **or** “External Code”.', true],
+    ['wrapped annotation before choice', '\n(physical name unchanged) or “External Code”.', true],
+    ['bold choice bullet', ' (physical name unchanged).\n- **Or** *External Code*.', true],
   ]) {
     test(`numbered rename: ${format}, ${placement}`, async () => {
       const { baseModel } = preview();
@@ -126,7 +134,7 @@ for (const [format, marker] of [
       const text = JSON.stringify([{ op: 'renameAttr', a: 'E1.2', n: 'Legacy Code', item: 'C2' }]);
       const result = propose({ ...build(baseModel), baseModel, namespace: 'logical', allowNotes: true, question: 'Apply C2',
         latestAdvice: `${marker}${tail}\n**C3: Describe Source.**`, text });
-      if (ambiguous) await assert.rejects(result, /unselected|Unmatched recommendation/);
+      if (ambiguous) await assert.rejects(result, { message: 'Ambiguous rename C2\tCode\tExternal Code' });
       else {
         const { model } = await result;
         assert.deepStrictEqual(model.e[0].a[1], { ...baseModel.e[0].a[1], n: 'Legacy Code', pn: 'Code' });
@@ -135,6 +143,20 @@ for (const [format, marker] of [
     });
   }
 }
+
+test('a marked alternative is not a selection of either name', async () => {
+  const { baseModel } = preview();
+  baseModel.e[0].n = 'Sales';
+  baseModel.e[0].a.push({ id: 'marker', n: 'marker', t: 'BIGINT', nn: true });
+  syncPhysical(baseModel);
+  const single = 'C2: Sales.marker, logical rename → Proposed logical name: *Intake Token* (physical name unchanged).';
+  const run = (latestAdvice, n) => propose({ ...build(baseModel), baseModel, namespace: 'logical', allowNotes: true,
+    question: 'Apply C2 only', latestAdvice, text: JSON.stringify([{ op: 'renameAttr', a: 'E1.2', n }]) });
+  assert.deepStrictEqual((await run(single, 'Intake Token')).model.e[0].a[1], { ...baseModel.e[0].a[1], n: 'Intake Token', pn: 'marker' });
+  for (const name of ['Intake Token', 'Legacy Token']) {
+    await assert.rejects(run(`${single}\n- **Or** *Legacy Token*.`, name), { message: 'Ambiguous rename C2\tmarker\tLegacy Token' });
+  }
+});
 
 test('numbered edits bind physical aliases, Markdown destinations and exact labelled definitions', async () => {
   const job = preview(), [source] = job.baseModel.e;
@@ -158,7 +180,7 @@ test('numbered edits bind physical aliases, Markdown destinations and exact labe
   assert.equal(model.e[0].d, edit.d);
   assert.deepStrictEqual(model.e[0].a.slice(1).map(a => [a.n, a.pn, a.d]), [[rename.n, 'legacy_id', column.d], ['Stage Name', undefined, stage.d]]);
   for (const op of [edit, column, stage]) await assert.rejects(run(advice, [{ ...op, d: 'Not in the advice.' }]), /unselected/);
-  await assert.rejects(run(advice.replace('*Intake Code*.', '*Intake Code*\nor *External Code*.'), [rename]), /unselected|Unmatched recommendation/);
+  await assert.rejects(run(advice.replace('*Intake Code*.', '*Intake Code*\nor *External Code*.'), [rename]), /Ambiguous rename C2/);
   job.baseModel.e.push({ id: 'other', n: 'source_table', a: [], x: 10, y: 10 });
   await assert.rejects(run(advice, [edit]), /unselected/);
 });
@@ -195,7 +217,7 @@ test('numbered advice accepts a separate logical name and only the exact trailin
   await assert.rejects(run(JSON.stringify([note, ...ops, note])), /unselected/);
   await assert.rejects(run(JSON.stringify([...ops, { ...note, n: 'Unexpected' }])), /unselected/);
   for (const competing of ['“Legacy Code” or “External Code”.', '“Legacy Code”\n“External Code”', '“Legacy Code”\n\n“External Code”']) {
-    await assert.rejects(run(json, { latestAdvice: bare.replace(/^“Legacy Code”.*/m, competing) }), /unselected|Unmatched recommendation/);
+    await assert.rejects(run(json, { latestAdvice: bare.replace(/^“Legacy Code”.*/m, competing) }), /Ambiguous rename C2/);
   }
   await assert.rejects(run(json, { latestAdvice: proposed.replace('Proposed logical name:', 'Alternative logical name:') }), /unselected/);
   await assert.rejects(run(`${json}\n\n${question}\nextra`), /not JSON/);
@@ -204,7 +226,7 @@ test('numbered advice accepts a separate logical name and only the exact trailin
   await assert.rejects(run(json, { latestAdvice: `${latestAdvice}\nC1: Describe Source again.` }), /Unmatched recommendation C1/);
   await assert.rejects(run(json, { latestAdvice: `${latestAdvice}\nC4: Document another relationship.` }), /Unmatched recommendation C4/);
   await assert.rejects(run(JSON.stringify(ops.map(op => op.item === 'C2' ? { ...op, n: 'External Code' } : op))), /unselected/);
-  await assert.rejects(run(json, { latestAdvice: latestAdvice.replace('of Key', 'of Key to "External Code"') }), /unselected|Unmatched recommendation/);
+  await assert.rejects(run(json, { latestAdvice: latestAdvice.replace('of Key', 'of Key to "External Code"') }), /Ambiguous rename C2/);
 });
 
 test('a numbered build adds only selected tables, grounded columns and the directed link', async () => {

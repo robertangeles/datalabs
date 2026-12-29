@@ -4,7 +4,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const { build, checkRequestBody } = require('./ai-payload.js');
 const { TARGETS, WIRES, profileBlocked } = require('./ai-providers.js');
 const { redactQuestion } = require('./ai-redact.js');
-const { propose, numberedBuild, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED, BUILD_CONFLICT } = require('./ai-worker.js');
+const { propose, numberedBuild, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED, BUILD_CONFLICT, RENAME_CHOICE } = require('./ai-worker.js');
 const { HAS_DESCRIPTION } = require('./ai-invariant.js');
 const { forbiddenField } = require('./ai-proposal.js');
 
@@ -23,9 +23,15 @@ const WHY = {
   [UNSELECTED]: 'The reply changed more than you selected, so it was not opened for review. Your model has not changed. Ask again.',
   [BUILD_CONFLICT]: 'You selected a table you also asked to leave out. Your model has not changed. Use the latest advice labels or name the tables to build.',
 };
-// Only fixed wording reaches the page: never the refusal's internal path or IDs.
+// Only fixed templates and the worker's bounded name example reach the page, never internal paths or IDs.
 function why(message) {
   if (WHY[message]) return WHY[message];
+  const choice = new RegExp(`^${RENAME_CHOICE} (C[1-9]\\d{0,5})(?:\\t([^\\t]+)\\t([^\\t]+))?$`).exec(message);
+  if (choice) {
+    const [, label, column, name] = choice;
+    const example = column ? `, for example: Rename ${column} to ${name}.` : '.';
+    return `${label} offers more than one name, so nothing was opened for review. Your model has not changed. Say which name to use${example}`;
+  }
   const unmatched = /^Unmatched recommendation (C[1-9]\d{0,5})$/.exec(message)?.[1];
   if (unmatched) return `Could not match ${unmatched} to the advice, so nothing was opened for review. Your model has not changed. Say which table or column to change, and how.`;
   const field = forbiddenField(/^Invalid proposal op \d+: unexpected field: (\w+)$/.exec(message)?.[1]);
