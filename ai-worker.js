@@ -174,13 +174,14 @@ function explain(ops, lines) {
   }
   const { why, gaps = [], question } = header;
   if (!Array.isArray(why) || !Array.isArray(gaps) || why.length + gaps.length > 500 || !(why.length || gaps.length || question)) throw new Error(NOT_JSON);
-  const readOnly = /^\s*(?:why|explain|what|how|which)\b/i.test(workerData.question);
+  const yesNo = /^\s*(?:is|does)\b/i.test(workerData.question);
+  const readOnly = yesNo || /^\s*(?:why|explain|what|how|which)\b/i.test(workerData.question);
   if (question || readOnly) ops.length = 0;
   const used = new Set();
   const names = new Map(workerData.baseModel.e.map(e => [e.id, e.n.toLowerCase()]));
   for (const o of ops) if (o?.op === 'addEntity' && typeof o.n === 'string') names.set(o.ref, o.n.toLowerCase());
   const name = id => names.get(workerData.aliasMap.get(id) ?? id);
-  const links = question ? [] : [...workerData.baseModel.r, ...ops.filter(o => o?.op === 'addRel')]
+  const links = question && !yesNo ? [] : [...workerData.baseModel.r, ...ops.filter(o => o?.op === 'addRel')]
     .map(r => ({ id: r.id, child: name(r.c), parent: name(r.p), optional: !!r.opt, card: r.card ?? '1:N' }));
   // A clarification can override the required parent while leaving the many side intact.
   const choice = /^\s*choose (R\d+)\b/i.exec(workerData.question)?.[1].toUpperCase() ?? workerData.chosenRule;
@@ -215,7 +216,9 @@ function explain(ops, lines) {
     [...why, ...gaps].some(({ reason, source }) => rules[lines.indexOf(source)] || linkRule(reason) || linkText.test(reason)));
   const fkNames = new Map(workerData.baseModel.e.flatMap(e => e.a.filter(a => a.fk).map(a => [a.fk.rel, a.n.toLowerCase()])));
   const asks = (n, text = workerData.question) => n && new RegExp(`\\b${RegExp.escape(n)}\\b`, 'i').test(text);
-  if (readOnly) for (const l of saved) if (asks(fkNames.get(l.id)) && asks(l.child)) decisions.add(l);
+  if (readOnly) for (const l of saved) {
+    if (asks(l.child) && (asks(fkNames.get(l.id)) || yesNo && asks(l.parent))) decisions.add(l);
+  }
   function relationship({ source, reason }) {
     if (!saved.length) return [];
     const text = reason.toLowerCase();
@@ -403,7 +406,11 @@ function explain(ops, lines) {
     else if (readOnly) {
       trace.followUp = true;
       const other = trace.why.filter(w => !/\b(?:parent|child|primary key|width|length|type|varchar|char|fixed|variable)\b/i.test(w.reason));
-      trace.why = relationships.length || fields.length ? [...relationships, ...fields, ...other] : trace.why;
+      if (relationships.length || fields.length) {
+        // A direct answer needs no provider prose, even in the gaps list.
+        trace.why = [...relationships, ...fields, ...(yesNo ? [] : other)];
+        if (yesNo) { trace.gaps = []; delete trace.question; }
+      }
     }
     used.clear();
     for (const w of [...trace.why, ...trace.gaps]) { used.add(w.line); used.add(w.manyLine); }

@@ -261,6 +261,22 @@ test('Review and Why use the actual migrated keys, type and explicit optional ru
     assert.doesNotMatch(JSON.stringify(trace), /fixed-width|parent-side|assumption/i);
     assert.ok(!trace.missing.includes(3));
   }
+  reply.splice(0, reply.length, { why: [{ source: '', reason: 'code stores integers.' }],
+    gaps: [{ source: '', reason: 'berth_id is the target.' }] }, { op: 'addEntity', ref: 'dock', n: 'Dock' },
+    { op: 'addAttr', e: 'dock', ref: 'id', n: 'dock_id', t: 'INTEGER', pk: true });
+  const ask = async question => api.send('doc', (await preview({ model: saved, question, spec: { ...spec, text, thread: [{ user: 'Build' }] } })).previewId);
+  for (const [prompt, line] of [['Is code fixed width or variable width? Do not change the model.', 1], ['Does a Berth require a Pier?', 3]]) {
+    const result = await ask(prompt);
+    assert.ok(!result.proposalId && result.trace?.followUp, result.error || prompt);
+    assert.deepEqual(result.trace.why, why.trace.why.filter(w => w.line === line));
+    assert.deepEqual(result.trace.gaps, []);
+    assert.equal(JSON.stringify(saved), before);
+  }
+  assert.ok((await ask('Can you add a Dock?')).proposalId);
+  reply.splice(0, reply.length, { why: [], question: 'Is berth_id the parent key?' });
+  const direct = await ask('Does a Berth require a Pier?');
+  assert.equal(direct.trace.question, undefined);
+  assert.deepEqual(direct.trace.why, why.trace.why.filter(w => w.line === 3));
 });
 
 test('Review and Why preserve entity names and cite only matching facts', async () => {
