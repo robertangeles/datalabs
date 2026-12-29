@@ -174,7 +174,8 @@ function explain(ops, lines) {
   }
   const { why, gaps = [], question } = header;
   if (!Array.isArray(why) || !Array.isArray(gaps) || why.length + gaps.length > 500 || !(why.length || gaps.length || question)) throw new Error(NOT_JSON);
-  const yesNo = /^\s*(?:is|does)\b/i.test(workerData.question);
+  const editRequest = /(?:^\s*is it possible to\s+|[?!.;]\s*(?:(?:can|could|would) you\s+)?)(?:please\s+)?(?:add|create|remove|rename|change|make|set)\b/i;
+  const yesNo = /^\s*(?:is|does)\b/i.test(workerData.question) && !editRequest.test(workerData.question);
   const readOnly = yesNo || /^\s*(?:why|explain|what|how|which)\b/i.test(workerData.question);
   if (question || readOnly) ops.length = 0;
   const used = new Set();
@@ -337,7 +338,7 @@ function explain(ops, lines) {
     const entry = (line, reason) => line ? { line, reason } : { line, reason, unverified: true };
     const status = required => required ? 'required' : 'optional';
     const fields = [], relationships = [];
-    const typeQuestions = readOnly ? workerData.question.split(/[?!]/).filter(s => /\b(?:width|length|type|varchar|char|fixed|variable|primary key)\b/i.test(s)) : [];
+    const typeQuestions = readOnly ? workerData.question.split(/[?!]/).filter(s => yesNo || /\b(?:width|length|type|varchar|char|fixed|variable|primary key)\b/i.test(s)) : [];
     for (const e of model.e) {
       const attrs = e.a.filter(a => !a.fk && (added.has(a.id) || visible.has(a.id) && typeQuestions.some(s => asks(a.n, s) || a.pk && asks(e.n, s) && /primary key/i.test(s))));
       if (!attrs.length) continue;
