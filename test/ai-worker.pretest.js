@@ -163,6 +163,32 @@ test('a marked alternative is not a selection of either name', async () => {
   }
 });
 
+test('Local, OpenAI JSON mode and OpenRouter apply the same selection constraints', async () => {
+  const { WIRES } = require('../ai-providers');
+  const job = preview(), question = 'Apply C2 only';
+  const rename = { op: 'renameAttr', a: 'E1.1', n: 'Shipment Ref', item: 'C2' };
+  const formats = [
+    ['local', 'synthetic-local', 'C2: Rename Source.Key to “Shipment Ref”'],
+    ['openai', 'gpt-4.1-mini', '**C2 — Logical rename of Key**\n**Logical name:** `Shipment Ref`'],
+    ['openrouter', 'example/model', 'C2: Source.Key\n- Suggested logical name: *Shipment Ref*'],
+  ];
+  for (const [provider, model, latestAdvice] of formats) {
+    const wire = WIRES[provider];
+    const { proposalEnvelope } = wire.request(question, [], model, 'propose', question);
+    assert.equal(!!proposalEnvelope, provider === 'openai');
+    const run = (ops, advice = latestAdvice) => {
+      const content = JSON.stringify(proposalEnvelope ? { operations: ops } : ops);
+      const { text } = wire.parse(200, JSON.stringify({ choices: [{ message: { content }, finish_reason: 'stop' }] }));
+      return propose({ ...job, allowNotes: true, proposalEnvelope, question, text, latestAdvice: advice });
+    };
+    assert.deepEqual((await run([rename])).model.e[0].a[0], { ...job.baseModel.e[0].a[0], pn: 'Key', n: rename.n }, provider);
+    await assert.rejects(run([{ ...rename, n: 'Parcel Ref' }]), /unselected/);
+    for (const name of [rename.n, 'Parcel Ref']) {
+      await assert.rejects(run([{ ...rename, n: name }], `${latestAdvice}\n- Physical name: Key\n- Alternative name: “Parcel Ref”`), /Ambiguous rename C2/);
+    }
+  }
+});
+
 test('plain destinations are checked for choices before prose is trimmed', async () => {
   const job = preview();
   const run = (advice, n) => propose({ ...job, allowNotes: true, question: 'Apply C2 only',
@@ -176,6 +202,31 @@ test('plain destinations are checked for choices before prose is trimmed', async
       await assert.rejects(run(choice, name), { message: 'Ambiguous rename C2\tKey\tLegacy Token' });
     }
   }
+});
+
+test('rename choices are scoped to the whole numbered recommendation', async () => {
+  const job = preview();
+  const heading = '**C2 — Logical rename of Key:**';
+  const run = (advice, n = 'Cargo Ref') => propose({ ...job, allowNotes: true, question: 'Apply C2 only',
+    latestAdvice: `${heading}\n${advice}`, text: JSON.stringify([{ op: 'renameAttr', a: 'E1.1', n, item: 'C2' }]) });
+  const single = 'Suggested logical name: “Cargo Ref” (recommended).';
+  for (const advice of [
+    `${single}\n- Alternative name: “Parcel Ref”.`,
+    `${single}\n- Physical name: \`Key\`\n- Field d: “Source identifier.”\n\n- Or “Parcel Ref”.`,
+    `${single}\n- Physical name: \`Key\`\n- **Logical name:** “Parcel Ref”.`,
+    ...['and', '*and*', '***or***', '*and*/*or*'].map(connector => `“Cargo Ref” ${connector} “Parcel Ref”.`),
+  ]) for (const n of ['Cargo Ref', 'Parcel Ref']) {
+    await assert.rejects(run(advice, n), { message: 'Ambiguous rename C2\tKey\tParcel Ref' });
+  }
+  for (const advice of ['Suggested logical name: Cargo Ref (recommended or Parcel Ref).',
+    '“Cargo Ref”, or keep the current name.', '“Cargo Ref” (or leave it as is).']) {
+    for (const n of ['Cargo Ref', 'Parcel Ref']) await assert.rejects(run(advice, n), { message: 'Ambiguous rename C2' });
+  }
+  const control = `${single}\n- Physical name: \`Key\`\n- Field d: “Source identifier.”\nC3: Rename Source\n- Alternative name: “Parcel Ref”.`;
+  assert.deepStrictEqual((await run(control)).model.e[0].a[0], { ...job.baseModel.e[0].a[0], n: 'Cargo Ref', pn: 'Key' });
+  assert.equal((await run(`- **Physical name:** \`Key\`\n${single}\n- **Reason:** It is an external identifier.`)).model.e[0].a[0].n, 'Cargo Ref');
+  assert.equal((await run('**Logical name**: “Cargo Ref”.')).model.e[0].a[0].n, 'Cargo Ref');
+  assert.equal((await run('Logical name:**Cargo Ref**.')).model.e[0].a[0].n, 'Cargo Ref');
 });
 
 test('numbered edits bind physical aliases, Markdown destinations and exact labelled definitions', async () => {
@@ -216,6 +267,11 @@ test('numbered advice accepts a separate logical name and only the exact trailin
     { op: 'setAttrDesc', a: 'E1.1', d: 'Source identifier.', item: 'C3' }];
   const run = (text, overrides) => propose({ ...preview(), allowNotes: true, question, latestAdvice, text, ...overrides });
   const json = JSON.stringify(ops);
+  const sales = latestAdvice.replace('C2: Logical rename of Key\nLogical name: "Legacy Code" — source identifier.',
+    '**C2 — Logical rename of Key:** logical name "Legacy Code", physical name unchanged, so no key or query breaks.');
+  assert.equal((await run(json, { latestAdvice: sales })).model.e[0].a[0].n, 'Legacy Code');
+  await assert.rejects(run(JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'Legacy Code', item: 'C2' }]),
+    { latestAdvice: sales.replace('physical name unchanged', 'physical name unchanged on Source') }), /unselected/);
   const result = await run(`${json}\n\n${question}`);
   assert.equal(result.model.e[0].a[0].n, 'Legacy Code');
   assert.equal(result.model.e[0].a[0].pn, 'Key');
@@ -304,7 +360,7 @@ test('a numbered build adds only selected tables, grounded columns and the direc
   }
   const omission = { op: 'omitted', d: 'Alternate keys cannot be set here.' };
   assert.equal((await fromDisplay([omission, ...complete])).omitted, omission.d);
-  for (const invalid of [{ ...omission, item: 'C3' }, { ...omission, d: '' }, { ...omission, d: 'x'.repeat(1001) }]) {
+  for (const invalid of [{ op: 'omitted' }, { ...omission, item: 'C3' }, { ...omission, d: '' }, { ...omission, d: 'x'.repeat(1001) }]) {
     await assert.rejects(fromDisplay([invalid, ...complete]), /unselected/);
   }
   assert.equal((await fromDisplay([...complete, omission])).omitted, omission.d);

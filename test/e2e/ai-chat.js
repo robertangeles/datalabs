@@ -891,9 +891,15 @@ module.exports = test => {
         `${heading}\n“Ghost Order Marker” (recommended, or “${alternative}”).`,
         `${heading}\n“Ghost Order Marker” and/or “${alternative}”.`,
         `${heading}\n“Ghost Order Marker” _or_ “${alternative}”.`,
+        `${heading}\nSuggested logical name: “Ghost Order Marker” (recommended).\n- Alternative name: “${alternative}”.`,
+        `${heading}\nSuggested logical name: “Ghost Order Marker”\n- Physical name: \`ghost_id\`\n- Or “${alternative}”.`,
+        ...['and', '*and*', '***or***', '*and*/*or*'].map(joiner => `${heading}\n“Ghost Order Marker” ${joiner} “${alternative}”.`),
+        `${heading}\nSuggested logical name: Ghost Order Marker (recommended or ${alternative}).`,
+        `${heading}\n“Ghost Order Marker”, or keep the current name.`,
       ];
       for (const choice of choices) {
-        const notices = dlg.getByText('C2 offers more than one name, so nothing was opened for review. Your model has not changed. Say which name to use, for example: Rename ghost_id to External Marker.', { exact: true });
+        const example = /recommended or|keep the current name/.test(choice) ? '.' : ', for example: Rename ghost_id to External Marker.';
+        const notices = dlg.getByText(`C2 offers more than one name, so nothing was opened for review. Your model has not changed. Say which name to use${example}`, { exact: true });
         for (const n of [selected[2].n, alternative]) {
           await ask('What changes do you recommend?', replaceRename(choice));
           const next = notices.nth(await notices.count());
@@ -910,10 +916,13 @@ module.exports = test => {
       }
 
       for (const single of [`${heading}\n“Ghost Order Marker”.`, `${heading}\n**Ghost Order Marker**.`,
+        '**C2 — Logical rename of Sales Order.ghost_id:** logical name "Ghost Order Marker", physical name unchanged.',
         `${heading}\nSuggested logical name: *Ghost Order Marker*.`, proposed]) {
         await ask('What changes do you recommend?', replaceRename(single));
         await submit('Apply C2 only', [selected[2]]);
-        await accept.waitFor();
+        await accept.waitFor({ timeout: 5000 }).catch(async error => {
+          throw new Error(`${single}: ${(await dlg.innerText()).slice(-500)}`, { cause: error });
+        });
         assert.deepStrictEqual(await snapshot(), before);
         if (single === proposed) {
           await accept.click();
