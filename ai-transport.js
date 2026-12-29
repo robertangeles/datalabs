@@ -11,8 +11,7 @@ const tlsFailed = () => failure('tls', 'Provider TLS verification failed');
 const CONNECT_MS = 10_000, TOTAL_MS = 120_000, LOCAL_TOTAL_MS = 600_000;
 const REQUEST_MAX = 600 * 1024, RESPONSE_MAX = 4 * 1024 * 1024;
 const validPort = port => Number.isInteger(port) && port >= 1024 && port <= 65535;
-const CATALOG = { __proto__: null, anthropic: '/v1/models?limit=100', openai: '/v1/models', google: '/v1beta/models?pageSize=100',
-  xai: '/v1/language-models', openrouter: '/api/v1/models/user', local: '/v1/models' };
+const CATALOG = { __proto__: null, openai: '/v1/models', openrouter: '/api/v1/models/user', local: '/v1/models' };
 
 // Special-use, non-unicast, transition and cloud platform addresses are not hosted destinations.
 const blocked = new net.BlockList(), globalV6 = new net.BlockList();
@@ -29,17 +28,6 @@ function publicAddress(answer) {
   if (family === 4) return !blocked.check(address);
   return family === 6 && !address.includes('%') && globalV6.check(address, 'ipv6') && !blocked.check(address, 'ipv6');
 }
-function validPath(target, path) {
-  if (typeof path !== 'string') return false;
-  if (target.wire !== 'gemini') return path === target.path;
-  const match = /^\/v1beta\/models\/([^/]+):generateContent$/.exec(path);
-  if (!match) return false;
-  try {
-    const model = decodeURIComponent(match[1]);
-    return /^[\w.:-]{1,100}$/.test(model) && model !== '.' && !model.includes('..') && encodeURIComponent(model) === match[1];
-  } catch { return false; }
-}
-
 // Local OpenAI-compatible SSE. Only a complete stream goes through the normal answer parser.
 function localStream(partial) {
   const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -100,7 +88,7 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
     path = wireRequest?.path; body = wireRequest?.body;
     target = typeof targetId === 'string' && TARGETS[targetId];
     if (!target?.enabled || (signal != null && !(signal instanceof AbortSignal))
-      || process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0' || !(discovery ? CATALOG[targetId] === path && body === '' : validPath(target, path))
+      || process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0' || !(discovery ? CATALOG[targetId] === path && body === '' : path === target.path)
       || typeof body !== 'string') return refused();
     let auth;
     if (local) {
@@ -110,17 +98,14 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
       host = literal; port = selectedPort;
     } else {
       const value = binding?.value;
-      // Meta's destination is not independently verified for credentialed traffic.
-      if (targetId === 'meta' || target.port !== 443 || binding?.provider !== targetId || binding.host !== target.host
+      if (target.port !== 443 || binding?.provider !== targetId || binding.host !== target.host
         || typeof value !== 'string' || !/^[\x21-\x7e]{8,512}$/.test(value)) return refused();
       host = target.host; port = target.port;
-      auth = target.auth === 'bearer' ? { authorization: `Bearer ${value}` } : { 'x-goog-api-key': value };
+      auth = { authorization: `Bearer ${value}` };
     }
     const bytes = Buffer.byteLength(body);
     if (bytes > REQUEST_MAX) return failure('toolarge', `Request is ${bytes} bytes (${Math.ceil(bytes / 3.5)} tokens [estimated]); limit is 600 KiB`);
     headers = discovery ? { accept: 'application/json', ...auth } : { 'content-type': 'application/json', 'content-length': bytes, ...auth };
-    if (target.wire === 'anthropic') headers['anthropic-version'] = discovery ? '2023-06-01' : '2026-10-21';
-    if (discovery && targetId === 'anthropic') { delete headers.authorization; headers['x-api-key'] = binding.value; }
   } catch { return refused(); }
   return new Promise(resolve => {
     let done = false, req, socket, response, agent, connectTimer, totalTimer, abortListener, stream;
@@ -235,10 +220,9 @@ async function hostedModels(provider, binding, signal) {
     if (!Array.isArray(rows) || rows.length > 2048) return { error: 'server' };
     // shortcut: one bounded catalog page, add cursor support when a supported provider outgrows it.
     for (const m of rows) {
-      const id = provider === 'google' && typeof m?.name === 'string' ? m.name.replace(/^models\//, '') : m?.id;
+      const id = m?.id;
       if (!selectableModel(id) || id.includes(binding.value) || (provider !== 'openrouter' && id.includes('/'))) continue;
       if (provider === 'openai' && (!/^(?:gpt-(?:4o|[345])|o[134])(?:\b|_)/.test(id) || /(?:audio|realtime|transcribe|tts|image|search|instruct|sora|deep-research|codex|moderation|embedding|-pro(?:-|$))/i.test(id))) continue;
-      if (provider === 'google' && (!Array.isArray(m.supportedGenerationMethods) || !m.supportedGenerationMethods.includes('generateContent') || /(?:image|tts|audio|robotics|computer-use)/i.test(id))) continue;
       if (provider === 'openrouter' && (!Array.isArray(m.architecture?.input_modalities) || !m.architecture.input_modalities.includes('text') ||
           !Array.isArray(m.architecture.output_modalities) || !m.architecture.output_modalities.includes('text'))) continue;
       const name = provider === 'openrouter' ? m.name : m.display_name ?? m.displayName;

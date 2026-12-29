@@ -415,11 +415,14 @@ function parseOps(text) {
 }
 
 // Only cite an explicit child-to-parent rule. Unknown wording stays uncited.
-function linkRule(s) {
-  const m = /\b(\w+)\s+(must (?:reference|belong to|have)|belongs to exactly one|requires?|may have no|can have no)\s+(?:exactly one |one |a |an )?(\w+)/i.exec(s);
+function linkRule(s, wholeClause = false) {
+  const m = /\b(\w+)\s+(must (?:reference|belong to|have)|(?:belongs to|references) exactly one|requires?|(?:may|can) (?:have no|reference zero or one)|may be saved with no)\s+(?:exactly one |one |a |an )?(\w+)/i.exec(s);
   if (!m) return;
   const [, child, verb, parent] = m;
-  return { child, parent, optional: /have no$/i.test(verb), pair: `${child} ${parent}`.toLowerCase() };
+  if (wholeClause && (!/^(?:an? |each |every |the )?$/i.test(s.slice(0, m.index)) ||
+      !/^(?: assigned| via \w+| through an? (?:optional |required )?\w+ foreign key)?$/i.test(s.slice(m.index + m[0].length)))) return;
+  const subject = /saved with no$/i.test(verb) ? child.replace(/s$/, '') : child;
+  return { child: subject, parent, optional: /(?: no|zero or one)$/i.test(verb), pair: `${subject} ${parent}`.toLowerCase() };
 }
 
 function supportsLink(reason, passage, links) {
@@ -446,13 +449,13 @@ function supportsLink(reason, passage, links) {
 }
 
 // Resolve sources from the approved document, never from a model-generated quotation.
-function explain(ops, lines) {
+function explain(ops, documentLines) {
   const header = ops.shift();
   if (Object.keys(header).some(key => !['why', 'gaps', 'question'].includes(key)) || jsonBytes(header) > 32768) throw new Error(NOT_JSON);
   // A document cannot resolve its own conflict on the user's behalf.
   if (workerData.firstSpec) {
     const required = new Map(), optional = new Map();
-    lines.forEach(s => {
+    documentLines.forEach(s => {
       const rule = linkRule(s);
       if (rule) (rule.optional ? optional : required).set(rule.pair, s);
     });
@@ -464,27 +467,55 @@ function explain(ops, lines) {
       header.question = pair ? 'Should this relationship be required or optional?' : 'Which rule should I use?';
     }
   }
+  // Keep conflict checks and line numbers intact. Only the latest explicit
+  // status after a requirement changes whether it can support a citation.
+  const lines = documentLines.slice(), status = new Map();
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const text = lines[i].trim().replace(/^[-*+]\s+/, '');
+    const id = /^(R\d+)\b/i.exec(text)?.[1].toUpperCase();
+    if (status.get(id) === 'withdrawn') { lines[i] = ''; continue; }
+    const change = /^(?:R\d+[.:)-]?\s+)?(R\d+)\s+(?:is|has\s+been)\s+(withdrawn|reaffirmed)[.!]?$/i.exec(text);
+    if (!change) continue;
+    const target = change[1].toUpperCase();
+    if (!status.has(target)) status.set(target, change[2].toLowerCase());
+  }
   const { why, gaps = [], question } = header;
   if (!Array.isArray(why) || !Array.isArray(gaps) || why.length + gaps.length > 500 || !(why.length || gaps.length || question)) throw new Error(NOT_JSON);
-  const readOnly = /^\s*(?:why|explain|what|how|which)\b/i.test(workerData.question);
+  const editRequest = /(?:^\s*is it possible to\s+|[?!.;]\s*(?:(?:can|could|would) you\s+)?)(?:please\s+)?(?:add|create|remove|rename|change|set|make(?!\s+(?:sure\s+(?:that\s+)?)?(?:no|nothing)\b))\b/i;
+  const yesNo = /^\s*(?:is|does)\b/i.test(workerData.question) && !editRequest.test(workerData.question);
+  const readOnly = yesNo || /^\s*(?:why|explain|what|how|which)\b/i.test(workerData.question);
   if (question || readOnly) ops.length = 0;
   const used = new Set();
   const names = new Map(workerData.baseModel.e.map(e => [e.id, e.n.toLowerCase()]));
   for (const o of ops) if (o?.op === 'addEntity' && typeof o.n === 'string') names.set(o.ref, o.n.toLowerCase());
   const name = id => names.get(workerData.aliasMap.get(id) ?? id);
-  const links = question ? [] : [...workerData.baseModel.r, ...ops.filter(o => o?.op === 'addRel')]
+  const links = question && !yesNo ? [] : [...workerData.baseModel.r, ...ops.filter(o => o?.op === 'addRel')]
     .map(r => ({ id: r.id, child: name(r.c), parent: name(r.p), optional: !!r.opt, card: r.card ?? '1:N' }));
   // A clarification can override the required parent while leaving the many side intact.
-  const selected = workerData.chosenRule && lines.filter(s => /^\s*(?:[-*+]\s+)?(R\d+)\b/i.exec(s)?.[1].toUpperCase() === workerData.chosenRule);
+  const choice = /^\s*choose (R\d+)\b/i.exec(workerData.question)?.[1].toUpperCase() ?? workerData.chosenRule;
+  const selected = choice && lines.filter(s => /^\s*(?:[-*+]\s+)?(R\d+)\b/i.exec(s)?.[1].toUpperCase() === choice);
   const chosen = selected?.length === 1 && linkRule(selected[0]);
-  const many = chosen && lines.filter(s => linkRule(s)?.pair === chosen.pair &&
-    new RegExp(`\\b${RegExp.escape(chosen.parent)}\\s+(?:may|can) have (?:zero or )?many ${RegExp.escape(chosen.child)}s?\\b`, 'i').test(s));
+  function manyRules(parent, child) {
+    const plural = /[bcdfghjklmnpqrstvwxyz]y$/i.test(child) ? child.slice(0, -1) + 'ies' : child + 's';
+    // We quote the entire line. Only accept a complete count and known companion
+    // clauses; an arbitrary prefix or suffix can withdraw or qualify the claim.
+    const subject = '^(?:an? |each |every |the )?';
+    const count = new RegExp(`${subject}${RegExp.escape(parent)}\\s+(?:may|can) (?:have|be used on) (?:zero or )?many (?:${RegExp.escape(child)}|${RegExp.escape(plural)})$`, 'i');
+    const pair = `${child} ${parent}`.toLowerCase();
+    return lines.filter(s => {
+      const clauses = s.replace(/^\s*(?:[-*+]\s+)?(?:R\d+\b[.:)-]?)?/i, '').trim().replace(/[.;!]$/, '').split(/[.;]/).map(c => c.trim());
+      return clauses.some(c => count.test(c)) && clauses.every(c => count.test(c) ||
+        /^No assignment history is needed$/i.test(c) || linkRule(c, true)?.pair === pair);
+    });
+  }
+  const many = chosen && manyRules(chosen.parent, chosen.child);
   // Read-only answers describe saved links, not a provider's guess at the user's choice.
-  const rules = lines.map(linkRule);
-  const saved = ops.length ? [] : links.filter(l => l.card === '1:N');
+  const rules = lines.map(s => linkRule(s));
+  const visible = new Set(workerData.aliasMap.values());
+  const saved = ops.length ? [] : links.filter(l => visible.has(l.id));
   const decisions = new Set();
   const aboutLink = /\b(?:relationship|link|foreign key|FK|bridge|assignment table)\b/i.test(workerData.question);
-  if (saved.length === 1 && aboutLink) decisions.add(saved[0]);
+  if (!yesNo && saved.length === 1 && aboutLink) decisions.add(saved[0]);
   const noRelationship = (readOnly || /\?\s*$/.test(workerData.question)) && !ops.length && !question && !links.length;
   // With nothing to explain, use passages only for the entire answer. An uncited
   // follow-up can assert a saved assignment without naming a relationship at all.
@@ -492,6 +523,10 @@ function explain(ops, lines) {
   const documentOnly = noRelationship && (aboutLink || chosen || (!names.size && rules.some(Boolean)) ||
     [...why, ...gaps].some(({ reason, source }) => rules[lines.indexOf(source)] || linkRule(reason) || linkText.test(reason)));
   const fkNames = new Map(workerData.baseModel.e.flatMap(e => e.a.filter(a => a.fk).map(a => [a.fk.rel, a.n.toLowerCase()])));
+  const asks = (n, text = workerData.question) => n && new RegExp(`\\b${RegExp.escape(n)}\\b`, 'i').test(text);
+  if (readOnly) for (const l of saved) {
+    if (asks(l.child) && (asks(fkNames.get(l.id)) || yesNo && asks(l.parent))) decisions.add(l);
+  }
   function relationship({ source, reason }) {
     if (!saved.length) return [];
     const text = reason.toLowerCase();
@@ -502,9 +537,10 @@ function explain(ops, lines) {
     const modality = saved.filter(l => mentions(l.parent) &&
       new RegExp(`\\b${RegExp.escape(l.parent)}s?\\s+(?:is|are) (?:not )?(?:compulsory|mandatory|required|optional)\\b`).test(text));
     if (modality.length) return modality;
-    const minimum = /\b(?:references?|belongs? to|(?:is|are|be) assigned|without|requires?|needs?|must have|mandatory|optional|nullable|null|blank|omitted|exactly one|zero or one|many)\b/i.test(reason);
+    const minimum = /\b(?:references?|belongs? to|(?:is|are|be) assigned|without|requires?|needs?|must have|mandatory|optional|nullable|null|blank|omit(?:s|ted)?|exactly one|zero or one|many)\b/i.test(reason);
     const fk = saved.filter(l => words.has(fkNames.get(l.id)));
     const named = saved.filter(l => mentions(l.parent) && mentions(l.child));
+    if (named.length && /\b(?:assume[ds]?|assumption)\b/i.test(reason)) return named;
     if (!mentionsLink && !minimum && !fk.length) {
       // Count parents ("one Kiln"), not instances of the child ("describes one Firing").
       return named.filter(l => new RegExp(`\\b(?:one|single|no|zero|0|1|(?:has|have|lacks?)(?: (?:an?|the|its))?)\\s+${RegExp.escape(l.parent)}s?\\b`).test(text));
@@ -543,6 +579,8 @@ function explain(ops, lines) {
   }
   const cite = ({ source, reason }) => {
     if (typeof reason !== 'string' || !reason.trim() || reason.length > 2000) throw new Error(NOT_JSON);
+    // Only the user's question can select a saved relationship for a yes/no answer.
+    if (yesNo) return null;
     if (documentOnly) return documentPassage(sourceLine(source));
     const subjects = relationship({ source, reason });
     if (subjects.length) {
@@ -573,8 +611,8 @@ function explain(ops, lines) {
     used.add(line);
     return { line, reason };
   };
-  const choice = documentOnly && chosen && documentPassage(lines.indexOf(selected[0]) + 1);
-  const trace = { why: [choice, ...why.map(cite)].filter(Boolean), gaps: gaps.map(cite).filter(Boolean), question };
+  const passage = documentOnly && chosen && documentPassage(lines.indexOf(selected[0]) + 1);
+  const trace = { why: [passage, ...why.map(cite)].filter(Boolean), gaps: gaps.map(cite).filter(Boolean), question };
   if (documentOnly) trace.noRelationship = true;
   else {
     if (trace.why.length < why.length) trace.replacedWhy = true;
@@ -602,28 +640,107 @@ function explain(ops, lines) {
       trace.why.push({ line: matches[0], reason: `The document lists ${a.n} on ${child.n}, so each ${child.n} can record its own value.` });
     }
   }
-  for (const link of decisions) {
-    const pair = `${link.child} ${link.parent}`;
-    const matches = rules.flatMap((r, i) => r?.pair === pair && r.optional === link.optional ? [i] : []);
-    const decided = chosen?.pair === pair && chosen.optional === link.optional;
-    const { parent, child } = decided ? chosen : rules[matches[0]] ?? link;
-    const reason = link.optional
-      ? `zero or one ${parent} per ${child}. A nullable foreign key lets you leave ${parent} unassigned without a separate assignment table.`
-      : `exactly one ${parent} per ${child}. A required foreign key records the assignment without a separate assignment table.`;
-    if (decided) {
-      trace.why.unshift(decisionSource('Your decision: ' + reason + (link.optional && many.length === 1 ? ' Only the one-to-many part of the other rule still applies.' : '')));
-    } else {
-      const line = matches.length === 1 ? matches[0] + 1 : 0;
-      if (line) used.add(line);
-      // Keep a verbatim, verified rule rather than paraphrasing it.
-      const clause = line && lines[line - 1].split(';')[0].replace(/\.$/, '') + '.';
-      const quoted = clause && why.some(w => w.source === lines[line - 1] && w.reason === clause && supportsLink(clause, clause, [link]));
-      trace.why.unshift({ line, reason: quoted ? clause : reason[0].toUpperCase() + reason.slice(1) });
+  function ground(model, rows = []) {
+    const { ent, type, relFkPairs, relCard } = require('./model');
+    const added = new Map(rows.map(row => [row.after.id, row]));
+    const unique = matches => matches.length === 1 ? matches[0] + 1 : 0;
+    const entry = (line, reason) => line ? { line, reason } : { line, reason, unverified: true };
+    const status = required => required ? 'required' : 'optional';
+    const fields = [], relationships = [];
+    const typeQuestions = readOnly ? workerData.question.split(/[?!]/).filter(s => yesNo || /\b(?:width|length|type|varchar|char|fixed|variable|primary key)\b/i.test(s)) : [];
+    for (const e of model.e) {
+      const attrs = e.a.filter(a => !a.fk && (added.has(a.id) || visible.has(a.id) && typeQuestions.some(s => asks(a.n, s) || a.pk && asks(e.n, s) && /primary key/i.test(s))));
+      if (!attrs.length) continue;
+      const declaration = new RegExp(`^(?:[-*+]\\s+)?(?:R\\d+[.:]\\s+)?(?:(?:each|a|an|every) )?${RegExp.escape(e.n)} has (?!.*\\b(?:no|not|without)\\b)`, 'i');
+      const declarations = lines.map(s => declaration.test(s.trim()) ? s.trim().replace(declaration, '').split(/[.;!?]/)[0] : '');
+      const sourceFor = pattern => unique(declarations.flatMap((s, i) => pattern.test(s) ? [i] : []));
+      const facts = new Map();
+      for (const a of attrs) {
+        const t = type(model, a), size = /^(VAR)?CHAR\s*\((\d+)\)$/i.exec(t);
+        const width = size ? ` · ${size[1] ? 'Variable length, up to' : 'Fixed length,'} ${size[2]} characters` : '';
+        const detail = `${t}${a.pk ? ' · primary key' : ''} · ${status(a.pk || a.nn)}`;
+        if (added.has(a.id)) added.get(a.id).summary = detail;
+        // A matching sibling on the same line cannot vouch for this column.
+        const role = a.pk ? 'primary key' : status(a.nn);
+        const field = new RegExp(`\\b${role}\\s+${RegExp.escape(a.n)}\\s+${RegExp.escape(t)}(?=\\s*(?:[.,;]|and\\b|$))`, 'i');
+        const line = sourceFor(field);
+        if (!line) {
+          const listed = sourceFor(new RegExp(`^(?:an? )?${RegExp.escape(a.n)}$`, 'i'));
+          if (listed) fields.push(entry(listed, `${e.n}.${a.n}`));
+        }
+        if (!facts.has(line)) facts.set(line, []);
+        facts.get(line).push(`${e.n}.${a.n}: ${detail}${width}`);
+      }
+      for (const [line, group] of facts) fields.push(entry(line, group.join('\n')));
     }
+    for (const r of model.r) {
+      if (!added.has(r.id) && !saved.some(l => l.id === r.id && decisions.has(l))) continue;
+      const p = ent(model, r.p), c = ent(model, r.c), parent = p.n, child = c.n;
+      const pair = `${child} ${parent}`.toLowerCase();
+      if (r.card === 'N:M') { relationships.push(entry(0, `${parent} ↔ ${child}: many to many`)); continue; }
+      const minimum = `${r.opt ? 'zero or one' : 'exactly one'} ${parent} per ${child}`;
+      const count = { zm: `Each ${parent} can have many ${child} records.`, zo: `At most one ${child} per ${parent}.`,
+        om: `Each ${parent} has at least one ${child} record.`, n: `Exactly ${r.cn} per ${parent}.` }[relCard(r)];
+      const detail = [`${parent} → ${child}: ${minimum}`], pairs = [], columns = [];
+      for (const { key, col } of relFkPairs(model, r)) {
+        const a = p.a.find(x => x.id === key), b = c.a.find(x => x.id === col);
+        const target = `${parent}.${a.n}`, fk = `${child}.${b.n}`, t = type(model, b);
+        const role = status(!r.opt || b.pk || b.nn) + (b.pk ? ` · part of ${child}'s key` : '');
+        detail.push(`Parent key: ${target} · ${type(model, a)}`, `Child foreign key: ${fk} · ${t} · ${role}`);
+        pairs.push(`${target} → ${fk}`);
+        columns.push(fk);
+        if (added.has(col)) added.get(col).summary = `${t} · foreign key to ${target} · ${role}`;
+      }
+      if (added.has(r.id)) added.get(r.id).summary = [minimum, count, ...pairs].join('\n');
+      if (pairs.length) detail.push(r.opt ? `A nullable foreign key lets ${columns.join(' and ')} stay empty without a separate assignment table.`
+        : 'A required foreign key records the assignment without a separate assignment table.');
+      const matches = rules.flatMap((rule, i) => rule?.pair === pair && rule.optional === !!r.opt ? [i] : []);
+      const decision = chosen?.pair === pair && chosen.optional === !!r.opt;
+      const line = decision ? lines.indexOf(selected[0]) + 1 : unique(matches);
+      const supporting = relCard(r) === 'zm' ? manyRules(parent, child) : [];
+      const manyLine = supporting.length === 1 ? lines.indexOf(supporting[0]) + 1 : 0;
+      // The child-to-parent rule alone says nothing about the reverse count.
+      if (manyLine && line) detail.splice(1, 0, count);
+      const fact = entry(line, (decision ? 'Your decision: ' : '') + detail.join('\n'));
+      if (manyLine && line && manyLine !== line) {
+        fact.manyLine = manyLine;
+        const other = rules[manyLine - 1];
+        if (decision && other?.pair === pair && other.optional !== chosen.optional) {
+          fact.reason += '\nOnly the one-to-many part of the other rule still applies.';
+        }
+      }
+      relationships.push(fact);
+      if (!manyLine || !line) relationships.push(entry(manyLine, count));
+    }
+    if (rows.length) trace.why = [...fields, ...relationships, ...trace.why.filter(w => /^Your decision:|^Reason hidden:/.test(w.reason) && !relationships.length)];
+    else if (readOnly) {
+      trace.followUp = true;
+      const other = trace.why.filter(w => !/\b(?:parent|child|primary key|width|length|type|varchar|char|fixed|variable)\b/i.test(w.reason));
+      if (yesNo) {
+        trace.why = [...relationships, ...fields];
+        trace.gaps = [];
+        delete trace.question;
+        delete trace.noRelationship;
+        if (!trace.why.length) {
+          const prompt = workerData.question.split('?')[0].trim();
+          const target = /^does (?:an? |the )?\w+ (?:require|need|reference|have) (?:an? |the )?(\w+)$/i.exec(prompt)?.[1]
+            ?? /^is (?:an? |the )?(\w+) (?:required|optional|missing)(?: for (?:an? |the )?\w+)?$/i.exec(prompt)?.[1];
+          const named = target && /^[A-Z][a-z_]+$/.test(target) && !/^(Relationship|Key|Parent|Child|Table|Column|Field|Value|Link)s?$/.test(target);
+          const lower = target?.toLowerCase(), candidates = [lower, lower?.replace(/s$/, '')];
+          const missing = named && model.e.every(e => [e, ...e.a].every(x =>
+            visible.has(x.id) && !candidates.includes(x.n.toLowerCase())));
+          trace.why.push({ line: 0, reason: missing ? `There is no ${target} in this model.` : 'I can’t tell from this model.' });
+        }
+      } else if (relationships.length || fields.length) trace.why = [...relationships, ...fields, ...other];
+    }
+    used.clear();
+    for (const w of [...trace.why, ...trace.gaps]) { used.add(w.line); used.add(w.manyLine); }
+    trace.missing = documentLines.flatMap((s, i) => s.trim() && !/^\s*#{1,6}\s/.test(s) && !used.has(i + 1) ? [i + 1] : []);
   }
-  trace.missing = lines.flatMap((s, i) => s.trim() && !/^\s*#{1,6}\s/.test(s) && !used.has(i + 1) ? [i + 1] : []);
   if (question && typeof question !== 'string') throw new Error(NOT_JSON);
   if (ops.some(o => !['addEntity', 'addAttr', 'addRel', 'setAttrType', 'setAttrNull'].includes(o.op) || 'd' in o)) throw new Error(NOT_JSON);
+  if (ops.length) return { trace, ground };
+  ground(workerData.baseModel);
   return { trace };
 }
 
@@ -690,6 +807,10 @@ else {
     if (jsonBytes(candidate) > jsonBytes(baseModel) + GROWTH_MAX) throw new Error('Proposal grows the model too much.');
     const reply = finish(candidate);
     refuseDamage(synced, candidate, { ...workerData, ops });
-    parentPort.postMessage({ ok: true, reply: { ...reply, ...guidance, ...(omitted && { omitted }) } });
+    if (guidance) {
+      guidance.ground(candidate, reply.groups.find(g => g.label === 'Additions').rows);
+      reply.trace = guidance.trace;
+    }
+    parentPort.postMessage({ ok: true, reply: { ...reply, ...(omitted && { omitted }) } });
   } catch (e) { parentPort.postMessage({ ok: false, error: e instanceof SyntaxError ? NOT_JSON : String(e?.message || e) }); }
 }

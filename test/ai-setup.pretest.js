@@ -37,30 +37,32 @@ test('only one consent dialog is open at a time, and closing it frees the next',
   assert.deepEqual(first, { ok: true });
   assert.ok(rest.every(x => x.error));
   assert.equal(r.asked.length, 1);
-  const both = await Promise.all([r.api.acceptTerms('openai'), r.api.acceptTerms('anthropic')]);
+  const both = await Promise.all([r.api.acceptTerms('openai'), r.api.acceptTerms('local')]);
+  assert.deepEqual(both[0], { ok: true });
   assert.ok(both[1].error);
   assert.equal(r.asked.length, 2);
-  assert.deepEqual(await r.api.acceptTerms('anthropic'), { ok: true });
+  assert.deepEqual(await r.api.acceptTerms('local'), { ok: true });
 });
 
 test('terms: once per provider and version; a new version asks again', async () => {
   const table = { ...PROVIDER_TERMS }, r = rig({ table });
   r.disk = enabled;
-  await r.api.acceptTerms('anthropic'); await r.api.acceptTerms('anthropic');
+  const { version, text } = table.openai;
+  await r.api.acceptTerms('openai'); await r.api.acceptTerms('openai');
   assert.equal(r.asked.length, 1);
-  assert.ok(r.asked[0].detail.startsWith(PROVIDER_TERMS.anthropic.text));
-  assert.deepEqual(r.disk['ai.terms'], { anthropic: { version: 2, ts: TS } });
-  table.anthropic = { ...table.anthropic, version: 3 };
-  await r.api.acceptTerms('anthropic');
+  assert.ok(r.asked[0].detail.startsWith(text));
+  assert.deepEqual(r.disk['ai.terms'], { openai: { version, ts: TS } });
+  table.openai = { ...table.openai, version: version + 1 };
+  await r.api.acceptTerms('openai');
   assert.equal(r.asked.length, 2);
-  assert.equal(r.disk['ai.terms'].anthropic.version, 3);
+  assert.equal(r.disk['ai.terms'].openai.version, version + 1);
 });
 
 test('terms: every accept dialog fits a 400 px high screen (1280x800 at 2x)', async () => {
   const r = rig({ now: () => Date.parse('2026-12-26T00:00:00Z') });
   r.disk = enabled;
-  for (const p of ['anthropic', 'openai', 'google', 'xai', 'openrouter', 'local']) await r.api.acceptTerms(p);
-  assert.equal(r.asked.length, 6);
+  for (const p of ['openai', 'openrouter', 'local']) assert.deepEqual(await r.api.acceptTerms(p), { ok: true }, p);
+  assert.equal(r.asked.length, 3);
   for (const { message, detail } of r.asked) {
     // Measured on Linux: at least 62 characters and 19 px a line, plus 99 px for the title and buttons.
     const lines = detail.split('\n').flatMap(p => p.split(' ').reduce((out, w) => (out.at(-1) + ' ' + w).length > 62 ? [...out, w] : [...out.slice(0, -1), (out.at(-1) + ' ' + w).trim()], ['']));
@@ -74,7 +76,7 @@ test('terms: off, stale, disabled or unknown routes are refused without a dialog
   const stale = rig({ now: () => Date.parse('2027-06-01') }), r = rig();
   stale.disk = r.disk = enabled;
   assert.ok((await stale.api.acceptTerms('openai')).error);
-  for (const p of ['openai-siwc', 'xai-oauth', 'meta', 'meta-muse-code', 'google-paid', '__proto__', undefined]) assert.ok((await r.api.acceptTerms(p)).error, String(p));
+  for (const p of ['anthropic', 'google', 'xai', 'openai-siwc', 'xai-oauth', 'meta', 'meta-muse-code', 'google-paid', '__proto__', undefined]) assert.ok((await r.api.acceptTerms(p)).error, String(p));
   assert.equal(off.asked.length + stale.asked.length + r.asked.length, 0);
 });
 

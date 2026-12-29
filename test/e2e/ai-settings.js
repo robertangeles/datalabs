@@ -148,8 +148,7 @@ module.exports = test => {
       const opt = page.locator('#opt');
       const press = name => opt.locator('#opt-page').getByRole('button', { name, exact: true }).click();
       const chooseCloud = async () => {
-        await press('Cloud');
-        await opt.getByLabel('Provider').selectOption('openrouter');
+        await press('OpenRouter');
         const disclosure = opt.getByRole('group', { name: 'Cloud data terms' })
           .getByText(/^OpenRouter routes requests to model providers\./);
         await disclosure.waitFor();
@@ -201,7 +200,7 @@ module.exports = test => {
     const says = text => dlg.getByText(text, { exact: true }).waitFor();
     const key = dlg.getByLabel('API key'), port = dlg.getByLabel('Local port');
     const status = () => page.evaluate(() => api.ai.status('openrouter'));
-    const cloud = async () => { await button('Cloud').click(); await dlg.getByLabel('Provider').selectOption('openrouter'); await button('Continue').click(); };
+    const cloud = async () => { await button('OpenRouter').click(); await button('Continue').click(); };
     const shot = name => process.env.AI_SHOTS && page.screenshot({ path: `${process.env.AI_SHOTS}/ai-${name}-${width}.png` });
     await cloud();
     assert.strictEqual(await port.count(), 0, 'Cloud does not show Local controls');
@@ -251,7 +250,7 @@ module.exports = test => {
     await button('Close').click(); await cmd(page, 'options');
     const opt = page.locator('#opt'), press = name => opt.getByRole('button', { name, exact: true }).click();
     await opt.getByRole('button', { name: 'Local', exact: true }).waitFor(); await shot('paths');
-    await press('Cloud'); await opt.getByLabel('Provider').selectOption('openrouter'); await press('Continue'); await shot('cloud');
+    await press('OpenRouter'); await press('Continue'); await shot('cloud');
     await page.locator('#opt input[type=password]').fill('synthetic-key-options'); await page.click('#opt-cancel');
     await until(page, () => !document.querySelector('#opt').open && document.querySelector('#opt input[type=password]').value === '');
     const requests = [];
@@ -275,8 +274,12 @@ module.exports = test => {
       await localModel.fill('fallback-model'); await localModel.press('Enter'); await opt.getByText('Local model saved.').waitFor();
       assert.ok((await page.evaluate(value => api.ai.localModel(value), `fixture/sk-${'a'.repeat(24)}`)).error);
       assert.deepStrictEqual(requests, [['GET', '/v1/models', undefined], ['GET', '/v1/models', undefined]]);
+      // Do not let opening chat auto-select the saved Cloud credential and fetch its model list.
+      assert.deepEqual(await page.evaluate(() => api.ai.revokeKey('openrouter')), { ok: true });
       await page.click('#opt-cancel'); await page.keyboard.press('F1'); await page.click('#ai-ask');
-      assert.strictEqual(await page.locator('#ai-chat').getByLabel('Model name').inputValue(), 'fallback-model');
+      const chat = page.locator('#ai-chat');
+      await chat.getByLabel('Provider').selectOption('local');
+      assert.strictEqual(await chat.getByLabel('Model name').inputValue(), 'fallback-model');
     } finally { await new Promise(resolve => server.close(resolve)); }
     await app.close();
   });

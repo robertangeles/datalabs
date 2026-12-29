@@ -67,8 +67,8 @@ async function checkKeyringRefusal({ app, page, ud, fake, capture }) {
   const setup = page.locator('#ai-dlg');
   const button = (within, name) => within.getByRole('button', { name, exact: true });
   const press = name => button(setup, name).click();
-  await press('Cloud'); await press('Continue');
-  await setup.getByText('Data terms accepted for Anthropic. No connection was made.', { exact: true }).waitFor();
+  await press('OpenAI'); await press('Continue');
+  await setup.getByText('Data terms accepted for OpenAI. No connection was made.', { exact: true }).waitFor();
   const key = setup.getByLabel('API key');
   const storage = () => page.evaluate(() => [Object.entries(localStorage), Object.entries(sessionStorage)]);
   const priorStorage = await storage();
@@ -83,13 +83,13 @@ async function checkKeyringRefusal({ app, page, ud, fake, capture }) {
       globalThis.e3EncryptCalls = 0;
       safeStorage.encryptStringAsync = async () => { globalThis.e3EncryptCalls++; throw new Error('Unexpected encryption'); };
     }, { kind: mode, simulated });
-    await press('Back'); await press('Cloud'); await press('Continue');
+    await press('Back'); await press('OpenAI'); await press('Continue');
     await setup.getByText(/^Secure storage is unavailable\. Unlock your OS keyring/).waitFor({ timeout: 5000 });
     const priorOptions = fs.readFileSync(options);
     assert.ok(await key.isDisabled() && await button(setup, 'Save key').isDisabled());
-    assert.deepEqual(await page.evaluate(value => api.ai.setKey('anthropic', value), marker), { error: 'API key not saved: no OS keyring available' });
+    assert.deepEqual(await page.evaluate(value => api.ai.setKey('openai', value), marker), { error: 'API key not saved: no OS keyring available' });
     assert.equal(await key.inputValue(), '');
-    assert.deepEqual(await page.evaluate(() => api.ai.status('anthropic')), { configured: false, unavailable: true });
+    assert.deepEqual(await page.evaluate(() => api.ai.status('openai')), { configured: false, unavailable: true });
     assert.equal(await app.evaluate(() => globalThis.e3EncryptCalls), 0);
     assert.equal(await app.evaluate((_, value) => Object.values(process.env).some(s => s.includes(value)), marker), false);
     assert.deepEqual(fs.readFileSync(secrets), saved, 'secret store bytes unchanged');
@@ -104,9 +104,9 @@ async function checkKeyringRefusal({ app, page, ud, fake, capture }) {
       await press('Close');
       // Restore storage availability so an unavailable backend cannot mask a saved key.
       await app.evaluate(({ safeStorage }) => { safeStorage.isAsyncEncryptionAvailable = async () => true; });
-      await openHelp('ai-open'); await press('Cloud'); await press('Continue');
+      await openHelp('ai-open'); await press('OpenAI'); await press('Continue');
       await setup.getByText('No saved API key. Connection not tested.', { exact: true }).waitFor();
-      assert.deepEqual(await page.evaluate(() => api.ai.status('anthropic')), { configured: false });
+      assert.deepEqual(await page.evaluate(() => api.ai.status('openai')), { configured: false });
       assert.equal(await key.inputValue(), '');
       await app.evaluate(() => { Object.defineProperty(process, 'platform', { value: 'linux' }); });
       console.log(`E3 simulated ${simulated}: API key not saved: no OS keyring available; no echo or Linux guidance; reopened with storage available, no saved key.`);

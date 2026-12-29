@@ -183,9 +183,7 @@
   }) };
   const setup = async (host, manage) => {
     const saved = await api.optionsGet();
-    // The chat's provider, or before the chat has one, the first accepted: the one the chat will start on.
-    const using = $('ai-chat')?.querySelector('[aria-label=Provider]').value || Object.keys(AI_HOSTED).find(id => saved['ai.terms']?.[id]);
-    createAiFirstRun(host, { ai, using, manage: saved['ai.terms']?.[manage] ? manage : undefined, cards: window.AI_CARDS, localModel: saved['ai.localModel'], on: saved['ai.on'], unsaved: saved['ai.unsaved'],
+    createAiFirstRun(host, { ai, manage: saved['ai.terms']?.[manage] ? manage : undefined, cards: window.AI_CARDS, localModel: saved['ai.localModel'], on: saved['ai.on'], unsaved: saved['ai.unsaved'],
       useLocal: async () => {
         const dialog = host.closest('dialog');
         if (dialog.id === 'opt') { if (!await optOk()) return; }

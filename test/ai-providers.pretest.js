@@ -14,12 +14,8 @@ test('K-NET-1: each hosted provider has one immutable host and a fixed wire, pat
     assert.equal(row.port, 443);
     return [id, [row.host, row.wire, row.path, row.auth]];
   })), {
-    anthropic: ['api.anthropic.com', 'anthropic', '/v1/messages', 'bearer'],
     openai: ['api.openai.com', 'openai', '/v1/chat/completions', 'bearer'],
-    google: ['generativelanguage.googleapis.com', 'gemini', '/v1beta/models/{model}:generateContent', 'x-goog-api-key'],
-    xai: ['api.x.ai', 'chat', '/v1/chat/completions', 'bearer'],
     openrouter: ['openrouter.ai', 'openrouter', '/api/v1/chat/completions', 'bearer'],
-    meta: ['api.meta.ai', 'chat', '/v1/chat/completions', 'bearer'],
   });
   assert.ok(Object.isFrozen(local));
   assert.equal(local.enabled, true);
@@ -28,25 +24,38 @@ test('K-NET-1: each hosted provider has one immutable host and a fixed wire, pat
   assert.equal(local.wire, 'local');
 });
 
-test('T-24: Google and Meta card text starts with the training warning regardless of tier', () => {
+test('only supported providers have terms cards; approved OpenAI terms stay unchanged', () => {
   const { PROVIDER_TERMS } = providers;
-  assert.ok(PROVIDER_TERMS);
-  for (const route of ['google', 'google-paid']) {
-    assert.match(PROVIDER_TERMS[route].text.split('\n')[0], /^Warning: Google .*unpaid.*improve/i);
-  }
-  for (const route of ['meta', 'meta-standard']) {
-    assert.match(PROVIDER_TERMS[route].text.split('\n')[0], /^Warning: Meta .*train.*Contributor.*Discounted/i);
-  }
+  assert.deepEqual(Object.keys(PROVIDER_TERMS).sort(), ['local', 'openai', 'openrouter']);
+  assert.deepEqual(PROVIDER_TERMS.openai, {
+    provider: 'openai', version: 1, checked: '2026-12-21', verified: true,
+    text: 'OpenAI does not train on API inputs or outputs unless you opt in.\nAbuse monitoring logs are normally retained for up to 30 days.',
+    sourceUrl: 'https://developers.openai.com/api/docs/guides/your-data',
+  });
 });
 
-test('F10: Google cards name every use that still trains, and the project-log opt-out, with the source', () => {
-  for (const route of ['google', 'google-paid']) {
-    const row = providers.PROVIDER_TERMS[route];
-    assert.match(row.text.split('\n')[0], /Contributor Tier.*datasets you share.*train/);
-    assert.match(row.text, /asks Google to keep no project log of its requests/);
-    assert.equal(row.logsSourceUrl, 'https://ai.google.dev/gemini-api/docs/logs-policy');
-    assert.ok(row.version >= 4, 'users who accepted version 3 must accept the new wording');
-  }
+test('page options flag retired terms without exposing them or changing stored consent', t => {
+  t.mock.property(process, 'env', { ...process.env, ARCHOS_AI_SINGLE_INSTALL: '0' });
+  const stamp = { version: 1, ts: '2026-12-26T00:00:00.000Z' };
+  const active = { local: stamp, openai: stamp, openrouter: stamp };
+  const retired = { anthropic: stamp, google: stamp, xai: stamp, meta: stamp };
+  const options = { 'ai.on': true, 'ai.terms': { ...active, ...retired } };
+  assert.deepEqual(providers.pageOptions(options), { 'ai.on': true, 'ai.terms': active, 'ai.retired': true });
+  assert.deepEqual(options, { 'ai.on': true, 'ai.terms': { ...active, ...retired } });
+  assert.deepEqual(providers.pageOptions({ 'ai.terms': {} }), { 'ai.terms': {}, 'ai.retired': false });
+});
+
+test('profile-blocked OpenRouter terms are hidden but not retired', { skip: process.platform !== 'linux' }, t => {
+  t.mock.property(process, 'env', { ...process.env, ARCHOS_AI_SINGLE_INSTALL: '1', ARCHOS_AI_SINGLE_OPENROUTER: '0' });
+  const terms = { openai: { version: 1 }, openrouter: { version: 1 } };
+  assert.deepEqual(providers.pageOptions({ 'ai.terms': terms }), {
+    'ai.terms': { openai: terms.openai }, 'ai.retired': false,
+  });
+  assert.equal(providers.isProviderSelectable('openrouter'), false);
+  assert.equal(providers.pageCards(providers.PROVIDER_TERMS).openrouter, undefined);
+  process.env.ARCHOS_AI_SINGLE_OPENROUTER = '1';
+  assert.equal(providers.isProviderSelectable('openrouter'), true);
+  assert.deepEqual(providers.pageOptions({ 'ai.terms': terms }), { 'ai.terms': terms, 'ai.retired': false });
 });
 
 test('DR-20/DR-26: card data carries dated sources, and local copy discloses server logging', () => {
@@ -62,18 +71,13 @@ test('DR-20/DR-26: card data carries dated sources, and local copy discloses ser
   assert.match(PROVIDER_TERMS.local.text, /server on this computer\b.*\n.*server.*log.*forward/i);
 });
 
-test('T-25: only verified routes bound to an enabled target can be selected', () => {
-  const { PROVIDER_TERMS, isProviderSelectable } = providers;
+test('T-25: only verified routes bound to an enabled target can be selected', t => {
+  t.mock.property(process, 'env', { ...process.env, ARCHOS_AI_SINGLE_INSTALL: '0' });
+  const { isProviderSelectable } = providers;
   assert.equal(typeof isProviderSelectable, 'function');
-  for (const [provider, route] of [['openai', 'openai-siwc'], ['xai', 'xai-oauth'], ['meta', 'meta-muse-code']]) {
-    assert.equal(PROVIDER_TERMS[route].verified, false);
-    assert.equal(isProviderSelectable(provider, route), false);
-    assert.equal(isProviderSelectable(route), false);
-  }
-  for (const provider of ['anthropic', 'openai', 'google', 'xai', 'local']) assert.equal(isProviderSelectable(provider), true);
-  // Meta stays off until its destination is verified: the transport refuses every send.
-  for (const route of ['meta', 'meta-standard']) assert.equal(isProviderSelectable('meta', route), false);
-  assert.equal(isProviderSelectable('google', 'google-paid'), true);
+  for (const provider of ['openai', 'openrouter', 'local']) assert.equal(isProviderSelectable(provider), true);
+  for (const provider of ['anthropic', 'google', 'xai', 'meta']) assert.equal(isProviderSelectable(provider), false);
+  assert.equal(isProviderSelectable('openai', 'openai-siwc'), false);
   for (const [provider, route] of [['local', 'openai'], ['openai', 'local'], ['toString'], ['__proto__'], [null], [undefined], [['openai']],
     ['openai', 'constructor'], ['openai', 'missing'], ['openai', ['openai']], ['openai', 'xai']]) {
     assert.equal(isProviderSelectable(provider, route), false);
@@ -98,9 +102,7 @@ const history = [{ question: 'Earlier?', answerText: 'Earlier answer.', tools: {
 const BRIEF = JSON.stringify(INSTRUCTIONS.ask).slice(1, -1);
 const headers = { 'content-type': 'application/json' };
 const golden = {
-  anthropic: ['/v1/messages', { ...headers, 'anthropic-version': '2026-10-21' }, String.raw`{"model":"model:1.0-test_v2","max_tokens":4096,"stream":false,"system":"${BRIEF}","messages":[{"role":"user","content":"Earlier?"},{"role":"assistant","content":"Earlier answer."},{"role":"user","content":"New question\n{\"tools\":[\"catalog text\"]}"}]}`],
-  chat: ['/v1/chat/completions', headers, String.raw`{"model":"model:1.0-test_v2","stream":false,"messages":[{"role":"system","content":"${BRIEF}"},{"role":"user","content":"Earlier?"},{"role":"assistant","content":"Earlier answer."},{"role":"user","content":"New question\n{\"tools\":[\"catalog text\"]}"}]}`],
-  gemini: ['/v1beta/models/model%3A1.0-test_v2:generateContent', headers, String.raw`{"systemInstruction":{"parts":[{"text":"${BRIEF}"}]},"contents":[{"role":"user","parts":[{"text":"Earlier?"}]},{"role":"model","parts":[{"text":"Earlier answer."}]},{"role":"user","parts":[{"text":"New question\n{\"tools\":[\"catalog text\"]}"}]}],"store":false}`],
+  openai: ['/v1/chat/completions', headers, String.raw`{"model":"model:1.0-test_v2","stream":false,"messages":[{"role":"system","content":"${BRIEF}"},{"role":"user","content":"Earlier?"},{"role":"assistant","content":"Earlier answer."},{"role":"user","content":"New question\n{\"tools\":[\"catalog text\"]}"}]}`],
 };
 
 function assertNoToolKeys(value) {
@@ -159,22 +161,11 @@ for (const [name, [path, headers, body]] of Object.entries(golden)) {
 }
 
 const replies = {
-  anthropic: {
-    answer: { content: [{ type: 'thinking', text: 'hidden' }, { type: 'text', text: 'First\n' }, { type: 'text', text: 'Second' }] },
-    empty: { content: [{ type: 'tool_use', text: 'not an answer' }, { type: 'text', text: '  ' }] },
-    refusal: { stop_reason: 'refusal', content: [{ type: 'text', text: 'I cannot help.' }] },
-    blocked: { stop_reason: 'refusal', content: [] },
-  },
-  chat: {
+  openai: {
     answer: { choices: [{ message: { content: 'First\nSecond' } }, { message: { content: 'ignored' } }] },
     empty: { choices: [{ message: { content: null, tool_calls: [{ text: 'not an answer' }] } }] },
     refusal: { choices: [{ message: { refusal: 'I cannot help.', content: 'ignored' } }] },
     blocked: { choices: [{ finish_reason: 'content_filter', message: { content: 'do not show partial text' } }] },
-  },
-  gemini: {
-    answer: { candidates: [{ content: { parts: [{ thought: true, text: 'hidden' }, { text: 'First\n' }, { text: 'Second' }] } }] },
-    empty: { candidates: [{ content: { parts: [{ thought: true, text: 'hidden' }, { text: 123 }, null] } }] },
-    blocked: { promptFeedback: { blockReason: 'SAFETY' } },
   },
 };
 
@@ -186,9 +177,8 @@ for (const [name, { answer, empty, refusal, blocked }] of Object.entries(replies
     assert.equal(wire(name).parse(204, '').error.class, 'empty');
   });
   test(`${name} handles refusals without returning blocked content`, () => {
-    if (refusal) assert.deepEqual(parse(200, refusal), { text: 'I cannot help.' });
+    assert.deepEqual(parse(200, refusal), { text: 'I cannot help.' });
     assert.equal(parse(200, blocked).error.class, 'refused');
-    if (name === 'gemini') assert.equal(parse(200, { candidates: [{ ...answer.candidates[0], finishReason: 'SAFETY' }] }).error.class, 'refused');
   });
   test(`${name} classifies HTTP and malformed responses without reflecting raw bodies`, () => {
     for (const status of [500, 502, 503, 504]) {
@@ -209,15 +199,14 @@ for (const [name, { answer, empty, refusal, blocked }] of Object.entries(replies
 
 test('a refused key is said in our words, for every shape a provider answers with', () => {
   const refused = status => ({ error: { class: 'auth', msg: `HTTP ${status}: the provider refused the API key. Check the key in AI Assistant setup.` } });
-  const parse = (status, data) => wire('chat').parse(status, JSON.stringify(data), 'sk-synthetic-dummy-WXYZ');
-  // xAI: 400 with a plain string. Google: 400 with a message. OpenAI: 401 quoting the key partly masked.
+  const parse = (status, data) => wire('openai').parse(status, JSON.stringify(data), 'fixture-credential-WXYZ');
   assert.deepEqual(parse(400, { code: 'invalid', error: 'Incorrect API key provided: sk***YZ.' }), refused(400));
   assert.deepEqual(parse(400, { error: { message: 'API key not valid. Please pass a valid API key.' } }), refused(400));
   assert.deepEqual(parse(401, { error: { message: 'Incorrect API key provided: sk-synth********WXYZ.' } }), refused(401));
 });
 
 test('an error never shows part of a key', () => {
-  const parse = message => wire('chat').parse(429, JSON.stringify({ error: { message } }), 'sk-synthetic-dummy-WXYZ').error.msg;
+  const parse = message => wire('openai').parse(429, JSON.stringify({ error: { message } }), 'fixture-credential-WXYZ').error.msg;
   for (const message of ['Limit for sk-syn****', 'Limit for sk-s...YZ', 'Limit for the credential ending WXYZ']) assert.equal(parse(message), 'HTTP 429');
   assert.equal(parse('Try later.'), 'HTTP 429: Try later.');
 });

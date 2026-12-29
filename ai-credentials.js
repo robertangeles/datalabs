@@ -16,7 +16,7 @@ function createAiCredentials({ read, keyring, getSecret, setSecret, revokeSecret
   const on = () => read()['ai.on'] === true;
   const consented = provider => {
     const o = read();
-    return o['ai.on'] === true && isProviderSelectable(provider) && isTermsDateCurrent(table[provider].checked, now())
+    return o['ai.on'] === true && isProviderSelectable(provider) && isTermsDateCurrent(table[provider]?.checked, now())
       && o['ai.disclosure']?.version === OPTS.disclosureVersion && o['ai.terms']?.[provider]?.version === table[provider].version;
   };
   const slot = provider => `ai:${provider}`; // the only slot ever read for a provider: no fallback
@@ -24,7 +24,7 @@ function createAiCredentials({ read, keyring, getSecret, setSecret, revokeSecret
   const handler = (fields, run) => async (...args) => {
     try {
       if (!on()) return { error: 'off' };
-      if (args.length !== 1 || !argOK(args[0], fields)) return { error: 'Invalid AI request' };
+      if (args.length !== 1 || !argOK(args[0], fields) || !Object.hasOwn(table, args[0].provider)) return { error: 'Invalid AI request' };
       return await run(args[0]);
     } catch { return { error: 'AI key operation failed' }; }
   };

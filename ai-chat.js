@@ -167,7 +167,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     catalogId = r.catalogId; const catalogModels = r.models;
     options(hosted, 'Choose a model', catalogModels.map(m => el('option', { value: m.id, textContent: m.name })));
-    hosted.value = catalogModels.find(m => m.id === lastModel.get(id))?.id || (catalogModels.length === 1 ? catalogModels[0].id : '');
+    hosted.value = catalogModels.find(m => m.id === lastModel.get(id))?.id || (!lastModel.has(id) && catalogModels.length === 1 ? catalogModels[0].id : '');
     hosted.disabled = !stop.hidden; search.hidden = catalogModels.length <= 20;
     catalogStatus.textContent = '';
     modelChanged();
@@ -177,9 +177,9 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const text = search.value.trim().toLowerCase();
     for (const option of hosted.options) option.hidden = !!option.value && !`${option.text} ${option.value}`.toLowerCase().includes(text);
   };
-  hosted.onchange = modelChanged;
+  hosted.onchange = () => { lastModel.set(provider.value, hosted.value); modelChanged(); };
   model.oninput = () => drawLine();
-  provider.onchange = () => { review.hidden = true; void refreshModels(); };
+  provider.onchange = () => { review.hidden = true; said.textContent = ''; void refreshModels(); };
   api.ai.onKeyChanged(id => {
     keys.delete(id); lastModel.delete(id);
     if (doc && provider.value === id) { if (!stop.hidden) cancel(); void refreshModels(); }
@@ -570,6 +570,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
 
   // The saved Model Personality changed (main already dropped every preview and history): retire ours, keep the thread and the question.
   window.aiPersonalityChanged = () => {
+    stream?.partial?.append(el('b', { textContent: 'Stopped' }));
     step++; previewId = ''; deferred = stream = null;
     stop.textContent = 'Cancel';
     for (const d of docs) {
@@ -626,12 +627,15 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (target !== curDoc || mine !== step) return;
     const configured = ids.filter(id => keys.get(id)?.configured);
     options(provider, ids.length ? 'Choose a provider' : 'No provider set up', ids.map(value => el('option', { value, textContent: labelProvider(value) })));
-    provider.value = acceptedTerms[preferred || was] ? preferred || was : configured.length === 1 ? configured[0]
+    provider.value = acceptedTerms[preferred || was] ? preferred || was : saved['ai.retired'] ? '' : configured.length === 1 ? configured[0]
       : !configured.length && ids.includes('local') && (saved['ai.localPort'] || ids.length === 1) ? 'local' : '';
     const nextLocal = saved['ai.localModel'] || '';
     if (localDefault !== nextLocal) model.value = nextLocal;
     localDefault = nextLocal;
     if (replacePreview) cancel();
+    else if (saved['ai.retired'] && !provider.value) show('idle', ids.length
+      ? 'Your earlier provider is no longer available. Choose a provider.'
+      : 'Your earlier provider is no longer available. Set one up: Help, then AI Assistant setup.');
     else show('idle', ids.length ? '' : 'Set up a provider first: Help, then AI Assistant setup.');
     if (provider.value !== was || !cloud() || !catalogId && !catalogStatus.textContent) void refreshModels();
     showChat();

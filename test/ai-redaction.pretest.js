@@ -119,8 +119,8 @@ test('a redaction error withholds the whole reply', t => {
   const key = 'synthetic-fail-closed-key';
   const { WIRES } = require('../ai-providers');
   t.mock.method(RegExp, 'escape', () => { throw new Error(key); });
-  for (const [status, body] of [[200, { content: [{ type: 'text', text: key }] }], [401, { error: { message: key } }]]) {
-    assert.deepEqual(WIRES.anthropic.parse(status, JSON.stringify(body), key),
+  for (const [status, body] of [[200, { choices: [{ message: { content: key } }] }], [401, { error: { message: key } }]]) {
+    assert.deepEqual(WIRES.openai.parse(status, JSON.stringify(body), key),
       { error: { class: 'server', msg: 'Provider reply withheld' } });
   }
 });

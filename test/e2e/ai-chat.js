@@ -25,17 +25,22 @@ module.exports = test => {
       await draft.fill('Prior ordinary draft'); await load(Buffer.from(text)); await dlg.getByLabel('Remove private.md').waitFor();
       await draft.fill('Private draft'); await dlg.getByLabel('Remove private.md').click();
       assert.equal(await draft.inputValue(), 'Prior ordinary draft'); await draft.fill('');
-      await load(Buffer.from(text)); await dlg.getByLabel('Remove private.md').waitFor();
+      const documentText = `${text}\nR8: Reef codes are under discussion.`;
+      await load(Buffer.from(documentText)); await dlg.getByLabel('Remove private.md').waitFor();
       const send = dlg.getByRole('button', { name: 'Send', exact: true });
       await dlg.getByText(/New conversation for this file/).waitFor();
-      await send.click(); await dlg.getByText(text, { exact: true }).waitFor(); assert.equal(fake.count, 0);
+      await send.click(); await dlg.getByText(documentText, { exact: true }).waitFor(); assert.equal(fake.count, 0);
       assert.ok(await dlg.getByText(/127\.0\.0\.1:/).isHidden());
       fake.script(answer(JSON.stringify([{ why: [{ source: 'Each Reef has a code.', reason: 'Reef code identifies the site' },
         { source: 'Scheduling exception', reason: 'R9 makes this FK mandatory, see line 2.' }] },
         { op: 'addEntity', ref: 'r', n: 'Reef' }, { op: 'addAttr', e: 'r', ref: 'code', n: 'code', t: 'INT', pk: true },
         { op: 'addAttr', e: 'r', ref: 'notes', n: 'notes', t: 'VARCHAR(255)', nn: false }])));
       await send.click(); await review.getByText(`“${text}” · Line 1`).waitFor();
-      await review.getByText('No source cited. Check against the document.').waitFor();
+      assert.match(await review.innerText(), /Not cited from the document: line 2\b/);
+      await review.getByText('Reef.code', { exact: true }).first().waitFor();
+      const uncited = review.getByText('No source cited. Check against the document.');
+      assert.equal(await uncited.count(), 2); // Inferred types and the rejected provider citation.
+      await uncited.first().waitFor();
       await review.getByText(/AI-suggested source/).waitFor();
       await review.getByText('Reason hidden: its source did not match the document.').waitFor();
       assert.doesNotMatch(await review.innerText(), /\[uncited\]/);

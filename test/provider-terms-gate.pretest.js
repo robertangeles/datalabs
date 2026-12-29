@@ -19,14 +19,14 @@ test('DR-23: today\'s routes pass with the oldest row at 89 or 90 days', () => {
 });
 
 test('DR-23: a 91-day-old, future, unverified or missing selectable row fails', () => {
-  for (const route of ['openai', 'google-paid', 'local']) {
+  for (const route of ['openai', 'openrouter', 'local']) {
     for (const change of [{ checked: '2026-09-25' }, { checked: '2026-12-26' }, { verified: false }]) {
       assert.deepEqual(staleTerms(withRow(route, change), now), [route]);
     }
   }
-  const { anthropic, ...rest } = table;
-  assert.ok(anthropic);
-  assert.deepEqual(staleTerms(rest, now), ['anthropic']);
+  const { openrouter, ...rest } = table;
+  assert.ok(openrouter);
+  assert.deepEqual(staleTerms(rest, now), ['openrouter']);
 });
 
 test('DR-23: both release builds run the check before npm ci and packaging', () => {
