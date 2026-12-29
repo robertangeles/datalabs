@@ -812,7 +812,7 @@ module.exports = test => {
       await page.evaluate(async () => {
         await api.ai.enable(); await api.ai.acceptTerms('local');
         M.e.push({ id: 't1', n: 'Sales Order', a: [{ id: 'c1', n: 'order_id', t: 'INT', pk: true },
-          { id: 'c2', n: 'ghost_id', t: 'BIGINT' }], x: 40, y: 40 },
+          { id: 'c2', n: 'ghost_id', t: 'BIGINT', nn: true }], ak: [{ id: 'uk', n: 'uk_sales_ghost', cols: ['c2'] }], x: 40, y: 40 },
         { id: 't2', n: 'Order Status', a: [{ id: 'c3', n: 'status_id', t: 'INT', pk: true },
           { id: 'c4', n: 'ghost_id', t: 'INT' }], x: 300, y: 40 });
         M.r.push({ id: 'r3', no: 3, p: 't2', c: 't1', card: '1:N', opt: true, vp: 'classifies', vc: 'has' });
@@ -824,8 +824,16 @@ module.exports = test => {
       const send = dlg.getByRole('button', { name: 'Send', exact: true });
       const review = page.locator('#ai-review'), accept = review.getByRole('button', { name: 'Accept all (one undo step)' });
       const snapshot = () => page.evaluate(() => [snap(), hi]);
+      const salesFile = path.join(ud, 'selected-sales.erm');
+      const saveSales = async () => {
+        await stub(app, 'showSaveDialog', { canceled: false, filePath: salesFile });
+        assert.strictEqual(await page.evaluate(() => doSave()), true);
+        await until(page, f => cur === f && !dirty, salesFile);
+        return fs.readFileSync(salesFile);
+      };
+      const savedBefore = await saveSales();
       const before = await snapshot();
-      const advice = '- C1: Describe Sales Order as a submitted sale.\n- C2: Rename Sales Order.ghost_id logically to Ghost Order Marker.\n- C3: Describe Order Status as the order lifecycle stage.\n- C4: Update R3 verb phrases.\n- C5: Which glossary definition should we use?\n- Alternative to C2: Create a Ghost entity instead.\nTo review selected edits, say Apply C1 or C3.';
+      const advice = '**C1 — Sales Order, description:**\n"A submitted sale."\n**C2 — Sales Order.ghost_id, logical rename**\n“Ghost Order Marker” (physical name unchanged). If this is external, use “External Marker” instead.\n**C3 — Order Status, definition:**\n"The order lifecycle stage."\n**C4 — R3 verb phrases:** places / is placed by.\n- C5: Which glossary definition should we use?\n- Alternative to C2: Create a Ghost entity instead.\nTo review selected edits, say Apply C1 or C3.';
       const ask = async (text = 'How should I improve the model?', reply = advice) => {
         const replies = dlg.locator('.ai-answer').getByText(reply.split('\n').at(-1), { exact: false });
         const next = replies.nth(await replies.count()), card = dlg.getByRole('heading', { name: 'Check before sending' });
@@ -845,18 +853,18 @@ module.exports = test => {
       await ask();
       assert.strictEqual((await preview()).request.mode, 'ask');
       assert.deepStrictEqual(await snapshot(), before);
-      const submit = async (text, response) => {
+      const submit = async (text, response, history = 'C5: Which glossary definition') => {
         fake.script(answer(JSON.stringify(response))); await question.fill(text); await question.press('Enter');
         const request = await preview();
         assert.strictEqual(request.request.mode, 'propose', text);
-        assert.ok(request.result.body.includes('C5: Which glossary definition'));
+        assert.ok(request.result.body.includes(history));
         if (await dlg.getByRole('heading', { name: 'Check before sending' }).isVisible()) await send.click();
       };
       const descs = [{ op: 'setEntityDesc', e: 'E1', d: 'A submitted sale.' },
         { op: 'setEntityDesc', e: 'E2', d: 'The order lifecycle stage.' }];
       const omitted = 'C4: R3 verb phrases (use the relationship editor).';
       const selected = [{ ...descs[0], item: 'C1' }, { ...descs[1], item: 'C3' }, { op: 'renameAttr', a: 'E1.2', n: 'Ghost Order Marker', item: 'C2' }];
-      await submit('Apply C1–C4', [{ omitted }, ...selected]);
+      await submit('Apply C1 to C4. Keep physical names and keys unchanged.', [{ omitted }, ...selected]);
       await accept.waitFor(); await review.getByText(`Not included: ${omitted}`).waitFor();
       assert.deepStrictEqual(await snapshot(), before);
       await accept.click(); await dlg.getByText('Proposed changes: applied.').waitFor();
@@ -865,22 +873,125 @@ module.exports = test => {
       Object.assign(expected.e[0].a[1], { n: 'Ghost Order Marker', pn: 'ghost_id' });
       assert.deepStrictEqual(JSON.parse(after), expected);
       assert.strictEqual(history, before[1] + 1);
+      const saved = JSON.parse(await saveSales());
+      assert.deepStrictEqual(saved.e, expected.e);
+      assert.deepStrictEqual(saved.r, expected.r);
       await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+      assert.deepStrictEqual(await snapshot(), before);
+      assert.deepStrictEqual(await saveSales(), savedBefore);
+
+      const replaceRename = text => advice.replace(/^\*\*C2[^\n]*\n“Ghost Order Marker”.*$/m, text);
+      const heading = 'C2: Sales Order.ghost_id, logical rename';
+      const alternative = 'External Marker';
+      const proposed = `${heading} → Proposed logical name: *Ghost Order Marker* (physical name unchanged).`;
+      const choices = [
+        `${heading}\n“Ghost Order Marker” (physical name unchanged) or “${alternative}”.`,
+        `${heading}\n“Ghost Order Marker”\nor “${alternative}”.`,
+        `${heading}\n“Ghost Order Marker” (or “${alternative}”).`,
+        `${heading}\n“Ghost Order Marker” — or “${alternative}”.`,
+        `${heading}\n“Ghost Order Marker” **or** “${alternative}”.`,
+        `${heading}\n“Ghost Order Marker”\n(physical name unchanged) or “${alternative}”.`,
+        `${proposed}\n- **Or** *${alternative}*.`,
+        `${heading}\nSuggested logical name: Ghost Order Marker, **or** “${alternative}”.`,
+        `${heading}\n“Ghost Order Marker” (recommended, or “${alternative}”).`,
+        `${heading}\n“Ghost Order Marker” and/or “${alternative}”.`,
+        `${heading}\n“Ghost Order Marker” _or_ “${alternative}”.`,
+        `${heading}\nSuggested logical name: “Ghost Order Marker” (recommended).\n- Alternative name: “${alternative}”.`,
+        ...['Option B: rename to', 'Second choice:'].map(label =>
+          `${heading}\nSuggested logical name: “Ghost Order Marker” (recommended).\n- ${label} “${alternative}”.`),
+        `${heading}\nSuggested logical name: “Ghost Order Marker”\n- Physical name: \`ghost_id\`\n- Or “${alternative}”.`,
+        ...['and', '*and*', '***or***', '*and*/*or*'].map(joiner => `${heading}\n“Ghost Order Marker” ${joiner} “${alternative}”.`),
+        `${heading}\nSuggested logical name: Ghost Order Marker (recommended or ${alternative}).`,
+        `${heading}\n“Ghost Order Marker”, or keep the current name.`,
+      ];
+      for (const choice of choices) {
+        const example = /recommended or|keep the current name/.test(choice) ? '.' : ', for example: Rename ghost_id to External Marker.';
+        const notices = dlg.getByText(`C2 offers more than one name, so nothing was opened for review. Your model has not changed. Say which name to use${example}`, { exact: true });
+        for (const n of [selected[2].n, alternative]) {
+          await ask('What changes do you recommend?', replaceRename(choice));
+          const next = notices.nth(await notices.count());
+          await submit('Apply C2 only', [{ ...selected[2], n }]);
+          await next.or(accept).first().waitFor({ timeout: 4000 }).catch(error => {
+            throw new Error(`${choice} (${n}): ${error.message}`);
+          });
+          assert.ok(await review.isHidden(), `${choice} (${n})`);
+          await next.waitFor({ timeout: 3000 });
+          assert.deepStrictEqual(await snapshot(), before);
+          assert.deepStrictEqual(fs.readFileSync(salesFile), savedBefore);
+        }
+        assert.deepStrictEqual(await saveSales(), savedBefore);
+      }
+
+      for (const single of [`${heading}\n“Ghost Order Marker”.`, `${heading}\n**Ghost Order Marker**.`,
+        '**C2 — Logical rename of Sales Order.ghost_id:** logical name "Ghost Order Marker", physical name unchanged.',
+        `${heading}\nSuggested logical name: *Ghost Order Marker*.`, proposed]) {
+        await ask('What changes do you recommend?', replaceRename(single));
+        await submit('Apply C2 only', [selected[2]]);
+        await accept.waitFor({ timeout: 5000 }).catch(async error => {
+          throw new Error(`${single}: ${(await dlg.innerText()).slice(-500)}`, { cause: error });
+        });
+        assert.deepStrictEqual(await snapshot(), before);
+        if (single === proposed) {
+          await accept.click();
+          await until(page, () => M.e[0].a[1].n === 'Ghost Order Marker');
+          const renamed = JSON.parse(before[0]);
+          Object.assign(renamed.e[0].a[1], { n: 'Ghost Order Marker', pn: 'ghost_id' });
+          assert.deepStrictEqual(JSON.parse((await snapshot())[0]), renamed);
+          assert.deepStrictEqual(JSON.parse(await saveSales()).e, renamed.e);
+          await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+          assert.deepStrictEqual(await saveSales(), savedBefore);
+        } else {
+          await page.keyboard.press('Escape'); await review.waitFor({ state: 'detached' });
+        }
+        assert.deepStrictEqual(await snapshot(), before);
+      }
+
+      for (const wording of ['Verb phrases on R3', 'R3: vp: places, vc: is placed by']) {
+        await ask('What changes do you recommend?', advice.replace('R3 verb phrases', wording));
+        await submit('Apply C1 and C4', [selected[0]]);
+        await accept.waitFor();
+        await review.getByText('Not included: C4 verb phrases for R3. Chat cannot edit verb phrases; use the relationship editor.', { exact: true }).waitFor({ timeout: 3000 });
+        await page.keyboard.press('Escape'); await review.waitFor({ state: 'detached' });
+        assert.deepStrictEqual(await snapshot(), before);
+      }
+      await ask('What other changes do you recommend?', advice.replace('**C1 —', '**C9 —'));
+      await submit('Apply C1 only', [selected[0]]);
+      await dlg.getByText('Could not match C1 to the advice, so nothing was opened for review. Your model has not changed. Say which table or column to change, and how.', { exact: true }).waitFor({ timeout: 3000 });
+      assert.ok(await review.isHidden());
       assert.deepStrictEqual(await snapshot(), before);
 
       await ask();
+      const refine = 'Change of plan. Keep ghost_id unchanged. Apply only C3 to Order Status. Leave everything else alone.';
+      await submit(refine, [descs[1], { op: 'renameAttr', a: 'E1.2', n: selected[2].n }]);
+      await dlg.getByText('The reply changed more than you selected', { exact: false }).waitFor({ timeout: 3000 });
+      assert.ok(await review.isHidden());
+      assert.deepStrictEqual(await snapshot(), before);
+      await submit(refine, [descs[1]]);
+      await accept.waitFor(); await review.getByText(descs[1].d).waitFor();
+      await page.keyboard.press('Escape'); await review.waitFor({ state: 'detached' });
+      assert.deepStrictEqual(await snapshot(), before);
+      await ask();
+      await submit('Apply only C1, the Sales Order description. Do not make any other changes.', [selected[0]]);
+      await accept.waitFor(); await page.keyboard.press('Escape'); await review.waitFor({ state: 'detached' });
+      fake.script(answer(JSON.stringify([{ ...descs[0], d: 'Orders recorded at checkout' }])));
+      await question.fill('Set the Sales Order table description to "Orders recorded at checkout".'); await question.press('Enter');
+      assert.strictEqual((await preview()).request.mode, 'propose');
+      await accept.waitFor(); await review.getByText('Orders recorded at checkout').waitFor();
+      await page.keyboard.press('Escape'); await review.waitFor({ state: 'detached' });
+      await ask();
       await submit('Apply C1 only', [{ ...descs[1], item: 'C3' }]);
-      await dlg.getByText('Proposal includes an item you did not select.', { exact: false }).waitFor();
+      const beyond = dlg.getByText('The reply changed more than you selected', { exact: false });
+      await beyond.waitFor();
       assert.ok(await review.isHidden());
       assert.deepStrictEqual(await snapshot(), before);
       await submit('Apply C1 only', [{ ...selected[2], item: 'C1' }]);
-      await dlg.getByText('Proposal includes an item you did not select.', { exact: false }).waitFor({ timeout: 3000 });
+      await beyond.waitFor({ timeout: 3000 });
       assert.ok(await review.isHidden());
       await submit('Apply C2', [{ ...selected[2], a: 'E2.2' }]);
-      await dlg.getByText('Proposal includes an item you did not select.', { exact: false }).waitFor({ timeout: 3000 });
+      await beyond.waitFor({ timeout: 3000 });
       assert.ok(await review.isHidden());
       await submit('Apply 1 and 3', selected.slice(0, 2));
-      await accept.waitFor(); await page.keyboard.press('Escape'); await dlg.getByText('Proposed changes: rejected.').waitFor();
+      await accept.waitFor(); await page.keyboard.press('Escape'); await dlg.getByText('Proposed changes: rejected.').last().waitFor();
       assert.deepStrictEqual(await snapshot(), before);
       await ask();
       const unresolved = `${omitted} C5: glossary definition is undecided. C2 or a new Ghost entity: choose one.`;
@@ -909,6 +1020,90 @@ module.exports = test => {
       await dlg.getByText('Which recommendation should I apply?', { exact: false }).waitFor();
       assert.strictEqual(fake.count, count);
       assert.deepStrictEqual(await snapshot(), before);
+
+      const columns = 'C1: Add nullable order_date DATE to Sales Order.\nC2: Add nullable status VARCHAR(20) to Sales Order.';
+      const dateColumn = { op: 'addAttr', e: 'E1', ref: 'd', n: 'order_date', t: 'DATE', nn: false };
+      const statusColumn = { ...dateColumn, ref: 's', n: 'status', t: 'VARCHAR(20)' };
+      for (const [one, two] of [[{ ...dateColumn, item: 'C1' }, { ...statusColumn, item: 'C2' }], [dateColumn, statusColumn]]) {
+        await ask('What changes do you recommend?', columns);
+        const refusal = beyond.nth(await beyond.count());
+        await submit('Apply C1 only.', [one, two], 'C2: Add nullable status VARCHAR(20) to Sales Order.');
+        await refusal.or(accept).first().waitFor();
+        assert.ok(await review.isHidden());
+        assert.deepStrictEqual(await snapshot(), before);
+        assert.deepStrictEqual(await saveSales(), savedBefore);
+
+        const applied = dlg.getByText('Proposed changes: applied.');
+        const nextApplied = applied.nth(await applied.count());
+        await submit('Apply C1 only.', [one], 'C2: Add nullable status VARCHAR(20) to Sales Order.');
+        await accept.waitFor({ timeout: 5000 });
+        const row = review.getByRole('row', { name: /Add attribute order_date/ });
+        assert.match(await row.innerText(), /type: DATE\s+primary key: false\s+not null: false/);
+        assert.equal(await review.locator('tr.lvl3').count(), 1);
+        assert.deepStrictEqual(await snapshot(), before);
+        await accept.click(); await nextApplied.waitFor();
+        const [current, step] = await snapshot(), actual = JSON.parse(current);
+        const column = actual.e[0].a.splice(actual.e[0].a.findIndex(a => a.n === 'order_date'), 1)[0];
+        const { id, ...fields } = column;
+        assert.ok(id); assert.deepStrictEqual(fields, { n: 'order_date', t: 'DATE', pk: false, nn: false });
+        assert.deepStrictEqual(actual, JSON.parse(before[0]));
+        assert.equal(step, before[1] + 1);
+        const onDisk = await saveSales(), savedColumn = JSON.parse(onDisk);
+        const acceptedModel = JSON.parse(current);
+        assert.deepStrictEqual(savedColumn, { ...JSON.parse(savedBefore), e: acceptedModel.e });
+        const reopen = path.join(ud, `order-date-${one.item ?? 'untagged'}.erm`);
+        fs.copyFileSync(salesFile, reopen);
+        await stub(app, 'showOpenDialog', { canceled: false, filePaths: [reopen] });
+        await page.evaluate(() => doOpen());
+        await until(page, file => cur === file, reopen);
+        assert.deepStrictEqual(await page.evaluate(() => [M.e, M.r]), [acceptedModel.e, acceptedModel.r]);
+        await page.evaluate(() => closeDocs([curDoc]));
+        await until(page, file => cur === file, salesFile);
+        await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+        assert.deepStrictEqual(await snapshot(), before);
+        assert.deepStrictEqual(await saveSales(), savedBefore);
+        await page.evaluate(() => CMDS.askAssistant());
+      }
+
+      await page.click('#rtabs [data-tab=home]'); await page.click('#bar .rp.on [data-cmd=new]'); await page.click('#nm-ok');
+      await until(page, () => docs.length === 2 && M.e.length === 0);
+      await page.evaluate(() => CMDS.askAssistant());
+      await dlg.getByLabel('Model name').fill('synthetic-model');
+      await ask('Compare a single loan ledger with separate Book and Loan tables. Advice only.', 'Option A: Loan Ledger.\nOption B: Book and Loan.');
+      await ask('I changed my mind from A. One copy per title. Build option B only. Every Loan must reference one Book. Use integer primary keys.',
+        '**C1 — MEMBER**\n**C2 — BOOK**\n- `book_id integer pk`\n- `ISBN` text, nn, uq.\n- `Title`, `Author` — text, nn.\n- Keys: pk book_id; alternate key ISBN.\n**C3 — LOAN**\n- `loan_id integer pk; book_id integer fk; member_id integer fk`\n- `due_on` — DATE, NOT NULL\n- Links: Loan to Book, mandatory.\nOne question: store borrowers as text?');
+      const blank = await snapshot();
+      const book = { op: 'addEntity', ref: 'book', n: 'Book', item: 'C2' };
+      const bookKey = { op: 'addAttr', e: 'book', ref: 'bk', n: 'book_id', t: 'INTEGER', pk: true, item: 'C2' };
+      const request = 'Build C1 and C2 only. No MEMBER table. Store borrower details as text on Loan.';
+      await submit(request, [book, bookKey], 'C1 — MEMBER');
+      await dlg.getByText('You selected a table you also asked to leave out.', { exact: false }).waitFor({ timeout: 3000 });
+      assert.ok(await review.isHidden()); assert.deepStrictEqual(await snapshot(), blank);
+      const buildRequest = request.replace('C1 and C2', 'C2 and C3');
+      const date = { op: 'addAttr', e: 'loan', ref: 'due', n: 'due_on', t: 'DATE', nn: true };
+      const buildProposal = [
+        { op: 'omitted', d: 'The alternate key is not editable here.' },
+        book, bookKey, { op: 'addEntity', ref: 'loan', n: 'Loan', item: 'C3' },
+        ...['ISBN', 'Title', 'Author'].map(n => ({ op: 'addAttr', e: 'book', ref: n, n, t: 'TEXT', nn: true })),
+        { op: 'addAttr', e: 'loan', ref: 'lk', n: 'loan_id', t: 'INTEGER', pk: true, item: 'C3' },
+        { op: 'addAttr', e: 'loan', ref: 'b', n: 'borrower_details', t: 'TEXT', item: 'C3' },
+        { op: 'addRel', p: 'book', c: 'loan', item: 'C3' },
+      ];
+      const typeRefusal = beyond.nth(await beyond.count());
+      await submit(buildRequest, [...buildProposal, { ...date, t: 'TEXT' }], 'C1 — MEMBER');
+      await typeRefusal.waitFor(); assert.ok(await review.isHidden()); assert.deepStrictEqual(await snapshot(), blank);
+      await submit(buildRequest, [...buildProposal, date], 'C1 — MEMBER');
+      await accept.waitFor(); assert.deepStrictEqual(await snapshot(), blank);
+      await review.getByText('Not included: The alternate key is not editable here.').waitFor();
+      await accept.click(); await dlg.getByText('Proposed changes: applied.').waitFor();
+      const built = await page.evaluate(() => [M.e.map(e => e.n), M.r.map(r => [r.p === M.e[0].id, r.c === M.e[1].id, r.card, r.opt]),
+        M.e[1].a.map(a => [a.n, type(M, a), a.fk?.ref === M.e[0].a[0].id]), hi]);
+      assert.deepStrictEqual(built, [['Book', 'Loan'], [[true, true, '1:N', false]],
+        [['loan_id', 'INTEGER', false], ['borrower_details', 'TEXT', false], ['due_on', 'DATE', false], ['book_id', 'INTEGER', true]], blank[1] + 1], JSON.stringify(built));
+      assert.deepStrictEqual(await page.evaluate(() => M.e[0].a.slice(1).map(a => [a.n, type(M, a), a.nn])),
+        ['ISBN', 'Title', 'Author'].map(n => [n, 'TEXT', true]));
+      await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+      assert.deepStrictEqual(await page.evaluate(() => [M.e.length, M.r.length, hi]), [0, 0, blank[1]]);
     } finally { await app.close(); await fake.close(); }
   });
 

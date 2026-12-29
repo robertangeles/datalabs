@@ -38,6 +38,26 @@ test('the preview is the sent body, and the send row carries the counts', async 
     n_unclassified: 2, n_overridden: 0, turns: 0, sw: { text: false, imported_text: false, literals_masked: true } });
 });
 
+test('a numbered blank build sends only the latest advice turn and preserves the approved bytes', async () => {
+  const r = rig(), model = { name: 'Blank', e: [], r: [] };
+  const earlier = 'Should I use a ledger or two tables?';
+  r.replies.push(answer('The superseded ledger has borrower_phone.'), answer('C1: BOOK\nC2: LOAN'));
+  await r.turn({ model, question: earlier });
+  await r.turn({ model, question: 'Please refine the two-table option.' });
+  const request = { model, namespace: 'logical', mode: 'propose', question: 'Build C1 and C2 only.' };
+  r.replies.push(answer('[{"clarify":"What is the key?"}]'));
+  const { p, out } = await r.turn(request);
+  assert.equal(out.clarify, 'What is the key?');
+  assert.equal(r.dials.at(-1), p.body);
+  assert.match(p.body, /Please refine the two-table option/);
+  assert.match(p.body, /C1: BOOK/);
+  assert.match(p.body, /Stop after the closing bracket\. Do not repeat the array or echo the request\./);
+  assert.doesNotMatch(p.body, /superseded ledger|borrower_phone/);
+  assert.equal(r.rows.findLast(row => row.event === 'send').turns, 1);
+  const control = await r.api.preview('doc', ask({ model, question: 'What about the ledger?' }));
+  assert.match(control.body, /superseded ledger/);
+});
+
 test('DR-13: shipped examples pass default sharing; sensitive typed descriptions stop sharing', async t => {
   const examples = Object.entries(require('../examples.js'));
   const { fromJson } = require('../modeljson.js');

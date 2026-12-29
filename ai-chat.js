@@ -50,13 +50,15 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       if (/^(?:change|update|convert|replace)\b/i.test(edit) && !/\b(?:to|with|by|from)\s+\p{L}/iu.test(edit)) return 'ask';
       return 'propose';
     }
+    const setDescription = /^set\s+(?:the\s+)?(.+?)\s+description\s+to\s+["“']?[^\s"“'.]/i.exec(words)?.[1];
+    if (setDescription && !typed.endsWith('?') && !/\bor\b|^(?:it|this|that|something|(?:one|any) of)\b|^(?:a |an )?(?:table|entity|column|attribute)$/i.test(setDescription)) return 'propose';
     return 'ask';
   }
   // shortcut: recognize English references to the last reply; do not infer a target from older turns.
   const meansSuggestion = text => /^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:add|apply|create|make|do|implement)\s+(?:that|those|it|them|this|(?:this|that|those|the|your|the suggested|your suggested) (?:changes?|recommendations?|suggestions?)|what you suggested|the changes? you suggested)(?:\s+(?:for me|to (?:the|my) model|please))*[\s.?!]*$/i.test(text.trim());
   // A request to apply a range, option or named subset still refers to the latest advice.
   const modelReference = text => /^(?:please\s+)?build\s+(?:it|the model)(?:\s+please)?[.?!\s]*$/i.test(text.trim());
-  const appliesAdvice = text => /^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:apply|implement|build)\s+(?:only\s+)?(?:[a-z]?\d+\b|all\b|(?:the\s+)?option\b|the\s+(?:first|second|third|last|chosen|preferred)\b|the\s+(?:descriptions?|renames?|recommendations?|changes?|suggestions?)\b)/i.test(text.trim());
+  const appliesAdvice = text => /^(?:change of plan\s*[:.!]\s*(?:[^\s.!?][^.!?\r\n]*[.!]\s+)*?)?(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:apply|implement|build)\s+(?:only\s+)?(?:[a-z]?\d+\b|all\b|(?:the\s+)?option\b|the\s+(?:first|second|third|last|chosen|preferred)\b|the\s+(?:descriptions?|renames?|recommendations?|changes?|suggestions?)\b)/i.test(text.trim());
   // shortcut: check explicit qualified references and inline column lists; the provider handles other prose.
   function conflictingKeys(answer) {
     const text = answer.replace(/[`*]/g, ''), targets = new Map(), lists = new Map();

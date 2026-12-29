@@ -1,7 +1,8 @@
 // Internal only: success returns a validated candidate and its exact review diff.
 const { isMainThread, parentPort, workerData } = require('worker_threads');
-const { isMounted, uid, syncFks, syncConcepts, syncPhysical, typeSrc } = require('./model');
+const { isMounted, uid, syncFks, syncConcepts, syncPhysical, typeSrc, tableNameFor, colNameFor } = require('./model');
 const { offThread } = require('./offthread');
+const { LOGICAL_LIST, ALIAS } = require('./typemap');
 
 const OPS_MAX = 2 * 1024 * 1024;
 // Generated foreign keys copy names into every child, so a small list can grow a model far beyond its own size.
@@ -17,10 +18,12 @@ const NO_KEY = 'Proposal links from a table with no primary key';
 const NO_COLUMNS = 'Proposal adds a table with no columns';
 const REVERSED = 'Proposal moves a column into a new child table, so existing rows lose their link to it';
 const UNSELECTED = 'Proposal includes an unselected recommendation';
+const BUILD_CONFLICT = 'A selected table is also excluded';
+const RENAME_CHOICE = 'Ambiguous rename';
 
-// shortcut: validate explicit leading recommendation label selections; named subsets still use conversational context.
+// shortcut: validate leading label selections and declarative change-of-plan preambles.
 function selectedItems(question = '') {
-  const list = /^\s*(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:apply|implement|build)\s+(?:only\s+)?(C?\d+(?:\s*(?:[-–—,&]|\band\b|\bto\b)\s*C?\d+)*)\b/i.exec(question)?.[1];
+  const list = /^\s*(?:change of plan\s*[:.!]\s*(?:[^\s.!?][^.!?\r\n]*[.!]\s+)*?)?(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:apply|implement|build)\s+(?:only\s+)?(C?\d+(?:\s*(?:[-–—,&]|\band\b|\bto\b)\s*C?\d+)*)\b/i.exec(question)?.[1];
   if (!list) return;
   const ranges = [...list.matchAll(/C?(\d+)(?:\s*(?:[-–—]|\bto\b)\s*C?(\d+))?/gi)].map(([, a, b]) => [Number(a), Number(b ?? a)]);
   return item => {
@@ -29,33 +32,317 @@ function selectedItems(question = '') {
   };
 }
 
-// shortcut: check numbered descriptions and renames against a named catalog target in the advice.
-function checkSelection(ops, selected, { latestAdvice = '', baseModel, aliasMap }, omitted) {
-  const items = new Map([...latestAdvice.replace(/([.!?])[\t ]+(?=\**C\d+\b)/gi, '$1\n')
-    .matchAll(/^[\t ]*(?:[-+*]|\d+\.)?[\t ]*\**(C\d+)\b\**[.:)\t ]+([^\r\n]+)/gim)]
-    .map(([, item, source]) => [item.toUpperCase(), source]));
-  const entities = new Map(baseModel.e.map(e => [e.id, e])), columns = new Map(), counts = new Map();
-  for (const e of baseModel.e) for (const a of e.a) {
-    columns.set(a.id, { a, e });
-    const name = a.n.toLowerCase(); counts.set(name, (counts.get(name) ?? 0) + 1);
+const named = name => `(?<![\\p{L}\\p{N}_])${RegExp.escape(name)}(?![\\p{L}\\p{N}_])`;
+const numberedBuild = (model, question) => !model.e.length && !model.r.length && /\bbuild\s+(?:only\s+)?C?\d/i.test(question) && selectedItems(question);
+const quotedName = /^["“`]([^"”`]+)["”`]/;
+const renameHeading = /\b(?:rename|logical name)\b/i;
+const logicalName = /^(\*{1,3}|_{1,3})?(?:(?:proposed|suggested) )?logical name(?:\1\s*:|\s*:\1|\1\s+(?=["“`]))\s*/i;
+const choiceLabel = /^(\*{1,3}|_{1,3})?(?:alternat(?:ive|e) (?:logical )?name|(?:option|choice)\s+[\p{L}\p{N}]+|[\p{L}\p{N}]+\s+(?:option|choice))(?:\1\s*[:–—]|\s*[:–—]\1)\s*/iu;
+const inlineLogicalName = new RegExp(`(?:^|\\s)${logicalName.source.slice(1)}`, 'i');
+const renameTo = /^(?:logical )?rename\s+(.+?)\s+to\s+/i;
+const renameAction = /^(?:logical )?rename\s+(?:[^\n]+?\s+)?to\s+/i;
+const unbullet = line => line.trim().replace(/^[-+*]\s+/, '');
+const nameValue = /^(?:["“`]([^"”`]+)["”`]|(\*\*?|__?)([^*_\r\n]+)\2)/;
+const markedName = match => match?.[1] ?? match?.[3];
+const emphasis = '(?:\\*{1,3}|_{1,3})?';
+const connector = new RegExp(`${emphasis}(?:and${emphasis}\\s*/\\s*${emphasis}or|or|alternatively|alternative\\s*:|choose\\s+(?:one|between)|and(?=${emphasis}\\s+["“\u0060*_]))${emphasis}(?![\\p{L}\\p{N}_])\\s*|/\\s*`, 'iu');
+const directChoice = new RegExp(`^(?:${connector.source})`, 'iu');
+const embeddedChoice = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${connector.source})`, 'iu');
+const annotation = /^\(([^()]*)\)|^\[([^[\]]*)\]/;
+const exampleName = /^[\p{L}\p{N}_][\p{L}\p{M}\p{N}_ -]{0,119}$/u;
+
+// Only a marked name is safe to show as an example, not a clause such as “keep the current name”.
+const secondName = text => markedName(nameValue.exec(text.trimStart())) ?? '';
+
+// An unmarked name or annotation can hide a connector; never discard either before checking it.
+function readChoice(text, unmarked = false) {
+  if (unmarked) {
+    const boundary = text.search(/[,;–—([]|$/);
+    const inline = embeddedChoice.exec(text.slice(0, boundary));
+    if (inline) return secondName(text.slice(inline.index + inline[0].length));
+    text = text.slice(boundary);
   }
-  return ops.filter(op => {
-    if (!selected(op?.item)) throw new Error(UNSELECTED);
-    const source = items.get(op.item.toUpperCase())?.replace(/`/g, '');
-    const id = aliasMap.get(op.a ?? op.e), column = columns.get(id);
-    const name = op.a ? column?.a.n : entities.get(id)?.n;
-    const target = op.a && name && counts.get(name.toLowerCase()) > 1 ? `${column.e.n}.${name}` : name;
+  let tail = text.trim();
+  while (tail) {
+    const joiner = directChoice.exec(tail);
+    if (joiner) return secondName(tail.slice(joiner[0].length));
+    const note = annotation.exec(tail);
+    if (note) {
+      const inside = note[1] ?? note[2];
+      const inline = embeddedChoice.exec(inside);
+      if (inline) {
+        const before = inside.slice(0, inline.index).trim();
+        const after = inside.slice(inline.index + inline[0].length);
+        if (!before || /^recommended$/i.test(before) || /[,;–—-]$/.test(before) || nameValue.test(after)) return secondName(after);
+      }
+    }
+    if (/^[,;]/.test(tail)) {
+      const after = tail.slice(1).trimStart();
+      if (!directChoice.test(after) && nameValue.test(after)) return secondName(after);
+    }
+    const separator = note ?? /^[.,;–—-]/.exec(tail);
+    if (!separator) return;
+    tail = tail.slice(separator[0].length).trimStart();
+  }
+}
+const adviceHeading = /^\s*(?:#{1,6}\s+|[-+*]|\d+[.)])?\s*\**(C\d+)\b\**(?:\s*[.:)–—-]\s*|\s+)(.+)$/i;
+const adviceRange = /^\s*C\d+\s*[-–—]\s*C\d+(?:\s+\p{L}|[.!?]?\s*$)/iu;
+const adviceBoundary = line => adviceHeading.test(line) || adviceRange.test(line);
+const typeName = new RegExp(`^(${[...LOGICAL_LIST, ...Object.keys(ALIAS)].sort((a, b) => b.length - a.length).map(RegExp.escape).join('|')})\\b(\\s*\\(\\s*\\d+(?:\\s*,\\s*\\d+)?\\s*\\))?`, 'i');
+
+function fieldTypeMatches(afterName, actual) {
+  const detail = afterName.trim().replace(/^[:—–-]\s*/, '');
+  if (!detail || /^(?:[,.(]|(?:pk|primary key|nn|not null|nullable|uq|ai|identity|fk|references?)\b)/i.test(detail)) return true;
+  const expected = typeName.exec(detail), proposed = typeof actual === 'string' && typeName.exec(actual.trim());
+  if (!expected || !proposed || proposed[0] !== actual.trim() || /^\s*(?:or\b|\/)/i.test(detail.slice(expected[0].length))) return false;
+  const canonical = m => (ALIAS[m[1].toUpperCase()] ?? m[1].toUpperCase()) + (m[2] ?? '').replace(/\s/g, '');
+  return canonical(expected) === canonical(proposed);
+}
+
+// Only name-bearing expressions inside a recommendation can supply or contest its destination.
+function adviceItems(text) {
+  const items = new Map();
+  let current;
+  const lines = text.replace(/([.!?])[\t ]+(?=\**C\d+\b)/gi, '$1\n').split(/\r?\n/);
+  const nextDetail = i => {
+    while (++i < lines.length && !lines[i].trim()) { /* skip Markdown paragraph spacing */ }
+    return i;
+  };
+  for (const [i, line] of lines.entries()) {
+    // A bare range in prose is not another declaration of its first item.
+    if (adviceRange.test(line)) { current = null; continue; }
+    const heading = adviceHeading.exec(line);
+    if (heading) {
+      const label = heading[1].toUpperCase();
+      let detail = nextDetail(i);
+      if (/^\s*assumption\s*:/i.test(lines[detail] ?? '')) detail = nextDetail(detail);
+      const rawTitle = line.trimStart().startsWith('**') ? heading[2].trim().replace(/\*\*$/, '') : heading[2].trim();
+      const title = rawTitle.replace(/[*`]/g, '').trim();
+      const firstDetail = adviceBoundary(lines[detail] ?? '') ? '' : lines[detail]?.trim() ?? '';
+      const inlineName = /\b(?:rename|name)\b/i.test(title) ? renameDestination(rawTitle) : undefined;
+      let { destination, alternative } = inlineName ?? {};
+      let conflictingName = inlineName === null, adjacent = detail;
+      const listedNames = new Set();
+      for (let j = detail; !(destination && alternative !== undefined) && j < lines.length && !adviceBoundary(lines[j]); j = nextDetail(j)) {
+        const raw = unbullet(lines[j]), following = lines[nextDetail(j)] ?? '';
+        const stripped = raw.replace(/^assum(?:ed|ing|ption)\b[^.!?]*[.!]\s+/i, '');
+        const line = logicalName.test(stripped) ? stripped : raw;
+        const marked = nameValue.exec(line), bare = marked && !markedName(marked).endsWith(':');
+        if (logicalName.test(line) || (!destination && j === detail && renameHeading.test(title) && bare)) {
+          const value = line.replace(logicalName, ''), candidate = readDestination(value);
+          if (!candidate?.destination) conflictingName = true;
+          alternative ??= candidate?.alternative;
+          if (destination && candidate?.destination !== destination) alternative ??= secondName(value);
+          destination ??= candidate?.destination;
+          adjacent = nextDetail(j);
+        } else {
+          const expression = `${line}\n${adviceBoundary(following) ? '' : unbullet(following)}`;
+          const label = choiceLabel.exec(line);
+          if (label || renameAction.test(line)) {
+            listedNames.add(secondName(expression.slice(label?.[0].length ?? 0).trimStart().replace(renameAction, '').replace(logicalName, '')));
+          } else if (destination || renameHeading.test(title)) alternative ??= readChoice(expression) ?? (destination && j === adjacent && bare &&
+            /^\.?$/.test(line.slice(marked[0].length).trim()) ? markedName(marked) : undefined);
+        }
+      }
+      if (destination) alternative ??= [...listedNames].find(name => name !== destination);
+      const descriptions = new Set();
+      for (let j = detail; lines[j]?.trim() && !adviceHeading.test(lines[j]); j++) {
+        const labelled = /^(?:field\s+)?(?:d|description|definition)\s*:\s*/i.exec(unbullet(lines[j]));
+        const wording = labelled && quotedName.exec(unbullet(lines[j]).slice(labelled[0].length))?.[1];
+        if (wording) descriptions.add(wording);
+      }
+      const nextQuote = !destination && !renameHeading.test(title) && quotedName.exec(firstDetail)?.[1];
+      const fields = /^v[pc]\s*:/i.test(firstDetail) ? [firstDetail] : [];
+      const renameTarget = inlineName?.target?.replace(/[*`]/g, '').trim() ?? title;
+      current = items.has(label) || (conflictingName && alternative === undefined) ? null : { heading: title, renameTarget, destination, alternative, nextQuote, descriptions, fields };
+      items.set(label, current); // duplicate labels are ambiguous, even when only one is selected
+    } else if (current && /^\s*[-+*]\s+/.test(line)) {
+      const entry = line.replace(/^\s*[-+*]\s+/, '');
+      if (/^(?:keys?|links)\s*:/i.test(entry) && !typeName.test(entry.split(':', 2)[1].trim())) continue;
+      const group = /^(`[^`]+`(?:,\s*`[^`]+`)+)\s*[—–-]\s*(.+)$/.exec(entry);
+      if (group) for (const [, name] of group[1].matchAll(/`([^`]+)`/g)) current.fields.push(`${name} ${group[2]}`);
+      else current.fields.push(...entry.replace(/`/g, '').split(/;|,(?![^()]*\)|\s*(?:pk|ai|nn|uq|domain|not null|nullable|opt)\b)/i).map(s => s.trim()));
+    } else if (line.trim()) current = null;
+  }
+  return items;
+}
+
+function renameDestination(heading) {
+  const arrow = /(?:→|->)\s*/.exec(heading), name = inlineLogicalName.exec(heading);
+  const marker = arrow && (!name || arrow.index < name.index) ? arrow : name;
+  const to = marker ? null : renameTo.exec(heading);
+  if (!marker && !to) return;
+  const start = marker ? marker.index + marker[0].length : to[0].length;
+  const destination = readDestination(heading.slice(start).replace(logicalName, ''));
+  return destination && { ...destination, target: marker ? heading.slice(0, marker.index) : to[1] };
+}
+
+function readDestination(text) {
+  const marked = nameValue.exec(text);
+  if (marked) return { destination: markedName(marked), alternative: readChoice(text.slice(marked[0].length)) };
+  if (/^["“`*_]/.test(text)) return null;
+  return { destination: text.split(/[,;]|\s+[(–—]/, 1)[0].trim().replace(/\.$/, ''), alternative: readChoice(text, true) };
+}
+
+const namesTarget = (heading, name) => new RegExp(`(?<!\\.)${named(name)}(?!\\.[\\p{L}\\p{N}_])`, 'iu').test(heading);
+
+function renameExample(heading, baseModel, aliasMap) {
+  const visible = new Set(aliasMap.values());
+  const candidates = baseModel.e.flatMap(e => e.a.filter(a => visible.has(a.id) && [a.n, colNameFor(a)].some(column =>
+    [column, `${e.n}.${column}`, `${tableNameFor(e)}.${column}`].some(name => namesTarget(heading, name)))).map(a => a.n));
+  return candidates.length === 1 ? candidates[0] : undefined;
+}
+
+// shortcut: numbered structural builds require explicitly named tables and listed fields in a blank model.
+function additions(ops, items, selected, question, earlierQuestion) {
+  const refs = new Map(), textFields = new Set();
+  const denied = name => new RegExp(`\\b(?:no|without)\\s+${named(name)}\\s+table\\b`, 'iu').test(question);
+  const tableName = source => source.heading.split(/\s+[-–—]\s+|\s*[:(]/, 1)[0].trim();
+  if ([...items].some(([key, source]) => source && selected(key) && denied(tableName(source)))) throw new Error(BUILD_CONFLICT);
+  const label = op => [...items].filter(([, source]) => source && typeof op.n === 'string' && !denied(op.n) &&
+    tableName(source).toLowerCase() === op.n.toLowerCase()).map(([key]) => key);
+  for (const op of ops) if (op?.op === 'addEntity') {
+    const labels = label(op);
+    if (labels.length === 1) refs.set(op.ref, { label: labels[0], name: op.n });
+  }
+  const intent = `${earlierQuestion}\n${question}`;
+  const integerKeys = /\binteger primary keys?\b/i.test(intent);
+  const required = [...intent.matchAll(/\bevery (\w+) must reference (?:exactly )?one (\w+)\b/gi)]
+    .map(([, child, parent]) => [child, parent])
+    .filter(pair => pair.every(n => label({ n }).some(selected)));
+  const mandatory = op => !op.ident && !op.opt && (!op.card || op.card === '1:N');
+  const textRefinement = name => new RegExp(`\\b(?:store|keep) ([\\w ]+?) as text on ${named(name)}`, 'iu').exec(question)?.[1].toLowerCase().split(/\s+/);
+  const match = op => {
+    if (op.op === 'addEntity') return op.d == null ? label(op) : [];
+    const child = refs.get(op.e ?? op.c);
+    if (!child) return [];
+    const { fields } = items.get(child.label);
+    if (op.op === 'addAttr' && typeof op.n === 'string' && op.d == null) {
+      const name = new RegExp(`^${named(op.n)}`, 'iu');
+      const listed = fields.filter(s => name.test(s));
+      const text = textRefinement(child.name);
+      if (text && [text.join('_'), text[0]].includes(op.n.toLowerCase()) && /^text$/i.test(op.t) && !op.pk && !op.nn && !textFields.has(child.label)) {
+        textFields.add(child.label);
+        return [child.label];
+      }
+      if (text && new RegExp(`^${RegExp.escape(text[0])}(?:$|[_ -])`).test(op.n.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase())) return [];
+      if (listed.length && listed.every(field => !/\b(?:fk|references?)\b/i.test(field) && !!op.pk === /\b(?:pk|primary key)\b/i.test(field) &&
+        (op.pk || !!op.nn === /\b(?:nn|not null)\b/i.test(field)) &&
+        fieldTypeMatches(field.slice(op.n.length), op.t))) return [child.label];
+    }
+    if (op.op === 'addRel' && mandatory(op)) {
+      const parent = refs.get(op.p);
+      if (parent && parent !== child && (fields.some(s => new RegExp(`\\bfk\\s*(?:→|->|to)\\s*${named(parent.name)}.*\\b(?:nn|not null|opt false)\\b`, 'iu').test(s)) ||
+        required.some(([c, p]) => c.toLowerCase() === child.name.toLowerCase() && p.toLowerCase() === parent.name.toLowerCase()))) return [child.label, parent.label];
+    }
+    return [];
+  };
+  const verify = accepted => {
+    const listed = /\binclude (?:the )?listed ([\w ,]+?) fields\b/i.exec(question)?.[1];
+    for (const name of listed?.split(/\s*,\s*(?:and\s+)?|\s+and\s+/i) ?? []) {
+      if (!accepted.some(op => op.op === 'addAttr' && op.n.toLowerCase() === name.toLowerCase())) throw new Error('Proposal lacks a listed field');
+    }
+    for (const { name, label } of refs.values()) {
+      if (textRefinement(name) && !textFields.has(label)) throw new Error('Proposal lacks a requested text field');
+    }
+    if (integerKeys) for (const [ref, { label }] of refs) {
+      const keys = accepted.filter(op => op.op === 'addAttr' && op.e === ref && op.pk);
+      const fields = items.get(label).fields.filter(s => /\b(?:pk|primary key)\b/i.test(s));
+      if (!keys.length || keys.some(op => !/^int(?:eger)?$/i.test(op.t)) ||
+        fields.some(field => !keys.some(op => new RegExp(`^${named(op.n)}`, 'iu').test(field)))) throw new Error('Proposal lacks a required integer primary key');
+    }
+    for (const [child, parent] of required) {
+      const ref = n => [...refs].find(([, entry]) => entry.name.toLowerCase() === n.toLowerCase())?.[0];
+      const c = ref(child), p = ref(parent);
+      if (!c || !p || !accepted.some(op => op.op === 'addRel' && op.c === c && op.p === p && mandatory(op))) throw new Error('Proposal lacks a required relationship');
+    }
+  };
+  return { match, verify };
+}
+
+// shortcut: existing-table additions require one complete Add <nullability> <column> <type> to <table> heading.
+function matchesColumnAddition(op, heading, names) {
+  const decl = /^add\s+(nullable|not null)\s+([\p{L}_][\p{L}\p{N}_]*)\s+(.+?)\s+to\s+(.+?)\.?$/iu.exec(heading);
+  if (!decl || op.pk || op.d != null) return false;
+  const [, nullability, column, type, table] = decl;
+  return column === op.n && names.includes(table.toLowerCase()) && !!op.nn === /^not null$/i.test(nullability) &&
+    typeName.exec(type)?.[0] === type && fieldTypeMatches(type, op.t);
+}
+
+function checkSelection(ops, selected, { latestAdvice = '', baseModel, aliasMap, question, earlierQuestion = '' }, omitted) {
+  const items = adviceItems(latestAdvice);
+  const build = numberedBuild(baseModel, question)
+    ? additions(ops, items, selected, question, earlierQuestion) : null;
+  for (const [label, source] of items) {
+    if (!selected(label)) continue;
+    if (!source) throw new Error(`Unmatched recommendation ${label}`);
+    if (source.alternative !== undefined) {
+      const column = renameExample(source.renameTarget, baseModel, aliasMap);
+      const second = source.alternative;
+      const example = column && exampleName.test(column) && exampleName.test(second) ? `\t${column}\t${second}` : '';
+      throw new Error(`${RENAME_CHOICE} ${label}${example}`);
+    }
+    const text = [source.heading, ...source.fields].join(' ');
+    const rel = /\b(?:verb phrases?|vp|vc)\b/i.test(text) && /\b(R\d+)\b/i.exec(text)?.[1];
+    if (rel && ![...omitted].some(note => new RegExp(named(label), 'iu').test(note) && new RegExp(named(rel), 'iu').test(note))) {
+      omitted.add(`${label} verb phrases for ${rel.toUpperCase()}. Chat cannot edit verb phrases; use the relationship editor.`);
+    }
+  }
+  const targets = new Map(), counts = new Map(), addedColumns = new Set();
+  const register = (id, kind, names) => {
+    const distinct = [...new Set(names.map(name => name.toLowerCase()))];
+    targets.set(id, distinct);
+    for (const name of distinct) counts.set(kind + name, (counts.get(kind + name) ?? 0) + 1);
+  };
+  for (const e of baseModel.e) {
+    const tables = [e.n, tableNameFor(e)];
+    register(e.id, 'e', tables);
+    for (const a of e.a) {
+      const columns = [a.n, colNameFor(a)];
+      register(a.id, 'a', [...columns, ...tables.flatMap(table => columns.map(column => `${table}.${column}`))]);
+    }
+  }
+  const accepted = ops.filter(op => {
+    if (!op || (Object.hasOwn(op, 'item') && !selected(op.item))) throw new Error(UNSELECTED);
+    const label = op.item?.toUpperCase();
+    const source = items.get(label)?.heading;
+    if (label && !source) throw new Error(`Unmatched recommendation ${label}`);
+    const kind = op.a ? 'a' : 'e';
+    const names = targets.get(aliasMap.get(op.a ?? op.e))?.filter(name => counts.get(kind + name) === 1) ?? [];
     const verb = /^set(?:Entity|Attr)Desc$/.test(op.op) ? /\b(?:describe|description|define|definition|document)\b/i
       : /^rename(?:Entity|Attr)$/.test(op.op) ? /\b(?:rename|name)\b/i : null;
     const structural = /^add/.test(op.op) ? /\b(?:add|build|create|introduce|link)\b/i : /^del/.test(op.op) ? /\b(?:drop|delete|remove)\b/i : null;
-    if (!verb && source && structural?.test(source)) {
-      omitted.add(`${op.item.toUpperCase()}: name the structural change directly to review it.`);
+    if (!verb && !build && op.op !== 'addAttr' && source && structural?.test(source)) {
+      omitted.add(`${label}: name the structural change directly to review it.`);
       return false;
     }
-    if (!source || !target || !verb?.test(source) || !new RegExp(`(?<![\\p{L}\\p{N}_])${RegExp.escape(target)}(?![\\p{L}\\p{N}_])`, 'iu').test(source)) throw new Error(UNSELECTED);
+    if (build && structural) {
+      const matched = build.match(op);
+      if (!matched.length || !matched.every(selected) || label && !matched.includes(label)) throw new Error(UNSELECTED);
+    } else if (op.op === 'addAttr') {
+      const matches = [...items].filter(([, item]) => item && matchesColumnAddition(op, item.heading, names));
+      const key = matches[0]?.[0], column = `${op.e}\t${op.n}`;
+      if (matches.length !== 1 || !selected(key) || label && label !== key || addedColumns.has(column)) throw new Error(UNSELECTED);
+      addedColumns.add(column);
+    } else {
+      const matched = [...items].filter(([, item]) => {
+        if (!item || !verb || item.alternative !== undefined) return false;
+        const quoted = /:\s*["“]([^"”]+)["”]/.exec(item.heading);
+        const heading = quoted ? item.heading.slice(0, quoted.index) : item.heading;
+        if (op.op.startsWith('rename')) return !!item.destination && op.n === item.destination && names.some(name => namesTarget(item.renameTarget, name));
+        if (!names.some(name => namesTarget(heading, name))) return false;
+        if (item.descriptions.size) return item.descriptions.size === 1 && item.descriptions.has(op.d);
+        const wording = quoted?.[1] ?? item.nextQuote;
+        if (verb.test(heading)) return !wording || op.d === wording;
+        return !!wording && op.d === wording && names.includes(heading.split(/\s+\(/, 1)[0].trim().toLowerCase());
+      }).map(([key]) => key);
+      if (label ? !matched.includes(label) : matched.length !== 1 || !selected(matched[0])) throw new Error(UNSELECTED);
+    }
     delete op.item;
     return true;
   });
+  if (accepted.length) build?.verify(accepted);
+  return accepted;
 }
 
 // A foreign key column is the same column however often it is generated.
@@ -104,6 +391,14 @@ function refuseDamage(before, after, { ops, aliasMap, question = '' }) {
 
 // Models wrap valid JSON in a code fence. Only a reply that is the fence and nothing else is unwrapped.
 const unfence = text => /^\s*```(?:json)?[ \t]*\n([\s\S]*?)\n[ \t]*```\s*$/i.exec(text)?.[1] ?? text;
+
+function withoutQuestionEcho(text, question) {
+  const suffix = `\n\n${question.trim()}`;
+  const reply = text.trimEnd();
+  if (!reply.endsWith(suffix)) return text;
+  const array = reply.slice(0, -suffix.length).trim();
+  return array.startsWith('[') && array.endsWith(']') ? array : text;
+}
 
 // The provider's text. Depth is checked first because JSON.parse calls the reviver recursively.
 function parseOps(text) {
@@ -460,30 +755,37 @@ async function propose(job, signal) {
   return offThread('ai-worker.js', job, { ms: 10_000, mb: 512, signal });
 }
 
-if (isMainThread) module.exports = { propose, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED };
+if (isMainThread) module.exports = { propose, numberedBuild, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED, BUILD_CONFLICT, RENAME_CHOICE };
 else {
   try {
     requireLogical(workerData);
     const { baseModel, text, aliasMap, proposalEnvelope } = workerData;
-    const parsed = text === undefined ? workerData.ops : parseOps(proposalEnvelope ? text : unfence(text));
+    const selected = workerData.allowNotes && selectedItems(workerData.question);
+    const raw = selected && !proposalEnvelope && !workerData.lines && typeof text === 'string' ? withoutQuestionEcho(text, workerData.question) : text;
+    const parsed = raw === undefined ? workerData.ops : parseOps(proposalEnvelope ? raw : unfence(raw));
     if (proposalEnvelope && (!Array.isArray(parsed?.operations) || Object.keys(parsed).length !== 1)) throw new Error(NOT_JSON);
     let ops = proposalEnvelope ? parsed.operations : parsed;
     if (Array.isArray(ops) && jsonBytes(ops) > OPS_MAX) throw new Error('Proposal JSON exceeds 2 MB.');
     const guidance = workerData.lines && explain(ops, workerData.lines);
     if (guidance && !ops.length) { parentPort.postMessage({ ok: true, reply: guidance }); return; }
     const first = workerData.allowNotes && text !== undefined && Array.isArray(ops) ? ops[0] : undefined;
-    const note = key => first && Object.keys(first).length === 1 && typeof first[key] === 'string'
-      && first[key].trim() && first[key].length <= 1000 ? first[key].trim() : undefined;
-    const clarify = ops?.length === 1 ? note('clarify') : undefined;
-    let omitted = note('omitted');
+    const note = value => typeof value === 'string' && value.length <= 1000 ? value.trim() || undefined : undefined;
+    const keys = entry => entry && Object.keys(entry).length;
+    const clarify = ops?.length === 1 && keys(first) === 1 ? note(first.clarify) : undefined;
+    // A bounded standalone omission is prose, not an operation, even when returned last or in operation form.
+    const omission = entry => note(keys(entry) === 1 ? entry.omitted
+      : selected && keys(entry) === 2 && entry.op === 'omitted' ? entry.d : undefined);
+    let omitted = omission(first);
     if (clarify || omitted && ops.length === 1) {
       parentPort.postMessage({ ok: true, reply: { ...(clarify ? { clarify } : { omitted }) } });
       return;
     }
     if (omitted) ops.shift();
-    const selected = workerData.allowNotes && selectedItems(workerData.question);
     if (selected && Array.isArray(ops)) {
+      if (first && !omitted && ops.length > 1 && (omitted = omission(ops.at(-1)))) ops.pop();
       if (ops.length > 500) throw new Error('Expected a list of at most 500 proposal operations');
+      // Some providers attach commentary to the first edit; show only its validated operation and app-generated omissions.
+      if (!omitted && typeof first?.op === 'string' && typeof first.omitted === 'string' && first.omitted.length <= 1000) delete first.omitted;
       const notes = new Set(omitted ? [omitted] : []);
       ops = checkSelection(ops, selected, workerData, notes);
       omitted = [...notes].join(' ');
