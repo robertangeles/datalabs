@@ -21,13 +21,17 @@ function createAiFirstRun(root, { ai, cards, previous = '', manage = '', localMo
   };
   const clear = () => button('Clear log', () => say(() => ai.clearLog(), 'Log cleared.', 'The log could not be cleared.'));
   const turn = () => button('Turn off', turnOff);
+  const choose = (id, label) => {
+    const trigger = button(label, () => review(id, trigger));
+    return trigger;
+  };
+  const choices = node('div', '', { className: 'ai-setup-choices' });
+  choices.append(...(cards.local?.verified === true ? [group('On this computer', node('p', 'Use a local model server without an API key.'), choose('local', 'Local'))] : []),
+    group('Over the internet', node('p', 'An API key is required.'),
+      ...eligible.map(id => choose(id, AI_HOSTED[id]))));
 
   function start(message = '') {
     status.textContent = message;
-    const choices = node('div', '', { className: 'ai-setup-choices' });
-    choices.append(...(cards.local?.verified === true ? [group('On this computer', node('p', 'Use a local model server without an API key.'), button('Local', () => review('local')))] : []),
-      group('Over the internet', node('p', 'An API key is required.'),
-        ...eligible.map(id => button(AI_HOSTED[id], () => review(id)))));
     body.replaceChildren(node('p', 'Choose where the assistant runs. Nothing changes until you confirm.'), choices,
       ...(on || unsaved ? [turn()] : []), clear());
   }
@@ -164,13 +168,17 @@ function createAiFirstRun(root, { ai, cards, previous = '', manage = '', localMo
     return group(`Cloud · ${AI_HOSTED[id]}`, storage, key, saveButton, remove);
   }
 
-  function review(id) {
-    const c = cards[id], card = node('p', c.text);
+  function review(id, trigger) {
+    const c = cards[id], card = node('p', c.text, { tabIndex: -1 });
     const source = node('p', [c.sourceUrl, c.retentionSourceUrl, `Checked ${c.checked}`].filter(Boolean).join('\n'));
-    const next = button('Continue', () => confirm(id, [next, cancel])), cancel = button('Cancel', () => start('Cancelled. Nothing was changed.'));
+    const next = button('Continue', () => confirm(id, [next, cancel])), cancel = button('Cancel', () => {
+      start('Cancelled. Nothing was changed.');
+      trigger.focus();
+    });
     status.textContent = '';
     card.style.whiteSpace = source.style.whiteSpace = 'pre-line';
     body.replaceChildren(group(id === 'local' ? 'Local data terms' : 'Cloud data terms', card, source, next, cancel));
+    card.focus();
   }
 
   async function confirm(id, controls) {
