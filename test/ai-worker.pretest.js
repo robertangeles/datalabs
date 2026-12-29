@@ -553,7 +553,7 @@ test('a selected clarification preserves the replacement text constraint in both
   await assert.rejects(run(false, unresolved), /clarify/i);
   await assert.rejects(run(true, unresolved), /clarify/i);
   await assert.rejects(run(false, { question: `${question} Require borrower_name TEXT NOT NULL on Loan?` }), /clarify/i);
-  for (const statement of ['Keep borrower_name nullable.', 'Keep borrower_name optional.', 'Do not make borrower_name mandatory.']) {
+  for (const statement of ['Keep borrower_name nullable.', 'Keep borrower_name optional.', 'Do not make borrower_name mandatory.', 'borrower_name may be left blank.']) {
     for (const context of [{ question: `${question} ${statement}` }, { earlierQuestion: `Use borrower_name text on Loan. ${statement}` }]) {
       assert.equal(borrower(await run(false, context)).nn, false);
       await assert.rejects(run(true, context), /requested text nullability\tLoan\tborrower_name$/);
@@ -562,6 +562,10 @@ test('a selected clarification preserves the replacement text constraint in both
   }
   const pending = { clarifiedAdvice: `${clarifiedAdvice}\nShould borrower_name be mandatory?` };
   await assert.rejects(run(true, pending), /Clarify replacement text nullability\tLoan\tborrower_name$/);
+  for (const draft of [{ question: `${question}\nI have not decided if borrower_name must be filled in.` },
+    { clarifiedAdvice: `${clarifiedAdvice}\nMay borrower_name be left blank?` }]) {
+    for (const nn of [true, false]) await assert.rejects(run(nn, draft), /Clarify replacement text nullability\tLoan\tborrower_name$/);
+  }
   assert.equal(borrower(await run(true, { ...pending, question: `${question} Require borrower_name TEXT NOT NULL on Loan.` })).nn, true);
   assert.equal(borrower(await run(false, { ...pending, ...optional })).nn, false);
 });

@@ -294,14 +294,16 @@ function additions(ops, items, selected, question, earlierQuestion, clarifiedAdv
     const namedField = `(${names.map(named).join('|')})`;
     const field = new RegExp(`^${namedField}`, 'iu');
     const short = new RegExp(`^(?:keep|make)\\s+${namedField}\\s+${nullability}!?$`, 'iu');
-    const negative = new RegExp(`^do not make\\s+${namedField}\\s+(?:required|mandatory|not null)!?$`, 'iu');
-    const mentions = new RegExp(namedField, 'iu'), mentionsConstraint = new RegExp(`\\b${nullability}\\b`, 'i');
-    const mentionsNullability = clause => mentions.test(clause) && mentionsConstraint.test(clause);
-    // shortcut: recognize complete statements, and clarify other wording instead of inferring a constraint.
+    const optional = new RegExp(`^(?:do not make\\s+${namedField}\\s+(?:required|mandatory|not null)|${namedField}\\s+(?:may|can)\\s+be\\s+left\\s+blank)!?$`, 'iu');
+    const neutral = new RegExp(`^(?:(?:use|include)\\s+${namedField}\\s+text|(?:store|keep)\\s+(?:${namedField}|${named(words.join(' '))})\\s+as\\s+text)\\s+on\\s+${named(table)}(?:\\s+instead of \\w+)?!?$`, 'iu');
+    const mentions = new RegExp(namedField, 'iu');
+    // shortcut: only recognized field requests may fall back to the displayed constraint; ask about other wording.
     const decisionsIn = text => clauses(text).flatMap(clause => {
-      const match = explicit.exec(clause) ?? short.exec(clause) ?? negative.exec(clause);
+      const match = explicit.exec(clause) ?? short.exec(clause);
       if (match) return [[match[1].toLowerCase(), requiredText(match[2])]];
-      return mentionsNullability(clause) ? [[names[0], null]] : [];
+      const nullable = optional.exec(clause);
+      if (nullable) return [[(nullable[1] ?? nullable[2]).toLowerCase(), false]];
+      return mentions.test(clause) && !neutral.test(clause) ? [[names[0], null]] : [];
     });
     const current = decisionsIn(question), stated = current.length ? current : decisionsIn(earlierQuestion);
     const revision = revisions.get(key);
@@ -318,7 +320,7 @@ function additions(ops, items, selected, question, earlierQuestion, clarifiedAdv
     const tableName = [...refs.values()].find(ref => ref.label === key)?.name ?? table;
     const suffix = name => exampleName.test(tableName) && /^\w{1,120}$/.test(name) ? `\t${tableName}\t${name}` : '';
     if (nn === null || decisions.some(([name, value]) => name !== decisions[0][0] || value !== nn) ||
-      (!stated.length && revision && clauses(clarifiedAdvice).some(clause => clause.endsWith('?') && mentionsNullability(clause)))) throw new Error(TEXT_CHOICE + suffix(decisions[0]?.[0] ?? names[0]));
+      (!stated.length && revision && clauses(clarifiedAdvice).some(clause => clause.endsWith('?') && mentions.test(clause)))) throw new Error(TEXT_CHOICE + suffix(decisions[0]?.[0] ?? names[0]));
     if (decisions.length) names = [decisions[0][0]];
     refinements.set(key, { words, names, nn, suffix });
   }
