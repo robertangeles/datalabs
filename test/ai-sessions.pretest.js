@@ -54,8 +54,13 @@ test('a numbered blank build sends only the latest advice turn and preserves the
   assert.match(p.body, /Stop after the closing bracket\. Do not repeat the array or echo the request\./);
   assert.doesNotMatch(p.body, /superseded ledger|borrower_phone/);
   assert.equal(r.rows.findLast(row => row.event === 'send').turns, 1);
+  assert.equal((await r.api.acknowledge('doc', p.previewId)).ok, true);
+  const follow = await r.api.preview('doc', ask({ ...request, question: 'Keep it simple. Apply C1 and C2 only.' }));
+  assert.match(follow.body, /What is the key/);
+  assert.doesNotMatch(follow.body, /superseded ledger|borrower_phone/);
   const control = await r.api.preview('doc', ask({ model, question: 'What about the ledger?' }));
   assert.match(control.body, /superseded ledger/);
+  assert.doesNotMatch(control.body, /What is the key/);
 });
 
 test('DR-13: shipped examples pass default sharing; sensitive typed descriptions stop sharing', async t => {
