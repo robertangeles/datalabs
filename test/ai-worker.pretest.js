@@ -519,6 +519,101 @@ test('a numbered build adds only selected tables, grounded columns and the direc
   }
 });
 
+test('a selected clarification preserves the replacement text constraint in both directions', async () => {
+  const baseModel = { name: 'Blank', target: 'postgres', e: [], r: [], seq: { e: 0, r: 0 } };
+  syncFks(baseModel);
+  const book = 'C1: Book\n- book_id INTEGER pk';
+  const loan = 'C2: Loan\n- loan_id INTEGER pk\n- book_id INTEGER fk to Book nn\n- due_on DATE nn';
+  const latestAdvice = `${book}\n${loan}\n- member_id INTEGER fk to Member\nC3: Member`;
+  const clarifiedAdvice = `${book}\n${loan}\n- borrower_name TEXT, nn\nC3: Choose one open-loan rule`;
+  const question = 'Apply C1 and C2 only. No Member.';
+  const ops = [
+    { op: 'addEntity', ref: 'b', n: 'Book' }, { op: 'addEntity', ref: 'l', n: 'Loan' },
+    { op: 'addAttr', ref: 'bid', e: 'b', n: 'book_id', t: 'INTEGER', pk: true },
+    { op: 'addAttr', ref: 'lid', e: 'l', n: 'loan_id', t: 'INTEGER', pk: true },
+    { op: 'addAttr', ref: 'due', e: 'l', n: 'due_on', t: 'DATE', nn: true },
+    { op: 'addRel', p: 'b', c: 'l', opt: false },
+  ];
+  const run = (nn, overrides = {}) => propose({ baseModel, ...build(baseModel), namespace: 'logical', allowNotes: true,
+    latestAdvice, clarifiedAdvice, question, earlierQuestion: 'Use borrower_name text on Loan instead of member_id.',
+    text: JSON.stringify([...ops, { op: 'addAttr', ref: 'borrower', e: 'l', n: 'borrower_name', t: 'TEXT', nn }]), ...overrides });
+  const borrower = result => result.model.e[1].a.find(a => a.n === 'borrower_name');
+  assert.equal(borrower(await run(true)).nn, true);
+  await assert.rejects(run(false));
+  const explicit = { clarifiedAdvice: '', question: `${question} Require borrower_name TEXT NOT NULL on Loan as shown in C2.` };
+  assert.equal(borrower(await run(true, explicit)).nn, true);
+  await assert.rejects(run(false, explicit));
+  const optional = { question: `${question} Use borrower_name TEXT nullable on Loan.` };
+  assert.equal(borrower(await run(false, optional)).nn, false);
+  await assert.rejects(run(true, optional));
+  const displayedOptional = { clarifiedAdvice: clarifiedAdvice.replace('TEXT, nn', 'TEXT, nullable') };
+  assert.equal(borrower(await run(false, displayedOptional)).nn, false);
+  await assert.rejects(run(true, displayedOptional));
+  await assert.rejects(run(true, { clarifiedAdvice: clarifiedAdvice.replace('C2: Loan', 'C3: Loan') }));
+  const unresolved = { clarifiedAdvice: clarifiedAdvice.replace('TEXT, nn', 'TEXT, nullable or NOT NULL') };
+  await assert.rejects(run(false, unresolved), /clarify/i);
+  await assert.rejects(run(true, unresolved), /clarify/i);
+  await assert.rejects(run(false, { question: `${question} Require borrower_name TEXT NOT NULL on Loan?` }), /clarify/i);
+  for (const statement of ['Keep borrower_name nullable.', 'Keep borrower_name optional.', 'Do not make borrower_name mandatory.', 'borrower_name may be left blank.']) {
+    for (const context of [{ question: `${question} ${statement}` }, { earlierQuestion: `Use borrower_name text on Loan. ${statement}` }]) {
+      assert.equal(borrower(await run(false, context)).nn, false);
+      await assert.rejects(run(true, context), /requested text nullability\tLoan\tborrower_name$/);
+      assert.equal(borrower(await run(true, { ...context, question: `${question} Require borrower_name TEXT NOT NULL on Loan.` })).nn, true);
+    }
+  }
+  const pending = { clarifiedAdvice: `${clarifiedAdvice}\nShould borrower_name be mandatory?` };
+  await assert.rejects(run(true, pending), /Clarify replacement text nullability\tLoan\tborrower_name$/);
+  for (const draft of [{ question: `${question}\nI have not decided if borrower_name must be filled in.` },
+    { question: `${question}\nI have not decided if it must be filled in.` },
+    { question: `${question}\nI have not decided if it must be filled in.`, earlierQuestion: 'Use borrower_name text on Loan. Keep borrower_name required.' },
+    { clarifiedAdvice: `${clarifiedAdvice}\nMay borrower_name be left blank?` },
+    { clarifiedAdvice: `${clarifiedAdvice}\nPlease confirm if borrower_name must be filled in.` },
+    { clarifiedAdvice: clarifiedAdvice.replace('TEXT, nn', 'TEXT, nn\nPlease confirm if it must be filled in.') },
+    { clarifiedAdvice: clarifiedAdvice.replace('TEXT, nn', 'TEXT, nn — pending your confirmation') }]) {
+    for (const nn of [true, false]) await assert.rejects(run(nn, draft), /Clarify replacement text nullability\tLoan\tborrower_name$/);
+    assert.equal(borrower(await run(true, { ...draft, question: `${question} Require borrower_name TEXT NOT NULL on Loan.` })).nn, true);
+    assert.equal(borrower(await run(false, { ...draft, ...optional })).nn, false);
+  }
+  assert.equal(borrower(await run(true, { ...pending, question: `${question} Require borrower_name TEXT NOT NULL on Loan.` })).nn, true);
+  assert.equal(borrower(await run(false, { ...pending, ...optional })).nn, false);
+
+  const contextualAdvice = clarifiedAdvice.replace('TEXT, nn', 'TEXT, nn\nPlease confirm if it must be filled in.');
+  const affirmative = 'For the borrower’s name, yes, it must be filled in.';
+  const undecided = 'For the borrower’s name, I’m still deciding whether it must be filled in.';
+  const reopened = 'Actually, I have not decided if it must be filled in.';
+  const clarify = /Clarify replacement text nullability\tLoan\tborrower_name$/;
+  const mismatch = /contradicts the requested text nullability\tLoan\tborrower_name$/;
+  const context = (first, rest = question) => ({ clarifiedAdvice: contextualAdvice, question: `${first} ${rest}` });
+  assert.equal(borrower(await run(true, context(affirmative))).nn, true);
+  await assert.rejects(run(false, context(affirmative)), mismatch);
+  const negative = context('For the borrower’s name, no, it can be left blank.');
+  assert.equal(borrower(await run(false, negative)).nn, false);
+  await assert.rejects(run(true, negative), mismatch);
+  for (const nn of [true, false]) await assert.rejects(run(nn, context(undecided)), clarify);
+  for (const nn of [true, false]) {
+    const choice = `Keep borrower_name ${nn ? 'required' : 'optional'}.`;
+    const opposite = `Keep borrower_name ${nn ? 'optional' : 'required'}.`;
+    for (const followup of [reopened, 'Actually, should it be filled in?', 'Actually, is it required or optional?']) {
+      for (const proposal of [true, false]) await assert.rejects(run(proposal, context(question, `${choice} ${followup}`)), clarify);
+      assert.equal(borrower(await run(nn, context(question, `${followup} ${choice}`))).nn, nn);
+    }
+    const recovered = context(`${opposite} ${undecided} ${choice}`);
+    assert.equal(borrower(await run(nn, recovered)).nn, nn);
+    await assert.rejects(run(!nn, recovered), mismatch);
+    for (const followup of ['is it required or optional?', 'should it be filled in?']) {
+      const otherField = context(question, `${choice} For the due date, ${followup}`);
+      assert.equal(borrower(await run(nn, otherField)).nn, nn);
+      await assert.rejects(run(!nn, otherField), mismatch);
+      for (const lead of ['For the borrower’s name', 'For clarity']) {
+        const sameField = context(question, `${choice} ${lead}, ${followup}`);
+        for (const proposal of [true, false]) await assert.rejects(run(proposal, sameField), clarify);
+      }
+    }
+    assert.equal(borrower(await run(nn, { earlierQuestion: `Use borrower_name text on Loan. ${choice}`,
+      question: `${question} Is the due date independent?` })).nn, nn);
+  }
+});
+
 test('a bad operation or reference rejects the whole job', async () => {
   const job = preview(), before = structuredClone(job.baseModel);
   const ops = [{ op: 'renameEntity', e: 'E1', n: 'Changed' }];
