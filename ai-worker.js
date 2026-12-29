@@ -269,7 +269,7 @@ function matchesColumnAddition(op, heading, names) {
     typeName.exec(type)?.[0] === type && fieldTypeMatches(type, op.t);
 }
 
-function checkSelection(ops, selected, { latestAdvice = '', baseModel, aliasMap, question, earlierQuestion = '' }, omitted) {
+function checkSelection(ops, selected, { latestAdvice = '', baseModel, aliasMap, question, earlierQuestion = '' }, omitted, assistantNote) {
   const items = adviceItems(latestAdvice);
   const build = numberedBuild(baseModel, question)
     ? additions(ops, items, selected, question, earlierQuestion) : null;
@@ -284,7 +284,7 @@ function checkSelection(ops, selected, { latestAdvice = '', baseModel, aliasMap,
     }
     const text = [source.heading, ...source.fields].join(' ');
     const rel = /\b(?:verb phrases?|vp|vc)\b/i.test(text) && /\b(R\d+)\b/i.exec(text)?.[1];
-    if (rel && ![...omitted].some(note => new RegExp(named(label), 'iu').test(note) && new RegExp(named(rel), 'iu').test(note))) {
+    if (rel && !(assistantNote && new RegExp(named(label), 'iu').test(assistantNote) && new RegExp(named(rel), 'iu').test(assistantNote))) {
       omitted.add(`${label} verb phrases for ${rel.toUpperCase()}. Chat cannot edit verb phrases; use the relationship editor.`);
     }
   }
@@ -775,21 +775,25 @@ else {
     // A bounded standalone omission is prose, not an operation, even when returned last or in operation form.
     const omission = entry => note(keys(entry) === 1 ? entry.omitted
       : selected && keys(entry) === 2 && entry.op === 'omitted' ? entry.d : undefined);
-    let omitted = omission(first);
-    if (clarify || omitted && ops.length === 1) {
-      parentPort.postMessage({ ok: true, reply: { ...(clarify ? { clarify } : { omitted }) } });
+    let assistantNote = omission(first);
+    if (clarify || assistantNote && ops.length === 1) {
+      parentPort.postMessage({ ok: true, reply: clarify ? { clarify } : { omitted: assistantNote } });
       return;
     }
-    if (omitted) ops.shift();
+    if (assistantNote) ops.shift();
+    let omitted;
     if (selected && Array.isArray(ops)) {
-      if (first && !omitted && ops.length > 1 && (omitted = omission(ops.at(-1)))) ops.pop();
+      if (first && !assistantNote && ops.length > 1 && (assistantNote = omission(ops.at(-1)))) ops.pop();
       if (ops.length > 500) throw new Error('Expected a list of at most 500 proposal operations');
       // Some providers attach commentary to the first edit; show only its validated operation and app-generated omissions.
-      if (!omitted && typeof first?.op === 'string' && typeof first.omitted === 'string' && first.omitted.length <= 1000) delete first.omitted;
-      const notes = new Set(omitted ? [omitted] : []);
-      ops = checkSelection(ops, selected, workerData, notes);
+      if (!assistantNote && typeof first?.op === 'string' && typeof first.omitted === 'string' && first.omitted.length <= 1000) delete first.omitted;
+      const notes = new Set();
+      ops = checkSelection(ops, selected, workerData, notes, assistantNote);
       omitted = [...notes].join(' ');
-      if (omitted && !ops.length) { parentPort.postMessage({ ok: true, reply: { omitted } }); return; }
+      if (!ops.length && (assistantNote || omitted)) {
+        parentPort.postMessage({ ok: true, reply: { omitted: [...new Set([assistantNote, ...notes])].filter(Boolean).join(' ') } });
+        return;
+      }
     }
     // A vague apply is not permission to build or remove a competing design.
     if (workerData.alternatives && Array.isArray(ops) && ops.some(op => /^(?:add|del)/.test(op?.op))) {
@@ -811,6 +815,6 @@ else {
       guidance.ground(candidate, reply.groups.find(g => g.label === 'Additions').rows);
       reply.trace = guidance.trace;
     }
-    parentPort.postMessage({ ok: true, reply: { ...reply, ...(omitted && { omitted }) } });
+    parentPort.postMessage({ ok: true, reply: { ...reply, ...(omitted && { omitted }), ...(assistantNote && { assistantNote }) } });
   } catch (e) { parentPort.postMessage({ ok: false, error: e instanceof SyntaxError ? NOT_JSON : String(e?.message || e) }); }
 }

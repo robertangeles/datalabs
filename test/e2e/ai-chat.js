@@ -775,7 +775,8 @@ module.exports = test => {
         { op: 'addAttr', e: 'ghost', ref: 'id', n: 'ghost_id', t: 'BIGINT', pk: true }, { op: 'addRel', p: 'ghost', c: 'E1', opt: true }])));
       await typeApply();
       const accept = review.getByRole('button', { name: 'Accept all (one undo step)' });
-      await accept.waitFor(); await review.getByText(`Not included: ${omitted}`).waitFor();
+      await accept.waitFor(); await review.getByText(`Assistant's note: ${omitted}`).waitFor();
+      assert.equal(await review.getByText(/^Not included:/).count(), 0);
       const proposal = await preview();
       assert.ok(proposal.result.body.includes(coherent));
       assert.deepStrictEqual(fake.requests.at(-1).body, Buffer.from(proposal.result.body));
@@ -863,9 +864,14 @@ module.exports = test => {
       const descs = [{ op: 'setEntityDesc', e: 'E1', d: 'A submitted sale.' },
         { op: 'setEntityDesc', e: 'E2', d: 'The order lifecycle stage.' }];
       const omitted = 'C4: R3 verb phrases (use the relationship editor).';
+      const assistantNote = 'The Sales Order description is included.';
       const selected = [{ ...descs[0], item: 'C1' }, { ...descs[1], item: 'C3' }, { op: 'renameAttr', a: 'E1.2', n: 'Ghost Order Marker', item: 'C2' }];
-      await submit('Apply C1 to C4. Keep physical names and keys unchanged.', [{ omitted }, ...selected]);
-      await accept.waitFor(); await review.getByText(`Not included: ${omitted}`).waitFor();
+      await submit('Apply C1 to C4. Keep physical names and keys unchanged.', [{ omitted: assistantNote }, ...selected]);
+      await accept.waitFor();
+      if (process.env.AI_SHOTS) await review.screenshot({ path: `${process.env.AI_SHOTS}/review-note-${width}.png` });
+      await review.getByText(`Assistant's note: ${assistantNote}`, { exact: true }).waitFor({ timeout: 3000 });
+      await review.getByText('Not included: C4 verb phrases for R3. Chat cannot edit verb phrases; use the relationship editor.', { exact: true }).waitFor({ timeout: 3000 });
+      assert.equal(await review.getByText(`Not included: ${assistantNote}`, { exact: false }).count(), 0);
       assert.deepStrictEqual(await snapshot(), before);
       await accept.click(); await dlg.getByText('Proposed changes: applied.').waitFor();
       const [after, history] = await snapshot(), expected = JSON.parse(before[0]);
@@ -951,6 +957,7 @@ module.exports = test => {
         await submit('Apply C1 and C4', [selected[0]]);
         await accept.waitFor();
         await review.getByText('Not included: C4 verb phrases for R3. Chat cannot edit verb phrases; use the relationship editor.', { exact: true }).waitFor({ timeout: 3000 });
+        assert.equal(await review.getByText(/^Assistant's note:/).count(), 0);
         await page.keyboard.press('Escape'); await review.waitFor({ state: 'detached' });
         assert.deepStrictEqual(await snapshot(), before);
       }
@@ -996,7 +1003,7 @@ module.exports = test => {
       await ask();
       const unresolved = `${omitted} C5: glossary definition is undecided. C2 or a new Ghost entity: choose one.`;
       await submit('Apply this recommendation please', [{ omitted: unresolved }, ...descs]);
-      await accept.waitFor(); await review.getByText(`Not included: ${unresolved}`).waitFor();
+      await accept.waitFor(); await review.getByText(`Assistant's note: ${unresolved}`).waitFor();
       await page.keyboard.press('Escape'); await dlg.getByText('Proposed changes: rejected.').last().waitFor();
       assert.deepStrictEqual(await snapshot(), before);
       await ask('What designs could work?', 'Option A: keep the marker. Option B: create a separate Ghost entity.');
@@ -1094,7 +1101,7 @@ module.exports = test => {
       await typeRefusal.waitFor(); assert.ok(await review.isHidden()); assert.deepStrictEqual(await snapshot(), blank);
       await submit(buildRequest, [...buildProposal, date], 'C1 — MEMBER');
       await accept.waitFor(); assert.deepStrictEqual(await snapshot(), blank);
-      await review.getByText('Not included: The alternate key is not editable here.').waitFor();
+      await review.getByText("Assistant's note: The alternate key is not editable here.").waitFor();
       await accept.click(); await dlg.getByText('Proposed changes: applied.').waitFor();
       const built = await page.evaluate(() => [M.e.map(e => e.n), M.r.map(r => [r.p === M.e[0].id, r.c === M.e[1].id, r.card, r.opt]),
         M.e[1].a.map(a => [a.n, type(M, a), a.fk?.ref === M.e[0].a[0].id]), hi]);
