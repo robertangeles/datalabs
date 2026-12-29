@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-const { launch, stub, tmp, until, trackAiPreviews } = require('../helpers');
+const { launch, stub, tmp, until, cmd, trackAiPreviews } = require('../helpers');
 const { createProvider, answer } = require('../ai-fakes/provider');
 
 // These preview surfaces have solid colours. Check the first opaque background
@@ -42,6 +42,48 @@ async function checkText(locator, label) {
 }
 
 module.exports = test => {
+  for (const [width, height] of [[1280, 800], [800, 600]]) for (const theme of ['light', 'dark'])
+    test(`ai options focus contrast: ${theme} at ${width}x${height}`, async () => {
+      const ud = tmp();
+      const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud }, panel: false });
+      try {
+        await app.evaluate(({ BrowserWindow }, [w, h]) => {
+          const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setMinimumSize(w, h); win.setContentSize(w, h);
+        }, [width, height]);
+        await until(page, ([w, h]) => innerWidth === w && innerHeight === h, [width, height]);
+        await page.emulateMedia({ colorScheme: theme });
+        assert.ok(await page.evaluate(scheme => matchMedia(`(prefers-color-scheme: ${scheme})`).matches, theme));
+        await cmd(page, 'options');
+        const opt = page.locator('#opt');
+        const category = opt.getByRole('combobox', { name: 'Page', exact: true });
+        await category.selectOption({ label: 'AI Assistant' });
+        const local = opt.getByRole('button', { name: 'Local', exact: true });
+        await local.waitFor();
+        await category.focus();
+        for (let i = 0; i < 10; i++) {
+          await page.keyboard.press('Tab');
+          if (await local.evaluate(el => el === document.activeElement)) break;
+        }
+        const { focused, color, style, width: outlineWidth, bg } = await local.evaluate(el => {
+          const outline = getComputedStyle(el);
+          let ancestor = el.parentElement;
+          while (ancestor && getComputedStyle(ancestor).backgroundColor === 'rgba(0, 0, 0, 0)') ancestor = ancestor.parentElement;
+          return { focused: el.matches(':focus-visible'), color: outline.outlineColor, style: outline.outlineStyle,
+            width: outline.outlineWidth, bg: ancestor && getComputedStyle(ancestor).backgroundColor };
+        });
+        assert.ok(focused, 'Tab reaches Local with keyboard focus');
+        if (process.env.AI_SHOTS) await opt.screenshot({ path: path.join(process.env.AI_SHOTS, `options-focus-${theme}-${width}.png`) });
+        assert.equal(style, 'solid');
+        assert.ok(parseFloat(outlineWidth) > 0);
+        assert.match(color, /^rgb\(/, 'focus outline must be opaque');
+        assert.match(bg, /^rgb\(/, 'expected a solid background next to the outline');
+        const a = luminance(color), b = luminance(bg);
+        const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        assert.ok(ratio >= 3, `focus outline: ${ratio.toFixed(2)}:1 contrast`);
+        console.log(`Options > AI Assistant (${theme}, ${width}x${height}): ${color} on ${bg}, ${ratio.toFixed(2)}:1`);
+      } finally { await app.close(); }
+    });
+
   for (const theme of ['light', 'dark']) test(`ai preview themes: ${theme} review and Cancel`, async () => {
     const ud = tmp(), fake = await createProvider();
     let app;
