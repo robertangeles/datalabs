@@ -177,7 +177,10 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
         // A fresh direct connection. Node bypasses lookup for IP literals; fail closed if it ever asks.
         return start({ agent: false, lookup: (_host, _options, cb) => cb(new Error('Loopback DNS disabled')) });
       }
-      dns.lookup(host, { all: true, order: 'verbatim' }).then(answers => {
+      const addresses = Object.hasOwn(binding, 'qaPin')
+        ? Promise.resolve([{ address: binding.qaPin, family: net.isIP(binding.qaPin) }])
+        : dns.lookup(host, { all: true, order: 'verbatim' });
+      addresses.then(answers => {
         if (done) return;
         if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0' || !answers.length || !answers.every(publicAddress)) return finish(refused());
         const { address, family } = answers[0];

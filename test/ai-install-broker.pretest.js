@@ -25,6 +25,42 @@ const raw = (file, text) => new Promise(resolve => { // a hostile client: whatev
   s.write(text);
 });
 
+test('QA profile uses an opaque OpenAI binding through the isolated broker, never the slot value', async t => {
+  const seen = [], qaPin = '192.0.3.1';
+  const host = await rig(t, { qaPin, openRouter: true,
+    catalog: async (_, binding) => { seen.push(binding); return { models: [] }; },
+    send: async (_, wire, binding) => {
+      seen.push(binding); wire.onSent();
+      return { status: 200, bodyText: wire.body === '{}' ? '{}' : '{"error":"fixtur\\u006542"}' };
+    } });
+  const client = await rig(t, { qaSocket: host.file });
+  const keys = T.profileKeys(client.file), slot = 'ai:openai';
+  assert.equal(await keys.getSecret(slot), null);
+  host.store.set('openai', KEY);
+  const binding = { value: await keys.getSecret(slot) };
+  assert.ok(binding.value && !binding.value.includes(KEY));
+  assert.equal(await keys.getSecret(slot), binding.value);
+  const before = host.calls.length;
+  for (const q of [{ op: 'get', provider: 'openrouter' }, { op: 'clear', provider: 'openai' },
+    { op: 'set', provider: 'openai', key: KEY }, { op: 'send', provider: 'openai', path: '/', key: binding.value, body: '{}' }]) {
+    assert.ok((await host.call({ ...q, scope: 'qa-openai' })).error);
+  }
+  assert.ok((await host.call({ op: 'get', provider: 'openai' })).error);
+  assert.equal(host.calls.length, before);
+  assert.deepEqual(await T.profileCatalog(client.file)('openai', binding), { models: [] });
+  let receipts = 0;
+  const submit = body => T.profileSend(client.file)('openai', { body, path: '/v1/chat/completions', onSent: () => receipts++ }, binding);
+  assert.deepEqual(await submit('{}'), { status: 200, bodyText: '{}' });
+  assert.equal(receipts, 1);
+  assert.ok((await submit('{"echo":true}')).error);
+  host.store.set('openai', 'replacement');
+  assert.ok((await submit('{}')).error);
+  assert.notEqual(await keys.getSecret(slot), binding.value);
+  assert.deepEqual(seen, Array(3).fill({ provider: 'openai', host: 'api.openai.com', value: KEY, qaPin }));
+  assert.deepEqual(client.calls, []);
+  for (const [args] of host.calls) assert.deepEqual(args, ['lookup', ...ATTR, 'provider', 'openai']);
+});
+
 test('credentials: fixed OpenAI attributes and key on stdin only', async t => {
   const r = await rig(t);
   assert.deepEqual(await r.call({ op: 'set', provider: 'openai', key: KEY }), { ok: true });
