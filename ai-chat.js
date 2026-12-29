@@ -7,7 +7,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const inline = text => text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__)/).map((s, i) => i % 2
     ? s.startsWith('`') ? el('code', { textContent: s.slice(1, -1) }) : el('strong', {}, ...inline(s.slice(2, -2))) : s);
   // shortcut: render basic answer markup only; unsupported Markdown stays literal.
-  function formatAnswer(text, source) {
+  function formatAnswer(text, source, asked = '') {
     const blocks = [];
     let list, kind, code;
     for (const line of text.split(/\r?\n/)) {
@@ -31,7 +31,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     if (code) blocks.push(el('pre', { textContent: code.join('\n') }));
     return el('article', { className: 'ai-answer' },
-      el('header', {}, el('b', { textContent: 'Assistant' }), el('small', { textContent: ` · ${source}` })), ...blocks);
+      el('header', {}, el('b', { textContent: 'Assistant' }), el('small', { textContent: ` · ${source}` })),
+      ...(/\bC[1-9]\d*\b/i.test(`${asked}\n${text}`) ? [el('p', { className: 'ai-no-review', textContent: 'DataLabs: this reply did not open Review or change your model.' })] : []), ...blocks);
   }
   // shortcut: recognize clear English requests locally; ask rather than guessing at the rest.
   function inferIntent(text) {
@@ -59,6 +60,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   // A request to apply a range, option or named subset still refers to the latest advice.
   const modelReference = text => /^(?:please\s+)?build\s+(?:it|the model)(?:\s+please)?[.?!\s]*$/i.test(text.trim());
   const appliesAdvice = text => /^(?:change of plan\s*[:.!]\s*(?:[^\s.!?][^.!?\r\n]*[.!]\s+)*?)?(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:apply|implement|build)\s+(?:only\s+)?(?:[a-z]?\d+\b|all\b|(?:the\s+)?option\b|the\s+(?:first|second|third|last|chosen|preferred)\b|the\s+(?:descriptions?|renames?|recommendations?|changes?|suggestions?)\b)/i.test(text.trim());
+  const numberedAfterSentence = text => /^(?:[^.!?"“”`\r\n]+\.\s+){1,3}?(?:apply|implement|build)\s+(?:only\s+)?C\d+\b/i.test(text);
   // shortcut: check explicit qualified references and inline column lists; the provider handles other prose.
   function conflictingKeys(answer) {
     const text = answer.replace(/[`*]/g, ''), targets = new Map(), lists = new Map();
@@ -256,7 +258,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (!chosen || cloud() && !catalogId) return show('idle', cloud() ? 'Choose a model first.' : 'Type the model name first.');
     const text = question.value;
     if (!text.trim()) return show('idle', 'Type a question first.');
-    const whole = !spec && (meansSuggestion(text) || modelReference(text)), followUp = whole || !spec && appliesAdvice(text), last = advice.get(doc);
+    const whole = !spec && (meansSuggestion(text) || modelReference(text)), followUp = whole || !spec && (appliesAdvice(text) || numberedAfterSentence(text)), last = advice.get(doc);
     if (followUp && (!last || last.view !== VIEW || last.revision !== editorRevision)) {
       if (modelReference(text) && !last) return show('idle', 'What should the model cover?');
       return show('idle', last ? 'The model changed since that suggestion. Ask for fresh advice or describe the change.' : 'Which recommendation should I apply? Describe the change or ask for advice first.');
@@ -410,9 +412,14 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       return;
     }
     if (r.clarify || r.omitted) {
-      keep(); advice.delete(doc); retries.delete(doc);
-      const reply = formatAnswer(r.clarify || `Not included: ${r.omitted}`, chosen);
+      const posted = keep(); retries.delete(doc);
+      const reply = formatAnswer(r.clarify || `Not included: ${r.omitted}`, chosen, posted.text);
       chats.get(doc).append(reply);
+      if (r.numberedClarification) {
+        const ack = await call(() => api.ai.acknowledge(sentDoc.id, id));
+        if (!current()) return;
+        if (!ack.ok || !unchanged()) advice.delete(doc);
+      } else advice.delete(doc);
       show('idle', r.warning);
       if (dlg.open) { reply.scrollIntoView({ block: 'nearest' }); question.focus({ preventScroll: true }); }
       return;
@@ -425,7 +432,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       retries.set(doc, pending);
     }
     if (typeof r.answer !== 'string') return show('idle', [r.error, r.warning].filter(Boolean).join(' '));
-    const { node: you, text: asked } = keep(), reply = formatAnswer(r.answer, chosen);
+    const { node: you, text: asked } = keep(), reply = formatAnswer(r.answer, chosen, asked);
     const pane = turns.parentElement, follow = !!partial && pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24;
     advice.delete(doc); // only the latest acknowledged reply can be acted on
     if (partial) partial.replaceWith(reply);

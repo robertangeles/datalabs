@@ -50,7 +50,7 @@ globalThis.openAiReviewDialog = function (host, { groups, provider, omitted, ass
   diff.setAttribute('aria-label', source);
   add(diff, 'p', source);
   if (trace) diff.append(globalThis.openAiReviewDialog.reasons(trace, sourceText));
-  if (omitted) add(diff, 'p', `Not included: ${name(omitted)}`);
+  if (omitted) add(diff, 'p', `Not included: ${value(omitted, true)}`, 'ai-omissions');
   if (assistantNote) add(diff, 'p', `Assistant's note: ${name(assistantNote)}`);
   for (const [i, { risk, label, rows }] of rowsByRisk.entries()) {
     if (!rows.length) continue;

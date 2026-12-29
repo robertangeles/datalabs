@@ -900,6 +900,17 @@ module.exports = test => {
       const heading = 'C2: Sales Order.ghost_id, logical rename';
       const alternative = 'External Marker';
       const proposed = `${heading} → Proposed logical name: *Ghost Order Marker* (physical name unchanged).`;
+      await ask('What changes do you recommend?', replaceRename(`${proposed}\nAssumption: this identifies an external order. If it is a legacy duplicate, name it “Legacy Order Id” instead.`));
+      await submit('Apply C1 to C4. Keep physical names and keys unchanged.', [{ omitted: assistantNote }, ...selected]);
+      await accept.waitFor();
+      const held = await review.locator('.ai-omissions').textContent();
+      assert.match(held, /C4 verb phrases for R3[^\n]*\nC2 offers more than one name.*Legacy Order Id/);
+      assert.ok(!held.includes(assistantNote));
+      await review.getByText(`Assistant's note: ${assistantNote}`, { exact: true }).waitFor({ timeout: 3000 });
+      if (process.env.AI_SHOTS) await review.screenshot({ path: `${process.env.AI_SHOTS}/sales-review-${width}.png` });
+      assert.deepStrictEqual(await snapshot(), before);
+      await review.getByRole('button', { name: 'Reject', exact: true }).click();
+      assert.deepStrictEqual(await saveSales(), savedBefore);
       const choices = [
         `${heading}\n“Ghost Order Marker” (physical name unchanged) or “${alternative}”.`,
         `${heading}\n“Ghost Order Marker”\nor “${alternative}”.`,
@@ -1110,28 +1121,31 @@ module.exports = test => {
       await dlg.getByLabel('Model name').fill('synthetic-model');
       await ask('Compare a single loan ledger with separate Book and Loan tables. Advice only.', 'Option A: Loan Ledger.\nOption B: Book and Loan.');
       await ask('I changed my mind from A. One copy per title. Build option B only. Every Loan must reference one Book. Use integer primary keys.',
-        '**C1 — MEMBER**\n**C2 — BOOK**\n- `book_id integer pk`\n- `ISBN` text, nn, uq.\n- `Title`, `Author` — text, nn.\n- Keys: pk book_id; alternate key ISBN.\n**C3 — LOAN**\n- `loan_id integer pk; book_id integer fk; member_id integer fk`\n- `due_on` — DATE, NOT NULL\n- Links: Loan to Book, mandatory.\nOne question: store borrowers as text?');
+        '- C1 Member: integer id primary key.\n- C2 Book: integer surrogate book_id primary key; ISBN as the natural alternate key, not null, unique.\n- C3 Loan: integer loan_id primary key; book_id integer foreign key to Book, not null; due_on DATE — I assume nullable.\nOne question: store borrowers as text?');
       const blank = await snapshot();
       const book = { op: 'addEntity', ref: 'book', n: 'Book', item: 'C2' };
       const bookKey = { op: 'addAttr', e: 'book', ref: 'bk', n: 'book_id', t: 'INTEGER', pk: true, item: 'C2' };
       const request = 'Build C1 and C2 only. No MEMBER table. Store borrower details as text on Loan.';
-      await submit(request, [book, bookKey], 'C1 — MEMBER');
+      await submit(request, [book, bookKey], 'C1 Member');
       await dlg.getByText('You selected a table you also asked to leave out.', { exact: false }).waitFor({ timeout: 3000 });
       assert.ok(await review.isHidden()); assert.deepStrictEqual(await snapshot(), blank);
-      const buildRequest = request.replace('C1 and C2', 'C2 and C3');
-      const date = { op: 'addAttr', e: 'loan', ref: 'due', n: 'due_on', t: 'DATE', nn: true };
+      const buildRequest = `${request.replace('C1 and C2', 'C2 and C3')} Include ISBN, Title and Author on Book and due_on DATE on Loan. Use integer primary keys. Every Loan must reference one Book.`;
+      const date = { op: 'addAttr', e: 'loan', ref: 'due', n: 'due_on', t: 'DATE' };
       const buildProposal = [
         { op: 'omitted', d: 'The alternate key is not editable here.' },
         book, bookKey, { op: 'addEntity', ref: 'loan', n: 'Loan', item: 'C3' },
-        ...['ISBN', 'Title', 'Author'].map(n => ({ op: 'addAttr', e: 'book', ref: n, n, t: 'TEXT', nn: true })),
+        ...['ISBN', 'Title', 'Author'].map(n => ({ op: 'addAttr', e: 'book', ref: n, n, t: 'TEXT', nn: n === 'ISBN' })),
         { op: 'addAttr', e: 'loan', ref: 'lk', n: 'loan_id', t: 'INTEGER', pk: true, item: 'C3' },
         { op: 'addAttr', e: 'loan', ref: 'b', n: 'borrower_details', t: 'TEXT', item: 'C3' },
         { op: 'addRel', p: 'book', c: 'loan', item: 'C3' },
       ];
       const typeRefusal = beyond.nth(await beyond.count());
-      await submit(buildRequest, [...buildProposal, { ...date, t: 'TEXT' }], 'C1 — MEMBER');
+      await submit(buildRequest, [...buildProposal, date, { op: 'addEntity', ref: 'member', n: 'Member', item: 'C1' }], 'C1 Member');
+      await dlg.getByText(/tried to change Member, which you did not select/).waitFor();
+      assert.ok(await review.isHidden()); assert.deepStrictEqual(await snapshot(), blank);
+      await submit(buildRequest, [...buildProposal, { ...date, t: 'TEXT' }], 'C1 Member');
       await typeRefusal.waitFor(); assert.ok(await review.isHidden()); assert.deepStrictEqual(await snapshot(), blank);
-      await submit(buildRequest, [...buildProposal, date], 'C1 — MEMBER');
+      await submit(buildRequest, [...buildProposal, date], 'C1 Member');
       await accept.waitFor(); assert.deepStrictEqual(await snapshot(), blank);
       await review.getByText("Assistant's note: The alternate key is not editable here.").waitFor();
       await accept.click(); await dlg.getByText('Proposed changes: applied.').waitFor();
@@ -1139,10 +1153,135 @@ module.exports = test => {
         M.e[1].a.map(a => [a.n, type(M, a), a.fk?.ref === M.e[0].a[0].id]), hi]);
       assert.deepStrictEqual(built, [['Book', 'Loan'], [[true, true, '1:N', false]],
         [['loan_id', 'INTEGER', false], ['borrower_details', 'TEXT', false], ['due_on', 'DATE', false], ['book_id', 'INTEGER', true]], blank[1] + 1], JSON.stringify(built));
+      assert.strictEqual(await page.evaluate(() => !!M.e[1].a.find(a => a.n === 'borrower_details').nn), false);
       assert.deepStrictEqual(await page.evaluate(() => M.e[0].a.slice(1).map(a => [a.n, type(M, a), a.nn])),
-        ['ISBN', 'Title', 'Author'].map(n => [n, 'TEXT', true]));
+        ['ISBN', 'Title', 'Author'].map(n => [n, 'TEXT', n === 'ISBN']));
       await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
       assert.deepStrictEqual(await page.evaluate(() => [M.e.length, M.r.length, hi]), [0, 0, blank[1]]);
+
+      const library = 'C1: BOOK\n- book_id INTEGER pk\n- isbn TEXT nn\n- title TEXT\n- author TEXT\nC2: LOAN\n- loan_id INTEGER pk\n- loaned_on DATE nn\n- due_on DATE nn\n- returned_on DATE nullable\nC3: MEMBER\n- member_private_on DATE';
+      await page.evaluate(() => CMDS.askAssistant());
+      await ask('Compare the library designs. Advice only.', `Review open — changes pending.\n${library}`);
+      const prose = dlg.locator('.ai-answer').filter({ hasText: 'Review open — changes pending.' }).last();
+      assert.match(await prose.innerText(), /DataLabs: this reply did not open Review or change your model\.\s+Review open/);
+      if (process.env.AI_SHOTS) await prose.screenshot({ path: `${process.env.AI_SHOTS}/library-prose-${width}.png` });
+      assert.ok(await review.isHidden());
+      const clarification = 'Name only. Build C1 and C2 only now. No MEMBER table. Use borrower_name text on Loan. Include ISBN, Title and Author, all three dates, integer primary keys and the mandatory Loan to Book foreign key.';
+      const displayed = library.replace('C3: MEMBER\n- member_private_on DATE', '- borrower_name TEXT, nn\nC3: Choose one open loan rule');
+      await submit(clarification, [{ clarify: `${displayed}\nIs the due date independent?` }], 'C3: MEMBER');
+      await dlg.getByText('Is the due date independent?', { exact: true }).waitFor();
+      const final = 'Due date is independent. Leave the open loan rule unenforced. Apply C1 and C2 only to the diagram now. No Member. No further questions. Show the changes for Review.';
+      const requireName = 'Require borrower_name TEXT NOT NULL on Loan.';
+      const allowNull = 'Use borrower_name TEXT nullable on Loan.';
+      const recovery = `Send your whole request again with “${requireName}” or “${allowNull}” Remove anything else in it that says or asks whether borrower_name is required or optional.`;
+      const dateFields = ['loaned_on', 'due_on', 'returned_on'].map(n => ({ op: 'addAttr', e: 'loan', t: 'DATE', ref: n, n, nn: n !== 'returned_on' }));
+      const clarified = [...buildProposal.slice(1).map(({ item, ...op }) => op.op !== 'addAttr' ? op
+        : op.n === 'borrower_details' ? { ...op, n: 'borrower_name', nn: true } : { ...op, n: op.n.toLowerCase() }), ...dateFields];
+      const libraryFile = path.join(ud, 'selected-library.erm');
+      await stub(app, 'showSaveDialog', { canceled: false, filePath: libraryFile });
+      assert.strictEqual(await page.evaluate(() => doSave()), true);
+      const blankBytes = fs.readFileSync(libraryFile), clarifiedBefore = await snapshot();
+      const undoBefore = await page.evaluate(() => hist.slice());
+      const assertLibraryUnchanged = async () => {
+        assert.deepStrictEqual(await snapshot(), clarifiedBefore);
+        assert.deepStrictEqual(await page.evaluate(() => hist.slice()), undoBefore);
+        assert.strictEqual(await page.evaluate(() => doSave()), true);
+        assert.deepStrictEqual(fs.readFileSync(libraryFile), blankBytes);
+        assert.deepStrictEqual(fs.readFileSync(salesFile), savedBefore);
+      };
+      const refusal = dlg.getByRole('status').filter({ hasText: 'Your model has not changed.' });
+      const priorClarification = 'Use borrower_name text on Loan';
+      for (const [column, qualified] of [['title', 'Book.title'], ['due_on', 'Loan.due_on']]) {
+        await submit(final, clarified.filter(op => op.n !== column), priorClarification);
+        await refusal.waitFor({ timeout: 5000 });
+        assert.strictEqual(await refusal.innerText(), `The reply is missing ${qualified}, so nothing was opened for review. Your model has not changed. Ask again with that field.`);
+        if (process.env.AI_SHOTS) await refusal.screenshot({ path: `${process.env.AI_SHOTS}/library-missing-${column}-${width}.png` });
+        assert.ok(await review.isHidden());
+        await assertLibraryUnchanged();
+      }
+      const nullable = clarified.map(op => op.n === 'borrower_name' ? { ...op, nn: false } : op);
+      await submit(`${final} ${requireName}`, nullable, priorClarification);
+      await refusal.or(accept).first().waitFor({ timeout: 5000 });
+      assert.ok(await review.isHidden(), 'A nullable Loan.borrower_name opened Review despite the final NOT NULL requirement');
+      assert.strictEqual(await refusal.innerText(), `The reply did not match your required or optional choice for Loan.borrower_name, so nothing was opened for review. Your model has not changed. ${recovery}`);
+      await assertLibraryUnchanged();
+
+      await submit(`${final} Should borrower_name be mandatory?`, clarified, priorClarification);
+      await refusal.waitFor();
+      assert.strictEqual(await refusal.innerText(), `Should Loan.borrower_name be required or optional? Nothing was opened for review. Your model has not changed. ${recovery}`);
+      assert.ok(await review.isHidden());
+      await assertLibraryUnchanged();
+      if (process.env.AI_SHOTS) await refusal.screenshot({ path: `${process.env.AI_SHOTS}/library-choice-${width}.png` });
+
+      const borrowerRow = review.getByRole('row', { name: /Add attribute borrower_name/ });
+      await submit(`${final} ${allowNull}`, nullable, priorClarification);
+      await accept.or(refusal).first().waitFor();
+      assert.ok(await accept.isVisible(), `Nullable retry: ${await dlg.innerText()}`);
+      assert.match(await borrowerRow.innerText(), /type: TEXT\s+primary key: false\s+not null: false/);
+      await review.getByRole('button', { name: 'Reject', exact: true }).click();
+      await dlg.getByText('Proposed changes: rejected.').last().waitFor();
+      await assertLibraryUnchanged();
+
+      // A conflicting request, then only what the message says: drop the other wording, keep one quoted sentence.
+      const conflicting = 'Should borrower_name be mandatory?';
+      for (const [choice, proposal, notNull] of [[0, clarified, true], [1, nullable, false]]) {
+        await ask('Compare the library designs. Advice only.', library);
+        await submit(clarification, [{ clarify: `${displayed}\nIs the due date independent?` }], 'C3: MEMBER');
+        await dlg.getByText('Is the due date independent?', { exact: true }).last().waitFor();
+        await submit(`${final} ${conflicting}`, proposal, priorClarification);
+        await refusal.waitFor();
+        const shown = await refusal.innerText();
+        assert.ok(shown.endsWith(recovery), shown);
+        assert.ok(await review.isHidden());
+        const sentence = [...shown.matchAll(/“([^”]+)”/g)][choice][1];
+        await submit(`${final} ${sentence}`, proposal, priorClarification);
+        await accept.or(refusal).first().waitFor();
+        assert.ok(await accept.isVisible(), `Retry with ${sentence}: ${await dlg.innerText()}`);
+        assert.match(await borrowerRow.innerText(), new RegExp(`not null: ${notNull}`));
+        await review.getByRole('button', { name: 'Reject', exact: true }).click();
+        await dlg.getByText('Proposed changes: rejected.').last().waitFor();
+        await assertLibraryUnchanged();
+      }
+
+      await ask('Compare the library designs. Advice only.', library);
+      const pendingName = displayed.replace('borrower_name TEXT, nn', 'borrower_name TEXT, nn\nPlease confirm if it must be filled in.');
+      await submit(clarification, [{ clarify: `${pendingName}\nShould the due date be stored independently?` }], 'C3: MEMBER');
+      await dlg.getByText('Should the due date be stored independently?', { exact: true }).waitFor();
+      for (const [choice, proposal, followup] of [[requireName, clarified, 'should it be filled in?'],
+        [allowNull, nullable, 'is it required or optional?']]) {
+        await submit(`${final} ${choice} Actually, ${followup}`, proposal, priorClarification);
+        await refusal.or(accept).first().waitFor({ timeout: 5000 });
+        assert.ok(await review.isHidden());
+        assert.match(await refusal.innerText(), /^Should Loan\.borrower_name be required or optional\?/);
+        await assertLibraryUnchanged();
+      }
+      await submit(`For the borrower’s name, yes, it must be filled in. ${final}`, clarified, priorClarification);
+      await accept.waitFor({ timeout: 5000 }).catch(async error => {
+        throw new Error(`Required retry: ${await dlg.getByRole('status').allTextContents()}`, { cause: error });
+      });
+      assert.match(await borrowerRow.innerText(), /type: TEXT\s+primary key: false\s+not null: true/);
+      assert.deepStrictEqual(await snapshot(), clarifiedBefore);
+      await accept.click(); await until(page, () => M.r.length === 1);
+      const [accepted, libraryStep] = await snapshot();
+      assert.strictEqual(libraryStep, clarifiedBefore[1] + 1);
+      const { e: tables, r: links } = JSON.parse(accepted);
+      assert.deepStrictEqual(tables.map(e => e.n), ['Book', 'Loan']);
+      assert.strictEqual(links.length, 1);
+      const [savedBook, savedLoan] = tables, [savedLink] = links;
+      assert.deepStrictEqual(savedBook.a.map(a => a.n), ['book_id', 'isbn', 'title', 'author']);
+      assert.deepStrictEqual(savedBook.a.filter(a => a.pk).map(a => [a.n, a.t]), [['book_id', 'INTEGER']]);
+      assert.strictEqual(savedBook.a[1].nn, true);
+      assert.deepStrictEqual(savedLoan.a.map(a => a.n), ['loan_id', 'borrower_name', 'loaned_on', 'due_on', 'returned_on', 'book_id']);
+      assert.deepStrictEqual(savedLoan.a.filter(a => a.pk).map(a => [a.n, a.t]), [['loan_id', 'INTEGER']]);
+      assert.deepStrictEqual(savedLoan.a.slice(1, 5).map(a => [a.t, a.nn]), [['TEXT', true], ['DATE', true], ['DATE', true], ['DATE', false]]);
+      assert.deepStrictEqual([savedLink.p, savedLink.c, savedLink.card, savedLink.opt], [savedBook.id, savedLoan.id, '1:N', false]);
+      assert.deepStrictEqual(savedLoan.a.filter(a => a.fk).map(a => [a.n, a.fk.rel, a.fk.ref]), [['book_id', savedLink.id, savedBook.a[0].id]]);
+      assert.strictEqual(await page.evaluate(() => doSave()), true);
+      const librarySaved = JSON.parse(fs.readFileSync(libraryFile));
+      assert.deepStrictEqual([librarySaved.e, librarySaved.r], [tables, links]);
+      assert.deepStrictEqual(fs.readFileSync(salesFile), savedBefore);
+      await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+      assert.deepStrictEqual(await page.evaluate(() => [M.e.length, M.r.length, hi]), [0, 0, clarifiedBefore[1]]);
     } finally { await app.close(); await fake.close(); }
   });
 

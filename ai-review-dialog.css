@@ -4,6 +4,7 @@
 .ai-setup-group button{margin:6px 6px 0 0}
 #ai-review .cw-grid{max-height:48vh;overflow:auto;border:1px solid var(--line,#ccd);padding:0 8px}
 #ai-review h4{margin:6px 0}
+#ai-review .ai-omissions{white-space:pre-line;overflow-wrap:anywhere}
 #ai-review table{width:100%;table-layout:fixed;border-collapse:collapse}
 #ai-review :is(th,td){text-align:left;vertical-align:top;padding:3px 8px;border-bottom:1px solid var(--line,#e3e6ee);overflow-wrap:anywhere;white-space:pre-wrap}
 #ai-review .cw-sub th{background:var(--head,#f4f6fa)}
@@ -27,5 +28,6 @@
 #ai-chat .ai-answer :is(p,h4,pre,ul,ol){margin:4px 0}
 #ai-chat .ai-answer :is(ul,ol){padding-inline-start:1.5em}
 #ai-chat .ai-answer pre{white-space:pre-wrap}
+#ai-chat .ai-no-review{border-inline-start:3px solid var(--line,#ccd);padding-inline-start:8px;color:var(--ink,#222)}
 #ai-chat-reopen{flex:none;align-self:start;width:34px;padding:10px 4px;writing-mode:vertical-rl}
 :root:not([data-ai-on]) #ai-chat-reopen,body.nodoc #ai-chat-reopen,#ai-chat[open]+#ai-chat-reopen{display:none}

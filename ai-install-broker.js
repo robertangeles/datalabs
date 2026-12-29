@@ -5,7 +5,7 @@
 // One request per connection. A send may emit a write receipt before the final JSON reply. Never log keys.
 const net = require('node:net');
 const { execFile } = require('node:child_process');
-const { send, hostedModels } = require('./ai-transport.js');
+const { send, hostedModels, brokerCall } = require('./ai-transport.js');
 const { TARGETS } = require('./ai-providers.js');
 
 const APP = 'archos-datalabs-single-install';
@@ -22,10 +22,14 @@ const runTool = (args, input, signal) => new Promise(resolve => {
 });
 
 // A request is exactly { op, ...FIELDS[op] } with the right types, or nothing happens.
-function parse(line, openRouter) {
+function parse(line, openRouter, qaHost) {
   let q;
   try { q = JSON.parse(line); } catch { return null; }
   if (!q || Object.getPrototypeOf(q) !== Object.prototype || typeof q.op !== 'string' || !Object.hasOwn(FIELDS, q.op)) return null;
+  if (qaHost) {
+    if (q.scope !== 'qa-openai') return null;
+    delete q.scope;
+  }
   const keys = Object.keys(q);
   if (keys.length !== FIELDS[q.op].length + 1 || !FIELDS[q.op].every(k => typeof q[k] === 'string' && Object.hasOwn(q, k))) return null;
   if ('provider' in q && q.provider !== 'openai' && !(openRouter && q.provider === 'openrouter')) return null;
@@ -33,7 +37,20 @@ function parse(line, openRouter) {
   return q;
 }
 
-function createBroker({ run = runTool, send: sendRequest = send, catalog = hostedModels, readMs = 10_000, maxConnections = 4, openRouter = false } = {}) {
+function validCompletion(body) {
+  const { checkRequestBody, OPENAI_PROPOSAL_FORMAT } = require('./ai-payload');
+  const { model, stream, messages, response_format } = JSON.parse(checkRequestBody(body, new Set()).payload);
+  if (!require('./ai-providers').selectableModel(model) || stream !== false || !Array.isArray(messages) ||
+      messages.length < 2 || messages.length % 2 || !messages.every(({ role, content }, i) =>
+        role === (i === 0 ? 'system' : i % 2 ? 'user' : 'assistant') && typeof content === 'string' && content.length)) return false;
+  return body === JSON.stringify({ model, stream, messages: messages.map(({ role, content }) => ({ role, content })),
+    response_format: response_format === undefined ? undefined : OPENAI_PROPOSAL_FORMAT });
+}
+
+function createBroker({ run = runTool, send: sendRequest = send, catalog = hostedModels, readMs = 10_000, maxConnections = 4, openRouter = false, qaPin, qaSocket, approve } = {}) {
+  const qa = qaPin !== undefined || qaSocket !== undefined;
+  const crypto = require('node:crypto');
+  const session = qa && crypto.randomBytes(32);
   const attr = provider => ['app', APP, 'provider', provider];
   // Exit 1 with no stderr is "no such item"; anything else (no D-Bus, locked, timeout) is a keyring failure.
   const miss = r => r.code === 1 && !r.stderr;
@@ -61,6 +78,34 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
     },
   };
 
+  // Only an opaque, per-process handle crosses into QA. Recheck the slot on each use.
+  async function isolated(q, signal, onSent) {
+    if (!['available', 'get', 'catalog', 'send'].includes(q.op) ||
+        (q.op === 'send' && (q.path !== TARGETS.openai.path || !q.body))) return { error: 'invalid' };
+    if (qaSocket !== undefined) return brokerCall({ ...q, scope: 'qa-openai' }, signal, qaSocket, onSent);
+    const value = await lookup('openai', signal);
+    if (q.op === 'available') return { available: value !== undefined };
+    if (value === null && q.op === 'get') return { value: null };
+    if (!value || !/^[\x21-\x7e]{8,512}$/.test(value)) return FAIL;
+    const handle = crypto.createHmac('sha256', session).update(value).digest('hex');
+    if (q.op === 'get') return { value: handle };
+    if (q.key !== handle) return FAIL;
+    if (signal.aborted || (q.op === 'send' && !validCompletion(q.body)) ||
+        await approve?.(q.op, q.body, signal) !== true || signal.aborted ||
+        await lookup('openai', signal) !== value || signal.aborted) return FAIL;
+    const binding = { provider: 'openai', host: TARGETS.openai.host, value, qaPin };
+    const result = q.op === 'catalog' ? await catalog('openai', binding, signal)
+      : await sendRequest('openai', { path: q.path, body: q.body, onSent }, binding, signal);
+    // QA cannot redact with the real key. Reject malformed JSON and raw or escaped echoes here.
+    if (result.bodyText !== undefined) {
+      JSON.parse(result.bodyText, (k, v) => {
+        if (k.includes(value) || (typeof v === 'string' && v.includes(value))) throw Error('Unsafe reply');
+        return v;
+      });
+    }
+    return JSON.stringify(result).includes(value) ? FAIL : { result };
+  }
+
   const sockets = new Set();
   const server = net.createServer(socket => {
     if (sockets.size >= maxConnections) return socket.destroy();
@@ -68,6 +113,7 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
     const abort = new AbortController(), chunks = [];
     let size = 0, started = false, timer = setTimeout(() => socket.destroy(), readMs);
     socket.on('error', () => {});
+    if (qa) socket.on('end', () => abort.abort());
     socket.on('close', () => { sockets.delete(socket); clearTimeout(timer); abort.abort(); });
     socket.on('data', chunk => {
       if (started) return socket.destroy();
@@ -76,12 +122,13 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
       const end = chunk.indexOf(10);
       if (end < 0) return;
       started = true; clearTimeout(timer);
-      const q = end === chunk.length - 1 && parse(Buffer.concat(chunks, size - 1).toString('utf8'), openRouter);
+      const q = end === chunk.length - 1 && parse(Buffer.concat(chunks, size - 1).toString('utf8'), !qa && openRouter, qaPin !== undefined);
       chunks.length = 0;
       if (!q) return socket.end(`${JSON.stringify({ error: 'invalid' })}\n`);
       timer = setTimeout(() => socket.destroy(), q.op === 'send' ? 130_000 : 15_000);
       const onSent = () => { if (socket.writable) socket.write('{"sent":true}\n'); };
-      handlers[q.op](q, abort.signal, onSent).catch(() => FAIL).then(reply => { if (!socket.destroyed) socket.end(`${JSON.stringify(reply)}\n`); });
+      const handle = qa ? isolated : handlers[q.op];
+      handle(q, abort.signal, onSent).catch(() => FAIL).then(reply => { if (!socket.destroyed) socket.end(`${JSON.stringify(reply)}\n`); });
     });
   });
   server.on('error', () => {});
@@ -98,7 +145,22 @@ if (require.main === module) {
   process.umask(0o077);
   const file = process.argv[2];
   if (process.argv.length !== 3 || typeof file !== 'string' || !file.startsWith('/')) process.exit(2);
-  createBroker({ openRouter: process.env.ARCHOS_AI_SINGLE_OPENROUTER === '1' }).serve(file).catch(() => process.exit(1));
+  const socket = '/review/openai.sock';
+  const options = __dirname.startsWith('/stage/versions/') && require('node:fs').existsSync(socket)
+    ? { qaSocket: socket } : { openRouter: process.env.ARCHOS_AI_SINGLE_OPENROUTER === '1' };
+  createBroker(options).serve(file).catch(() => process.exit(1));
   for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => process.exit(0));
 }
-module.exports = { createBroker };
+// Private IPC to the app's own isolated child only. No caller-supplied attributes or verbs.
+function bindOpenAI(child, run) {
+  if (typeof run !== 'function') throw Error('Missing app slot');
+  child.on('message', async op => {
+    if (op !== 'lookup') return child.kill();
+    let r;
+    try { r = await run(['lookup', 'app', APP, 'provider', 'openai']); }
+    catch { return child.kill(); }
+    if (child.connected) child.send(r?.code === 0 && typeof r.stdout === 'string' && /^[\x21-\x7e]{8,512}$/.test(r.stdout)
+      ? { code: 0, stdout: r.stdout } : { code: 2 });
+  });
+}
+module.exports = { createBroker, bindOpenAI };

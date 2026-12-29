@@ -4,7 +4,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const { build, checkRequestBody } = require('./ai-payload.js');
 const { TARGETS, WIRES, profileBlocked } = require('./ai-providers.js');
 const { redactQuestion } = require('./ai-redact.js');
-const { propose, numberedBuild, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED, BUILD_CONFLICT, RENAME_CHOICE } = require('./ai-worker.js');
+const { propose, numberedBuild, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED, BUILD_CONFLICT, MISSING_FIELD, RENAME_CHOICE, TEXT_CHOICE, TEXT_MISMATCH } = require('./ai-worker.js');
 const { HAS_DESCRIPTION } = require('./ai-invariant.js');
 const { forbiddenField } = require('./ai-proposal.js');
 
@@ -23,9 +23,19 @@ const WHY = {
   [UNSELECTED]: 'The reply changed more than you selected, so it was not opened for review. Your model has not changed. Ask again.',
   [BUILD_CONFLICT]: 'You selected a table you also asked to leave out. Your model has not changed. Use the latest advice labels or name the tables to build.',
 };
-// Only fixed templates and the worker's bounded name example reach the page, never internal paths or IDs.
+// Only fixed templates and the worker's bounded names reach the page, never internal paths or IDs.
 function why(message) {
   if (WHY[message]) return WHY[message];
+  if (message.startsWith(`${UNSELECTED}\t`)) return `The reply also tried to change ${message.split('\t')[1]}, which you did not select, so nothing was opened for review. Your model has not changed. Name the tables and columns to change.`;
+  if (message.startsWith(`${MISSING_FIELD}\t`)) return `The reply is missing ${message.split('\t')[1]}, so nothing was opened for review. Your model has not changed. Ask again with that field.`;
+  const [kind, table, columnName] = message.split('\t');
+  if (kind === TEXT_CHOICE || kind === TEXT_MISMATCH) {
+    if (!table || !columnName) return 'Nothing was opened for review. Your model has not changed. Ask again and say which table and text field should be required or optional.';
+    const ask = `Send your whole request again with “Require ${columnName} TEXT NOT NULL on ${table}.” or “Use ${columnName} TEXT nullable on ${table}.” Remove anything else in it that says or asks whether ${columnName} is required or optional.`;
+    return kind === TEXT_CHOICE
+      ? `Should ${table}.${columnName} be required or optional? Nothing was opened for review. Your model has not changed. ${ask}`
+      : `The reply did not match your required or optional choice for ${table}.${columnName}, so nothing was opened for review. Your model has not changed. ${ask}`;
+  }
   const choice = new RegExp(`^${RENAME_CHOICE} (C[1-9]\\d{0,5})(?:\\t([^\\t]+)\\t([^\\t]+))?$`).exec(message);
   if (choice) {
     const [, label, column, name] = choice;
@@ -141,8 +151,11 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         // Document turns never enter ordinary history, including on a later hosted send.
         const lines = spec?.text.split(/\r\n?|\n/);
         const input = spec ? JSON.stringify({ document: lines.map((line, i) => [i + 1, line]), previous: JSON.parse(redactQuestion(JSON.stringify(spec.thread))), request: question }) : question;
-        // Only the displayed advice and its question ground a numbered build, not older designs.
-        const history = spec ? [] : proposing && numberedBuild(model, question) ? s.history.slice(-1) : s.history;
+        // Keep the grounding advice and any acknowledged clarification for this unchanged model.
+        const numbered = proposing && !spec && !!numberedBuild(model, question);
+        const prior = s.history.at(-1);
+        const design = numbered && prior?.design?.hash === hash(model) ? prior.design : undefined;
+        const history = spec ? [] : numbered ? [...s.history.slice(-1), ...(design ? [design] : [])] : s.history;
         const request = wire.request(`${modelOmitted ? '' : `${payload}\n\n`}${personality ? `Model Personality:\n\n${personality}\n\n` : ''}${input}`, history, modelName, mode, question, modelOmitted ? undefined : model.target, !!spec);
         const { payload: body, bytes, estimatedTokens } = checkRequestBody(request.body, deniedNames);
         const doc = docPath(docId);
@@ -156,7 +169,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
           /\b(?:alternatives?|choose one)\b/i.test(answerText) || (answerText.match(/\boption\s+[a-z\d]+[.:]/gi)?.length ?? 0) > 1);
         s.pending = { previewId, provider, sentIds, question, modelName, expectedState, lines,
           shown: { personality: personality.length, bytes, objects: counts.n_sent, modelOmitted, descriptions: descriptions.sent, turns: history.length, ...(localEndpoint && { localEndpoint }), ...(shareOnce && { exception }) },
-          ...(proposing && { modelHash: hash(model), job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question, firstSpec: spec?.thread.length === 0, alternatives, latestAdvice: advice?.answerText, earlierQuestion: advice?.question } }) };
+          ...(proposing && { modelHash: hash(model), numbered, job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question, firstSpec: spec?.thread.length === 0, alternatives, latestAdvice: advice?.answerText, clarifiedAdvice: design?.answerText, earlierQuestion: design?.question ?? advice?.question } }) };
         // One-step send: only the destination and the model objects the user last sent, never more.
         const approval = JSON.stringify([provider, modelName, localEndpoint ?? '', share === true, [...excludedIds ?? []].sort(), personality, spec && hash([spec.id, spec.text])]);
         Object.assign(s.pending, { approval, proposing, disclosures, blank: emptyCatalog });
@@ -204,6 +217,12 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         // A proposal is not remembered as a turn: its aliases belong to this preview only.
         if (turn.job && typeof reply.answer === 'string') {
           const reviewed = await review(s, turn, reply.answer, flight.signal);
+          const prior = s.history.at(-1);
+          if (prior && turn.numbered && reviewed.clarify && turn.question.length <= 4000 && !flight.signal.aborted) {
+            s.unacknowledged = { previewId, before, design: { hash: turn.modelHash, question: turn.question, answerText: reviewed.clarify } };
+            return { ...reviewed, numberedClarification: true };
+          }
+          if (prior && reviewed.proposalId) delete prior.design;
           if (turn.lines && reviewed.error && !flight.signal.aborted) return { ...reviewed, specReplyRejected: true };
           return reply.warning && !reviewed.error ? { ...reviewed, warning: reply.warning } : reviewed;
         }
@@ -224,6 +243,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
       if (s.unacknowledged !== pending) return { ok: false }; // cancel, close, off, or a new preview won the race
       s.unacknowledged = null;
       if (current === null || current !== pending.before) return { ok: false };
+      if (pending.design) { s.history.at(-1).design = pending.design; return { ok: true }; }
       const { question, answerText, provider, sentIds } = pending;
       s.history.push({ question, answerText });
       s.provider = provider;
