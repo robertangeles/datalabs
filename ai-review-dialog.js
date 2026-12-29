@@ -160,7 +160,7 @@ globalThis.openAiReviewDialog.reasons = ({ why, gaps, question, missing, followU
     const list = add(block, 'ul');
     for (const item of gaps) entry(list, item);
   }
-  if (!followUp && missing.length) add(block, 'small', `Not cited from the document: lines ${missing.join(', ')}`).style.color = 'var(--muted,inherit)';
+  if (!followUp && missing.length) add(block, 'small', `Not cited from the document: ${missing.length === 1 ? 'line' : 'lines'} ${missing.join(', ')}`).style.color = 'var(--muted,inherit)';
   if (question) add(add(block, 'p'), 'strong', question);
   return block;
 };

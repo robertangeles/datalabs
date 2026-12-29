@@ -323,7 +323,11 @@ test('Review and Why preserve entity names and cite only matching facts', async 
   assert.ok(review.trace.why.some(w => w.line === 1 && w.reason.includes('Aisle.pier_id: INTEGER')));
 });
 
-for (const [child, rule, cited, separate] of [
+for (const [child, rule, cited, separate, id = 'R4'] of [
+  ['Policy', 'Each Aisle can have many Policies.\nR5: R4 is withdrawn.', false, true],
+  ['Tray', 'Each Aisle can have many Trays.\n- R83: r72 is withdrawn.', false, true, 'R72'],
+  ['Tray', 'Each Aisle can have many Trays.\nR83: R720 is withdrawn.', true, true, 'R72'],
+  ['Tray', 'Each Aisle can have many Trays.\nR83: R72 is withdrawn.\nR91: R72 is reaffirmed.', true, true, 'R72'],
   ['Category', 'An Aisle can have many Categories.', true],
   ['Policy', 'Each Aisle may have zero or many Policies.', true],
   ['Policy', 'Each Aisle can have many Policies? No. Each Aisle can have at most one Policy.', false],
@@ -340,7 +344,7 @@ for (const [child, rule, cited, separate] of [
   ['Gauge', 'No Aisle can have many Gauges: the limit is one Gauge per Aisle.', false],
 ]) test(`Review and Why check the count for ${child}: ${rule}`, async () => {
   const text = `R1: Aisle has a primary key aisle_id INTEGER.\nR2: ${child} has a primary key id INTEGER.\n` +
-    (separate ? `R3: Each ${child} may reference zero or one Aisle.\nR4: ${rule}`
+    (separate ? `R3: Each ${child} may reference zero or one Aisle.\n${id}: ${rule}`
       : `R3: ${rule} Each ${child} may reference zero or one Aisle.`);
   const reply = [{ why: [{ source: '', reason: 'Optional foreign key.' }] },
     ...['Aisle', child].flatMap(n => [{ op: 'addEntity', ref: n, n },

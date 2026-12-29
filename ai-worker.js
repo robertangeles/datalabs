@@ -154,13 +154,13 @@ function supportsLink(reason, passage, links) {
 }
 
 // Resolve sources from the approved document, never from a model-generated quotation.
-function explain(ops, lines) {
+function explain(ops, documentLines) {
   const header = ops.shift();
   if (Object.keys(header).some(key => !['why', 'gaps', 'question'].includes(key)) || jsonBytes(header) > 32768) throw new Error(NOT_JSON);
   // A document cannot resolve its own conflict on the user's behalf.
   if (workerData.firstSpec) {
     const required = new Map(), optional = new Map();
-    lines.forEach(s => {
+    documentLines.forEach(s => {
       const rule = linkRule(s);
       if (rule) (rule.optional ? optional : required).set(rule.pair, s);
     });
@@ -171,6 +171,18 @@ function explain(ops, lines) {
       header.gaps = [];
       header.question = pair ? 'Should this relationship be required or optional?' : 'Which rule should I use?';
     }
+  }
+  // Keep conflict checks and line numbers intact. Only the latest explicit
+  // status after a requirement changes whether it can support a citation.
+  const lines = documentLines.slice(), status = new Map();
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const text = lines[i].trim().replace(/^[-*+]\s+/, '');
+    const id = /^(R\d+)\b/i.exec(text)?.[1].toUpperCase();
+    if (status.get(id) === 'withdrawn') { lines[i] = ''; continue; }
+    const change = /^(?:R\d+[.:)-]?\s+)?(R\d+)\s+is\s+(withdrawn|reaffirmed)[.!]?$/i.exec(text);
+    if (!change) continue;
+    const target = change[1].toUpperCase();
+    if (!status.has(target)) status.set(target, change[2].toLowerCase());
   }
   const { why, gaps = [], question } = header;
   if (!Array.isArray(why) || !Array.isArray(gaps) || why.length + gaps.length > 500 || !(why.length || gaps.length || question)) throw new Error(NOT_JSON);
@@ -415,7 +427,7 @@ function explain(ops, lines) {
     }
     used.clear();
     for (const w of [...trace.why, ...trace.gaps]) { used.add(w.line); used.add(w.manyLine); }
-    trace.missing = lines.flatMap((s, i) => s.trim() && !/^\s*#{1,6}\s/.test(s) && !used.has(i + 1) ? [i + 1] : []);
+    trace.missing = documentLines.flatMap((s, i) => s.trim() && !/^\s*#{1,6}\s/.test(s) && !used.has(i + 1) ? [i + 1] : []);
   }
   if (question && typeof question !== 'string') throw new Error(NOT_JSON);
   if (ops.some(o => !['addEntity', 'addAttr', 'addRel', 'setAttrType', 'setAttrNull'].includes(o.op) || 'd' in o)) throw new Error(NOT_JSON);
