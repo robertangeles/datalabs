@@ -38,25 +38,24 @@ test('the old ambient bus slot entry cannot serve a socket', () => {
   } finally { fs.rmSync(dir, { recursive: true }); }
 });
 
-test('slot owner refuses a missing app session, local pin, EOF or stale approval before creating the channel', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-'));
-  const bus = { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/nonexistent' };
+test('slot refuses missing IPC even with a bus; relay requires default-drop', () => {
   const pin = '192.0.3.1', review = '1'.repeat(64);
-  try {
-    for (const [ip, env, input, challenge] of [[pin, {}, '', false], ['127.0.0.1', bus, '', false],
-      [pin, bus, '', true], [pin, bus, `approve stale bind ${pin} ${review}\n`, true]]) {
-      const result = require('node:child_process').spawnSync(process.execPath,
-        [require.resolve('../build/qa-openai-owner'), dir, ip, review], { env, input, timeout: 3000 });
-      assert.equal(result.status, 2);
-      assert.equal(result.stderr.toString().includes(` bind ${pin} ${review}`), challenge);
-      assert.deepEqual(fs.readdirSync(dir), []);
-    }
-  } finally { fs.rmSync(dir, { recursive: true }); }
+  for (const env of [{}, { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/nonexistent' }]) {
+    const result = require('node:child_process').spawnSync(process.execPath,
+      [require.resolve('../build/qa-openai-slot'), pin, review], { env, input: '', timeout: 3000 });
+    assert.equal(result.status, 2);
+    assert.equal(result.stderr.length, 0);
+  }
+  const launcher = fs.readFileSync(require.resolve('../build/qa-openai-launch.sh'), 'utf8');
+  assert.doesNotMatch(launcher, /DBUS_SESSION_BUS_ADDRESS=|secret-tool/);
+  assert.match(launcher, /policy drop;.*tcp dport 443 accept/);
 });
 
 test('app IPC permits only the fixed lookup, never arbitrary operations or diagnostic output', async () => {
   const { EventEmitter, once } = require('node:events');
   const child = new EventEmitter(), calls = [];
+  assert.throws(() => require('../build/qa-openai-owner').launch(), /slot/);
+  assert.throws(() => require('../ai-install-broker').bindOpenAI(child), /slot/);
   child.connected = true;
   child.kill = () => { child.connected = false; };
   child.send = result => child.emit('reply', result);

@@ -26,9 +26,15 @@ function approvals(input, output) {
 }
 
 if (require.main === module) {
-  const [qaPin] = process.argv.slice(2);
-  if (process.argv.length !== 3 || !publicPin(qaPin) || !process.send || process.env.DBUS_SESSION_BUS_ADDRESS) process.exit(2);
+  const [qaPin, review] = process.argv.slice(2);
+  if (process.argv.length !== 4 || !publicPin(qaPin) || !/^[a-f0-9]{64}$/.test(review) ||
+      !process.send || process.env.DBUS_SESSION_BUS_ADDRESS) process.exit(2);
   if (Object.keys(require('node:os').networkInterfaces()).length) process.exit(2);
+  const id = crypto.randomBytes(16).toString('hex');
+  process.stderr.write(`OpenAI ${id} bind ${qaPin} ${review}\n`);
+  const input = Buffer.alloc(256);
+  const n = require('node:fs').readSync(0, input);
+  if (input.toString('utf8', 0, n) !== `approve ${id} bind ${qaPin} ${review}\n`) process.exit(2);
   process.on('disconnect', () => process.exit(1));
   // Serialize lookups so a late reply can never satisfy a different request.
   let last = Promise.resolve();
@@ -37,6 +43,9 @@ if (require.main === module) {
     process.send('lookup');
   })));
   process.umask(0o077);
-  createBroker({ run, qaPin, approve: approvals(process.stdin, process.stderr) }).serve('/run/qa/slot').catch(() => process.exit(1));
+  run().then(({ code, stdout }) => {
+    if (code !== 0 || typeof stdout !== 'string' || !/^[\x21-\x7e]{8,512}$/.test(stdout)) process.exit(2);
+    return createBroker({ run, qaPin, approve: approvals(process.stdin, process.stderr) }).serve('/run/qa/slot');
+  }).catch(() => process.exit(1));
 }
 module.exports = { approvals };
