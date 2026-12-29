@@ -2,10 +2,10 @@ const assert = require('node:assert/strict');
 const dns = require('node:dns/promises');
 const https = require('node:https');
 const { test } = require('node:test');
-const { WIRES } = require('../ai-providers');
-const { send } = require('../ai-transport');
+const { WIRES, TARGETS } = require('../ai-providers');
+const { send, hostedModels } = require('../ai-transport');
 
-const request = WIRES.chat.request('synthetic question', [], 'synthetic-model', 'ask');
+const request = WIRES.openai.request('synthetic question', [], 'synthetic-model', 'ask');
 const key = { provider: 'openai', host: 'api.openai.com', value: 'synthetic-fixture' };
 
 test('OpenRouter sends a namespaced ID to its fixed OpenAI-compatible endpoint with bound auth', async t => {
@@ -30,16 +30,30 @@ test('unknown endpoints and mismatched credential bindings never reach DNS or HT
     'openai:444', 'local', '__proto__', ['openai']]) {
     assert.equal((await send(id, request, key)).error.class, 'refused');
   }
-  assert.equal((await send('xai', request, key)).error.class, 'refused');
   assert.equal((await send('openai', request, { ...key, provider: 'anthropic' })).error.class, 'refused');
   assert.equal((await send('openai', request, { ...key, host: 'api.openai.com:444' })).error.class, 'refused');
-  assert.equal((await send('meta', request, { ...key, provider: 'meta', host: TARGETS.meta.host })).error.class, 'refused');
+  assert.equal(lookup.mock.callCount(), 0);
+  assert.equal(connect.mock.callCount(), 0);
+});
+
+test('retired providers refuse send and discovery before reaching DNS or HTTPS', async t => {
+  const lookup = t.mock.method(dns, 'lookup', () => assert.fail('unexpected DNS lookup'));
+  const connect = t.mock.method(https, 'request', () => assert.fail('unexpected HTTPS request'));
+  for (const [provider, host, path] of [
+    ['anthropic', 'api.anthropic.com', '/v1/messages'],
+    ['google', 'generativelanguage.googleapis.com', '/v1beta/models/synthetic-model:generateContent'],
+    ['xai', 'api.x.ai', '/v1/chat/completions'],
+    ['meta', 'api.meta.ai', '/v1/chat/completions'],
+  ]) {
+    const binding = { ...key, provider, host };
+    assert.equal((await send(provider, { ...request, path }, binding)).error.class, 'refused', provider);
+    assert.deepEqual(await hostedModels(provider, binding), { error: 'refused' }, provider);
+  }
   assert.equal(lookup.mock.callCount(), 0);
   assert.equal(connect.mock.callCount(), 0);
 });
 
 const { EventEmitter } = require('node:events');
-const { TARGETS } = require('../ai-providers');
 const publicAnswer = [{ address: '93.184.216.34', family: 4 }];
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 function fake(t, status = 200, type = 'application/json; charset=utf-8', chunks = ['{}'], secure = true) {
@@ -79,9 +93,6 @@ test('path, binding, TLS environment and UTF-8 size validation precede DNS', asy
   t.mock.method(dns, 'lookup', () => assert.fail('DNS reached'));
   for (const path of ['https://evil/', '//evil/', '/v1/chat/completions?', '/v1/../v1/chat/completions', '/v1/chat/completions#x'])
     assert.equal((await send('openai', { ...request, path }, key)).error.class, 'refused');
-  for (const model of ['..', '%2e%2e', 'a/b', 'a%2Fb', 'a?b', 'a@b', 'a%253Ab', 'a:b'])
-    assert.equal((await send('google', { ...request, path: `/v1beta/models/${model}:generateContent` },
-      { ...key, provider: 'google', host: TARGETS.google.host })).error.class, 'refused');
   const size = (await send('openai', { ...request, body: 'é'.repeat(307201) }, key)).error;
   assert.equal(size.class, 'toolarge'); assert.match(size.msg, /614402 bytes.*\[estimated\]/);
   assert.equal((await send('openai', request, { ...key, value: 'x\r\nx: y' })).error.class, 'refused');
@@ -90,17 +101,16 @@ test('path, binding, TLS environment and UTF-8 size validation precede DNS', asy
   assert.equal((await send('openai', request, key)).error.class, 'refused');
 });
 test('all hosted adapters use bound auth, pinned DNS and isolated TLS options', async t => {
-  for (const id of ['openai', 'anthropic', 'google', 'xai']) await t.test(id, async t => {
+  for (const id of ['openai', 'openrouter']) await t.test(id, async t => {
     const f = fake(t), target = TARGETS[id], wire = WIRES[target.wire].request('q', [], 'model:1', 'ask');
-    wire.headers = { authorization: 'evil', host: 'evil', cookie: 'evil', 'anthropic-version': 'evil' };
+    wire.headers = { authorization: 'evil', host: 'evil', cookie: 'evil' };
     assert.deepEqual(await send(id, wire, { ...key, provider: id, host: target.host }), { status: 200, bodyText: '{}' });
     const o = f.req.options;
     assert.equal(o.hostname, target.host); assert.equal(o.servername, target.host); assert.equal(o.port, 443);
     assert.equal(o.rejectUnauthorized, true); assert.equal(o.minVersion, 'TLSv1.2'); assert.equal(o.method, 'POST');
     assert.equal(o.agent.options.keepAlive, false); assert.equal(o.agent.maxCachedSessions, 0); assert.equal(o.agent.options.proxyEnv, undefined);
     assert.deepEqual(o.headers, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(wire.body),
-      ...(id === 'google' ? { 'x-goog-api-key': key.value } : { authorization: `Bearer ${key.value}` }),
-      ...(id === 'anthropic' ? { 'anthropic-version': '2026-10-21' } : {}) });
+      authorization: `Bearer ${key.value}` });
     o.lookup(target.host, { all: true }, (err, addresses) => { assert.equal(err, null); assert.deepEqual(addresses, publicAnswer); });
     assert.equal(f.req.body, wire.body); assert.ok(f.socket.destroyed);
   });
@@ -270,7 +280,7 @@ test('native TLS/HTTPS against loopback fakes only', { timeout: 20000 }, async t
       const { status, bodyText } = await send('openai', request, binding);
       assert.equal(status, 429);
       assert.equal(JSON.parse(bodyText).error.message, encode(binding.value), 'fake received and echoed the sent credential');
-      const result = WIRES.chat.parse(status, bodyText, binding.value);
+      const result = WIRES.openai.parse(status, bodyText, binding.value);
       assert.deepEqual(result, { error: { class: 'rate', msg: `HTTP 429: ${expected}` } });
       audit.push({ status, class: result.error.class, model: prefix }); // Metadata-only sink stub.
       console.warn(result.error.msg);
