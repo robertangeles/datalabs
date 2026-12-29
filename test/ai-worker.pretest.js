@@ -575,6 +575,30 @@ test('a selected clarification preserves the replacement text constraint in both
   }
   assert.equal(borrower(await run(true, { ...pending, question: `${question} Require borrower_name TEXT NOT NULL on Loan.` })).nn, true);
   assert.equal(borrower(await run(false, { ...pending, ...optional })).nn, false);
+
+  const contextualAdvice = clarifiedAdvice.replace('TEXT, nn', 'TEXT, nn\nPlease confirm if it must be filled in.');
+  const affirmative = 'For the borrower’s name, yes, it must be filled in.';
+  const undecided = 'For the borrower’s name, I’m still deciding whether it must be filled in.';
+  const reopened = 'Actually, I have not decided if it must be filled in.';
+  const clarify = /Clarify replacement text nullability\tLoan\tborrower_name$/;
+  const mismatch = /contradicts the requested text nullability\tLoan\tborrower_name$/;
+  const context = (first, rest = question) => ({ clarifiedAdvice: contextualAdvice, question: `${first} ${rest}` });
+  assert.equal(borrower(await run(true, context(affirmative))).nn, true);
+  await assert.rejects(run(false, context(affirmative)), mismatch);
+  const negative = context('For the borrower’s name, no, it can be left blank.');
+  assert.equal(borrower(await run(false, negative)).nn, false);
+  await assert.rejects(run(true, negative), mismatch);
+  for (const nn of [true, false]) await assert.rejects(run(nn, context(undecided)), clarify);
+  for (const nn of [true, false]) {
+    const choice = `Keep borrower_name ${nn ? 'required' : 'optional'}.`;
+    const opposite = `Keep borrower_name ${nn ? 'optional' : 'required'}.`;
+    for (const proposal of [true, false]) await assert.rejects(run(proposal, context(`${choice} ${reopened}`)), clarify);
+    const recovered = context(`${opposite} ${undecided} ${choice}`);
+    assert.equal(borrower(await run(nn, recovered)).nn, nn);
+    await assert.rejects(run(!nn, recovered), mismatch);
+    assert.equal(borrower(await run(nn, { earlierQuestion: `Use borrower_name text on Loan. ${choice}`,
+      question: `${question} Is the due date independent?` })).nn, nn);
+  }
 });
 
 test('a bad operation or reference rejects the whole job', async () => {

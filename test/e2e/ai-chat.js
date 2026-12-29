@@ -1214,9 +1214,17 @@ module.exports = test => {
       await assertLibraryUnchanged();
 
       await ask('Compare the library designs. Advice only.', library);
-      await submit(clarification, [{ clarify: `${displayed}\nShould the due date be stored independently?` }], 'C3: MEMBER');
+      const pendingName = displayed.replace('borrower_name TEXT, nn', 'borrower_name TEXT, nn\nPlease confirm if it must be filled in.');
+      await submit(clarification, [{ clarify: `${pendingName}\nShould the due date be stored independently?` }], 'C3: MEMBER');
       await dlg.getByText('Should the due date be stored independently?', { exact: true }).waitFor();
-      await submit(`${final} ${requireName}`, clarified, priorClarification);
+      for (const [choice, proposal] of [[requireName, clarified], [allowNull, nullable]]) {
+        await submit(`${final} ${choice} Actually, I have not decided if it must be filled in.`, proposal, priorClarification);
+        await refusal.or(accept).first().waitFor({ timeout: 5000 });
+        assert.ok(await review.isHidden());
+        assert.match(await refusal.innerText(), /^Should Loan\.borrower_name be required or optional\?/);
+        await assertLibraryUnchanged();
+      }
+      await submit(`For the borrower’s name, yes, it must be filled in. ${final}`, clarified, priorClarification);
       await accept.waitFor({ timeout: 5000 }).catch(async error => {
         throw new Error(`Required retry: ${await dlg.getByRole('status').allTextContents()}`, { cause: error });
       });

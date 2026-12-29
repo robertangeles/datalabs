@@ -295,16 +295,31 @@ function additions(ops, items, selected, question, earlierQuestion, clarifiedAdv
     const short = new RegExp(`^(?:keep|make)\\s+${namedField}\\s+${nullability}!?$`, 'iu');
     const optional = new RegExp(`^(?:do not make\\s+${namedField}\\s+(?:required|mandatory|not null)|${namedField}\\s+(?:may|can)\\s+be\\s+left\\s+blank)!?$`, 'iu');
     const neutral = new RegExp(`^(?:(?:use|include)\\s+${namedField}\\s+text|(?:store|keep)\\s+(?:${namedField}|${named(words.join(' '))})\\s+as\\s+text)\\s+on\\s+${named(table)}(?:\\s+instead of \\w+)?!?$`, 'iu');
-    const mentions = new RegExp(namedField, 'iu');
+    const proseField = `${namedField}|${named(names[0].replaceAll('_', ' '))}`;
+    const mentions = new RegExp(proseField, 'iu');
+    const answer = new RegExp(`^for (?:the )?(?:${proseField}),\\s*(?:(?:yes,\\s*)?it (must be filled in)|(?:no,\\s*)?it (?:may|can) be left blank)!?$`, 'iu');
+    const contextual = /\bit\s+(?:(?:must|should|has to)\s+be\s+filled\s+in|(?:may|can)\s+be\s+left\s+blank|(?:is|be)\s+(?:required|optional|mandatory|nullable))\b/i;
     // shortcut: only recognized field requests may fall back to the displayed constraint; ask about other wording.
-    const decisionsIn = text => clauses(text).flatMap(clause => {
-      const match = explicit.exec(clause) ?? short.exec(clause);
-      if (match) return [[match[1].toLowerCase(), requiredText(match[2])]];
-      const nullable = optional.exec(clause);
-      if (nullable) return [[(nullable[1] ?? nullable[2]).toLowerCase(), false]];
-      return mentions.test(clause) && !neutral.test(clause) ? [[names[0], null]] : [];
-    });
-    const current = decisionsIn(question), stated = current.length ? current : decisionsIn(earlierQuestion);
+    const decisionsIn = text => {
+      let decisions = [];
+      for (const clause of clauses(text)) {
+        const match = explicit.exec(clause) ?? short.exec(clause);
+        const nullable = optional.exec(clause);
+        const prose = clause.replace(/['’]s(?=\s)/gi, '');
+        const direct = answer.exec(prose);
+        const decision = match ? [match[1].toLowerCase(), requiredText(match[2])]
+          : nullable ? [(nullable[1] ?? nullable[2]).toLowerCase(), false]
+            : direct ? [names[0], !!direct[2]] : null;
+        if (decision) {
+          if (decisions[0]?.[1] === null) decisions = [];
+          decisions.push(decision);
+        } else if (!neutral.test(clause) && (mentions.test(prose) || contextual.test(clause))) {
+          decisions = [[names[0], null]];
+        }
+      }
+      return decisions;
+    };
+    const current = decisionsIn(question), prior = decisionsIn(earlierQuestion);
     const revision = revisions.get(key);
     // Only a repeated selected table and the user's text replacement can inherit a displayed field constraint.
     const listed = revision && tableHeading(revision).toLowerCase() === table.toLowerCase()
@@ -323,13 +338,11 @@ function additions(ops, items, selected, question, earlierQuestion, clarifiedAdv
       const next = lines[i + 1]?.trim();
       return listed.includes(line) && next && !adviceBoundary(next) && !/^[-+*]\s/.test(next) && unbound(next);
     });
-    const reopened = (declared.length || stated.length) && clauses(question).some(unbound);
-    const decisions = stated.length ? stated : declared;
+    const decisions = current.length ? current : pending ? [[names[0], null]] : prior.length ? prior : declared;
     const nn = decisions[0]?.[1];
     const tableName = [...refs.values()].find(ref => ref.label === key)?.name ?? table;
     const suffix = name => exampleName.test(tableName) && /^\w{1,120}$/.test(name) ? `\t${tableName}\t${name}` : '';
-    if (nn === null || decisions.some(([name, value]) => name !== decisions[0][0] || value !== nn) ||
-      (!current.length && (pending || reopened || (!stated.length && declared.length && clauses(earlierQuestion).some(unbound))))) throw new Error(TEXT_CHOICE + suffix(decisions[0]?.[0] ?? names[0]));
+    if (nn === null || decisions.some(([name, value]) => name !== decisions[0][0] || value !== nn)) throw new Error(TEXT_CHOICE + suffix(decisions[0]?.[0] ?? names[0]));
     if (decisions.length) names = [decisions[0][0]];
     refinements.set(key, { words, names, nn, suffix });
   }
