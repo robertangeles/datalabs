@@ -22,14 +22,20 @@ const WHY = {
   [NOT_JSON]: 'The reply was not usable as a change. Your model has not changed. Ask again.',
   [UNSELECTED]: 'The reply changed more than you selected, so it was not opened for review. Your model has not changed. Ask again.',
   [BUILD_CONFLICT]: 'You selected a table you also asked to leave out. Your model has not changed. Use the latest advice labels or name the tables to build.',
-  [TEXT_CHOICE]: 'Should the replacement text field be required or nullable? Your model has not changed. Name the field and say NOT NULL or nullable.',
-  [TEXT_MISMATCH]: 'The reply did not match the selected text field’s nullability, so nothing was opened for review. Your model has not changed. Ask again with NOT NULL or nullable.',
 };
 // Only fixed templates and the worker's bounded names reach the page, never internal paths or IDs.
 function why(message) {
   if (WHY[message]) return WHY[message];
   if (message.startsWith(`${UNSELECTED}\t`)) return `The reply also tried to change ${message.split('\t')[1]}, which you did not select, so nothing was opened for review. Your model has not changed. Name the tables and columns to change.`;
   if (message.startsWith(`${MISSING_FIELD}\t`)) return `The reply is missing ${message.split('\t')[1]}, so nothing was opened for review. Your model has not changed. Ask again with that field.`;
+  const [kind, table, columnName] = message.split('\t');
+  if (kind === TEXT_CHOICE || kind === TEXT_MISMATCH) {
+    if (!table || !columnName) return 'Nothing was opened for review. Your model has not changed. Ask again and say which table and text field should be required or optional.';
+    const ask = `Ask again and include “Require ${columnName} TEXT NOT NULL on ${table}.” or “Use ${columnName} TEXT nullable on ${table}.”`;
+    return kind === TEXT_CHOICE
+      ? `Should ${table}.${columnName} be required or optional? Nothing was opened for review. Your model has not changed. ${ask}`
+      : `The reply did not match your required or optional choice for ${table}.${columnName}, so nothing was opened for review. Your model has not changed. ${ask}`;
+  }
   const choice = new RegExp(`^${RENAME_CHOICE} (C[1-9]\\d{0,5})(?:\\t([^\\t]+)\\t([^\\t]+))?$`).exec(message);
   if (choice) {
     const [, label, column, name] = choice;

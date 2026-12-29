@@ -280,19 +280,30 @@ function additions(ops, items, selected, question, earlierQuestion, clarifiedAdv
   const refinements = new Map();
   const revisions = adviceItems(clarifiedAdvice);
   const clauses = text => (text.match(/[^.!?\r\n]+[!?]?/g) ?? []).map(clause => clause.replace(/`/g, '').trim());
-  const requiredText = value => /^(?:not null|nn)$/i.test(value);
+  const requiredText = value => /^(?:not null|nn|required|mandatory)$/i.test(value);
+  const nullability = '(not null|nullable|null|nn|required|mandatory|optional)';
   const choices = /\b(?:or|either|whether)\b/i;
   for (const [key, source] of items) {
     if (!source || !selected(key)) continue;
     const table = tableHeading(source);
-    const explicit = new RegExp(`^(?:require|use)\\s+(\\w+)\\s+text[ ,]+(not null|nullable|null|nn)\\s+on\\s+${named(table)}(?:\\s+as shown in ${key})?!?$`, 'iu');
-    const valuesIn = text => clauses(text).map(clause => explicit.exec(clause)).filter(Boolean)
-      .map(([, field, value]) => [field.toLowerCase(), requiredText(value)]);
-    const current = valuesIn(question), stated = current.length ? current : valuesIn(earlierQuestion);
-    const words = stated.length ? [stated[0][0]] : textRefinement(table);
+    const explicit = new RegExp(`^(?:require|use)\\s+(\\w+)\\s+text[ ,]+${nullability}\\s+on\\s+${named(table)}(?:\\s+as shown in ${key})?!?$`, 'iu');
+    const qualified = [...clauses(question), ...clauses(earlierQuestion)].map(clause => explicit.exec(clause)).find(Boolean);
+    const words = qualified ? [qualified[1].toLowerCase()] : textRefinement(table);
     if (!words) continue;
     let names = [...new Set([words.join('_'), words[0]])];
-    const field = new RegExp(`^(${names.map(named).join('|')})`, 'iu');
+    const namedField = `(${names.map(named).join('|')})`;
+    const field = new RegExp(`^${namedField}`, 'iu');
+    const short = new RegExp(`^(?:keep|make)\\s+${namedField}\\s+${nullability}!?$`, 'iu');
+    const negative = new RegExp(`^do not make\\s+${namedField}\\s+(?:required|mandatory|not null)!?$`, 'iu');
+    const mentions = new RegExp(namedField, 'iu'), mentionsConstraint = new RegExp(`\\b${nullability}\\b`, 'i');
+    const mentionsNullability = clause => mentions.test(clause) && mentionsConstraint.test(clause);
+    // shortcut: recognize complete statements, and clarify other wording instead of inferring a constraint.
+    const decisionsIn = text => clauses(text).flatMap(clause => {
+      const match = explicit.exec(clause) ?? short.exec(clause) ?? negative.exec(clause);
+      if (match) return [[match[1].toLowerCase(), requiredText(match[2])]];
+      return mentionsNullability(clause) ? [[names[0], null]] : [];
+    });
+    const current = decisionsIn(question), stated = current.length ? current : decisionsIn(earlierQuestion);
     const revision = revisions.get(key);
     // Only a repeated selected table and the user's text replacement can inherit a displayed field constraint.
     const listed = revision && tableHeading(revision).toLowerCase() === table.toLowerCase()
@@ -304,13 +315,12 @@ function additions(ops, items, selected, question, earlierQuestion, clarifiedAdv
     });
     const decisions = stated.length ? stated : declared;
     const nn = decisions[0]?.[1];
-    const mentionsField = new RegExp(`(?:${names.map(named).join('|')})`, 'iu');
-    const mentionsNullability = clause => mentionsField.test(clause) && /\b(?:nullable|null|nn|required|optional)\b/i.test(clause);
+    const tableName = [...refs.values()].find(ref => ref.label === key)?.name ?? table;
+    const suffix = name => exampleName.test(tableName) && /^\w{1,120}$/.test(name) ? `\t${tableName}\t${name}` : '';
     if (nn === null || decisions.some(([name, value]) => name !== decisions[0][0] || value !== nn) ||
-      clauses(question).some(clause => mentionsNullability(clause) && !explicit.test(clause)) ||
-      (!stated.length && revision && clauses(clarifiedAdvice).some(clause => clause.endsWith('?') && mentionsNullability(clause)))) throw new Error(TEXT_CHOICE);
+      (!stated.length && revision && clauses(clarifiedAdvice).some(clause => clause.endsWith('?') && mentionsNullability(clause)))) throw new Error(TEXT_CHOICE + suffix(decisions[0]?.[0] ?? names[0]));
     if (decisions.length) names = [decisions[0][0]];
-    refinements.set(key, { words, names, nn });
+    refinements.set(key, { words, names, nn, suffix });
   }
   const match = op => {
     if (op.op === 'addEntity') return op.d == null ? label(op) : [];
@@ -323,7 +333,7 @@ function additions(ops, items, selected, question, earlierQuestion, clarifiedAdv
       const refinement = refinements.get(child.label), text = refinement?.words;
       const isText = refinement?.names.includes(op.n.toLowerCase()) && /^text$/i.test(op.t) && !op.pk && !textFields.has(child.label);
       if (isText && refinement.nn !== undefined) {
-        if (!!op.nn !== refinement.nn) throw new Error(TEXT_MISMATCH);
+        if (!!op.nn !== refinement.nn) throw new Error(TEXT_MISMATCH + refinement.suffix(op.n.toLowerCase()));
         textFields.add(child.label);
         return [child.label];
       }

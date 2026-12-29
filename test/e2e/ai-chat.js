@@ -1162,7 +1162,9 @@ module.exports = test => {
       await submit(clarification, [{ clarify: `${displayed}\nIs the due date independent?` }], 'C3: MEMBER');
       await dlg.getByText('Is the due date independent?', { exact: true }).waitFor();
       const final = 'Due date is independent. Leave the open loan rule unenforced. Apply C1 and C2 only to the diagram now. No Member. No further questions. Show the changes for Review.';
-      const explicit = `${final} Require borrower_name TEXT NOT NULL on Loan as shown in C2.`;
+      const requireName = 'Require borrower_name TEXT NOT NULL on Loan.';
+      const allowNull = 'Use borrower_name TEXT nullable on Loan.';
+      const recovery = `Ask again and include “${requireName}” or “${allowNull}”`;
       const dateFields = ['loaned_on', 'due_on', 'returned_on'].map(n => ({ op: 'addAttr', e: 'loan', t: 'DATE', ref: n, n, nn: n !== 'returned_on' }));
       const clarified = [...buildProposal.slice(1).map(({ item, ...op }) => op.op !== 'addAttr' ? op
         : op.n === 'borrower_details' ? { ...op, n: 'borrower_name', nn: true } : { ...op, n: op.n.toLowerCase() }), ...dateFields];
@@ -1188,14 +1190,36 @@ module.exports = test => {
         assert.ok(await review.isHidden());
         await assertLibraryUnchanged();
       }
-      await submit(explicit, clarified.map(op => op.n === 'borrower_name' ? { ...op, nn: false } : op), priorClarification);
+      const nullable = clarified.map(op => op.n === 'borrower_name' ? { ...op, nn: false } : op);
+      await submit(`${final} ${requireName}`, nullable, priorClarification);
       await refusal.or(accept).first().waitFor({ timeout: 5000 });
       assert.ok(await review.isHidden(), 'A nullable Loan.borrower_name opened Review despite the final NOT NULL requirement');
+      assert.strictEqual(await refusal.innerText(), `The reply did not match your required or optional choice for Loan.borrower_name, so nothing was opened for review. Your model has not changed. ${recovery}`);
       await assertLibraryUnchanged();
 
-      await submit(final, clarified, priorClarification);
-      await accept.waitFor();
+      await submit(`${final} Should borrower_name be mandatory?`, clarified, priorClarification);
+      await refusal.waitFor();
+      assert.strictEqual(await refusal.innerText(), `Should Loan.borrower_name be required or optional? Nothing was opened for review. Your model has not changed. ${recovery}`);
+      assert.ok(await review.isHidden());
+      await assertLibraryUnchanged();
+      if (process.env.AI_SHOTS) await refusal.screenshot({ path: `${process.env.AI_SHOTS}/library-choice-${width}.png` });
+
       const borrowerRow = review.getByRole('row', { name: /Add attribute borrower_name/ });
+      await submit(`${final} ${allowNull}`, nullable, priorClarification);
+      await accept.or(refusal).first().waitFor();
+      assert.ok(await accept.isVisible(), `Nullable retry: ${await dlg.innerText()}`);
+      assert.match(await borrowerRow.innerText(), /type: TEXT\s+primary key: false\s+not null: false/);
+      await review.getByRole('button', { name: 'Reject', exact: true }).click();
+      await dlg.getByText('Proposed changes: rejected.').last().waitFor();
+      await assertLibraryUnchanged();
+
+      await ask('Compare the library designs. Advice only.', library);
+      await submit(clarification, [{ clarify: `${displayed}\nShould the due date be stored independently?` }], 'C3: MEMBER');
+      await dlg.getByText('Should the due date be stored independently?', { exact: true }).waitFor();
+      await submit(`${final} ${requireName}`, clarified, priorClarification);
+      await accept.waitFor({ timeout: 5000 }).catch(async error => {
+        throw new Error(`Required retry: ${await dlg.getByRole('status').allTextContents()}`, { cause: error });
+      });
       assert.match(await borrowerRow.innerText(), /type: TEXT\s+primary key: false\s+not null: true/);
       assert.deepStrictEqual(await snapshot(), clarifiedBefore);
       await accept.click(); await until(page, () => M.r.length === 1);
