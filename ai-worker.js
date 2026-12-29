@@ -298,7 +298,9 @@ function additions(ops, items, selected, question, earlierQuestion, clarifiedAdv
     const proseField = `${namedField}|${named(names[0].replaceAll('_', ' '))}`;
     const mentions = new RegExp(proseField, 'iu');
     const answer = new RegExp(`^for (?:the )?(?:${proseField}),\\s*(?:(?:yes,\\s*)?it (must be filled in)|(?:no,\\s*)?it (?:may|can) be left blank)!?$`, 'iu');
-    const contextual = /\bit\s+(?:(?:must|should|has to)\s+be\s+filled\s+in|(?:may|can)\s+be\s+left\s+blank|(?:is|be)\s+(?:required|optional|mandatory|nullable))\b/i;
+    const modal = '(?:must|should|may|can|could|would|will)';
+    const inversion = new RegExp(`\\b(${modal}|is|was|does)\\s+it\\b`, 'gi');
+    const contextual = new RegExp(`\\bit\\s+(?:(?:${modal}|has to|does have to)\\s+)?(?:be|is|was)\\s+(?:not\\s+)?(?:filled in|left blank|required|optional|mandatory|nullable|null)\\b`, 'i');
     // shortcut: only recognized field requests may fall back to the displayed constraint; ask about other wording.
     const decisionsIn = text => {
       let decisions = [];
@@ -313,7 +315,7 @@ function additions(ops, items, selected, question, earlierQuestion, clarifiedAdv
         if (decision) {
           if (decisions[0]?.[1] === null) decisions = [];
           decisions.push(decision);
-        } else if (!neutral.test(clause) && (mentions.test(prose) || contextual.test(clause))) {
+        } else if (!neutral.test(clause) && (mentions.test(prose) || contextual.test(clause.replace(inversion, 'it $1')))) {
           decisions = [[names[0], null]];
         }
       }

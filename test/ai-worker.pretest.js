@@ -592,7 +592,10 @@ test('a selected clarification preserves the replacement text constraint in both
   for (const nn of [true, false]) {
     const choice = `Keep borrower_name ${nn ? 'required' : 'optional'}.`;
     const opposite = `Keep borrower_name ${nn ? 'optional' : 'required'}.`;
-    for (const proposal of [true, false]) await assert.rejects(run(proposal, context(`${choice} ${reopened}`)), clarify);
+    for (const followup of [reopened, 'Actually, should it be filled in?', 'Actually, is it required or optional?']) {
+      for (const proposal of [true, false]) await assert.rejects(run(proposal, context(question, `${choice} ${followup}`)), clarify);
+      assert.equal(borrower(await run(nn, context(question, `${followup} ${choice}`))).nn, nn);
+    }
     const recovered = context(`${opposite} ${undecided} ${choice}`);
     assert.equal(borrower(await run(nn, recovered)).nn, nn);
     await assert.rejects(run(!nn, recovered), mismatch);
