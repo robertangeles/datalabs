@@ -1,7 +1,7 @@
 /* Visual theme: a warm, restrained look (cream surfaces, charcoal text, hairline borders, small radii, one calm accent). Loaded after app.css, so it only
    restyles colours, borders, radii and focus; layout stays in app.css. The palette follows the published pattern of cream #f7f4ed / charcoal #1c1c1c
    (the public "DESIGN.md" idea); no third-party fonts, logos or assets are used. */
-:root{--bg:#f7f4ed;--surface:#fcfbf8;--ink:#1c1c1c;--muted:#5f5f5d;--line:#e4e0d4;--line-strong:rgba(28,28,28,.4);--hover:rgba(28,28,28,.05);--sel:rgba(28,28,28,.09);--accent:#1c1c1c;--focus:rgba(59,130,246,.5);--r-s:4px;--r-m:6px;--r-l:12px;--head:#ece6d6;
+:root{--bg:#f7f4ed;--surface:#fcfbf8;--ink:#1c1c1c;--muted:#5f5f5d;--line:#e4e0d4;--line-strong:rgba(28,28,28,.4);--hover:rgba(28,28,28,.05);--sel:rgba(28,28,28,.09);--accent:#1c1c1c;--focus:#3b6fd4;--r-s:4px;--r-m:6px;--r-l:12px;--head:#ece6d6;
   font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 html,body{background:var(--bg);color:var(--ink);font-family:inherit}
 *:focus-visible{outline:2px solid var(--focus)!important;outline-offset:1px}

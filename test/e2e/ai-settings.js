@@ -140,6 +140,32 @@ module.exports = test => {
       assert.equal((await options())['dg.partialWarn'], false);
     } finally { await app?.close(); await new Promise(resolve => server.close(resolve)); }
   });
+  for (const [width, height] of [[1280, 800], [800, 600]]) test(`ai settings: keyboard focus in provider terms at ${width}x${height}`, async () => {
+    const ud = tmp();
+    const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
+    try {
+      await app.evaluate(({ BrowserWindow }, [w, h]) => {
+        const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setMinimumSize(w, h); win.setContentSize(w, h);
+      }, [width, height]);
+      await cmd(page, 'options');
+      const opt = page.locator('#opt'), button = name => opt.getByRole('button', { name, exact: true });
+      for (const provider of ['Local', 'OpenAI', 'OpenRouter']) {
+        await button(provider).focus();
+        await page.keyboard.press('Enter');
+        const terms = opt.getByRole('group', { name: provider === 'Local' ? 'Local data terms' : 'Cloud data terms' });
+        const inTerms = await terms.evaluate(el => el.contains(document.activeElement));
+        if (process.env.AI_SHOTS) await terms.screenshot({ path: path.join(process.env.AI_SHOTS, `terms-focus-${provider}-${width}.png`) });
+        assert.ok(inTerms, `${provider}: focus enters the terms`);
+        for (const action of ['Continue', 'Cancel']) {
+          await page.keyboard.press('Tab');
+          assert.ok(await terms.getByRole('button', { name: action, exact: true }).evaluate(el => el === document.activeElement), `${provider}: Tab reaches ${action}`);
+        }
+        await page.keyboard.press('Enter');
+        assert.ok(await button(provider).evaluate(el => el === document.activeElement), `${provider}: Cancel restores provider focus`);
+      }
+    } finally { await app.close(); }
+  });
+
   test('ai settings DR-26: Local log disclosure is replaced by Cloud terms', async () => {
     const ud = tmp();
     const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
