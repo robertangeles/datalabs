@@ -220,7 +220,7 @@ function explain(ops, documentLines) {
   const saved = ops.length ? [] : links.filter(l => visible.has(l.id));
   const decisions = new Set();
   const aboutLink = /\b(?:relationship|link|foreign key|FK|bridge|assignment table)\b/i.test(workerData.question);
-  if (saved.length === 1 && aboutLink) decisions.add(saved[0]);
+  if (!yesNo && saved.length === 1 && aboutLink) decisions.add(saved[0]);
   const noRelationship = (readOnly || /\?\s*$/.test(workerData.question)) && !ops.length && !question && !links.length;
   // With nothing to explain, use passages only for the entire answer. An uncited
   // follow-up can assert a saved assignment without naming a relationship at all.
@@ -284,6 +284,8 @@ function explain(ops, documentLines) {
   }
   const cite = ({ source, reason }) => {
     if (typeof reason !== 'string' || !reason.trim() || reason.length > 2000) throw new Error(NOT_JSON);
+    // Only the user's question can select a saved relationship for a yes/no answer.
+    if (yesNo) return null;
     if (documentOnly) return documentPassage(sourceLine(source));
     const subjects = relationship({ source, reason });
     if (subjects.length) {
@@ -419,11 +421,19 @@ function explain(ops, documentLines) {
     else if (readOnly) {
       trace.followUp = true;
       const other = trace.why.filter(w => !/\b(?:parent|child|primary key|width|length|type|varchar|char|fixed|variable)\b/i.test(w.reason));
-      if (relationships.length || fields.length) {
-        // A direct answer needs no provider prose, even in the gaps list.
-        trace.why = [...relationships, ...fields, ...(yesNo ? [] : other)];
-        if (yesNo) { trace.gaps = []; delete trace.question; }
-      }
+      if (yesNo) {
+        trace.why = [...relationships, ...fields];
+        trace.gaps = [];
+        delete trace.question;
+        delete trace.noRelationship;
+        if (!trace.why.length) {
+          const prompt = workerData.question.split('?')[0].trim();
+          const target = /^does (?:an? |the )?\w+ (?:require|need|reference|have) (?:an? |the )?(\w+)$/i.exec(prompt)?.[1]
+            ?? /^is (?:an? |the )?(\w+) (?:required|optional|missing)(?: for (?:an? |the )?\w+)?$/i.exec(prompt)?.[1];
+          const missing = target && !model.e.some(e => [e, ...e.a].some(x => x.n.toLowerCase() === target.toLowerCase()));
+          trace.why.push({ line: 0, reason: missing ? `There is no ${target} in this model.` : 'I can’t tell from this model.' });
+        }
+      } else if (relationships.length || fields.length) trace.why = [...relationships, ...fields, ...other];
     }
     used.clear();
     for (const w of [...trace.why, ...trace.gaps]) { used.add(w.line); used.add(w.manyLine); }
