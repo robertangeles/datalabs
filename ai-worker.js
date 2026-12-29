@@ -88,6 +88,25 @@ function readChoice(text, unmarked = false) {
 const adviceHeading = /^\s*(?:#{1,6}\s+|[-+*]|\d+[.)])?\s*\**(C\d+)\b\**(?:\s*[.:)–—-]\s*|\s+)(.+)$/i;
 const adviceRange = /^\s*C\d+\s*[-–—]\s*C\d+(?:\s+\p{L}|[.!?]?\s*$)/iu;
 const adviceBoundary = line => adviceHeading.test(line) || adviceRange.test(line);
+const followUpAction = '(?:ask about (?:indexes|relationships|descriptions)|(?:draft|write|review) descriptions|(?:explain|review) (?:indexes|relationships))';
+const separateFollowUp = new RegExp(`^(?:i can\\s+)?${followUpAction}(?:\\s+or\\s+${followUpAction})*[.!?]?$`, 'i');
+
+// shortcut: only recognize explicit follow-up actions; leave unknown or name-bearing options ambiguous.
+function unrelatedChoice(line, lines, index) {
+  const cue = /^(\*{1,3}|_{1,3})?(alternatively|or|choose one)\b(?:\1\s*[:,]?|\s*[:,]\1)\s*/i.exec(line);
+  if (!cue) return false;
+  const rest = line.slice(cue[0].length);
+  if (!/^choose one$/i.test(cue[2])) return separateFollowUp.test(rest);
+  if (rest && !separateFollowUp.test(rest)) return false;
+  let hasAction = !!rest;
+  for (let i = index + 1; i < lines.length && !adviceBoundary(lines[i]); i++) {
+    if (!lines[i].trim()) continue;
+    if (!separateFollowUp.test(unbullet(lines[i]).replace(/^\d+[.)]\s+/, ''))) return false;
+    hasAction = true;
+  }
+  return hasAction;
+}
+
 const typeName = new RegExp(`^(${[...LOGICAL_LIST, ...Object.keys(ALIAS)].sort((a, b) => b.length - a.length).map(RegExp.escape).join('|')})\\b(\\s*\\(\\s*\\d+(?:\\s*,\\s*\\d+)?\\s*\\))?`, 'i');
 
 function fieldTypeMatches(afterName, actual) {
@@ -103,7 +122,8 @@ function fieldTypeMatches(afterName, actual) {
 function adviceItems(text) {
   const items = new Map();
   let current;
-  const lines = text.replace(/([.!?])[\t ]+(?=\**C\d+\b)/gi, '$1\n').split(/\r?\n/);
+  const lines = text.replace(/([.!?])[\t ]+(?=\**C\d+\b)/gi, '$1\n')
+    .replace(/^((?:#{1,6}[\t ]+)?\**C\d+\**)[\t ]*:?\s*\r?\n[\t ]*(?=add\s)/gim, '$1: ').split(/\r?\n/);
   const nextDetail = i => {
     while (++i < lines.length && !lines[i].trim()) { /* skip Markdown paragraph spacing */ }
     return i;
@@ -140,8 +160,14 @@ function adviceItems(text) {
           const label = choiceLabel.exec(line);
           if (label || renameAction.test(line)) {
             listedNames.add(secondName(expression.slice(label?.[0].length ?? 0).trimStart().replace(renameAction, '').replace(logicalName, '')));
-          } else if (destination || renameHeading.test(title)) alternative ??= readChoice(expression) ?? (destination && j === adjacent && bare &&
-            /^\.?$/.test(line.slice(marked[0].length).trim()) ? markedName(marked) : undefined);
+          } else if (destination || renameHeading.test(title)) {
+            if (destination && unrelatedChoice(line, lines, j)) {
+              if (j === adjacent) adjacent = nextDetail(j);
+              continue;
+            }
+            alternative ??= readChoice(expression) ?? (destination && j === adjacent && bare &&
+              /^\.?$/.test(line.slice(marked[0].length).trim()) ? markedName(marked) : undefined);
+          }
         }
       }
       if (destination) alternative ??= [...listedNames].find(name => name !== destination);
@@ -260,11 +286,12 @@ function additions(ops, items, selected, question, earlierQuestion) {
   return { match, verify };
 }
 
-// shortcut: existing-table additions require one complete Add <nullability> <column> <type> to <table> heading.
+// shortcut: existing-table additions require a complete declaration, including the destination table.
 function matchesColumnAddition(op, heading, names) {
-  const decl = /^add\s+(nullable|not null)\s+([\p{L}_][\p{L}\p{N}_]*)\s+(.+?)\s+to\s+(.+?)\.?$/iu.exec(heading);
+  const decl = /^add\s+(?<nullability>nullable|not null)\s+(?<column>[\p{L}_][\p{L}\p{N}_]*)\s+(?<type>.+?)\s+to\s+(?<table>.+?)\.?$/iu.exec(heading)
+    ?? /^add\s+(?<column>[\p{L}_][\p{L}\p{N}_]*)\s*\(\s*(?<type>.+?)\s*,\s*(?<nullability>nullable|not null)\s*\)\s+to\s+(?<table>.+?)\.?$/iu.exec(heading);
   if (!decl || op.pk || op.d != null) return false;
-  const [, nullability, column, type, table] = decl;
+  const { nullability, column, type, table } = decl.groups;
   return column === op.n && names.includes(table.toLowerCase()) && !!op.nn === /^not null$/i.test(nullability) &&
     typeName.exec(type)?.[0] === type && fieldTypeMatches(type, op.t);
 }
@@ -283,7 +310,7 @@ function checkSelection(ops, selected, { latestAdvice = '', baseModel, aliasMap,
       throw new Error(`${RENAME_CHOICE} ${label}${example}`);
     }
     const text = [source.heading, ...source.fields].join(' ');
-    const rel = /\b(?:verb phrases?|vp|vc)\b/i.test(text) && /\b(R\d+)\b/i.exec(text)?.[1];
+    const rel = /\b(?:verb[ -]phrases?|vp|vc)\b/i.test(text) && /\b(R\d+)\b/i.exec(text)?.[1];
     if (rel && !(assistantNote && new RegExp(named(label), 'iu').test(assistantNote) && new RegExp(named(rel), 'iu').test(assistantNote))) {
       omitted.add(`${label} verb phrases for ${rel.toUpperCase()}. Chat cannot edit verb phrases; use the relationship editor.`);
     }
