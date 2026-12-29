@@ -189,7 +189,7 @@ test('native TLS/HTTPS against loopback fakes only', { timeout: 20000 }, async t
   t.mock.method(dns, 'lookup', async () => publicAnswer);
   const connect = net.Socket.prototype.connect;
   // Route only the expected provider socket to the TLS fake; never dial a real host.
-  t.mock.method(net.Socket.prototype, 'connect', function (...args) {
+  const dial = t.mock.method(net.Socket.prototype, 'connect', function (...args) {
     const values = Array.isArray(args[0]) ? args[0] : args, o = values[0];
     if (o?.port === 443 && (o.host || o.hostname) === key.host) {
       return connect.call(this, { ...o, host: '127.0.0.1', port }, ...values.slice(1));
@@ -220,9 +220,21 @@ test('native TLS/HTTPS against loopback fakes only', { timeout: 20000 }, async t
   });
   tls.setDefaultCACertificates([good]);
   const seen = new Set();
-  let echo;
+  const atLimit = 'é'.repeat(307200), expectedBody = Buffer.from(atLimit);
+  let echo, receivedBody;
   const server = track(https.createServer({ key: pem, cert: good }, (req, res) => {
-    res.on('error', () => {}); requests++; seen.add(req.socket); req.resume();
+    res.on('error', () => {}); requests++; seen.add(req.socket);
+    if (Number(req.headers['content-length']) === expectedBody.length) {
+      // An early reply can close the client's TLS socket while the upload is still in flight.
+      const chunks = [];
+      req.on('data', chunk => chunks.push(chunk));
+      req.once('end', () => {
+        receivedBody = Buffer.concat(chunks);
+        res.writeHead(200, { 'content-type': 'application/json' }); res.end('{}');
+      });
+      return;
+    }
+    req.resume();
     if (echo) {
       res.writeHead(429, { 'content-type': 'application/json' });
       return res.end(JSON.stringify(echo(req.headers.authorization)));
@@ -243,11 +255,16 @@ test('native TLS/HTTPS against loopback fakes only', { timeout: 20000 }, async t
   assert.equal(proxyConnections, 0); assert.equal(proxyBytes, 0);
   mode = 'type'; assert.equal((await send('openai', request, key)).error.class, 'server');
   mode = 'large'; assert.equal((await send('openai', request, key)).error.class, 'toolarge');
-  const before = requests;
+  const before = requests, beforeDials = dial.mock.callCount();
   assert.equal((await send('openai', { ...request, body: 'é'.repeat(307201) }, key)).error.class, 'toolarge');
   assert.equal(requests, before);
+  assert.equal(dial.mock.callCount(), beforeDials, 'oversized request must not dial');
   mode = 'normal'; status = 200;
-  assert.equal((await send('openai', { ...request, body: 'é'.repeat(307200) }, key)).status, 200);
+  const atLimitResult = await send('openai', { ...request, body: atLimit }, key);
+  assert.equal(atLimitResult.status, 200, JSON.stringify(atLimitResult.error));
+  assert.ok(receivedBody?.equals(expectedBody), `fixture must receive all ${expectedBody.length} exact bytes before success (completed body: ${receivedBody?.length ?? 'none'})`);
+  assert.equal(requests, before + 1);
+  assert.equal(dial.mock.callCount(), beforeDials + 1, 'accepted request must dial exactly once');
   mode = 'hold'; const abort = new AbortController();
   const arrived = new Promise(resolve => server.once('request', resolve));
   const pending = send('openai', request, key, abort.signal);
