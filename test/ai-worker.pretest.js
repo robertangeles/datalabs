@@ -123,6 +123,22 @@ test('numbered advice accepts a separate logical name and only the exact trailin
   assert.match(result.omitted, /C4 verb phrases for R3/);
   const proposed = latestAdvice.replace('Logical name:', 'Assumption: a key from another system.\nProposed logical name:');
   assert.equal((await run(json, { latestAdvice: proposed })).model.e[0].a[0].n, 'Legacy Code');
+  const bare = latestAdvice.replace('Logical name: "Legacy Code" — source identifier.',
+    '“Legacy Code” (physical name unchanged). If it is external, use “External Code” instead.');
+  assert.equal((await run(json, { latestAdvice: bare })).model.e[0].a[0].n, 'Legacy Code');
+  const reflowed = latestAdvice.replace('Logical name: "Legacy Code"', 'Assumed a source identifier. Logical name: "Legacy Code"')
+    .replace('C3: Key definition', '### C3: Key (integer primary key)')
+    .replace('C4: Verb phrases for R3', 'C4: R3 (Source → Target)\nvp: "owns"; vc: "is owned by".');
+  assert.match((await run(json, { latestAdvice: reflowed })).omitted, /C4 verb phrases for R3/);
+  await assert.rejects(run(JSON.stringify(ops.map(op => op.item === 'C3' ? { ...op, d: 'Unrelated text.' } : op)),
+    { latestAdvice: reflowed }), /unselected/);
+  const note = { omitted: 'C4: R3 verb phrases must be set in the relationship editor.' };
+  assert.equal((await run(JSON.stringify([...ops, note]), { latestAdvice: reflowed })).omitted, note.omitted);
+  await assert.rejects(run(JSON.stringify([note, ...ops, note])), /unselected/);
+  await assert.rejects(run(JSON.stringify([...ops, { ...note, n: 'Unexpected' }])), /unselected/);
+  for (const competing of ['“Legacy Code” or “External Code”.', '“Legacy Code”\n“External Code”', '“Legacy Code”\n\n“External Code”']) {
+    await assert.rejects(run(json, { latestAdvice: bare.replace(/^“Legacy Code”.*/m, competing) }), /unselected|Unmatched recommendation/);
+  }
   await assert.rejects(run(json, { latestAdvice: proposed.replace('Proposed logical name:', 'Alternative logical name:') }), /unselected/);
   await assert.rejects(run(`${json}\n\n${question}\nextra`), /not JSON/);
   await assert.rejects(run(`${json}\nextra`), /not JSON/);
@@ -175,12 +191,28 @@ test('a numbered build adds only selected tables, grounded columns and the direc
   const complete = [...ops, ...columns, date];
   const candidate = await fromDisplay(complete);
   assert.deepEqual(candidate.model.e[0].a.slice(1).map(a => a.n), ['ISBN', 'Title', 'Author']);
+  for (const [separator, type] of [[' — ', 'DATE'], [': ', 'TIMESTAMP'], [' – ', 'DATE']]) {
+    const job = { ...displayedJob, latestAdvice: displayed.replace('due_on date, nn', `\`due_on\`${separator}${type}, NOT NULL`) };
+    const runTyped = t => propose({ ...job, text: JSON.stringify([...complete.slice(0, -1), { ...date, t }]) });
+    assert.equal((await runTyped(type)).model.e[1].a.find(a => a.n === 'due_on').t, type);
+    await assert.rejects(runTyped('TEXT'), /unselected/);
+  }
+  const omission = { op: 'omitted', d: 'Alternate keys cannot be set here.' };
+  assert.equal((await fromDisplay([omission, ...complete])).omitted, omission.d);
+  for (const invalid of [{ ...omission, item: 'C3' }, { ...omission, d: '' }, { ...omission, d: 'x'.repeat(1001) }]) {
+    await assert.rejects(fromDisplay([invalid, ...complete]), /unselected/);
+  }
+  assert.equal((await fromDisplay([...complete, omission])).omitted, omission.d);
   const array = JSON.stringify(complete);
   await assert.rejects(propose({ ...displayedJob, text: `${array}\n\n${array}` }), /not JSON/);
   await assert.rejects(fromDisplay(complete.filter(op => op.n !== 'Title')), /lacks a listed field/);
   await assert.rejects(fromDisplay(complete.filter(op => op.n !== 'borrower_details')), /lacks a requested text field/);
   await assert.rejects(fromDisplay([...complete.slice(0, -1), { ...date, t: 'TEXT' }]), /unselected/);
+  await assert.rejects(propose({ ...displayedJob, latestAdvice: displayed.replace('- due_on date, nn', '- due_on date, nn\n- due_on text, nn'),
+    text: array }), /unselected/);
   await assert.rejects(fromDisplay([...complete, { ...ops[4], ref: 'phone', n: 'borrower_phone' }]), /unselected/);
+  await assert.rejects(propose({ ...displayedJob, latestAdvice: displayed.replace('- due_on date', '- borrower_name text nn\n- due_on date'),
+    text: JSON.stringify([...complete, { ...ops[4], ref: 'borrowerName', n: 'borrower_name', nn: true }]) }), /unselected/);
   await assert.rejects(propose({ ...displayedJob, latestAdvice: displayed.replace('C1: BOOK', 'C1: MEMBER'), text: '[]' }), /also excluded/);
   await assert.rejects(runFormatted([{ ...columns[0], t: 'INTEGER' }]), /unselected/);
   await assert.rejects(runFormatted([{ ...columns[1], nn: false }]), /unselected/);

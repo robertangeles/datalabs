@@ -2,6 +2,7 @@
 const { isMainThread, parentPort, workerData } = require('worker_threads');
 const { isMounted, uid, syncFks, syncConcepts, syncPhysical, typeSrc } = require('./model');
 const { offThread } = require('./offthread');
+const { LOGICAL_LIST, ALIAS } = require('./typemap');
 
 const OPS_MAX = 2 * 1024 * 1024;
 // Generated foreign keys copy names into every child, so a small list can grow a model far beyond its own size.
@@ -32,29 +33,52 @@ function selectedItems(question = '') {
 
 const named = name => `(?<![\\p{L}\\p{N}_])${RegExp.escape(name)}(?![\\p{L}\\p{N}_])`;
 const numberedBuild = (model, question) => !model.e.length && !model.r.length && /\bbuild\s+(?:only\s+)?C?\d/i.test(question) && selectedItems(question);
-const logicalName = /^\s*(?:proposed )?logical name\s*:\s*["“]([^"”]+)["”]/i;
+const quotedName = /^["“`]([^"”`]+)["”`]/;
+const renameHeading = /\b(?:rename|logical name)\b/i;
+const nameDetails = /^\s*(?:[-+*]\s+)?(?:(?:proposed )?logical name\s*:\s*)?(?=["“`])/i;
+const typeName = new RegExp(`^(${[...LOGICAL_LIST, ...Object.keys(ALIAS)].sort((a, b) => b.length - a.length).map(RegExp.escape).join('|')})\\b(\\s*\\(\\s*\\d+(?:\\s*,\\s*\\d+)?\\s*\\))?`, 'i');
+
+function fieldTypeMatches(afterName, actual) {
+  const detail = afterName.trim().replace(/^[:—–-]\s*/, '');
+  if (!detail || /^(?:[,.(]|(?:pk|primary key|nn|not null|nullable|uq|ai|identity|fk|references?)\b)/i.test(detail)) return true;
+  const expected = typeName.exec(detail), proposed = typeof actual === 'string' && typeName.exec(actual.trim());
+  if (!expected || !proposed || proposed[0] !== actual.trim() || /^\s*(?:or\b|\/)/i.test(detail.slice(expected[0].length))) return false;
+  const canonical = m => (ALIAS[m[1].toUpperCase()] ?? m[1].toUpperCase()) + (m[2] ?? '').replace(/\s/g, '');
+  return canonical(expected) === canonical(proposed);
+}
 
 // Interpret only labelled headings and their immediate list entries, not alternate designs in surrounding prose.
 function adviceItems(text) {
   const items = new Map();
   let current;
   const lines = text.replace(/([.!?])[\t ]+(?=\**C\d+\b)/gi, '$1\n').split(/\r?\n/);
+  const nextDetail = i => {
+    while (++i < lines.length && !lines[i].trim()) { /* skip Markdown paragraph spacing */ }
+    return i;
+  };
   for (const [i, line] of lines.entries()) {
     // A bare range in prose is not another declaration of its first item.
     if (/^\s*C\d+\s*[-–—]\s*C\d+(?:\s+\p{L}|[.!?]?\s*$)/iu.test(line)) { current = null; continue; }
-    const heading = /^\s*(?:[-+*]|\d+[.)])?\s*\**(C\d+)\b\**(?:\s*[.:)–—-]\s*|\s+)(.+)$/i.exec(line);
+    const heading = /^\s*(?:#{1,6}\s+|[-+*]|\d+[.)])?\s*\**(C\d+)\b\**(?:\s*[.:)–—-]\s*|\s+)(.+)$/i.exec(line);
     if (heading) {
       const label = heading[1].toUpperCase();
-      const detail = i + (/^\s*assumption\s*:/i.test(lines[i + 1] ?? '') ? 2 : 1);
-      const nextName = logicalName.exec(lines[detail] ?? '')?.[1];
-      const repeatedName = nextName && logicalName.test(lines[detail + 1] ?? '');
-      current = items.has(label) || repeatedName ? null : { heading: heading[2].replace(/[*`]/g, '').trim(), nextName, fields: [] };
+      let detail = nextDetail(i);
+      if (/^\s*assumption\s*:/i.test(lines[detail] ?? '')) detail = nextDetail(detail);
+      const title = heading[2].replace(/[*`]/g, '').trim();
+      const firstDetail = lines[detail]?.trim() ?? '';
+      const nameLine = firstDetail.replace(/^assum(?:ed|ing|ption)\b[^.!?]*[.!]\s+(?=(?:proposed )?logical name\s*:)/i, '');
+      const nextName = renameHeading.test(title) && nameDetails.test(nameLine)
+        ? readDestination(nameLine.replace(nameDetails, '')) : undefined;
+      const repeatedName = nextName && nameDetails.test(lines[nextDetail(detail)] ?? '');
+      const nextQuote = !renameHeading.test(title) && quotedName.exec(firstDetail)?.[1];
+      const fields = /^v[pc]\s*:/i.test(firstDetail) ? [firstDetail] : [];
+      current = items.has(label) || nextName === null || repeatedName ? null : { heading: title, nextName, nextQuote, fields };
       items.set(label, current); // duplicate labels are ambiguous, even when only one is selected
     } else if (current && /^\s*[-+*]\s+/.test(line)) {
       const entry = line.replace(/^\s*[-+*]\s+/, '');
       const group = /^(`[^`]+`(?:,\s*`[^`]+`)+)\s*[—–-]\s*(.+)$/.exec(entry);
       if (group) for (const [, name] of group[1].matchAll(/`([^`]+)`/g)) current.fields.push(`${name} ${group[2]}`);
-      else current.fields.push(...entry.replace(/`/g, '').split(/;|,(?!\s*(?:pk|ai|nn|uq|domain|not null|nullable|opt)\b)/i).map(s => s.trim()));
+      else current.fields.push(...entry.replace(/`/g, '').split(/;|,(?![^()]*\)|\s*(?:pk|ai|nn|uq|domain|not null|nullable|opt)\b)/i).map(s => s.trim()));
     } else if (line.trim()) current = null;
   }
   return items;
@@ -63,7 +87,14 @@ function adviceItems(text) {
 function renameDestination(heading) {
   const destination = /(?:→|->|\blogical name\s*:|^(?:logical )?rename\s+.+?\s+to\b)\s*(.+)/i.exec(heading)?.[1];
   if (!destination) return;
-  return /^\s*["“]([^"”]+)["”]/.exec(destination)?.[1] ?? destination.split(/[,;]/)[0].trim().replace(/\.$/, '');
+  return readDestination(destination);
+}
+
+function readDestination(text) {
+  const quoted = quotedName.exec(text);
+  if (quoted) return /^\s*(?:or\b|\/|[,;]\s*["“`])/i.test(text.slice(quoted[0].length)) ? null : quoted[1];
+  const plain = text.split(/[,;]/)[0].trim().replace(/\.$/, '');
+  return /\s(?:or|\/)\s/i.test(plain) ? null : plain;
 }
 
 // shortcut: numbered structural builds require explicitly named tables and listed fields in a blank model.
@@ -91,17 +122,17 @@ function additions(ops, items, selected, question, earlierQuestion) {
     if (!child) return [];
     const { fields } = items.get(child.label);
     if (op.op === 'addAttr' && typeof op.n === 'string' && op.d == null) {
-      const field = fields.find(s => new RegExp(`^${named(op.n)}`, 'iu').test(s));
-      const afterName = field?.slice(op.n.length).trimStart();
-      const type = /^(int(?:eger)?|text|date)\b/i.exec(afterName)?.[1]?.toLowerCase();
+      const name = new RegExp(`^${named(op.n)}`, 'iu');
+      const listed = fields.filter(s => name.test(s));
       const text = textRefinement(child.name);
       if (text && [text.join('_'), text[0]].includes(op.n.toLowerCase()) && /^text$/i.test(op.t) && !op.pk && !op.nn && !textFields.has(child.label)) {
         textFields.add(child.label);
         return [child.label];
       }
-      if (field && !/\b(?:fk|references?)\b/i.test(field) && !!op.pk === /\b(?:pk|primary key)\b/i.test(field) &&
+      if (text && new RegExp(`^${RegExp.escape(text[0])}(?:$|[_ -])`).test(op.n.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase())) return [];
+      if (listed.length && listed.every(field => !/\b(?:fk|references?)\b/i.test(field) && !!op.pk === /\b(?:pk|primary key)\b/i.test(field) &&
         (op.pk || !!op.nn === /\b(?:nn|not null)\b/i.test(field)) &&
-        (!type || (/^int/.test(type) ? /^int(?:eger)?$/i.test(op.t) : typeof op.t === 'string' && op.t.toLowerCase() === type))) return [child.label];
+        fieldTypeMatches(field.slice(op.n.length), op.t))) return [child.label];
     }
     if (op.op === 'addRel' && mandatory(op)) {
       const parent = refs.get(op.p);
@@ -177,10 +208,11 @@ function checkSelection(ops, selected, { latestAdvice = '', baseModel, aliasMap,
         if (!new RegExp(`${named(target)}${op.e ? '(?!\\.[\\p{L}\\p{N}_])' : ''}`, 'iu').test(heading)) return false;
         if (op.op.startsWith('rename')) {
           const destination = renameDestination(item.heading);
-          return verb.test(heading) && (!destination || !item.nextName || destination === item.nextName) && op.n === (destination ?? item.nextName);
+          return destination !== null && verb.test(heading) && (!destination || !item.nextName || destination === item.nextName) && op.n === (destination ?? item.nextName);
         }
-        const description = verb.test(heading) || quoted && heading.trim().toLowerCase() === target.toLowerCase();
-        return description && (!quoted || op.d === quoted[1]);
+        if (verb.test(heading)) return !quoted || op.d === quoted[1];
+        const wording = quoted?.[1] ?? item.nextQuote;
+        return !!wording && op.d === wording && heading.split(/\s+\(/, 1)[0].trim().toLowerCase() === target.toLowerCase();
       }).map(([key]) => key);
       if (label ? !matched.includes(label) : matched.length !== 1 || !selected(matched[0])) throw new Error(UNSELECTED);
     }
@@ -498,16 +530,20 @@ else {
     const guidance = workerData.lines && explain(ops, workerData.lines);
     if (guidance && !ops.length) { parentPort.postMessage({ ok: true, reply: guidance }); return; }
     const first = workerData.allowNotes && text !== undefined && Array.isArray(ops) ? ops[0] : undefined;
-    const note = key => first && Object.keys(first).length === 1 && typeof first[key] === 'string'
-      && first[key].trim() && first[key].length <= 1000 ? first[key].trim() : undefined;
-    const clarify = ops?.length === 1 ? note('clarify') : undefined;
-    let omitted = note('omitted');
+    const note = value => typeof value === 'string' && value.length <= 1000 ? value.trim() || undefined : undefined;
+    const keys = entry => entry && Object.keys(entry).length;
+    const clarify = ops?.length === 1 && keys(first) === 1 ? note(first.clarify) : undefined;
+    // A bounded standalone omission is prose, not an operation, even when returned last or in operation form.
+    const omission = entry => note(keys(entry) === 1 ? entry.omitted
+      : selected && keys(entry) === 2 && entry.op === 'omitted' ? entry.d : undefined);
+    let omitted = omission(first);
     if (clarify || omitted && ops.length === 1) {
       parentPort.postMessage({ ok: true, reply: { ...(clarify ? { clarify } : { omitted }) } });
       return;
     }
     if (omitted) ops.shift();
     if (selected && Array.isArray(ops)) {
+      if (first && !omitted && ops.length > 1 && (omitted = omission(ops.at(-1)))) ops.pop();
       if (ops.length > 500) throw new Error('Expected a list of at most 500 proposal operations');
       // Some providers attach commentary to the first edit; show only its validated operation and app-generated omissions.
       if (!omitted && typeof first?.op === 'string' && typeof first.omitted === 'string' && first.omitted.length <= 1000) delete first.omitted;

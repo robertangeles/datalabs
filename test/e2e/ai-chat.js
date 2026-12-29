@@ -820,7 +820,7 @@ module.exports = test => {
       const review = page.locator('#ai-review'), accept = review.getByRole('button', { name: 'Accept all (one undo step)' });
       const snapshot = () => page.evaluate(() => [snap(), hi]);
       const before = await snapshot();
-      const advice = '**C1 — Sales Order, description:**\n"A submitted sale."\n**C2 — Sales Order.ghost_id, logical name → Ghost Order Marker**\n**C3 — Order Status, definition:**\n"The order lifecycle stage."\n**C4 — R3 verb phrases:** places / is placed by.\n- C5: Which glossary definition should we use?\n- Alternative to C2: Create a Ghost entity instead.\nTo review selected edits, say Apply C1 or C3.';
+      const advice = '**C1 — Sales Order, description:**\n"A submitted sale."\n**C2 — Sales Order.ghost_id, logical rename**\n“Ghost Order Marker” (physical name unchanged). If this is external, use “External Marker” instead.\n**C3 — Order Status, definition:**\n"The order lifecycle stage."\n**C4 — R3 verb phrases:** places / is placed by.\n- C5: Which glossary definition should we use?\n- Alternative to C2: Create a Ghost entity instead.\nTo review selected edits, say Apply C1 or C3.';
       const ask = async (text = 'How should I improve the model?', reply = advice) => {
         const replies = dlg.locator('.ai-answer').getByText(reply.split('\n').at(-1), { exact: false });
         const next = replies.nth(await replies.count()), card = dlg.getByRole('heading', { name: 'Check before sending' });
@@ -944,7 +944,7 @@ module.exports = test => {
       await dlg.getByLabel('Model name').fill('synthetic-model');
       await ask('Compare a single loan ledger with separate Book and Loan tables. Advice only.', 'Option A: Loan Ledger.\nOption B: Book and Loan.');
       await ask('I changed my mind from A. One copy per title. Build option B only. Every Loan must reference one Book. Use integer primary keys.',
-        '**C1 — MEMBER**\n**C2 — BOOK**\n- `book_id integer pk`\n- `ISBN` text, nn, uq.\n- `Title`, `Author` — text, nn.\n**C3 — LOAN**\n- `loan_id integer pk; book_id integer fk; member_id integer fk`\nOne question: store borrowers as text?');
+        '**C1 — MEMBER**\n**C2 — BOOK**\n- `book_id integer pk`\n- `ISBN` text, nn, uq.\n- `Title`, `Author` — text, nn.\n**C3 — LOAN**\n- `loan_id integer pk; book_id integer fk; member_id integer fk`\n- `due_on` — DATE, NOT NULL\nOne question: store borrowers as text?');
       const blank = await snapshot();
       const book = { op: 'addEntity', ref: 'book', n: 'Book', item: 'C2' };
       const bookKey = { op: 'addAttr', e: 'book', ref: 'bk', n: 'book_id', t: 'INTEGER', pk: true, item: 'C2' };
@@ -952,19 +952,27 @@ module.exports = test => {
       await submit(request, [book, bookKey], 'C1 — MEMBER');
       await dlg.getByText('You selected a table you also asked to leave out.', { exact: false }).waitFor({ timeout: 3000 });
       assert.ok(await review.isHidden()); assert.deepStrictEqual(await snapshot(), blank);
-      await submit(request.replace('C1 and C2', 'C2 and C3'), [
+      const buildRequest = request.replace('C1 and C2', 'C2 and C3');
+      const date = { op: 'addAttr', e: 'loan', ref: 'due', n: 'due_on', t: 'DATE', nn: true };
+      const buildProposal = [
+        { op: 'omitted', d: 'The alternate key is not editable here.' },
         book, bookKey, { op: 'addEntity', ref: 'loan', n: 'Loan', item: 'C3' },
         ...['ISBN', 'Title', 'Author'].map(n => ({ op: 'addAttr', e: 'book', ref: n, n, t: 'TEXT', nn: true })),
         { op: 'addAttr', e: 'loan', ref: 'lk', n: 'loan_id', t: 'INTEGER', pk: true, item: 'C3' },
         { op: 'addAttr', e: 'loan', ref: 'b', n: 'borrower_details', t: 'TEXT', item: 'C3' },
         { op: 'addRel', p: 'book', c: 'loan', item: 'C3' },
-      ], 'C1 — MEMBER');
+      ];
+      const typeRefusal = beyond.nth(await beyond.count());
+      await submit(buildRequest, [...buildProposal, { ...date, t: 'TEXT' }], 'C1 — MEMBER');
+      await typeRefusal.waitFor(); assert.ok(await review.isHidden()); assert.deepStrictEqual(await snapshot(), blank);
+      await submit(buildRequest, [...buildProposal, date], 'C1 — MEMBER');
       await accept.waitFor(); assert.deepStrictEqual(await snapshot(), blank);
+      await review.getByText('Not included: The alternate key is not editable here.').waitFor();
       await accept.click(); await dlg.getByText('Proposed changes: applied.').waitFor();
       const built = await page.evaluate(() => [M.e.map(e => e.n), M.r.map(r => [r.p === M.e[0].id, r.c === M.e[1].id, r.card, r.opt]),
         M.e[1].a.map(a => [a.n, type(M, a), a.fk?.ref === M.e[0].a[0].id]), hi]);
       assert.deepStrictEqual(built, [['Book', 'Loan'], [[true, true, '1:N', false]],
-        [['loan_id', 'INTEGER', false], ['borrower_details', 'TEXT', false], ['book_id', 'INTEGER', true]], blank[1] + 1], JSON.stringify(built));
+        [['loan_id', 'INTEGER', false], ['borrower_details', 'TEXT', false], ['due_on', 'DATE', false], ['book_id', 'INTEGER', true]], blank[1] + 1], JSON.stringify(built));
       assert.deepStrictEqual(await page.evaluate(() => M.e[0].a.slice(1).map(a => [a.n, type(M, a), a.nn])),
         ['ISBN', 'Title', 'Author'].map(n => [n, 'TEXT', true]));
       await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
