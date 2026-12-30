@@ -109,16 +109,14 @@ module.exports = test => {
           const modelState = () => page.evaluate(() => [M.e.map(e => e.n), hi]);
           const before = await modelState();
           await questionBox.fill(apply);
-          await questionBox.press('Enter');
-          await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
-          const request = (await capture()).result.body;
-          assert.ok(request.includes(first + last) && request.includes(apply));
-          assert.equal(fake.count, 1, 'preview does not send');
+          assert.equal(fake.count, 1, 'typing does not send');
           fake.script(answer(JSON.stringify([{ op: 'addEntity', ref: 't', n: 'StreamFollowUp' },
             { op: 'addAttr', e: 't', ref: 'id', n: 'id', t: 'INT', pk: true }])));
-          await button('Send').click();
+          await questionBox.press('Enter');
           const accept = page.locator('#ai-review').getByRole('button', { name: 'Accept all (one undo step)' });
           await accept.waitFor().catch(async error => { throw new Error(await chat.locator(':scope > [role=status]').textContent(), { cause: error }); });
+          const request = (await capture()).result.body;
+          assert.ok(request.includes(first + last) && request.includes(apply));
           assert.deepEqual(fake.requests[1].body, Buffer.from(request));
           assert.deepEqual(await modelState(), before, 'review has not applied the proposal');
           await accept.click();

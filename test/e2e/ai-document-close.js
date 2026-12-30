@@ -32,7 +32,6 @@ module.exports = test => {
       const question = chat.getByLabel('Question'), openChat = () => page.evaluate(() => CMDS.askAssistant());
       const preview = async text => {
         await chat.getByLabel('Model name').fill('synthetic-model'); await question.fill(text);
-        if (text === oldPrompt && queued) { await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor(); }
       };
       const snapshot = () => page.evaluate(() => ({ model: snap(), undo: hist, index: hi, dirty }));
       const oldPrompt = queued ? 'Rename FixtureOrders to FixtureRetired' : 'Describe the old fixture';

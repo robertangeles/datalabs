@@ -62,10 +62,9 @@ module.exports = test => {
       await closeChat();
 
       await switchTo(0); await openChat(); await send(aQuestion);
-      await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
-      assert.equal(fake.count, 1, 'only Products sent before confirming the Orders edit');
-      await press('Send');
       await review.waitFor();
+      assert.equal(await chat.getByRole('heading', { name: 'Check before sending' }).count(), 0);
+      assert.equal(fake.count, 2, 'Products and the Orders edit each send once');
       assert.match(await review.innerText(), /FixtureOrders.*FixtureSales/s);
       await review.getByRole('button', { name: 'Reject', exact: true }).click();
       await chat.getByText('Rejected. Your model has not changed.', { exact: true }).waitFor();
