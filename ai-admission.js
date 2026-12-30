@@ -41,10 +41,10 @@ function createAiAdmission({ binding, localServer, audit, send, app, onSent }) {
         const sent = row('send', { ...meta, route: local ? 'local' : 'api_key', bytes_out: Buffer.byteLength(body),
           sha256_out: createHash('sha256').update(body).digest('hex') });
         if ((await audit.append(sent))?.ok !== true) return { error: 'Not sent. The AI log cannot be written.' };
-        const sameDocument = !stillCurrent || await stillCurrent();
         // Consent, the key or the local server may have changed while the log was written.
         const current = await binding(provider).catch(() => null);
-        const same = local ? sameEndpoint(current, endpoint) : current?.value === key.value;
+        const sameDocument = !stillCurrent || await stillCurrent();
+        const same = local ? sameEndpoint(current, endpoint) && sameEndpoint(localServer(), endpoint) : current?.value === key.value;
         if (!sameDocument || !same || stale() || (catalogValid && !catalogValid(current))) {
           await audit.append(row('cancelled', { error: 'cancelled' })); // nothing left the machine
           return refused();
