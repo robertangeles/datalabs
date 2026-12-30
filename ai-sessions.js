@@ -57,7 +57,7 @@ const SHOWN = new Set(['EXCLUDED_NAME', 'PAYLOAD_TOO_LARGE', 'COMBINING_MARKS'])
 const SW = { text: false, imported_text: false, literals_masked: true };
 
 // docPath(docId) is main's own absolute path for the document, or undefined when it was never saved.
-// confirmSend asks the user, in a dialog main owns, before hosted sends or one-time exceptions.
+// confirmSend asks in main before a one-time exception.
 function createAiSessions({ admission, audit, app, docPath = () => undefined, confirmSend = async () => false, noKey = async () => false }) {
   const sessions = new Map();
   let asking = false; // one dialog at a time, across documents
@@ -112,7 +112,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
 
   return {
     // Only these fields are read. In particular overrideIds and excludeLaw are never taken from the request.
-    async preview(docId, { personality = '', model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed, descriptions: share, shareOnce, readLive, catalogValid, spec }) {
+    async preview(docId, { personality = '', model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed, descriptions: share, shareOnce, readLive, catalogValid, spec, composer }) {
       const s = session(docId);
       if (s.inflight) return { error: 'busy' };
       s.pending = s.proposal = s.unacknowledged = null;
@@ -136,7 +136,11 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         let expectedState;
         if (readLive) {
           const flight = s.inflight = new AbortController();
-          try { ({ model, expectedState } = await readLive()); }
+          try {
+            const live = await readLive();
+            if (!live) return { error: 'The model changed. Send it again.' };
+            ({ model, expectedState } = live);
+          }
           finally { s.inflight = null; }
           if (flight.signal.aborted) return { error: 'Cancelled.' };
         }
@@ -145,6 +149,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
           excludedIds, descriptions: share === true, redact: redactQuestion, typedQuestion: typed, ...(shareOnce && { overrideIds: new Set([shareOnce]) }),
         });
         if (descriptions.blocked !== undefined) return { error: `Not sent. Remove credential-like text from the description of ${descriptions.blocked} and send it again.` };
+        if (composer && mentionsExcluded && !shareOnce) return { error: 'Not sent. Your question names an excluded object. Remove the name and send again.' };
         if (shareOnce && !overridden.has(shareOnce)) return { error: 'This table cannot be included for this request.' };
         const exception = shareOnce && model.e.find(e => e.id === shareOnce).n;
         const reason = !spec && dropReason(s, provider, sentIds, scope, share === true);
@@ -174,7 +179,8 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
           ...(proposing && { modelHash: hash(model), numbered, job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question, firstSpec: spec?.thread.length === 0, alternatives, latestAdvice: advice?.answerText, clarifiedAdvice: design?.answerText, earlierQuestion: design?.question ?? advice?.question } }) };
         // One-step send: only the destination and the model objects the user last sent, never more.
         const approval = JSON.stringify([provider, modelName, localEndpoint ?? '', share === true, [...excludedIds ?? []].sort(), personality, spec && hash([spec.id, spec.text])]);
-        Object.assign(s.pending, { approval, proposing, disclosures, blank: emptyCatalog });
+        const direct = !!composer && !spec && !shareOnce && share !== true;
+        Object.assign(s.pending, { approval, proposing, disclosures, blank: emptyCatalog, direct });
         if (request.proposalEnvelope) s.pending.job.proposalEnvelope = true;
         if (spec && proposing) {
           for (const text of [...spec.thread.map(t => t?.user), question]) {
@@ -191,25 +197,25 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
           && (!s.approved.blank || emptyCatalog)
           && (!proposing || s.approved.proposing || (provider === 'local' && counts.n_sent > 0 && !share && !personality))
           && sentIds.isSubsetOf(s.approved.ids) && disclosures.isSubsetOf(s.approved.disclosures);
-        return { previewId, approved, firstLocal, modelOmitted, objects: counts.n_sent, body, bytes, ...(personality && { personality }), estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(shareOnce && { exception }), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(!spec && s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
+        return { previewId, direct, approved, firstLocal, modelOmitted, objects: counts.n_sent, body, bytes, ...(personality && { personality }), estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(shareOnce && { exception }), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(!spec && s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
       } catch (e) { return { error: SHOWN.has(e?.code) ? e.message : 'The request could not be prepared.' }; }
     },
-    async send(docId, previewId, editorState, movedSince, progress) {
+    async send(docId, previewId, editorState, movedSince, progress, intent) {
       const s = sessions.get(docId);
       if (s?.inflight) return { error: 'busy' };
       const turn = s?.pending;
-      if (!turn || turn.previewId !== previewId) return { error: 'Not sent. Send it again.' };
+      if (!turn || turn.previewId !== previewId || intent && (intent === 'direct') !== turn.direct) return { error: 'Not sent. Send it again.' };
       s.pending = null;
       const flight = s.inflight = new AbortController();
       try {
         const before = await editorState?.();
         if (await noKey(turn.provider)) return { error: 'Not sent. No API key is saved for this provider. Save one in AI Assistant setup.' };
-        // Hosted requests and one-time exceptions need explicit confirmation in main.
-        if ((turn.provider !== 'local' || Object.hasOwn(turn.shown, 'exception')) && !await confirmed(turn)) return { error: 'Not sent. Nothing left this computer.' };
+        if ((Object.hasOwn(turn.shown, 'exception') || !intent && turn.provider !== 'local') && !await confirmed(turn)) return { error: 'Not sent. Nothing left this computer.' };
         if (turn.expectedState && turn.expectedState !== await editorState?.()) return { error: 'The model changed. Send it again.' };
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // cancelled, closed or turned off while asking
         s.approved = { key: turn.approval, blank: turn.provider === 'local' && turn.blank && !turn.proposing, ids: turn.sentIds, disclosures: turn.disclosures, proposing: turn.proposing || (s.approved?.key === turn.approval && s.approved.proposing) };
-        const reply = await admission.send(docId, previewId, flight.signal, turn.provider === 'local' && !turn.job ? progress : undefined);
+        const reply = await admission.send(docId, previewId, flight.signal, turn.provider === 'local' && !turn.job ? progress : undefined,
+          turn.expectedState && (async () => turn.expectedState === await editorState?.()));
         const stale = !flight.signal.aborted && typeof reply.answer === 'string' && editorState && (before === null || before !== await editorState());
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // a late answer is not shown or remembered
         if (stale) {
