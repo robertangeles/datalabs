@@ -215,9 +215,8 @@ module.exports = test => {
       await chat.getByText(firstAnswer, { exact: true }).waitFor();
       if (revisit) assert.equal(await pick.inputValue(), 'openai');
       else await pick.selectOption('openai');
-      const second = await preview(nextQuestion);
-      await notice.waitFor();
-      await chat.getByText('To: gpt-5-mini, OpenAI (external service)', { exact: true }).waitFor();
+      await chat.getByLabel('Question').fill(nextQuestion);
+      await chat.getByText('gpt-5-mini · External · OpenAI', { exact: true }).waitFor();
       assert.deepEqual([local.count, hosted.count], [localTurns, 0], 'preview and consent send nothing');
       if (localChoice) {
         const localModel = 'demo/chosen', question = chat.getByLabel('Question'), model = chat.getByLabel('Model name');
@@ -234,12 +233,10 @@ module.exports = test => {
         };
         await button(chat, 'Collapse').click();
         await open('#ai-ask');
-        await card.waitFor();
-        assert.equal((await capture()).result.body, second, 'ordinary reopen preserves the preview');
+        assert.equal(await question.inputValue(), nextQuestion);
         await shot('before');
         await useLocal();
-        assert.equal(await pick.inputValue(), 'local', 'the explicit Local choice replaces the waiting Cloud preview');
-        await chat.getByText('Cancelled. Nothing was sent.', { exact: true }).waitFor();
+        assert.equal(await pick.inputValue(), 'local', 'the explicit Local choice replaces the Cloud draft');
         assert.equal(await model.inputValue(), localModel);
         assert.equal(await question.inputValue(), nextQuestion);
         assert.equal(await card.isVisible(), false);
@@ -249,7 +246,6 @@ module.exports = test => {
 
         await pick.selectOption('openai');
         await chat.getByLabel('Model', { exact: true }).selectOption('gpt-5-mini');
-        await preview(nextQuestion);
         hosted.pause();
         await button(chat, 'Send').click();
         await chat.getByText('Waiting for gpt-5-mini…', { exact: true }).waitFor();
@@ -261,9 +257,11 @@ module.exports = test => {
         await chat.getByText(nextAnswer, { exact: true }).waitFor();
         return;
       }
-      if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, 'e15-history-dropped.png') });
       await button(chat, 'Send').click();
       await chat.getByText(nextAnswer, { exact: true }).waitFor();
+      const second = (await capture()).result.body;
+      await notice.waitFor();
+      if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, 'e15-history-dropped.png') });
       assert.deepEqual([local.count, hosted.count], [localTurns, 1]);
       const wire = hosted.requests[0].body;
       assert.equal(hosted.requests[0].url, '/v1/chat/completions');

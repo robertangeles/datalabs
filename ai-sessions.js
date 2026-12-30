@@ -57,7 +57,7 @@ const SHOWN = new Set(['EXCLUDED_NAME', 'PAYLOAD_TOO_LARGE', 'COMBINING_MARKS'])
 const SW = { text: false, imported_text: false, literals_masked: true };
 
 // docPath(docId) is main's own absolute path for the document, or undefined when it was never saved.
-// confirmSend asks in main before a one-time exception.
+// Main still confirms nonordinary hosted disclosures and one-time exceptions.
 function createAiSessions({ admission, audit, app, docPath = () => undefined, confirmSend = async () => false, noKey = async () => false }) {
   const sessions = new Map();
   let asking = false; // one dialog at a time, across documents
@@ -179,7 +179,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
           ...(proposing && { modelHash: hash(model), numbered, job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question, firstSpec: spec?.thread.length === 0, alternatives, latestAdvice: advice?.answerText, clarifiedAdvice: design?.answerText, earlierQuestion: design?.question ?? advice?.question } }) };
         // One-step send: only the destination and the model objects the user last sent, never more.
         const approval = JSON.stringify([provider, modelName, localEndpoint ?? '', share === true, [...excludedIds ?? []].sort(), personality, spec && hash([spec.id, spec.text])]);
-        const direct = !!composer && !spec && !shareOnce && share !== true;
+        const direct = !!composer && provider !== 'local' && !scope && !shareOnce && share !== true;
         Object.assign(s.pending, { approval, proposing, disclosures, blank: emptyCatalog, direct });
         if (request.proposalEnvelope) s.pending.job.proposalEnvelope = true;
         if (spec && proposing) {
@@ -205,17 +205,18 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
       if (s?.inflight) return { error: 'busy' };
       const turn = s?.pending;
       if (!turn || turn.previewId !== previewId || intent && (intent === 'direct') !== turn.direct) return { error: 'Not sent. Send it again.' };
+      if (turn.provider !== 'local' && intent === null) return { error: 'Not sent. Use Send in the Assistant.' };
       s.pending = null;
       const flight = s.inflight = new AbortController();
       try {
         const before = await editorState?.();
         if (await noKey(turn.provider)) return { error: 'Not sent. No API key is saved for this provider. Save one in AI Assistant setup.' };
-        if ((Object.hasOwn(turn.shown, 'exception') || !intent && turn.provider !== 'local') && !await confirmed(turn)) return { error: 'Not sent. Nothing left this computer.' };
+        if ((Object.hasOwn(turn.shown, 'exception') || turn.provider !== 'local' && !turn.direct) && !await confirmed(turn)) return { error: 'Not sent. Nothing left this computer.' };
         if (turn.expectedState && turn.expectedState !== await editorState?.()) return { error: 'The model changed. Send it again.' };
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // cancelled, closed or turned off while asking
         s.approved = { key: turn.approval, blank: turn.provider === 'local' && turn.blank && !turn.proposing, ids: turn.sentIds, disclosures: turn.disclosures, proposing: turn.proposing || (s.approved?.key === turn.approval && s.approved.proposing) };
         const reply = await admission.send(docId, previewId, flight.signal, turn.provider === 'local' && !turn.job ? progress : undefined,
-          turn.expectedState && (async () => turn.expectedState === await editorState?.()));
+          turn.provider !== 'local' && turn.expectedState && (async () => turn.expectedState === await editorState?.()));
         const stale = !flight.signal.aborted && typeof reply.answer === 'string' && editorState && (before === null || before !== await editorState());
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // a late answer is not shown or remembered
         if (stale) {

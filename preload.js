@@ -14,23 +14,22 @@ function takeComposerEvent(selector) {
   composerEvent = null;
   return true;
 }
-function beginAiSend() {
-  if (!takeComposerEvent(composerEvent?.type === 'click' ? '#ai-compose-send' : '#ai-compose-question')) return;
+function beginAiSend(docId, state) {
+  if (typeof docId !== 'string' || typeof state !== 'string' || !takeComposerEvent(composerEvent?.type === 'click' ? '#ai-compose-send' : '#ai-compose-question')) return;
   const value = id => document.getElementById(id)?.value;
-  const provider = value('ai-compose-provider');
   permit = null;
-  submission = { token: ++serial, deadline: performance.now() + 60_000, provider,
-    model: value(provider === 'local' ? 'ai-compose-local' : 'ai-compose-hosted')?.trim(), question: value('ai-compose-question') };
+  submission = { token: ++serial, deadline: performance.now() + 60_000, docId, state, provider: value('ai-compose-provider'),
+    model: value('ai-compose-hosted')?.trim(), question: value('ai-compose-question') };
   return submission.token;
 }
 async function previewAi(request, token) {
   const dispatch = submission;
   const matches = dispatch && dispatch.token === token;
   if (matches) submission = null;
-  const trusted = matches && performance.now() < dispatch.deadline && request?.question === dispatch.question &&
+  const trusted = matches && performance.now() < dispatch.deadline && request?.docId === dispatch.docId && request.question === dispatch.question &&
     request.provider === dispatch.provider && request.modelName === dispatch.model;
   if (token !== undefined && !trusted) return { error: 'Not sent. Send it again.' };
-  const result = await ipcRenderer.invoke('ai:preview', { ...request, composerState: trusted ? request.composerState : null });
+  const result = await ipcRenderer.invoke('ai:preview', { ...request, composerState: trusted ? dispatch.state : null });
   if (trusted && result.previewId && serial === token) permit = { docId: request.docId, previewId: result.previewId, direct: result.direct, deadline: dispatch.deadline };
   return result;
 }
@@ -55,7 +54,7 @@ contextBridge.exposeInMainWorld('api', {
     beginSend: beginAiSend, preview: previewAi,
     send: (docId, previewId) => {
       let intent;
-      if (permit?.docId === docId && permit.previewId === previewId) {
+      if (permit && permit.docId === docId && permit.previewId === previewId) {
         if (permit.direct ? performance.now() < permit.deadline : takeComposerEvent('#ai-compose-confirm')) {
           intent = permit.direct ? 'direct' : 'reviewed';
           permit = null;

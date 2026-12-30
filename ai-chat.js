@@ -85,7 +85,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   let guideDone, deferred, starterMode, localDefault = '', acceptedTerms = {};
 
   const notice = el('p', { role: 'status' }), said = el('p', { role: 'status' }), turns = el('div', {});
-  const provider = el('select', { id: 'ai-compose-provider', ariaLabel: 'Provider' }), model = el('input', { id: 'ai-compose-local', ariaLabel: 'Model name', placeholder: 'Model name' });
+  const provider = el('select', { id: 'ai-compose-provider', ariaLabel: 'Provider' }), model = el('input', { ariaLabel: 'Model name', placeholder: 'Model name' });
   const hosted = el('select', { id: 'ai-compose-hosted', ariaLabel: 'Model' }), search = el('input', { type: 'search', ariaLabel: 'Search models', placeholder: 'Search models' });
   const catalogStatus = el('p', { role: 'status' }), fixCatalog = button('Try again');
   const picker = el('div', { className: 'ai-model-picker' }, provider, model, search, hosted, catalogStatus, fixCatalog);
@@ -202,8 +202,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   ask.id = 'ai-compose-send'; sendIt.id = 'ai-compose-confirm';
   const submit = () => {
     if (ask.hidden || ask.disabled) return;
-    const token = api.ai.beginSend();
-    if (token) return preview(token);
+    const token = cloud() ? api.ai.beginSend(doc.id, JSON.stringify([doc.id, VIEW, editorRevision, snap()])) : undefined;
+    if (token || !cloud()) return preview(token);
   };
   question.onkeydown = e => {
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || !e.isTrusted) return;
@@ -280,7 +280,6 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const change = requestMode === 'propose';
     if (change && !OPTS.cur['undo.max']) return show('idle', 'Turn Undo on in Options first.');
     const id = provider.value, catalog = catalogId, version = window.AI_CARDS[id]?.version;
-    const composerState = JSON.stringify([doc.id, VIEW, editorRevision, snap()]);
     previewId = '';
     post(text, true);
     show('busy', 'Preparing the request…');
@@ -293,7 +292,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     base = change ? snap() : null; // the model the proposal is made against
     const r = await call(() => api.ai.preview({ docId: doc.id, model: change ? JSON.parse(base) : aiView(M), provider: id, modelName: chosen, mode: requestMode,
-      ...(id !== 'local' && { catalogId: catalog }), ...(change && { namespace: VIEW }), question: text, spec, descriptions: false, composerState }, token));
+      ...(id !== 'local' && { catalogId: catalog }), ...(change && { namespace: VIEW }), question: text, spec, descriptions: false }, token));
     if (mine !== step) return;
     if (!r.previewId) { show('idle', r.error); if (r.error?.startsWith('Model list changed')) void refreshModels(); return; }
     notice.textContent = r.historyDropped ? AI_RESTARTED : '';
@@ -309,7 +308,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     previewId = r.previewId;
     const to = `To: ${chosen}, ${id === 'local' ? 'on this computer' : `${AI_HOSTED[id]} (external service)`}`;
     asking = { r, ...(followUp && { advice: last }) };
-    if (r.direct) return send();
+    const plainLocal = r.firstLocal && !handed && !(starter && text.startsWith(starter));
+    if (r.direct || id === 'local' && (r.approved || plainLocal) && !pending.retry) return send();
     renderCard(r, to);
     show('review', r.warning);
     pending.node.scrollIntoView({ block: 'start' });
@@ -382,15 +382,13 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const source = `AI-generated, unverified · ${provider.selectedOptions[0].textContent} · ${chosen}`;
     const response = call(() => api.ai.send(sentDoc.id, id)); // consume the gesture before disabling the confirmation button
     // Main can still require confirmation or refuse the request before transmission.
-    show('busy', asking.r.exception ? 'Waiting for your approval. Nothing has been sent.' : waiting);
+    show('busy', asking.r.exception || cloud() && !asking.r.direct ? 'Waiting for your approval. Nothing has been sent.' : waiting);
     question.focus();
     let r = await response;
     if ((typeof r.answer === 'string' || r.proposalId) && current() && cloud()) lastModel.set(provider.value, chosen);
     if (stream !== active || !current()) return;
-    if (asking.r.direct && !r.error) {
-      const heldBack = asking.r.unknown && `Not sent: ${asking.r.unknown.join(', ')}. DataLabs could not confirm where some columns came from.`;
-      r = { ...r, warning: [heldBack, asking.r.warning, r.warning].filter(Boolean).join(' ') };
-    }
+    const heldBack = asking.r.unknown && `Not sent: ${asking.r.unknown.join(', ')}. DataLabs could not confirm where some columns came from.`;
+    if (asking.r.direct && !r.error) r = { ...r, warning: [heldBack, asking.r.warning, r.warning].filter(Boolean).join(' ') };
     const { partial } = active;
     stream = null;
     stop.textContent = 'Cancel';

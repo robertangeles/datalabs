@@ -1,6 +1,6 @@
 // Guide me: from a business need to a finished model, one step at a time in the Help panel. Preview launch only, like ai-ui.js.
 // It never changes the model: the user does each step, and Next reads the model to check it. Help from the assistant goes through ai-chat.js,
-// with its review, accept and undo.
+// with its preview, review, accept and undo.
 const AI_GUIDE = (() => {
   const names = list => list.slice(0, 3).map(e => e.n).join(', ') + (list.length > 3 ? ` and ${list.length - 3} more` : '');
   const numbered = e => { // Phone 1, Phone 2: a list stored as columns

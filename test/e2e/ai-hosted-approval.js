@@ -1,15 +1,15 @@
 // Real Electron with a synthetic TLS provider. No live provider calls.
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const { launch, tmp, until, trackAiPreviews } = require('../helpers');
-const { answer, createProvider, status } = require('../ai-fakes/provider');
+const { answer, status } = require('../ai-fakes/provider');
 const { createTlsProvider } = require('../ai-fakes/tls-provider');
 
 module.exports = test => {
   test('ai chat: one action sends an ordinary hosted question', async () => {
-    const ud = tmp(), hosted = await createTlsProvider('trusted'), local = await createProvider(), MODEL = 'gpt-4.1-mini';
+    const ud = tmp(), hosted = await createTlsProvider('trusted'), MODEL = 'gpt-4.1-mini';
     let app;
     try {
-      fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': local.port }));
+      fs.writeFileSync(path.join(ud, 'options.json'), '{}');
       const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', ARCHOS_AI_SINGLE_INSTALL: '0', HOME: ud } });
       app = started.app;
       const preview = await trackAiPreviews(app);
@@ -18,7 +18,7 @@ module.exports = test => {
       await app.evaluate(({ dialog, safeStorage }, { port, ca }) => {
         process.__dialogs = [];
         // Only the send dialog waits for the test; terms and setup dialogs are accepted.
-        dialog.showMessageBox = (_w, o) => o.message.startsWith('Send this request') ? new Promise(resolve => process.__dialogs.push({ o, resolve })) : { response: 1 };
+        dialog.showMessageBox = (_w, o) => o.message.startsWith('Send this request') ? new Promise(resolve => process.__dialogs.push(resolve)) : { response: 1 };
         Object.assign(safeStorage, {
           isAsyncEncryptionAvailable: async () => true, getSelectedStorageBackend: () => 'gnome_libsecret',
           encryptStringAsync: async t => Buffer.from(t), decryptStringAsync: async b => ({ result: String(b) }),
@@ -31,9 +31,7 @@ module.exports = test => {
           return [{ address: '93.184.216.34', family: 4 }];
         };
         https.request = o => {
-          if (!['api.openai.com', 'openrouter.ai'].includes(o.hostname)) throw new Error('Unexpected hosted destination');
-          process.__destinations ??= [];
-          process.__destinations.push(o.hostname);
+          if (o.hostname !== (o.path.startsWith('/api/v1/') ? 'openrouter.ai' : 'api.openai.com')) throw new Error('Unexpected hosted destination');
           return request({ ...o, lookup: undefined, hostname: '127.0.0.1', servername: 'localhost', port, ca });
         };
       }, { port: hosted.port, ca: String(hosted.ca) });
@@ -41,7 +39,6 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => api.ai.enable()), { ok: true });
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('openai')), { ok: true });
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('openrouter')), { ok: true });
-      assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
       assert.deepEqual(await page.evaluate(k => api.ai.setKey('openai', k), 'k'.repeat(16)), { ok: true });
       hosted.script(status(401), status(200, { data: [{ id: 'text-embedding-3-small' }] }),
         status(200, { data: [MODEL, 'gpt-4o', 'gpt-5.4-mini', 'gpt-4o-realtime-preview'].map(id => ({ id })) }));
@@ -99,31 +96,24 @@ module.exports = test => {
       assert.equal(await question.inputValue(), `${sentence}\n`);
       await question.evaluate(el => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
       await send.evaluate(el => el.click());
-      assert.equal(await page.evaluate(() => api.ai.beginSend()), undefined);
+      assert.equal(await page.evaluate(() => api.ai.beginSend(curDoc.id, JSON.stringify([curDoc.id, VIEW, editorRevision, snap()]))), undefined);
       assert.equal(hosted.count, 0);
-      const empty = await openai('Synthetic blank answer.', () => question.press('Enter'));
-      assert.match(empty, /Which tables are in the model/);
+      assert.match(await openai('Synthetic blank answer.', () => question.press('Enter')), /Which tables are in the model/);
 
       const names = ['Address', 'Customer', 'Ledger', 'Order Line', 'Sales Order'];
-      await page.evaluate(names => {
-        for (const [i, n] of names.entries()) M.e.push({ id: `t${i}`, n, x: i * 200, y: 40, a: [] });
-        commit();
-      }, names);
+      await page.evaluate(names => { names.forEach((n, i) => M.e.push({ id: `t${i}`, n, x: i * 200, y: 40, a: [] })); commit(); }, names);
       await question.fill(sentence);
-      const populated = await openai('Five synthetic tables.', async () => {
-        await page.keyboard.down('Enter'); await page.keyboard.down('Enter'); await page.keyboard.up('Enter');
-      });
+      const populated = await openai('Five synthetic tables.', async () => { await page.keyboard.down('Enter'); await page.keyboard.press('Enter'); });
       for (const name of names) assert.ok(populated.includes(name), name);
       await question.fill('Which has the shortest name?');
       assert.match(await openai('Synthetic follow-up.', () => send.dblclick()), /Five synthetic tables/);
       assert.equal(await chat.locator('#ai-chat-line').innerText(), `${MODEL} · External · OpenAI`);
-      const last = await preview();
-      const scripted = await page.evaluate(async ({ request }) => {
+      const [draft, refused] = await page.evaluate(async ({ request }) => {
         const draft = await api.ai.preview(request);
-        return [draft, await api.ai.send(request.docId, draft.previewId), await api.ai.send(request.docId, draft.previewId, 'direct')];
-      }, last);
-      assert.ok(scripted[0].previewId && !scripted[0].direct);
-      for (const result of scripted.slice(1)) assert.equal(result.error, 'Not sent. Use Send in the Assistant.');
+        return [draft, await api.ai.send(request.docId, draft.previewId, 'direct')];
+      }, await preview());
+      assert.ok(draft.previewId && !draft.direct);
+      assert.equal(refused.error, 'Not sent. Use Send in the Assistant.');
       assert.equal(hosted.count, 3);
       assert.deepEqual(await page.evaluate(() => api.ai.exclusions(curDoc.id, 't0')), { ids: ['t0'] });
       await question.fill('Tell me about Address'); await question.press('Enter');
@@ -131,19 +121,13 @@ module.exports = test => {
       assert.equal(await question.inputValue(), 'Tell me about Address');
       assert.equal(hosted.count, 3);
 
-      await provider.selectOption('local');
-      await chat.getByLabel('Model name').fill('synthetic-local');
-      await question.fill(sentence);
-      assert.doesNotMatch(await checkSend(local, 'synthetic-local', '/v1/chat/completions', 'Synthetic local answer.', () => send.click()), /Address|Five synthetic tables/);
-      assert.equal(hosted.count, 3);
       const routedModel = 'synthetic/route';
       assert.deepEqual(await page.evaluate(() => api.ai.setKey('openrouter', 'r'.repeat(16))), { ok: true });
       hosted.script(status(200, { data: [{ id: routedModel, architecture: { input_modalities: ['text'], output_modalities: ['text'] } }] }));
       await provider.selectOption('openrouter');
       await model.selectOption(routedModel);
       await question.fill(sentence);
-      await checkSend(hosted, routedModel, '/api/v1/chat/completions', 'Synthetic routed answer.', () => question.press('Enter'));
-      assert.equal(await app.evaluate(() => process.__destinations.at(-1)), 'openrouter.ai');
+      assert.doesNotMatch(await checkSend(hosted, routedModel, '/api/v1/chat/completions', 'Synthetic routed answer.', () => question.press('Enter')), /Address|Five synthetic tables/);
 
       const beforeCatalog = hosted.count;
       hosted.script(status(200, { data: [{ id: 'gpt-stale' }] })); hosted.pause();
@@ -155,7 +139,7 @@ module.exports = test => {
       assert.equal(await model.inputValue(), '');
       assert.equal(await chat.getByRole('button', { name: 'Send', exact: true }).isDisabled(), true);
     } finally {
-      try { await app?.close(); } finally { await Promise.all([hosted.close(), local.close()]); }
+      try { await app?.close(); } finally { await hosted.close(); }
     }
   });
 };

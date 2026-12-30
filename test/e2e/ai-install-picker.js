@@ -142,27 +142,25 @@ module.exports = test => {
       const picker = chat.getByLabel('Provider');
       assert.equal(await picker.inputValue(), provider);
       const card = chat.getByRole('heading', { name: 'Check before sending' });
-      const review = async text => { await question.fill(text); await question.press('Enter'); await card.waitFor(); return (await capture()).result.body; };
       await model.selectOption('fixture/model');
       await app.evaluate(({ dialog }) => {
         globalThis.fixtureConfirmations = [];
-        dialog.showMessageBox = async (_win, { message }) => ({ response: globalThis.fixtureConfirmations.push(message) === 1 ? 0 : 1 });
+        dialog.showMessageBox = async (_win, { message }) => { globalThis.fixtureConfirmations.push(message); return { response: 1 }; };
       });
-      await review('Describe the schema'); assert.equal(requests.length, 0);
-      await question.press('Enter'); assert.equal(requests.length, 0);
-      await button(chat, 'Send').click(); await chat.getByText('Not sent. Nothing left this computer.').waitFor();
       assert.equal(requests.length, 0);
-      const body = await review('Describe the schema');
-      await button(chat, 'Send').click(); await chat.getByText('Synthetic answer from OpenRouter.').waitFor();
+      await question.fill('Describe the schema'); await question.press('Enter');
+      await chat.getByText('Synthetic answer from OpenRouter.').waitFor();
+      assert.equal(await card.count(), 0);
+      const body = (await capture()).result.body;
       assert.deepEqual(requests, [{ id: provider, path: '/api/v1/chat/completions', body, host: 'openrouter.ai', correctKey: true }]);
-      assert.deepEqual(await app.evaluate(() => globalThis.fixtureConfirmations.map(s => s.split('\n')[0])), ['Send this request to openrouter.ai?', 'Send this request to openrouter.ai?']);
       refused = true;
-      await model.selectOption('fixture/other-model'); // A new destination scope needs another check card.
-      const refusedBody = await review('What is a primary key?'); await button(chat, 'Send').click();
+      await model.selectOption('fixture/other-model');
+      await question.fill('What is a primary key?'); await button(chat, 'Send').click();
       await chat.getByText(/provider refused the API key/).waitFor(); assert.equal(requests.length, 2);
       assert.ok(!(await chat.innerText()).includes(brokerKey));
       assert.equal(await question.inputValue(), 'What is a primary key?');
-      assert.equal(requests[1].body, refusedBody);
+      assert.equal(requests[1].body, (await capture()).result.body);
+      assert.deepEqual(await app.evaluate(() => globalThis.fixtureConfirmations), []);
       assert.deepEqual(await picker.locator('option:not([value=""])').evaluateAll(nodes => nodes.map(node => node.value)), [provider]);
       for (const id of Object.keys(retiredTerms())) assert.deepEqual(
         await page.evaluate(id => api.ai.acceptTerms(id), id), { error: 'This provider is not available.' });
