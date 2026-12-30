@@ -19,6 +19,11 @@ test('labels, F10 local wording and data scope match the code; no Cloud probe or
   assert.doesNotMatch(all, /sk-[A-Za-z0-9]{8}|AIza[\w-]{10}/);
 });
 
+test('chat Help promises no excluded-table sharing: chat has no control for it', () => {
+  for (const f of ['ai-chat.js', 'ai-ui.js', 'ai-guide.js']) assert.doesNotMatch(src(f), /shareOnce|ai\.exclusions/, f);
+  assert.doesNotMatch(all, /one-time sharing|share[^.]*excluded table/i);
+});
+
 test('every related link resolves', () => {
   const ids = AI_HELP.map(a => a.id);
   assert.equal(new Set(ids).size, ids.length);
