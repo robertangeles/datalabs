@@ -103,7 +103,7 @@ module.exports = test => {
       assert.strictEqual(await question.inputValue(), draft);
       await dlg.getByLabel('Model name').fill('synthetic-model');
       const card = dlg.getByRole('heading', { name: 'Check before sending' });
-      await press('Send'); await card.waitFor();
+      await require('./support/preview-local')(page);
       const { request, result: { body: shown } } = await capture();
       assert.equal(request.mode, 'ask');
       assert.match(shown, /Find the entities.*We sell books to customers\./);

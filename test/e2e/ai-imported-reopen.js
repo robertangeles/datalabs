@@ -41,7 +41,8 @@ COMMENT ON COLUMN orchard.tree_id IS '${imported}';`);
       };
       const preview = async expectedDescription => {
         await capture(expectedDescription ? { descriptions: true } : {});
-        await button('Send').click(); await card.waitFor();
+        if (expectedDescription) { await button('Send').click(); await card.waitFor(); }
+        else await require('./support/preview-local')(page);
         const body = (await capture()).result.body;
         assert.equal(body.includes(typed), !!expectedDescription, 'typed description must follow consent');
         assert.ok(!body.includes(imported), 'imported description must stay local');
@@ -49,7 +50,7 @@ COMMENT ON COLUMN orchard.tree_id IS '${imported}';`);
         const catalog = JSON.parse(user.match(/<untrusted_data>\n([\s\S]+?)\n<\/untrusted_data>/)[1]);
         assert.deepEqual(catalog.e.map(e => [e.id, e.n, e.d, e.a.map(a => [a.id, a.n, a.pk, a.d])]),
           [['E1', 'orchard', expectedDescription, [['E1.1', 'tree_id', true, undefined]]]]);
-        await button('Cancel').click(); await card.waitFor({ state: 'hidden' });
+        if (expectedDescription) { await button('Cancel').click(); await card.waitFor({ state: 'hidden' }); }
         return body;
       };
       await openChat();

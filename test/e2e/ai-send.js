@@ -27,7 +27,11 @@ async function start(fake, { provider = 'local', before } = {}) {
   const docId = await page.evaluate(() => curDoc.id);
   return { app, page, log, docId,
     preview: extra => page.evaluate(r => api.ai.preview(r), { docId, model: model(), provider, modelName: 'synthetic-model', mode: 'ask', question: 'First question', ...extra }),
-    send: (p, id = docId) => page.evaluate(([d, v]) => api.ai.send(d, v), [id, p.previewId]),
+    // Main-handler tests supply a reviewed intent; renderer calls must not be able to do so.
+    send: (p, id = docId) => provider === 'local' ? app.evaluate(({ ipcMain, BrowserWindow }, [docId, previewId]) => {
+      const sender = BrowserWindow.getAllWindows()[0].webContents;
+      return ipcMain._invokeHandlers.get('ai:send')({ sender, senderFrame: sender.mainFrame }, { docId, previewId, intent: 'reviewed' });
+    }, [id, p.previewId]) : page.evaluate(([d, v]) => api.ai.send(d, v), [id, p.previewId]),
     acknowledge: p => page.evaluate(([d, v]) => api.ai.acknowledge(d, v), [docId, p.previewId]),
     rows: () => fs.readFileSync(log, 'utf8').trim().split('\n').map(x => JSON.parse(x)) };
 }
@@ -65,19 +69,16 @@ module.exports = test => {
       };
       const card = chat.getByRole('heading', { name: 'Check before sending' });
       const preview = await trackAiPreviews(s.app);
-      // Approved scope needs one press; other sends wait for the review card.
-      const send = async (question, reply, approved) => {
+      const send = async (question, reply) => {
         const index = fake.count;
         await chat.getByLabel('Question').fill(question);
         await click('Send');
-        if (!approved) await card.waitFor();
-        if (approved) await chat.getByText(reply, { exact: true }).waitFor();
+        if (reply) await chat.getByText(reply, { exact: true }).waitFor();
+        else await chat.getByRole('button', { name: 'Stop' }).waitFor();
         const { result: { body } } = await preview();
-        if (!approved) await click('Send');
         if (reply) {
-          if (!approved) await chat.getByText(reply, { exact: true }).waitFor();
           assert.equal(fake.count, index + 1);
-          if (approved) assert.equal(await card.count(), 0);
+          assert.equal(await card.count(), 0);
           assert.deepStrictEqual(fake.requests[index].body, Buffer.from(body));
         }
         assert.ok(body.includes(question));
@@ -114,7 +115,7 @@ module.exports = test => {
       finish(); // Release A's final bytes with B active.
       await chat.getByText(`You: ${maple}`, { exact: true }).waitFor();
       await chat.getByText(reply, { exact: true }).waitFor();
-      const b = await send('List Maple keys.', 'Maple keys.', true);
+      const b = await send('List Maple keys.', 'Maple keys.');
       assert.doesNotMatch(b, /Orchid|GardenId|A_Table_/);
       assert.deepStrictEqual(JSON.parse(b).messages.slice(1, -1), [
         { role: 'user', content: maple }, { role: 'assistant', content: reply },
@@ -124,7 +125,7 @@ module.exports = test => {
       await open('A');
       if (stream) await chat.getByText('Orchid prefix', { exact: true }).waitFor();
       assert.doesNotMatch(await chat.innerText(), forbidden);
-      const a = await send('List Cedar keys.', 'Cedar keys.', true);
+      const a = await send('List Cedar keys.', 'Cedar keys.');
       assert.doesNotMatch(a, /Orchid|GardenId|Maple|B_Table_/);
       assert.deepStrictEqual(JSON.parse(a).messages.map(m => m.role), ['system', 'user']);
       assert.doesNotMatch(await chat.innerText(), forbidden);
@@ -150,12 +151,8 @@ module.exports = test => {
         if (i === 2) await page.evaluate(() => api.ai.exclusions(curDoc.id, 't1'));
         await chat.getByLabel('Question').fill(questions[i]);
         await click('Send');
-        const approved = i === 3; // B's destination and content were already sent: one press sends
-        if (approved) {
-          await chat.getByText(replies[i], { exact: true }).waitFor();
-          assert.equal(await card.count(), 0);
-          assert.equal(fake.count, i + 1);
-        } else await card.waitFor();
+        await chat.getByText(replies[i], { exact: true }).waitFor();
+        assert.equal(await card.count(), 0);
         const preview = (await trackPreview()).result.body;
         assert.ok(preview.includes(questions[i]) && preview.includes(`${doc}_Table_t2`));
         if (i < 2) assert.ok(preview.includes(`${doc}_Table_t1`));
@@ -169,10 +166,6 @@ module.exports = test => {
           assert.deepStrictEqual(JSON.parse(preview).messages.slice(1, -1), [
             { role: 'user', content: questions[1] }, { role: 'assistant', content: replies[1] },
           ]);
-        }
-        if (!approved) {
-          assert.equal(fake.count, i);
-          await click('Send'); await chat.getByText(replies[i], { exact: true }).waitFor();
         }
         assert.equal(fake.count, i + 1);
         assert.deepStrictEqual(fake.requests[i].body, Buffer.from(preview));
@@ -197,7 +190,9 @@ module.exports = test => {
         await chat.getByLabel('Model name').fill('synthetic-model');
         await chat.getByLabel('Question').fill(`List the tables for turn ${i + 1}.`);
         await trackPreview(i === 0 ? { shareOnce: 't1' } : {});
-        await click('Send'); await card.waitFor();
+        await click('Send');
+        if (!i) await card.waitFor();
+        else await chat.getByText(replies[i], { exact: true }).waitFor();
         const preview = (await trackPreview()).result.body;
         assert.ok(preview.includes(`${doc}_Table_t2`));
         assert.doesNotMatch(preview, /B_Table_t1|B_col_t1/);
@@ -209,8 +204,10 @@ module.exports = test => {
           assert.doesNotMatch(preview, /A_Table_t1|A_col_t1/);
           assert.equal(await mark.isVisible(), false);
         }
-        assert.equal(fake.count, i);
-        await click('Send'); await chat.getByText(replies[i], { exact: true }).waitFor();
+        if (!i) {
+          assert.equal(fake.count, 0);
+          await click('Send'); await chat.getByText(replies[i], { exact: true }).waitFor();
+        }
         assert.equal(fake.count, i + 1);
         assert.deepStrictEqual(fake.requests[i].body, Buffer.from(preview));
         await click('Collapse');
@@ -292,12 +289,11 @@ module.exports = test => {
       assert.deepEqual(s.rows().filter(r => r.event === 'send').map(r => r.n_overridden), [1]);
       assert.deepEqual(saved(), before, 'send does not persist the override');
       await preview({});
-      await ask.fill('List the second set of tables.'); await click('Send'); await card.waitFor();
+      await ask.fill('List the second set of tables.'); await click('Send'); await chat.getByText('ok', { exact: true }).waitFor();
       const second = (await preview()).result.body;
       assert.doesNotMatch(second, /Table_t[123]|col_t[123]|first set|First synthetic reply/);
       assert.deepEqual(JSON.parse(second).messages.map(m => m.role), ['system', 'user']);
       assert.equal(await chat.getByText('First synthetic reply: Table_t1', { exact: true }).count(), 0);
-      await click('Send'); await chat.getByText('ok', { exact: true }).waitFor();
       await chat.getByRole('status').filter({ hasText: 'Conversation restarted: what may be sent changed.' }).waitFor();
       assert.deepEqual(fake.requests.map(r => r.body), [Buffer.from(first), Buffer.from(second)]);
       assert.deepEqual(s.rows().filter(r => r.event === 'send').map(r => r.n_overridden), [1, 0]);
@@ -376,6 +372,7 @@ module.exports = test => {
     for (const docId of ['nope', '__proto__', null, 7]) assert.deepStrictEqual(await s.preview({ docId }), refused);
     assert.deepStrictEqual(await s.page.evaluate(() => api.ai.preview()), refused);
     const p = await s.preview();
+    assert.match((await s.page.evaluate(([d, v]) => api.ai.send(d, v), [s.docId, p.previewId])).error, /Use Send/);
     assert.deepStrictEqual(await s.send(p, 'nope'), refused);
     assert.ok((await s.preview({ question: '' })).error, 'an empty question');
     assert.strictEqual(fake.connections.length, 0);

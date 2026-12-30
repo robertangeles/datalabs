@@ -45,7 +45,6 @@ module.exports = test => {
           await chat.getByLabel('Question').fill('Describe Orders');
           const sent = fake.count;
           await press('Send');
-          if (!sent) await press('Send'); // the second question goes on one press
           const paragraph = turn.locator('p');
           await paragraph.waitFor();
           assert.equal(await paragraph.textContent(), text);

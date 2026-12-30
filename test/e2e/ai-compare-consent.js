@@ -77,7 +77,7 @@ module.exports = test => {
       };
       const audit = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
       let sends = 0;
-      const ask = async (optIn, question, reply, outcome = chat.getByText(reply, { exact: true }), table = orchard, card = true) => {
+      const ask = async (optIn, question, reply, outcome = chat.getByText(reply, { exact: true }), table = orchard, card = optIn) => {
         await capture(optIn ? { descriptions: true } : {});
         await chat.getByLabel('Question').fill(question);
         fake.script(answer(reply));
@@ -145,7 +145,7 @@ module.exports = test => {
       console.log('DR-15 A revoked: exact wire excludes both typed descriptions and earlier turns; restart visible; audit: switch_off');
       await button('Close').click();
       await switchChat(other);
-      const otherFollowUp = await ask(true, 'What are the meadow keys?', 'Meadow keys reply.', undefined, meadow, false); // B's approved scope is unchanged: one press
+      const otherFollowUp = await ask(true, 'What are the meadow keys?', 'Meadow keys reply.', undefined, meadow); // Explicit description sharing still reviews the request.
       assert.deepEqual(JSON.parse(otherFollowUp).messages.map(m => m.role), ['system', 'user', 'assistant', 'user']);
       for (const marker of otherFirst) assert.ok(otherFollowUp.includes(marker), `B follow-up lost ${marker}`);
       for (const marker of [orchard.n, allowed, ...first, ...second]) assert.ok(!otherFollowUp.includes(marker), `B follow-up sent A marker: ${marker}`);

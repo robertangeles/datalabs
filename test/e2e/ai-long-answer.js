@@ -42,8 +42,7 @@ module.exports = test => {
       const chat = page.getByRole('dialog', { name: 'AI Assistant' });
       const question = chat.getByRole('textbox', { name: 'Question' });
       const button = name => chat.getByRole('button', { name, exact: true });
-      // The first send of a document shows the card; later ones in the same scope go on one press.
-      const send = async () => { await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor(); await button('Send').click(); };
+      const send = () => button('Send').click();
       const open = async name => {
         if (name) await page.locator('#doctabs [role=tab]').filter({ hasText: `${name}.erm` }).locator('.dtl').click();
         await page.keyboard.press('F1'); await page.click('#ai-ask');
@@ -67,7 +66,7 @@ module.exports = test => {
       await chat.getByText('Type a question first.', { exact: true }).waitFor();
       assert.equal(fake.count, switchDocs ? 1 : 0, 'an empty composer must not send');
       await question.fill(ask);
-      if (switchDocs) await send(); else await button('Send').click();
+      await send();
 
       const marker = chat.getByText(end, { exact: true });
       await marker.waitFor();

@@ -50,7 +50,7 @@ module.exports = test => {
       const closeChat = async () => { await press('Collapse'); await chat.waitFor({ state: 'hidden' }); };
       const send = async question => {
         await chat.getByLabel('Question').fill(question);
-        await press('Send'); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor(); await press('Send');
+        await press('Send');
       };
       const conversation = () => chat.locator('p').filter({ hasText: /^You: / }).or(chat.locator('article.ai-answer')).allTextContents();
       await openChat(); await send(bQuestion);
@@ -62,6 +62,9 @@ module.exports = test => {
       await closeChat();
 
       await switchTo(0); await openChat(); await send(aQuestion);
+      await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+      assert.equal(fake.count, 1, 'only Products sent before confirming the Orders edit');
+      await press('Send');
       await review.waitFor();
       assert.match(await review.innerText(), /FixtureOrders.*FixtureSales/s);
       await review.getByRole('button', { name: 'Reject', exact: true }).click();

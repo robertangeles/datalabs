@@ -51,7 +51,7 @@ module.exports = test => {
       const unchanged = async file => assert.deepEqual(await state(), before.get(file), `${path.basename(file)} model and undo unchanged`);
       const preview = async (text, count) => {
         await question.fill(text);
-        await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+        await require('./support/preview-local')(page);
         const wire = (await capture()).result.body;
         assert.ok(wire.includes(text));
         assert.equal(fake.count, count, 'Preview alone must not send');

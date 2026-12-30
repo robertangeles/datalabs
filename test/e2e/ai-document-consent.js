@@ -39,14 +39,16 @@ module.exports = test => {
         await capture(descriptions ? { descriptions: true } : {});
         await chat.getByLabel('Model name').fill('synthetic-model');
         await chat.getByLabel('Question').fill('Describe this model.');
-        await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+        if (descriptions) { await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor(); }
+        else await require('./support/preview-local')(page);
         const body = (await capture()).result.body;
         assert.ok(body.includes(doc.name));
         for (const model of [built, imported]) {
           assert.equal(body.includes(model.d), model === doc && descriptions, model.d);
         }
         console.log(`${doc.name}: descriptions ${descriptions}; own description ${body.includes(doc.d)}, other absent`);
-        await button('Cancel').click(); await button('Collapse').click();
+        if (descriptions) { await button('Cancel').click(); }
+        await button('Collapse').click();
       };
       await preview(imported, false);
       await switchTab(); await preview(built, true);

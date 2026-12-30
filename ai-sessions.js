@@ -112,7 +112,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
 
   return {
     // Only these fields are read. In particular overrideIds and excludeLaw are never taken from the request.
-    async preview(docId, { personality = '', model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed, descriptions: share, shareOnce, readLive, catalogValid, spec, composer }) {
+    async preview(docId, { personality = '', model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed, descriptions: share, shareOnce, readLive, catalogValid, spec, retry, composer }) {
       const s = session(docId);
       if (s.inflight) return { error: 'busy' };
       s.pending = s.proposal = s.unacknowledged = null;
@@ -179,8 +179,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
           ...(proposing && { modelHash: hash(model), numbered, job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question, firstSpec: spec?.thread.length === 0, alternatives, latestAdvice: advice?.answerText, clarifiedAdvice: design?.answerText, earlierQuestion: design?.question ?? advice?.question } }) };
         // One-step send: only the destination and the model objects the user last sent, never more.
         const approval = JSON.stringify([provider, modelName, localEndpoint ?? '', share === true, [...excludedIds ?? []].sort(), personality, spec && hash([spec.id, spec.text])]);
-        const direct = !!composer && provider !== 'local' && !scope && !shareOnce && share !== true;
-        Object.assign(s.pending, { approval, proposing, disclosures, blank: emptyCatalog, direct });
+        const pending = Object.assign(s.pending, { approval, proposing, disclosures, blank: emptyCatalog });
         if (request.proposalEnvelope) s.pending.job.proposalEnvelope = true;
         if (spec && proposing) {
           for (const text of [...spec.thread.map(t => t?.user), question]) {
@@ -197,6 +196,10 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
           && (!s.approved.blank || emptyCatalog)
           && (!proposing || s.approved.proposing || (provider === 'local' && counts.n_sent > 0 && !share && !personality))
           && sentIds.isSubsetOf(s.approved.ids) && disclosures.isSubsetOf(s.approved.disclosures);
+        const ordinary = !scope && !spec && (provider !== 'local' || mode === 'ask');
+        const direct = !!composer && !shareOnce && share !== true &&
+          (ordinary || provider === 'local' && !!approved && !retry);
+        pending.direct = direct;
         return { previewId, direct, approved, firstLocal, modelOmitted, objects: counts.n_sent, body, bytes, ...(personality && { personality }), estimatedTokens, unclassified: unclassified.entities.map(e => e.name), ...(shareOnce && { exception }), ...(localEndpoint && { localEndpoint }), ...(unknown.length && { unknown }), ...(share === true && { descriptions }), ...(!spec && s.dropped && { historyDropped: s.dropped }), ...(warning && { warning }) };
       } catch (e) { return { error: SHOWN.has(e?.code) ? e.message : 'The request could not be prepared.' }; }
     },
@@ -205,7 +208,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
       if (s?.inflight) return { error: 'busy' };
       const turn = s?.pending;
       if (!turn || turn.previewId !== previewId || intent && (intent === 'direct') !== turn.direct) return { error: 'Not sent. Send it again.' };
-      if (turn.provider !== 'local' && intent === null) return { error: 'Not sent. Use Send in the Assistant.' };
+      if (intent === null) return { error: 'Not sent. Use Send in the Assistant.' };
       s.pending = null;
       const flight = s.inflight = new AbortController();
       try {
@@ -216,7 +219,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // cancelled, closed or turned off while asking
         s.approved = { key: turn.approval, blank: turn.provider === 'local' && turn.blank && !turn.proposing, ids: turn.sentIds, disclosures: turn.disclosures, proposing: turn.proposing || (s.approved?.key === turn.approval && s.approved.proposing) };
         const reply = await admission.send(docId, previewId, flight.signal, turn.provider === 'local' && !turn.job ? progress : undefined,
-          turn.provider !== 'local' && turn.expectedState && (async () => turn.expectedState === await editorState?.()));
+          turn.expectedState && (async () => turn.expectedState === await editorState?.()));
         const stale = !flight.signal.aborted && typeof reply.answer === 'string' && editorState && (before === null || before !== await editorState());
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // a late answer is not shown or remembered
         if (stale) {

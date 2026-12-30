@@ -40,8 +40,6 @@ module.exports = test => {
       for (const [i, doc] of docs.entries()) {
         await open(doc);
         await chat.getByLabel('Question').fill(doc.question);
-        await button('Send').click();
-        await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
         fake.pause();
         await button('Send').click();
         for (let n = 0; n < 160 && !fake.requests[i]?.body; n++) await page.waitForTimeout(50);

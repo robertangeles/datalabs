@@ -69,12 +69,11 @@ module.exports = test => {
           finish();
           const next = 'Which tables have foreign keys?', fresh = 'Fresh reply only.';
           await chat.getByLabel('Question').fill(next);
-          await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+          fake.script(answer(fresh));
+          await button('Send').click(); await answers.filter({ hasText: fresh }).waitFor();
           const bytes = (await capture()).result.body;
           assert.deepEqual(JSON.parse(bytes).messages.map(m => m.role), ['system', 'user']);
           assert.ok(!bytes.includes(question) && !bytes.includes(first));
-          fake.script(answer(fresh));
-          await button('Send').click(); await answers.filter({ hasText: fresh }).waitFor();
           assert.deepEqual(fake.requests[1].body, Buffer.from(bytes));
           assert.doesNotMatch(await chat.innerText(), /Orchid|GardenId/);
           const nextReply = answers.filter({ hasText: fresh });
@@ -143,10 +142,9 @@ module.exports = test => {
           assert.ok(await chat.getByLabel('Question').evaluate(e => e === document.activeElement));
           if (action === 'truncate') assert.equal(await chat.locator(':scope > [role=status]').textContent(),
             'The reply was cut off. This partial reply won’t be sent as history.');
-          await button('Try again').click();
           assert.equal(fake.count, 1);
           fake.script(answer('Fresh reply only.'));
-          await button('Send').click();
+          await button('Try again').click();
           await answers.getByText('Fresh reply only.').waitFor();
           assert.equal(fake.count, 2);
           assert.deepEqual(fake.requests[1].body, fake.requests[0].body);

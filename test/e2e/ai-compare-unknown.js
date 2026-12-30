@@ -44,7 +44,7 @@ module.exports = test => {
         assert.equal(await chat.getByLabel('Send table and column descriptions typed in DataLabs').count(), 0);
         await chat.getByLabel('Model name').fill('synthetic-model');
         await chat.getByLabel('Question').fill('List the tables in this model.');
-        await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+        await require('./support/preview-local')(page);
         assert.equal(fake.connections.length, 0, 'preview opens no provider connection');
         return (await capture()).result.body;
       };
@@ -52,7 +52,7 @@ module.exports = test => {
       const shared = [modelName, 'ZZ_Harbor_ZZ', 'ZZ_Dock_ZZ', 'ZZ_Relation_ZZ'];
       const before = markerSet(await previewRequest());
       assert.deepEqual(before, [...shared, retired].sort(), 'default preview before Compare');
-      await button('Cancel').click(); await button('Collapse').click();
+      await button('Collapse').click();
 
       await command('compare'); await page.check('#cw-body input[value=file]');
       await stub(app, 'showOpenDialog', { canceled: false, filePaths: [source] });

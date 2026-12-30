@@ -73,10 +73,8 @@ module.exports = test => {
         await capture(optIn ? { descriptions: true } : {});
         fake.script(answer(reply));
         await chat.getByLabel('Question').fill(question);
-        // The first turn and the turn that switches descriptions on are checked first; the other two go on one press.
-        const card = sends % 2 === 0;
         await button('Send').click();
-        if (card) {
+        if (optIn) {
           await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
           assert.equal(fake.count, sends, 'the card has not sent');
           await button('Send').click();

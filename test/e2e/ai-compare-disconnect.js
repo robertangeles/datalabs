@@ -49,7 +49,7 @@ module.exports = test => {
       const prefix = response.kind === 'drop' ? 'disconnect' : 'content-type';
       const shot = async name => { if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, `e8-${prefix}-${name}.png`) }); };
       await chat.getByLabel('Model name').fill('synthetic-model'); await question.fill(prompt);
-      await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+      await require('./support/preview-local')(page);
       const reviewed = (await capture()).result.body;
       assert.ok(reviewed.includes(copied.n), 'preview includes the Compare copy');
       assert.equal(fake.connections.length, 0, 'preview did not connect');

@@ -45,7 +45,7 @@ module.exports = test => {
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       await chat.getByLabel('Model name').fill('synthetic-model');
       await chat.getByLabel('Question').fill('Describe the compared model');
-      await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+      await require('./support/preview-local')(page);
       const preview = (await capture()).result.body;
       assert.ok(preview.includes(copied.n), 'preview includes the Compare copy');
       assert.equal(fake.count, 0, 'preview does not transmit');

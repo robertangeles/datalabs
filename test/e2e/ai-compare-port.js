@@ -43,6 +43,7 @@ module.exports = test => {
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       await chat.getByLabel('Model name').fill('synthetic-model');
       await chat.getByLabel('Question').fill('Describe the compared model');
+      await capture({ descriptions: true }); // Exercise the remaining disclosure review.
       const preview = async port => {
         await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
         const { result } = await capture();

@@ -71,7 +71,8 @@ module.exports = test => {
       await chat.getByLabel('Question').fill('Describe the inventory schema.');
       async function preview(on) {
         await capture(on ? { descriptions: true } : {});
-        await button('Send').click(); await card.waitFor();
+        if (on) { await button('Send').click(); await card.waitFor(); }
+        else await require('./support/preview-local')(page);
         const wire = (await capture()).result.body;
         const user = JSON.parse(wire).messages.find(m => m.role === 'user').content;
         for (const token of [...markers, 'ExternalRoot', 'ExternalType']) {
@@ -79,7 +80,7 @@ module.exports = test => {
         }
         const catalog = JSON.parse(user.match(/<untrusted_data>\n([\s\S]+?)\n<\/untrusted_data>/)[1]);
         assert.deepEqual(catalog.e.map(({ id, n, a }) => [id, n, a.map(c => [c.id, c.n, c.pk])]), [['E1', 'Stock', [['E1.1', 'Sku', true]]]]);
-        await button('Cancel').click(); await card.waitFor({ state: 'hidden' });
+        if (on) { await button('Cancel').click(); await card.waitFor({ state: 'hidden' }); }
         console.log(`Descriptions ${on ? 'on' : 'off'}: ${Buffer.byteLength(wire)} bytes; 0/${markers.length} XSD markers; control table, column and PK retained.`);
         return wire;
       }

@@ -43,19 +43,6 @@ module.exports = test => {
         assert.equal(fake.count, count, 'requests at loopback provider');
         assert.equal(fake.connections.length, count, 'connections to loopback provider');
       };
-      const send = async ({ chat, button, card }, question, reply, count) => {
-        await card.waitFor();
-        const exact = (await capture()).result.body;
-        assert.ok(exact.includes(question));
-        expectTraffic(count - 1);
-        fake.script(answer(reply));
-        await button('Send').click();
-        await chat.getByText(reply, { exact: true }).waitFor();
-        expectTraffic(count);
-        const { method, url, body } = fake.requests.at(-1);
-        assert.deepEqual([method, url, body], ['POST', '/v1/chat/completions', Buffer.from(exact)]);
-      };
-      // Within the approved scope one press sends; the exact request is read afterwards.
       const sendApproved = async ({ chat, button, card }, question, reply, count) => {
         expectTraffic(count - 1);
         fake.script(answer(reply));
@@ -85,11 +72,7 @@ module.exports = test => {
       const original = await openChat(page);
       for (const [index, question] of ['What is in this model?', 'Which entities are listed?'].entries()) {
         await original.question.fill(question);
-        if (index) await sendApproved(original, question, `Synthetic answer ${index}.`, index + 2);
-        else {
-          await original.button('Send').click();
-          await send(original, question, `Synthetic answer ${index}.`, index + 2);
-        }
+        await sendApproved(original, question, `Synthetic answer ${index}.`, index + 2);
         assert.equal((await prompts()).length, 1, 'acknowledged version does not prompt again');
         assert.deepEqual(saved(), initial);
       }
@@ -123,12 +106,15 @@ module.exports = test => {
       await updated.button('Send').click();
       expectCard(await waitForCard(2), 42);
       expectTraffic(3);
+      fake.script(answer('Synthetic answer after renewal.'));
       await confirm(1);
-      await updated.card.waitFor();
+      await updated.chat.getByText('Synthetic answer after renewal.', { exact: true }).waitFor();
       const renewed = saved();
       assert.deepEqual(renewed, { version: 42, ts: new Date(renewed.ts).toISOString() });
-      await send(updated, next, 'Synthetic answer after renewal.', 4);
-      console.log('T-20 changed: v42 card showed new training, retention, source and date; 0 new connections while pending, after Cancel, or after Accept until explicit Send; v42 saved, third Send matched preview.');
+      expectTraffic(4);
+      assert.equal(await updated.card.count(), 0);
+      assert.deepEqual(fake.requests.at(-1).body, Buffer.from((await capture()).result.body));
+      console.log('T-20: no connection pending or cancelled; renewed terms sent the exact question once.');
     } finally {
       try { await app?.close(); } finally { await fake.close(); }
     }
