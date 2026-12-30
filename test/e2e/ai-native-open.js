@@ -55,7 +55,8 @@ module.exports = test => {
       await chat.getByLabel('Question').fill('Describe the orchard inventory schema.');
       const preview = async optIn => {
         await capture(optIn ? { descriptions: true } : {});
-        await button('Send').click(); await card.waitFor();
+        if (optIn) { await button('Send').click(); await card.waitFor(); }
+        else await require('./support/preview-local')(page);
         const bytes = Buffer.from((await capture()).result.body);
         const user = JSON.parse(bytes).messages.find(m => m.role === 'user').content;
         for (const [keys, marker] of slots) {
@@ -69,7 +70,7 @@ module.exports = test => {
         assert.deepEqual(catalog.sc.map(({ p, type, mem }) => [p, type, mem]), [['E1', 'c', 'x']]);
         assert.deepEqual(catalog.views.map(({ n }) => n), ['Harvest Summary']);
         assert.deepEqual(catalog.glossary, [{ term: 'Harvest Season', abbr: 'HS' }]);
-        await button('Cancel').click(); await card.waitFor({ state: 'hidden' });
+        if (optIn) { await button('Cancel').click(); await card.waitFor({ state: 'hidden' }); }
         console.log(`Descriptions ${optIn ? 'on' : 'off'}: ${bytes.length} bytes; 0/8 markers; tables, PK/FK, relationships, subtype, view and glossary retained`);
         return bytes;
       };

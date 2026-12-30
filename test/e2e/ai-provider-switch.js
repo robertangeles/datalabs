@@ -66,8 +66,7 @@ module.exports = test => {
       const audit = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
       const preview = async question => {
         await chat.getByLabel('Question').fill(question);
-        await button(chat, 'Send').click();
-        await card.waitFor();
+        await require('./support/preview-local')(page);
         return (await capture()).result.body;
       };
       const firstQuestion = 'What does the Spring Orchard model represent?';
@@ -153,12 +152,12 @@ module.exports = test => {
         assert.deepEqual(audit().map(r => r.event), local.requests.flatMap(() => ['send', 'answer']), 'no history_dropped audit entry');
         return;
       }
-      // Another model name on the same provider needs the check card, and keeps the history.
+      // Another model name on the same provider keeps the history.
       await chat.getByLabel('Model name').fill('synthetic-alternate');
       const replay = await preview(nextQuestion);
       for (const turn of [firstQuestion, firstAnswer]) assert.ok(replay.includes(turn), `same provider retains: ${turn}`);
       assert.equal(await notice.count(), 0);
-      await button(chat, 'Cancel').click();
+      assert.equal(await card.count(), 0);
       await chat.getByLabel('Model name').fill('synthetic-model');
       await button(chat, 'Collapse').click();
 

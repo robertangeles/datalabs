@@ -38,6 +38,7 @@ module.exports = test => {
       const send = button('Send'), cancel = button('Cancel');
       const card = chat.getByRole('heading', { name: 'Check before sending' });
       await chat.getByLabel('Model name').fill('synthetic-model');
+      await previews({ descriptions: true });
       const preview = async () => {
         await chat.getByLabel('Question').fill('What tables are in the model?');
         const before = fake.connections.length;

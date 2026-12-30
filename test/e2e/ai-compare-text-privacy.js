@@ -53,7 +53,8 @@ module.exports = test => {
       await chat.getByLabel('Question').fill('List the tables and their relationships.');
       for (const descriptions of [false, true]) {
         await capture(descriptions ? { descriptions: true } : {});
-        await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+        if (descriptions) { await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor(); }
+        else await require('./support/preview-local')(page);
         const bytes = (await capture()).result.body;
         const mode = `descriptions ${descriptions ? 'on' : 'off'}`;
         for (const marker of [bn, d]) assert.ok(!bytes.includes(marker), `${mode} leaked ${marker}`);
@@ -64,7 +65,7 @@ module.exports = test => {
         assert.deepEqual(orchard.a.map(({ n, pk }) => [n, pk]), [['orchard_id', true]]);
         assert.deepEqual(data.r.map(({ p, c, vp }) => [p, c, vp]), [[harbor.id, dock.id, 'has docks']]);
         assert.equal(user.includes(typed), descriptions, 'local typed control follows the description switch');
-        await button('Cancel').click();
+        if (descriptions) { await button('Cancel').click(); }
         assert.equal(fake.count, 0);
         assert.equal(fake.connections.length, 0);
         console.log(`${mode}: 0/2 imported markers in ${Buffer.byteLength(bytes)} request bytes; table/key/relationship structure retained; typed control ${descriptions ? 'present' : 'absent'}; 0 provider connections/requests.`);

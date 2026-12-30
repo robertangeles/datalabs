@@ -37,6 +37,7 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       const preview = async expected => {
+        await capture({ descriptions: true }); // Classification warnings on disclosure review.
         await page.keyboard.press('F1'); await page.click('#ai-ask');
         await chat.getByLabel('Model name').fill('synthetic-model');
         await chat.getByLabel('Question').fill('What tables are in the model?');

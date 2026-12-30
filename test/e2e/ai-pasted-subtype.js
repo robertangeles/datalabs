@@ -54,7 +54,8 @@ module.exports = test => {
       for (const optIn of [false, true]) {
         await capture(optIn ? { descriptions: true } : {});
         assert.equal(await page.evaluate(() => curDoc.id), destination);
-        await button('Send').click(); await card.waitFor();
+        if (optIn) { await button('Send').click(); await card.waitFor(); }
+        else await require('./support/preview-local')(page);
         const bytes = Buffer.from((await capture()).result.body);
         assert.ok(!bytes.includes(definition) && !bytes.includes(note), `pasted subtype text leaked with descriptions ${optIn}`);
         const user = JSON.parse(bytes).messages.find(m => m.role === 'user').content;
@@ -66,7 +67,7 @@ module.exports = test => {
         assert.deepEqual(catalog.sc.map(({ p, type, mem }) => [p, type, mem]), [['E1', 'i', 'x']]);
         assert.equal(catalog.e[0].d, optIn ? typed : undefined);
         assert.equal(bytes.includes(typed), optIn);
-        await button('Cancel').click(); await card.waitFor({ state: 'hidden' });
+        if (optIn) { await button('Cancel').click(); await card.waitFor({ state: 'hidden' }); }
         console.log(`Descriptions ${optIn ? 'on' : 'off'}: ${bytes.length} exact request bytes; 0/2 pasted markers; both entities, PK/FK and subtype retained; typed control ${optIn ? 'present' : 'absent'}`);
       }
       assert.equal(fake.count, 0);

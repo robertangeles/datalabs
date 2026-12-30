@@ -85,7 +85,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   let guideDone, deferred, starterMode, localDefault = '', acceptedTerms = {};
 
   const notice = el('p', { role: 'status' }), said = el('p', { role: 'status' }), turns = el('div', {});
-  const provider = el('select', { id: 'ai-compose-provider', ariaLabel: 'Provider' }), model = el('input', { ariaLabel: 'Model name', placeholder: 'Model name' });
+  const provider = el('select', { id: 'ai-compose-provider', ariaLabel: 'Provider' }), model = el('input', { id: 'ai-compose-local', ariaLabel: 'Model name', placeholder: 'Model name' });
   const hosted = el('select', { id: 'ai-compose-hosted', ariaLabel: 'Model' }), search = el('input', { type: 'search', ariaLabel: 'Search models', placeholder: 'Search models' });
   const catalogStatus = el('p', { role: 'status' }), fixCatalog = button('Try again');
   const picker = el('div', { className: 'ai-model-picker' }, provider, model, search, hosted, catalogStatus, fixCatalog);
@@ -202,8 +202,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   ask.id = 'ai-compose-send'; sendIt.id = 'ai-compose-confirm';
   const submit = () => {
     if (ask.hidden || ask.disabled) return;
-    const token = cloud() ? api.ai.beginSend(doc.id, JSON.stringify([doc.id, VIEW, editorRevision, snap()])) : undefined;
-    if (token || !cloud()) return preview(token);
+    const token = api.ai.beginSend(doc.id, JSON.stringify([doc.id, VIEW, editorRevision, snap()]));
+    if (token) return preview(token);
   };
   question.onkeydown = e => {
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || !e.isTrusted) return;
@@ -292,7 +292,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     base = change ? snap() : null; // the model the proposal is made against
     const r = await call(() => api.ai.preview({ docId: doc.id, model: change ? JSON.parse(base) : aiView(M), provider: id, modelName: chosen, mode: requestMode,
-      ...(id !== 'local' && { catalogId: catalog }), ...(change && { namespace: VIEW }), question: text, spec, descriptions: false }, token));
+      ...(id !== 'local' && { catalogId: catalog }), ...(change && { namespace: VIEW }), question: text, spec, retry: pending.retry, descriptions: false }, token));
     if (mine !== step) return;
     if (!r.previewId) { show('idle', r.error); if (r.error?.startsWith('Model list changed')) void refreshModels(); return; }
     notice.textContent = r.historyDropped ? AI_RESTARTED : '';
@@ -308,8 +308,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     previewId = r.previewId;
     const to = `To: ${chosen}, ${id === 'local' ? 'on this computer' : `${AI_HOSTED[id]} (external service)`}`;
     asking = { r, ...(followUp && { advice: last }) };
-    const plainLocal = r.firstLocal && !handed && !(starter && text.startsWith(starter));
-    if (r.direct || id === 'local' && (r.approved || plainLocal) && !pending.retry) return send();
+    if (r.direct) return send();
     renderCard(r, to);
     show('review', r.warning);
     pending.node.scrollIntoView({ block: 'start' });

@@ -132,13 +132,11 @@ async function checkKeyringRefusal({ app, page, ud, fake, capture }) {
   await chat.getByLabel('Provider', { exact: true }).selectOption('local');
   assert.equal(await chat.getByLabel('Model name').inputValue(), 'synthetic-model');
   await chat.getByLabel('Question').fill('List the tables.');
-  await button(chat, 'Send').click();
-  await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
   assertOnlyModelDiscovery(fake);
-  const exact = (await capture()).result.body;
   fake.script(answer('The compared model describes a ward.'));
   await button(chat, 'Send').click();
   await chat.getByText('The compared model describes a ward.', { exact: true }).waitFor();
+  const exact = (await capture()).result.body;
   assert.equal(fake.count, 2);
   assert.equal(fake.connections.length, 2);
   const { method, url, headers, body } = fake.requests[1];
@@ -217,7 +215,7 @@ module.exports = test => {
         const chat = page.locator('#ai-chat');
         const checkLabels = !phy && toTarget; // Leave the current-model E17 turn-off case independent.
         const source = 'Assistant · synthetic-model';
-        const destination = /^To: synthetic-model, on this computer$/;
+        const destination = /^synthetic-model · On this computer$/;
         const addressedSend = chat.getByRole('button', { name: 'Send', exact: true,
           description: destination });
         const identifiesDestination = async turn => {
@@ -225,16 +223,14 @@ module.exports = test => {
           assert.ok(await addressedSend.isVisible(), `DR-22: ${turn} Send identifies its provider and model`);
         };
         await chat.getByLabel('Model name').fill('synthetic-model'); await chat.getByLabel('Question').fill('Describe the model');
-        await chat.getByRole('button', { name: 'Send', exact: true }).click();
         const send = chat.getByRole('button', { name: 'Send', exact: true });
-        await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
         if (checkLabels) await identifiesDestination('first');
-        const preview = (await capture()).result.body;
-        assert.equal(fake.connections.length, 0, 'first preview has not reached the provider');
+        assert.equal(fake.connections.length, 0, 'draft has not reached the provider');
         fake.script(answer('The compared model describes a ward.'));
         await send.click();
         await chat.locator('.ai-answer').getByText('The compared model describes a ward.', { exact: true }).waitFor();
         await chat.getByText(source, { exact: true }).waitFor();
+        const preview = (await capture()).result.body;
         assert.equal(fake.count, 1); assert.deepEqual(fake.requests[0].body, Buffer.from(preview));
         for (const output of [preview, mcp]) {
           assert.match(output, /room_id/);

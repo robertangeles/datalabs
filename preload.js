@@ -19,7 +19,7 @@ function beginAiSend(docId, state) {
   const value = id => document.getElementById(id)?.value;
   permit = null;
   submission = { token: ++serial, deadline: performance.now() + 60_000, docId, state, provider: value('ai-compose-provider'),
-    model: value('ai-compose-hosted')?.trim(), question: value('ai-compose-question') };
+    model: value(value('ai-compose-provider') === 'local' ? 'ai-compose-local' : 'ai-compose-hosted')?.trim(), question: value('ai-compose-question') };
   return submission.token;
 }
 async function previewAi(request, token) {

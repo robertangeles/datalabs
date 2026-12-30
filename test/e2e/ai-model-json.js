@@ -99,7 +99,8 @@ module.exports = test => {
       const local = 'Locally entered replenishment notes.';
       const preview = async (optIn, typed) => {
         await capture(optIn ? { descriptions: true } : {});
-        await button('Send').click(); await card.waitFor();
+        if (optIn) { await button('Send').click(); await card.waitFor(); }
+        else await require('./support/preview-local')(page);
         const bytes = Buffer.from((await capture()).result.body);
         assert.doesNotMatch(bytes.toString(), marker);
         assert.equal(bytes.includes(local), typed === local);
@@ -116,7 +117,7 @@ module.exports = test => {
         assert.equal(product.d, undefined);
         assert.equal(product.a[1].d, undefined);
         assert.equal(fake.connections.length, 0);
-        await button('Cancel').click(); await card.waitFor({ state: 'hidden' });
+        if (optIn) { await button('Cancel').click(); await card.waitFor({ state: 'hidden' }); }
         return bytes;
       };
       const off = await preview(false);

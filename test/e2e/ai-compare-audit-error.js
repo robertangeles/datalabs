@@ -44,7 +44,7 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       const preview = async () => {
-        await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
+        await require('./support/preview-local')(page);
         return (await capture()).result.body;
       };
       await chat.getByLabel('Model name').fill(providerModel);

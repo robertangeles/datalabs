@@ -42,7 +42,7 @@ module.exports = test => {
       await chat.getByLabel('Model name').fill('synthetic-model');
       const late = 'Obsolete fixture answer';
       const rename = 'Rename FixtureOrders to FixtureSales', proposal = JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'FixtureSales' }]);
-      // Each manual rename needs a new check; layout-only changes do not.
+      // Only edit requests need a fresh check after a rename.
       const sendPaused = async (question, reply, card = false) => {
         const i = fake.count;
         fake.pause(); fake.script(answer(reply));
@@ -73,7 +73,7 @@ module.exports = test => {
       ]) {
         const queued = i >= 2;
         if (queued) await app.evaluate((_, ch) => process.__ipcGate(ch, true), channel);
-        const { request, send } = await sendPaused(question, reply, true);
+        const { request, send } = await sendPaused(question, reply, question === rename);
         if (queued) {
           fake.resume();
           const held = () => app.evaluate((_, ch) => process.__ipcHeld[ch], channel);
