@@ -7,6 +7,7 @@ const net = require('node:net');
 const { execFile } = require('node:child_process');
 const { send, hostedModels, brokerCall } = require('./ai-transport.js');
 const { TARGETS } = require('./ai-providers.js');
+const { redact } = require('./ai-redact.js');
 
 const APP = 'archos-datalabs-single-install';
 const SECRET_TOOL = '/usr/bin/secret-tool', MAX_REQUEST = 2 * 1024 * 1024, TOOL_MS = 5000;
@@ -49,13 +50,14 @@ function validCompletion(body) {
 }
 
 // Screen both wire bytes and decoded strings (including a JSON proposal inside reply text).
-function safeJson(text, value) {
-  const contains = text => text.includes(value) || text.includes(JSON.stringify(value).slice(1, -1)) ||
-    text.replace(/\\(?:u([\da-f]{4})|([/"\\]))/gi, (_, hex, char) => hex ? String.fromCharCode(parseInt(hex, 16)) : char).includes(value);
-  if (contains(text)) return false;
+function safeJson(text, value, suffix) {
+  const safe = field => redact(field, value) === field && (!suffix || !field.includes(suffix));
+  const unsafe = field => !safe(field) || (field.includes('\\') && !safe(field.replace(/\\(?:u([\da-f]{4})|([/"\\]))/gi,
+    (_, hex, char) => hex ? String.fromCharCode(parseInt(hex, 16)) : char)));
+  if (unsafe(text)) return false;
   try {
     JSON.parse(text, (key, field) => {
-      if (contains(key) || (typeof field === 'string' && contains(field))) throw Error('Unsafe JSON');
+      if (unsafe(key) || (typeof field === 'string' && unsafe(field))) throw Error('Unsafe JSON');
       return field;
     });
     return true;
@@ -97,12 +99,12 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
       if (value === undefined) return FAIL;
       if (signal.aborted || fingerprint(provider, value) !== key || !safeJson(body, value)) return REFUSED;
       const result = await sendRequest(provider, { path, body, onSent }, { provider, host: TARGETS[provider].host, value }, signal);
-      if (result.bodyText !== undefined && (!safeJson(result.bodyText, value) ||
-          (result.status >= 400 && result.bodyText.includes(value.slice(-4))))) {
-        // Keep HTTP failure classification, but never return its unsafe detail.
-        return result.status >= 400 ? { result: { status: result.status, bodyText: '' } } : FAIL;
-      }
-      return safeJson(JSON.stringify(result), value) ? { result } : FAIL;
+      const { status, bodyText } = result;
+      const httpFailure = Number.isInteger(status) && status >= 400 && status <= 599;
+      if ((bodyText === undefined || safeJson(bodyText, value, httpFailure ? value.slice(-4) : undefined)) &&
+          safeJson(JSON.stringify(result), value)) return { result };
+      // Keep HTTP failure classification, but never return its unsafe detail.
+      return httpFailure ? { result: { status, bodyText: '' } } : FAIL;
     },
   };
 

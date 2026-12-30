@@ -307,6 +307,45 @@ test('private broker: uses only the OpenRouter slot and exact completion route',
   assert.ok((await r.call({ op: 'get', provider: 'meta' })).error);
 });
 
+for (const [provider, path] of [['openai', '/v1/chat/completions'], ['openrouter', '/api/v1/chat/completions']]) {
+  test(`${provider}: ordinary broker screens credential echoes before transport and before IPC`, async t => {
+    const marker = 'offline->fixture/"X4', bytes = Buffer.from(marker);
+    const base64 = bytes.toString('base64'), url = encodeURIComponent(marker).replace(/%[\dA-F]{2}/g, escape => escape.toLowerCase());
+    const json = text => JSON.stringify({ text });
+    const escaped = text => `\\u${text.charCodeAt(0).toString(16).padStart(4, '0')}${text.slice(1)}`;
+    let response = { status: 200, bodyText: '{}' }, catalogName, writes = 0;
+    const r = await rig(t, { openRouter: true, send: async () => { writes++; return response; },
+      catalog: async () => ({ models: [{ id: 'gpt-5-mini', name: catalogName }] }) });
+    r.store.set(provider, marker);
+    const key = await T.profileKeys(r.file).getSecret(`ai:${provider}`);
+    const submit = (body = '{}') => r.call({ op: 'send', provider, path, key, body });
+    const getCatalog = () => r.call({ op: 'catalog', provider, key });
+
+    const variants = [base64, base64.replace(/=+$/, ''), bytes.toString('base64url'), url, escaped(base64)];
+    for (const encoded of variants) {
+      const wire = json(encoded);
+      assert.equal((await submit(wire)).result?.error?.class, 'refused', 'credential echo must not be sent');
+      response = { status: 200, bodyText: wire };
+      assert.ok((await submit()).error === 'failed', 'credential echo in successful reply must be withheld');
+      catalogName = encoded;
+      assert.ok((await getCatalog()).error === 'failed', 'credential echo in catalog must be withheld');
+    }
+    assert.equal(writes, variants.length, 'only the clean requests reached transport');
+
+    const suffix = marker.slice(-4);
+    for (const [status, bodyText] of [[401, json(base64)], [429, json(escaped(suffix))], [503, 'plain non-JSON failure']]) {
+      response = { status, bodyText };
+      const reply = await submit();
+      assert.ok(reply.result?.status === status && reply.result.bodyText === '',
+        'unsafe or malformed error detail must not cross IPC, but the status must');
+    }
+    response = { status: 429, bodyText: '{"error":{"message":"Try again later"}}' };
+    assert.deepEqual(await submit(), { result: response });
+    catalogName = 'Synthetic model';
+    assert.deepEqual(await getCatalog(), { result: { models: [{ id: 'gpt-5-mini', name: catalogName }] } });
+  });
+}
+
 test('profile keys distinguish a failed lookup from an empty slot', async t => {
   const r = await rig(t, { run: async () => ({ code: 1, stderr: 'unavailable' }) });
   await assert.rejects(T.profileKeys(r.file).getSecret('ai:openai'));
