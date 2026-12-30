@@ -516,7 +516,7 @@ module.exports = test => {
     await s.page.evaluate(() => { M.e.push({ id: 'orders', n: 'Orders', x: 0, y: 0, a: [], d: 'Sales orders', dtyp: descMark('Sales orders') }); commit(); });
     const send = chat.getByRole('button', { name: 'Send', exact: true });
     await chat.getByLabel('Question').fill('First question'); await capture({ descriptions: true });
-    await s.app.evaluate(({ dialog }) => { dialog.showMessageBox = async (_w, o) => { process.disclosure = o; return { response: o.cancelId }; }; });
+    await s.app.evaluate(({ dialog }) => { dialog.showMessageBox = async (_w, o) => o.message.startsWith('Send this request') ? (process.disclosure = o, { response: o.cancelId }) : { response: 1 }; });
     await send.click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor(); await send.click();
     await chat.getByText('Not sent. Nothing left this computer.').waitFor(); await capture({});
     assert.equal(fake.count, 0);
