@@ -7,11 +7,13 @@ const net = require('node:net');
 const { execFile } = require('node:child_process');
 const { send, hostedModels, brokerCall } = require('./ai-transport.js');
 const { TARGETS } = require('./ai-providers.js');
+const { redact } = require('./ai-redact.js');
 
 const APP = 'archos-datalabs-single-install';
 const SECRET_TOOL = '/usr/bin/secret-tool', MAX_REQUEST = 2 * 1024 * 1024, TOOL_MS = 5000;
 const FIELDS = { available: [], get: ['provider'], set: ['provider', 'key'], clear: ['provider'], send: ['provider', 'key', 'path', 'body'], catalog: ['provider', 'key'] };
 const FAIL = { error: 'failed' };
+const REFUSED = { result: { error: { class: 'refused', msg: 'HTTPS request refused' } } };
 
 // secret-tool, fixed binary, argument list only; the key travels on stdin and never in argv.
 const runTool = (args, input, signal) => new Promise(resolve => {
@@ -47,10 +49,29 @@ function validCompletion(body) {
     response_format: response_format === undefined ? undefined : OPENAI_PROPOSAL_FORMAT });
 }
 
+// Screen both wire bytes and decoded strings (including a JSON proposal inside reply text).
+function safeJson(text, value, suffix) {
+  const safe = field => redact(field, value) === field && (!suffix || !field.includes(suffix));
+  const unsafe = field => !safe(field) || (field.includes('\\') && !safe(field.replace(/\\(?:u([\da-f]{4})|([/"\\]))/gi,
+    (_, hex, char) => hex ? String.fromCharCode(parseInt(hex, 16)) : char)));
+  if (unsafe(text)) return false;
+  try {
+    JSON.parse(text, (key, field) => {
+      if (unsafe(key) || (typeof field === 'string' && unsafe(field))) throw Error('Unsafe JSON');
+      return field;
+    });
+    return true;
+  } catch { return false; }
+}
+
 function createBroker({ run = runTool, send: sendRequest = send, catalog = hostedModels, readMs = 10_000, maxConnections = 4, openRouter = false, qaPin, qaSocket, approve } = {}) {
   const qa = qaPin !== undefined || qaSocket !== undefined;
   const crypto = require('node:crypto');
-  const session = qa && crypto.randomBytes(32);
+  const session = crypto.randomBytes(32);
+  // Ordinary app clients get only a broker-session, provider-bound fingerprint, never the key.
+  const fingerprint = (provider, value) => value === null ? null :
+    typeof value === 'string' && /^[\x21-\x7e]{8,512}$/.test(value)
+      ? crypto.createHmac('sha256', session).update(provider).update('\0').update(value).digest('hex') : undefined;
   const attr = provider => ['app', APP, 'provider', provider];
   // Exit 1 with no stderr is "no such item"; anything else (no D-Bus, locked, timeout) is a keyring failure.
   const miss = r => r.code === 1 && !r.stderr;
@@ -60,21 +81,30 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
   };
   const handlers = {
     async available(_q, signal) { const r = await run(['lookup', ...attr('openai')], undefined, signal); return { available: r.code === 0 || miss(r) }; },
-    async get({ provider }, signal) { const value = await lookup(provider, signal); return value === undefined ? FAIL : { value }; },
+    async get({ provider }, signal) {
+      const value = fingerprint(provider, await lookup(provider, signal));
+      return value === undefined ? FAIL : { value };
+    },
     async set({ provider, key }, signal) { return (await run(['store', '--label=Archos DataLabs AI key', ...attr(provider)], key, signal)).code === 0 ? { ok: true } : FAIL; },
     async clear({ provider }, signal) { const r = await run(['clear', ...attr(provider)], undefined, signal); return r.code === 0 || miss(r) ? { ok: true } : FAIL; },
     async catalog({ provider, key }, signal) {
       const value = await lookup(provider, signal);
-      return { result: value === key ? await catalog(provider, { provider, host: TARGETS[provider].host, value }, signal) : { error: 'changed' } };
+      if (fingerprint(provider, value) !== key) return { result: { error: 'changed' } };
+      const result = await catalog(provider, { provider, host: TARGETS[provider].host, value }, signal);
+      return safeJson(JSON.stringify(result), value) ? { result } : FAIL;
     },
     async send({ provider, key, path, body }, signal, onSent) {
-      if (provider === 'openrouter' && path !== TARGETS.openrouter.path) return { result: { error: { class: 'refused', msg: 'HTTPS request refused' } } };
+      if (path !== TARGETS[provider].path) return REFUSED;
       const value = await lookup(provider, signal);
       if (value === undefined) return FAIL;
-      // Refuse a changed key: the app redacts the reply using the previously bound key.
-      const result = value !== key ? { error: { class: 'refused', msg: 'HTTPS request refused' } }
-        : await sendRequest(provider, { path, body, onSent }, { provider, host: TARGETS[provider].host, value }, signal);
-      return { result };
+      if (signal.aborted || fingerprint(provider, value) !== key || !safeJson(body, value)) return REFUSED;
+      const result = await sendRequest(provider, { path, body, onSent }, { provider, host: TARGETS[provider].host, value }, signal);
+      const { status, bodyText } = result;
+      const httpFailure = Number.isInteger(status) && status >= 400 && status <= 599;
+      if ((bodyText === undefined || safeJson(bodyText, value, httpFailure ? value.slice(-4) : undefined)) &&
+          safeJson(JSON.stringify(result), value)) return { result };
+      // Keep HTTP failure classification, but never return its unsafe detail.
+      return httpFailure ? { result: { status, bodyText: '' } } : FAIL;
     },
   };
 

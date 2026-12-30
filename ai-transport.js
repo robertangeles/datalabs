@@ -237,7 +237,8 @@ async function hostedModels(provider, binding, signal) {
 }
 
 // Single-install profile client. The app may only reach the host broker's fixed Unix socket: one request per connection,
-// explicit operations, a provider ID and (for send) the wire path and body. The file argument is for synthetic fixtures.
+// explicit operations, a provider ID and (for send) the wire path and body. On catalog/send the legacy
+// `key` field carries the opaque broker binding, not the stored secret. The file argument is for synthetic fixtures.
 const BROKER_SOCKET = '/run/adl/host', BROKER_REPLY_MAX = RESPONSE_MAX * 6 + 64 * 1024; // JSON envelope may escape each byte
 const profileAvailable = () => require('node:fs').existsSync(BROKER_SOCKET);
 const profileCatalog = file => async (provider, binding, signal) => {
@@ -289,7 +290,7 @@ const profileSend = (file) => async (targetId, wireRequest, binding, signal, loc
   const [kind, msg] = BROKER_FAILURE[reply.error] || ['server', 'HTTPS request failed'];
   return reply.result ?? failure(kind, msg);
 };
-// Credential slots ('ai:<provider>') as the main-process hooks ai-credentials expects.
+// Credential slots ('ai:<provider>') as the hooks ai-credentials expects; reads return opaque bindings.
 const profileKeys = file => {
   const ask = (op, slot, key) => brokerCall({ op, provider: slot.slice(3), ...(key && { key }) }, undefined, file);
   return {

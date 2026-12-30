@@ -12,7 +12,7 @@ const argOK = (v, fields) => !!v && Object.getPrototypeOf(v) === Object.prototyp
 
 // read() returns cleaned main-owned options. keyring() is true only for a real OS keyring (never basic_text).
 // localServer() returns main's own { host, port, listenerPorts } for the Local provider, never values from a request.
-function createAiCredentials({ read, keyring, getSecret, setSecret, revokeSecret, localServer, cloudAvailable = () => true, now = Date.now, table = PROVIDER_TERMS }) {
+function createAiCredentials({ read, keyring, getSecret, setSecret, revokeSecret, localServer, brokered = false, cloudAvailable = () => true, now = Date.now, table = PROVIDER_TERMS }) {
   const on = () => read()['ai.on'] === true;
   const consented = provider => {
     const o = read();
@@ -30,7 +30,7 @@ function createAiCredentials({ read, keyring, getSecret, setSecret, revokeSecret
   };
 
   return {
-    // OpenRouter Options receives only a presence flag; leave the existing status shape for other providers.
+    // Installed Options receives only presence; a broker fingerprint has no key suffix to display.
     handlers: {
       'ai:status': handler(['provider'], async ({ provider }) => {
         if (!cloudAvailable()) return { configured: false, cloudUnavailable: true };
@@ -39,7 +39,7 @@ function createAiCredentials({ read, keyring, getSecret, setSecret, revokeSecret
         const key = await getSecret(slot(provider));
         if (!on()) return { error: 'off' };
         const configured = keyOK(key);
-        return configured && provider !== 'openrouter' ? { configured, lastFour: key.slice(-4) } : { configured };
+        return configured && !brokered && provider !== 'openrouter' ? { configured, lastFour: key.slice(-4) } : { configured };
       }),
       'ai:setKey': handler(['provider', 'key'], async ({ provider, key }) => {
         if (!isProviderSelectable(provider)) return { error: 'This provider is not available.' };
@@ -56,7 +56,7 @@ function createAiCredentials({ read, keyring, getSecret, setSecret, revokeSecret
     async noKey(provider) {
       try { return provider !== 'local' && consented(provider) && !(await keyring() && keyOK(await getSecret(slot(provider)))); } catch { return false; }
     },
-    // Main only, never an IPC reply: the key bound to its provider's host, or null.
+    // Main only, never an IPC reply: the key or opaque broker binding for this host, or null.
     // Local has no key: the same consent gives its server settings, and the keyring is never touched.
     async binding(provider) {
       try {

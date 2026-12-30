@@ -58,7 +58,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
   // A loopback-only launch cannot reach Cloud. An interface is not a connection test.
   const cloudAvailable = profile ? transport.profileAvailable : () => Object.values(os.networkInterfaces()).flat().some(address => !address.internal);
   const table = pageCards(PROVIDER_TERMS);
-  const credentials = createAiCredentials({ table, read: current, cloudAvailable, keyring, getSecret, setSecret, revokeSecret, localServer });
+  const credentials = createAiCredentials({ table, read: current, cloudAvailable, keyring, getSecret, setSecret, revokeSecret, localServer, brokered: profile });
   const fetchCatalog = profile ? transport.profileCatalog() : transport.hostedModels;
   let catalog;
   const clearCatalog = () => { catalog?.controller.abort(); catalog = undefined; };
