@@ -116,7 +116,7 @@ test('generic options:set keeps the stored ai subtree', async () => {
 
 test('preload forwards no attestation, and main wires ai only for an unpackaged preview', () => {
   let api; const sent = [];
-  vm.runInNewContext(src('preload.js'), { require: () => ({ contextBridge: { exposeInMainWorld: (_, a) => { api = a; } }, ipcRenderer: { invoke: (...a) => sent.push(a), on() {} } }) });
+  vm.runInNewContext(src('preload.js'), { window: { addEventListener() {} }, require: () => ({ contextBridge: { exposeInMainWorld: (_, a) => { api = a; } }, ipcRenderer: { invoke: (...a) => sent.push(a), on() {} } }) });
   api.ai.enable({ version: 1 }); api.ai.acceptTerms('openai', { version: 1 }); api.ai.turnOff({ version: 1 });
   assert.deepEqual(sent, [['ai:enable'], ['ai:acceptTerms', 'openai'], ['ai:turnOff']]);
   assert.match(src('main.js'), /if \(!app\.isPackaged && process\.env\.ARCHOS_AI_PREVIEW === '1'\) \{\s+const ai = require\('\.\/ai-main\.js'\)/);

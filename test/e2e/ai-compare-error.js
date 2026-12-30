@@ -62,7 +62,6 @@ module.exports = test => {
       await chat.getByLabel('Provider').selectOption('openai');
       await chat.getByLabel('Model', { exact: true }).selectOption('gpt-5-mini');
       await chat.getByLabel('Question').fill('Describe the compared model');
-      await button('Send').click(); await button('Send').waitFor();
       assert.equal(fake.count, 0, 'preview is offline');
       await button('Send').click();
       await chat.getByText('HTTP 401: the provider refused the API key. Check the key in AI Assistant setup.', { exact: true }).waitFor();

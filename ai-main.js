@@ -147,7 +147,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
       return { ids: [...(exclusions.get(docId) || [])] };
     }),
     // Raw overrideIds and policy switches remain ignored. A one-request candidate is checked against the live model.
-    'ai:preview': forDoc(async (docId, { model, scope, provider, modelName, mode, namespace, question, descriptions, shareOnce, catalogId, spec }) => {
+    'ai:preview': forDoc(async (docId, { model, scope, provider, modelName, mode, namespace, question, descriptions, shareOnce, catalogId, spec, composerState }) => {
       if (spec !== undefined && provider !== 'local') return { error: 'Attachments require Local.' };
       let catalogValid;
       if (provider !== 'local') {
@@ -158,14 +158,18 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
         catalogValid = key => check === catalog && key.value === check.key;
       }
       const excludedIds = exclusions.get(docId);
+      const readLive = composerState || spec || excludedIds ? async () => {
+        const live = await liveModel(docId, mode === 'propose');
+        return composerState && composerState !== live.expectedState ? null : live;
+      } : undefined;
       return sessions.preview(docId, { personality: savedPersonality ?? '', model, scope: Array.isArray(scope) ? new Set(scope) : scope, provider, modelName, mode, namespace, question, descriptions,
-        spec, excludedIds, shareOnce, catalogValid, readLive: (spec || excludedIds) && (() => liveModel(docId, mode === 'propose')) });
+        spec, excludedIds, shareOnce, catalogValid, readLive, composer: !!composerState });
     }),
-    'ai:send': forDoc((docId, { previewId }) => {
+    'ai:send': forDoc((docId, { previewId, intent }) => {
       const frame = window().webContents.mainFrame;
       return sessions.send(docId, previewId, editorState, movedSince, text => {
         if (frame === window()?.webContents.mainFrame) frame.send('ai:partial', docId, previewId, text);
-      });
+      }, intent === 'direct' || intent === 'reviewed' ? intent : null);
     }),
     'ai:acknowledge': forDoc((docId, { previewId }) => sessions.acknowledge(docId, previewId, editorState)),
     'ai:claim': forDoc((docId, { proposalId, model }) => sessions.claim(docId, { proposalId, model })),

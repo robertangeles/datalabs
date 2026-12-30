@@ -5,11 +5,11 @@ const { createAiAdmission } = require('../ai-admission.js'), { createAudit } = r
 const KEY = 'k'.repeat(16), BODY = '{"q":"hello"}';
 const REQ = { provider: 'openai', model: 'synthetic-model', path: '/v1/responses', body: BODY };
 
-function rig({ keys = [KEY, KEY], appends = [], reply = { status: 200, bodyText: `echo ${KEY}` }, during } = {}) {
+function rig({ keys = [KEY, KEY], appends = [], reply = { status: 200, bodyText: `echo ${KEY}` }, during, lookup } = {}) {
   const r = { dials: [], rows: [] };
   r.api = createAiAdmission({
     app: '1.0.0',
-    binding: async () => { const value = keys.shift(); return value ? { value } : null; },
+    binding: async () => { const value = keys.shift(); lookup?.(keys.length); return value ? { value } : null; },
     audit: { append: async row => { r.rows.push(row); during?.(r); return { ok: appends.shift() ?? true }; } },
     send: async (provider, wire) => { r.dials.push(wire.body); if (reply instanceof Error) throw reply; return reply; },
   });
@@ -53,6 +53,14 @@ test('an abort during the log write closes the send row as cancelled', async () 
   const abort = new AbortController();
   const r = rig({ during: () => abort.abort() });
   assert.ok((await r.api.send('doc', r.id, abort.signal)).error);
+  assert.deepEqual(r.dials, []);
+  assert.deepEqual(r.rows.map(x => x.event), ['send', 'cancelled']);
+});
+
+test('a document changed during the final credential lookup is not sent', async () => {
+  let changed = false;
+  const r = rig({ lookup: remaining => { changed = remaining === 0; } });
+  assert.ok((await r.api.send('doc', r.id, undefined, undefined, async () => !changed)).error);
   assert.deepEqual(r.dials, []);
   assert.deepEqual(r.rows.map(x => x.event), ['send', 'cancelled']);
 });

@@ -24,7 +24,7 @@ function createAiAdmission({ binding, localServer, audit, send, app, onSent }) {
       return { previewId, body, ...(endpoint && { localEndpoint: `${endpoint.host}:${endpoint.port}` }) };
     },
     invalidate: docId => { reviewed.delete(docId); },
-    async send(docId, previewId, signal, progress) {
+    async send(docId, previewId, signal, progress, stillCurrent) {
       const entry = reviewed.get(docId);
       if (!entry || entry.used || entry.previewId !== previewId) return refused();
       entry.used = true; // consumed before the first await
@@ -43,8 +43,9 @@ function createAiAdmission({ binding, localServer, audit, send, app, onSent }) {
         if ((await audit.append(sent))?.ok !== true) return { error: 'Not sent. The AI log cannot be written.' };
         // Consent, the key or the local server may have changed while the log was written.
         const current = await binding(provider).catch(() => null);
-        const same = local ? sameEndpoint(current, endpoint) : current?.value === key.value;
-        if (!same || stale() || (catalogValid && !catalogValid(current))) {
+        const sameDocument = !stillCurrent || await stillCurrent();
+        const same = local ? sameEndpoint(current, endpoint) && sameEndpoint(localServer(), endpoint) : current?.value === key.value;
+        if (!sameDocument || !same || stale() || (catalogValid && !catalogValid(current))) {
           await audit.append(row('cancelled', { error: 'cancelled' })); // nothing left the machine
           return refused();
         }

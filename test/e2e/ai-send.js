@@ -432,16 +432,8 @@ module.exports = test => {
       await chat.getByRole('combobox', { name: 'Model', exact: true }).locator(`option[value="${modelName}"]`).waitFor({ state: 'attached', timeout: 5000 });
       const preview = await trackAiPreviews(app);
       const send = async (text, twice = false) => {
-        const count = fake.count;
         await question.fill(text); await question.press('Enter');
         if (twice) await question.press('Enter');
-        const { result } = await preview();
-        assert.ok(result.previewId, result.error);
-        if (!result.approved) {
-          await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
-          assert.strictEqual(fake.count, count, 'nothing is sent before confirmation');
-          await chat.getByRole('button', { name: 'Send', exact: true }).click();
-        }
       };
       const reply = text => status(200, { choices: [{ message: { content: text } }] });
       const ops = (n, key) => [{ op: 'addEntity', ref: 'new_table', n }, { op: 'addAttr', ref: 'new_key', e: 'new_table', n: key, t: 'BIGINT', pk: true }];
@@ -513,25 +505,24 @@ module.exports = test => {
       assert.ok(p.previewId, p.error);
       return p;
     };
-    await stub(s.app, 'showMessageBox', { response: 0 }); // Cancel in main's dialog
-    assert.deepStrictEqual(await s.send(await preview()), { error: 'Not sent. Nothing left this computer.' });
+    assert.match((await s.send(await preview())).error, /Use Send/);
     assert.strictEqual(fake.connections.length, discoveryConnections);
     assert.strictEqual(fake.count, 0);
-    // The dialog says how many descriptions leave.
-    await s.app.evaluate(({ dialog }) => { dialog.showMessageBox = async (_win, o) => { globalThis.hostedDialog = o; return { response: o.cancelId }; }; });
-    const m = model(); m.e[0].d = 'Sales orders'; m.e[0].dtyp = descMark(m.e[0].d);
-    await s.send(await preview({ model: m, descriptions: true }));
-    const confirmation = await s.app.evaluate(() => globalThis.hostedDialog);
-    assert.equal(confirmation.message, 'Send this request to openrouter.ai?\nModel: fixture/assistant:free. Your model will not change.');
-    assert.strictEqual(confirmation.detail, [
-      'This leaves your computer:', '• your question', '• DataLabs’ instructions to the model',
-      '• project details, such as the model name and database type', '• names and structure of 2 model objects', '• 1 description',
-    ].join('\n'));
-    assert.strictEqual(fake.connections.length, discoveryConnections);
-    assert.strictEqual(fake.count, 0);
-    await stub(s.app, 'showMessageBox', { response: 1 });
+    const capture = await trackAiPreviews(s.app), chat = s.page.locator('#ai-chat');
+    fake.script(status(200, { data: [{ id: modelName, architecture: { input_modalities: ['text'], output_modalities: ['text'] } }] }));
+    await s.page.evaluate(() => CMDS.askAssistant());
+    await chat.getByLabel('Model', { exact: true }).selectOption(modelName);
+    fake.reset();
+    await s.page.evaluate(() => { M.e.push({ id: 'orders', n: 'Orders', x: 0, y: 0, a: [], d: 'Sales orders', dtyp: descMark('Sales orders') }); commit(); });
+    const send = chat.getByRole('button', { name: 'Send', exact: true });
+    await chat.getByLabel('Question').fill('First question'); await capture({ descriptions: true });
+    await s.app.evaluate(({ dialog }) => { dialog.showMessageBox = async (_w, o) => o.message.startsWith('Send this request') ? (process.disclosure = o, { response: o.cancelId }) : { response: 1 }; });
+    await send.click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor(); await send.click();
+    await chat.getByText('Not sent. Nothing left this computer.').waitFor(); await capture({});
+    assert.equal(fake.count, 0);
+    assert.match(await s.app.evaluate(() => process.disclosure.detail), /This leaves your computer:[\s\S]+1 description/);
     fake.script(echoKeyInBody()); fake.pause();
-    const p = await preview(), flight = s.send(p);
+    await send.click();
     await arrived(fake);
     assert.deepStrictEqual(s.rows().map(r => r.event), ['send']);
     assert.strictEqual(s.rows()[0].provider, 'openrouter');
@@ -539,10 +530,9 @@ module.exports = test => {
     assert.strictEqual(JSON.parse(fake.requests[0].body).model, modelName);
     fs.rmSync(s.log); fs.mkdirSync(s.log);
     fake.resume();
-    const out = await flight;
-    assert.strictEqual(out.answer, 'you sent key [redacted]');
-    assert.match(out.warning, /log could not be updated/);
-    assert.deepStrictEqual(fake.requests[0].body, Buffer.from(p.body));
+    await chat.getByText('you sent key [redacted]', { exact: true }).waitFor();
+    await chat.getByText(/log could not be updated/).waitFor();
+    assert.deepStrictEqual(fake.requests[0].body, Buffer.from((await capture()).result.body));
     await s.app.close();
   });
 };

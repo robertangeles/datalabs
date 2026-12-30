@@ -62,7 +62,8 @@ test('E20 off: the packaged binary ignores the preview flag on a fresh profile',
   await pageReady(page, t);
   await page.keyboard.press('F1');
   await page.locator('#help').waitFor();
-  const channels = await page.evaluate(() => Promise.all(Object.entries(api.ai).filter(([name]) => !name.startsWith('on')).map(([name, fn]) => {
+  assert.equal(await page.evaluate(() => api.ai.beginSend()), undefined);
+  const channels = await page.evaluate(() => Promise.all(Object.entries(api.ai).filter(([name]) => name !== 'beginSend' && !name.startsWith('on')).map(([name, fn]) => {
     const deadline = new Promise(resolve => setTimeout(resolve, 2000, 'timed out'));
     return Promise.race([fn().then(() => 'answered', e => e.message), deadline]).then(result => [name, result]);
   })));
