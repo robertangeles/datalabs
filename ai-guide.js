@@ -1,6 +1,6 @@
 // Guide me: from a business need to a finished model, one step at a time in the Help panel. Preview launch only, like ai-ui.js.
 // It never changes the model: the user does each step, and Next reads the model to check it. Help from the assistant goes through ai-chat.js,
-// with its preview, review, accept and undo.
+// with its review, accept and undo.
 const AI_GUIDE = (() => {
   const names = list => list.slice(0, 3).map(e => e.n).join(', ') + (list.length > 3 ? ` and ${list.length - 3} more` : '');
   const numbered = e => { // Phone 1, Phone 2: a list stored as columns
@@ -102,7 +102,7 @@ else (() => {
       el('h4', { textContent: 'Why' }), el('p', { textContent: s.why }),
       el('h4', { textContent: 'Where to click' }), el('ul', {}, ...s.click.map(([, text]) => el('li', {}, ...rich(text)))),
       el('h4', { textContent: 'Check' }), el('p', { textContent: s.ask }), said,
-      el('div', { id: 'ai-guide-ask' }, el('h4', { textContent: 'Help from the assistant' }), el('p', { textContent: 'Add your question or what the business needs. You see the exact request before you send it, and you review every change before it is made.' }),
+      el('div', { id: 'ai-guide-ask' }, el('h4', { textContent: 'Help from the assistant' }), el('p', { textContent: 'Add your question or what the business needs. You send it, and you review every change before it is made.' }),
         el('p', {}, button('Ask about this step', () => help('ask', 'Look at my model and tell me what to do next.')), ' ',
           button('Suggest changes', () => help('propose', 'Propose the changes this step needs, following any advice you already gave.')))),
       el('p', {}, back, ' ', button('Next', next), ' ', button('Skip', () => go(at + 1)), ' ', button('Stop', closeHelp)));

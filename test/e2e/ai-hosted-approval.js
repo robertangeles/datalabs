@@ -125,11 +125,16 @@ module.exports = test => {
       assert.ok(scripted[0].previewId && !scripted[0].direct);
       for (const result of scripted.slice(1)) assert.equal(result.error, 'Not sent. Use Send in the Assistant.');
       assert.equal(hosted.count, 3);
+      assert.deepEqual(await page.evaluate(() => api.ai.exclusions(curDoc.id, 't0')), { ids: ['t0'] });
+      await question.fill('Tell me about Address'); await question.press('Enter');
+      await said('Not sent. Your question names an excluded object. Remove the name and send again.').waitFor();
+      assert.equal(await question.inputValue(), 'Tell me about Address');
+      assert.equal(hosted.count, 3);
 
       await provider.selectOption('local');
       await chat.getByLabel('Model name').fill('synthetic-local');
       await question.fill(sentence);
-      await checkSend(local, 'synthetic-local', '/v1/chat/completions', 'Synthetic local answer.', () => send.click());
+      assert.doesNotMatch(await checkSend(local, 'synthetic-local', '/v1/chat/completions', 'Synthetic local answer.', () => send.click()), /Address|Five synthetic tables/);
       assert.equal(hosted.count, 3);
       const routedModel = 'synthetic/route';
       assert.deepEqual(await page.evaluate(() => api.ai.setKey('openrouter', 'r'.repeat(16))), { ok: true });

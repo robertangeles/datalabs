@@ -214,6 +214,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   line.style.cssText = 'margin:4px 0 0;font-size:12px';
   api.ai.onSent(id => { if (stream && stream.id === id && !stream.partial) said.textContent = stream.waiting; });
   ask.className = sendIt.className = 'primary'; sendIt.setAttribute('aria-describedby', destination.id);
+  ask.setAttribute('aria-describedby', line.id);
   const reopen = Object.assign(button('AI Assistant', () => open()), { id: 'ai-chat-reopen' });
   const collapse = Object.assign(button('»', () => { dlg.close(); reopen.focus(); }), { ariaLabel: 'Collapse' });
 
@@ -278,7 +279,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       (last && /^\s*(?:please\s+)?(?:drop|remove|skip)\s+C\d+\b/i.test(text) ? 'ask' : inferIntent(text));
     const change = requestMode === 'propose';
     if (change && !OPTS.cur['undo.max']) return show('idle', 'Turn Undo on in Options first.');
-    const id = provider.value, version = window.AI_CARDS[id]?.version;
+    const id = provider.value, catalog = catalogId, version = window.AI_CARDS[id]?.version;
     const composerState = JSON.stringify([doc.id, VIEW, editorRevision, snap()]);
     previewId = '';
     post(text, true);
@@ -292,7 +293,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     base = change ? snap() : null; // the model the proposal is made against
     const r = await call(() => api.ai.preview({ docId: doc.id, model: change ? JSON.parse(base) : aiView(M), provider: id, modelName: chosen, mode: requestMode,
-      ...(cloud() && { catalogId }), ...(change && { namespace: VIEW }), question: text, spec, descriptions: false, composerState }, token));
+      ...(id !== 'local' && { catalogId: catalog }), ...(change && { namespace: VIEW }), question: text, spec, descriptions: false, composerState }, token));
     if (mine !== step) return;
     if (!r.previewId) { show('idle', r.error); if (r.error?.startsWith('Model list changed')) void refreshModels(); return; }
     notice.textContent = r.historyDropped ? AI_RESTARTED : '';
@@ -379,10 +380,11 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const unchanged = () => curDoc === sentDoc && VIEW === sentView && editorRevision === sentRevision && snap() === sentModel;
     const stale = () => { void call(() => api.ai.cancel(sentDoc.id)); show('idle', 'The model changed. Send it again.'); };
     const source = `AI-generated, unverified · ${provider.selectedOptions[0].textContent} · ${chosen}`;
+    const response = call(() => api.ai.send(sentDoc.id, id)); // consume the gesture before disabling the confirmation button
     // Main can still require confirmation or refuse the request before transmission.
     show('busy', asking.r.exception ? 'Waiting for your approval. Nothing has been sent.' : waiting);
     question.focus();
-    let r = await call(() => api.ai.send(sentDoc.id, id));
+    let r = await response;
     if ((typeof r.answer === 'string' || r.proposalId) && current() && cloud()) lastModel.set(provider.value, chosen);
     if (stream !== active || !current()) return;
     if (asking.r.direct && !r.error) {
