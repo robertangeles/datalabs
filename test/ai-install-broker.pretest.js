@@ -27,6 +27,73 @@ const raw = (file, text) => new Promise(resolve => { // a hostile client: whatev
 
 const completion = text => require('../ai-providers').WIRES.openai.request(text, [], 'synthetic-model', 'ask').body;
 
+test('installed app handlers use both saved slots without receiving or returning the stored key', async t => {
+  t.mock.property(process, 'env', { ...process.env, ARCHOS_AI_SINGLE_INSTALL: '1', ARCHOS_AI_SINGLE_OPENROUTER: '1' });
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-30T00:00:00Z') });
+  const { TARGETS } = require('../ai-providers'), { createAiHandlers } = require('../ai-main');
+  const marker = 'synthetic"saved-fixture', calls = [], requests = [], replies = [], receipts = [];
+  let response = 'ok';
+  const r = await rig(t, { openRouter: true,
+    catalog: async (id, { value }) => { assert.ok(value === marker); return { models: [{ id, name: id }] }; },
+    send: async (id, { path, body, onSent }, { host, value }) => {
+      assert.ok(value === marker);
+      calls.push({ id, host, path, body }); onSent();
+      const answer = JSON.stringify({ choices: [{ message: { content: response } }] });
+      return response === 'refused' ? { status: 401, bodyText: JSON.stringify({ error: { message: marker } }) }
+        : { status: 200, bodyText: response === 'echo' ? answer.replace('echo', marker.replace('"', '\\u0022')) : answer };
+    },
+  });
+  const connect = net.createConnection, exists = fs.existsSync;
+  t.mock.method(fs, 'existsSync', file => file === '/run/adl/host' ? true : exists(file));
+  t.mock.method(net, 'createConnection', ({ path: file }) => {
+    assert.equal(file, '/run/adl/host');
+    const socket = connect({ path: r.file }), write = socket.write;
+    socket.write = function (chunk, ...args) { requests.push(chunk.toString()); return write.call(this, chunk, ...args); };
+    socket.on('data', chunk => replies.push(chunk));
+    return socket;
+  });
+  let opts = { 'ai.terms': {} };
+  const model = { name: 'Fixture', e: [], r: [] }, docId = 'fixture';
+  const editor = JSON.stringify([docId, 'logical', 0, JSON.stringify(model)]);
+  const app = new (require('node:events').EventEmitter)(); app.getVersion = () => '1.0.0';
+  const win = { isDestroyed: () => false, webContents: {
+    mainFrame: { executeJavaScript: async script => script.includes('aiView') ? `${editor.slice(0, -1)},${JSON.stringify(model)}]` : editor },
+    send: (...args) => receipts.push(args),
+  } };
+  const { handlers: h } = createAiHandlers({ app, dialog: { showMessageBox: async () => ({ response: 1 }) },
+    window: () => win, userData: path.dirname(r.file), openDocs: new Map([[docId, {}]]), read: () => opts, write: next => { opts = next; } });
+  assert.deepEqual(await h['ai:enable'](), { ok: true });
+  for (const provider of ['openai', 'openrouter']) r.store.set(provider, marker);
+  for (const provider of ['openai', 'openrouter']) {
+    assert.deepEqual(await h['ai:hostedModels'](provider), { error: 'unavailable' });
+    assert.deepEqual(await h['ai:acceptTerms'](provider), { ok: true });
+    const status = await h['ai:status']({ provider });
+    const catalog = await h['ai:hostedModels'](provider);
+    assert.ok(!Buffer.concat(replies).toString().includes(JSON.stringify(marker).slice(1, -1)), 'broker must not return the stored key');
+    assert.deepEqual(status, { configured: true });
+    assert.deepEqual(catalog.models, [{ id: provider, name: provider }]);
+    const preview = question => h['ai:preview']({ docId, provider, modelName: provider, model, mode: 'ask', question, catalogId: catalog.catalogId, composerState: editor });
+    const submit = p => h['ai:send']({ docId, previewId: p.previewId, intent: 'direct' });
+    const p = await preview('Describe the schema.'), count = calls.length;
+    assert.equal(p.direct, true);
+    assert.deepEqual(await submit(p), { answer: 'ok' });
+    assert.ok((await submit(p)).error);
+    assert.deepEqual(calls.slice(count), [{ id: provider, host: TARGETS[provider].host, path: TARGETS[provider].path, body: p.body }]);
+    assert.deepEqual(receipts.at(-1), ['ai:sent', p.previewId]);
+    response = 'refused';
+    assert.match((await submit(await preview('What is a key?'))).error, /provider refused the API key/);
+    response = 'echo';
+    assert.ok((await submit(await preview('What is a table?'))).error);
+    response = 'ok';
+    const stale = await preview('Will a rotated key send?'), before = calls.length;
+    r.store.set(provider, 'synthetic-rotated-fixture');
+    assert.ok((await submit(stale)).error);
+    assert.equal(calls.length, before);
+  }
+  assert.ok(!requests.some(line => line.includes(JSON.stringify(marker).slice(1, -1))));
+  assert.ok(!Buffer.concat(replies).toString().includes('saved-fixture'));
+});
+
 test('the old ambient bus slot entry cannot serve a socket', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-'));
   try {
@@ -150,7 +217,7 @@ test('QA profile uses an opaque OpenAI binding through the isolated broker, neve
 test('credentials: fixed OpenAI attributes and key on stdin only', async t => {
   const r = await rig(t);
   assert.deepEqual(await r.call({ op: 'set', provider: 'openai', key: KEY }), { ok: true });
-  assert.deepEqual(await r.call({ op: 'get', provider: 'openai' }), { value: KEY });
+  assert.match((await r.call({ op: 'get', provider: 'openai' })).value, /^[a-f0-9]{64}$/);
   assert.deepEqual(await r.call({ op: 'clear', provider: 'openai' }), { ok: true });
   assert.deepEqual(await r.call({ op: 'get', provider: 'openai' }), { value: null });
   for (const [args] of r.calls) {
@@ -203,7 +270,12 @@ test('send: the broker checks the bound key and supplies the fixed host', async 
   assert.deepEqual((await r.call({ op: 'send', provider: 'openai', key: KEY, path: '/v1/chat/completions', body: '{}' })).result.error?.class, 'refused'); // no key yet
   assert.equal(seen.length, 0);
   await r.call({ op: 'set', provider: 'openai', key: KEY });
-  const reply = await r.call({ op: 'send', provider: 'openai', key: KEY, path: '/v1/chat/completions', body: '{"q":1}' });
+  const key = await T.profileKeys(r.file).getSecret('ai:openai');
+  const submit = (key, body) => r.call({ op: 'send', provider: 'openai', key, path: '/v1/chat/completions', body });
+  assert.equal((await submit(KEY, '{}')).result.error.class, 'refused');
+  assert.equal((await submit(key, '{"q":"\\u0066ixture42"}')).result.error.class, 'refused');
+  assert.equal(seen.length, 0);
+  const reply = await submit(key, '{"q":1}');
   assert.deepEqual(reply, { result: { status: 200, bodyText: '{"ok":1}' } });
   const [id, { onSent, ...wire }, binding, signal] = seen[0];
   assert.equal(typeof onSent, 'function');
@@ -229,7 +301,7 @@ test('private broker: uses only the OpenRouter slot and exact completion route',
   assert.equal((await submit(`${path}?extra=1`)).error?.class, 'refused');
   assert.deepEqual([seen, receipts], [[], []]);
   assert.equal((await submit(path)).status, 200);
-  assert.deepEqual(seen, [['openrouter', { path, body }, binding]]);
+  assert.deepEqual(seen, [['openrouter', { path, body }, { ...binding, value: KEY }]]);
   assert.deepEqual(receipts, [path]);
   assert.equal(await keys.getSecret('ai:openai'), null);
   assert.ok((await r.call({ op: 'get', provider: 'meta' })).error);
@@ -246,22 +318,25 @@ test('catalog uses only the selected provider key and accepts no route, question
     return { models: [{ id: 'gpt-5-mini', name: 'gpt-5-mini' }] };
   } });
   r.store.set('openrouter', KEY);
-  const get = () => r.call({ op: 'catalog', provider: 'openai', key: KEY });
-  assert.equal((await get()).result?.error, 'changed');
+  const get = key => r.call({ op: 'catalog', provider: 'openai', key });
+  assert.equal((await get(KEY)).result?.error, 'changed');
   assert.deepEqual(seen, []);
   r.store.set('openai', KEY);
   for (const field of ['path', 'body', 'question']) assert.equal((await r.call({ op: 'catalog', provider: 'openai', key: KEY, [field]: 'data' })).error, 'invalid');
-  assert.deepEqual((await get()).result, { models: [{ id: 'gpt-5-mini', name: 'gpt-5-mini' }] });
+  const keys = T.profileKeys(r.file), key = await keys.getSecret('ai:openai');
+  assert.equal((await get(KEY)).result?.error, 'changed');
+  assert.equal((await get(await keys.getSecret('ai:openrouter'))).result?.error, 'changed');
+  assert.deepEqual((await get(key)).result, { models: [{ id: 'gpt-5-mini', name: 'gpt-5-mini' }] });
   assert.deepEqual(seen, [['openai', { provider: 'openai', host: 'api.openai.com', value: KEY }]]);
 });
 
 test('the profile send forwards hosted calls to the broker and leaves local to the normal transport', async t => {
-  const r = await rig(t, { send: async () => ({ status: 200, bodyText: 'broker' }) });
+  const reply = { status: 200, bodyText: '{"text":"broker"}' }, r = await rig(t, { send: async () => reply });
   await r.call({ op: 'set', provider: 'openai', key: KEY });
-  const send = T.profileSend(r.file);
-  assert.deepEqual(await send('openai', { path: '/v1/chat/completions', body: '{}' }, { provider: 'openai', host: 'api.openai.com', value: KEY }), { status: 200, bodyText: 'broker' });
+  const send = T.profileSend(r.file), binding = { value: await T.profileKeys(r.file).getSecret('ai:openai') };
+  assert.deepEqual(await send('openai', { path: '/v1/chat/completions', body: '{}' }, binding), reply);
   r.store.set('openai', 'synthetic-replacement');
-  assert.equal((await send('openai', { path: '/v1/chat/completions', body: '{}' }, { provider: 'openai', host: 'api.openai.com', value: KEY })).error?.class, 'refused');
+  assert.equal((await send('openai', { path: '/v1/chat/completions', body: '{}' }, binding)).error?.class, 'refused');
   assert.equal((await send('local', { path: '/v1/chat/completions', body: '{}' }, undefined, undefined, { host: 'example.com', port: 11434, listenerPorts: [] })).error.class, 'refused');
   assert.equal((await T.profileSend(`${r.file}-absent`)('openai', { path: '/', body: '' }, {})).error.class, 'offline');
 });
@@ -274,9 +349,9 @@ test('hosted receipts follow each transport write, even before a lost response, 
     return writes.length === 1 ? { status: 200, bodyText: '{}' } : reply.promise;
   } });
   r.store.set('openai', KEY);
-  const send = T.profileSend(r.file);
+  const send = T.profileSend(r.file), binding = { value: await T.profileKeys(r.file).getSecret('ai:openai') };
   const submit = (body, signal) => send('openai', { path: '/v1/chat/completions', body,
-    onSent: () => { receipts.push(body); if (body === second) sent.resolve(); } }, { value: KEY }, signal);
+    onSent: () => { receipts.push(body); if (body === second) sent.resolve(); } }, binding, signal);
   const first = '{"doc":"A"}', second = '{"doc":"B"}';
   assert.equal((await submit(first)).status, 200);
   const pending = submit(second);
@@ -301,8 +376,9 @@ test('cancel keeps the receipt for a request already written, and adds none for 
     return { error: { class: 'server' } };
   } });
   r.store.set('openai', KEY);
+  const binding = { value: await T.profileKeys(r.file).getSecret('ai:openai') };
   const submit = (doc, signal) => T.profileSend(r.file)('openai', { path: '/v1/chat/completions', body: JSON.stringify({ doc }),
-    onSent: () => receipts.push(doc) }, { value: KEY }, signal);
+    onSent: () => receipts.push(doc) }, binding, signal);
   await submit('A');
   assert.equal((await submit('B', abort[0].signal)).error.class, 'cancelled');
   assert.deepEqual(receipts, ['A', 'B']);
@@ -315,7 +391,8 @@ test('disconnect aborts the send; a stalled client and an oversized request are 
   const started = Promise.withResolvers(), r = await rig(t, { readMs: 100, maxConnections: 2,
     send: (_id, _wire, _binding, signal) => new Promise(resolve => { started.resolve(); signal.addEventListener('abort', () => { aborted = true; resolve({ error: { class: 'cancelled', msg: 'x' } }); }); }) });
   await r.call({ op: 'set', provider: 'openai', key: KEY });
-  const ac = new AbortController(), pending = r.call({ op: 'send', provider: 'openai', key: KEY, path: '/v1/chat/completions', body: '{}' }, ac.signal);
+  const key = await T.profileKeys(r.file).getSecret('ai:openai');
+  const ac = new AbortController(), pending = r.call({ op: 'send', provider: 'openai', key, path: '/v1/chat/completions', body: '{}' }, ac.signal);
   await started.promise; ac.abort(); await pending;
   await new Promise(resolve => setTimeout(resolve, 50));
   assert.equal(aborted, true);
