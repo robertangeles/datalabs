@@ -55,7 +55,6 @@ module.exports = test => {
         fake.script(answer(JSON.stringify(ops)));
         await chat.getByLabel('Question').fill(question);
         await press('Send');
-        if (!count) await press('Send'); // only the first change request shows the check card
         await outcome.waitFor();
         assert.equal(fake.count, count + 1, 'each proposal must come from a fresh provider response');
         const wire = fake.requests.at(-1).body.toString();

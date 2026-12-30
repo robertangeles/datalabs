@@ -64,7 +64,7 @@ function run(count, mixed = false) {
       await chat.getByLabel('Model name').fill('synthetic-model');
       const request = `Delete these Orders columns: ${deleted.join(', ')}.`;
       await chat.getByLabel('Question').fill(mixed ? `${request} Rename legacy_2 to renamed_column and add new_column INT and second_column INT.` : request);
-      for (const name of ['Send', 'Send']) await chat.getByRole('button', { name, exact: true }).click();
+      await chat.getByRole('button', { name: 'Send', exact: true }).click();
       const accept = review.getByRole('button', { name: 'Accept all (one undo step)', exact: true });
       await accept.waitFor();
       const deletionLabel = `${count} deletion${count === 1 ? '' : 's'}`;

@@ -196,7 +196,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
           && (!s.approved.blank || emptyCatalog)
           && (!proposing || s.approved.proposing || (provider === 'local' && counts.n_sent > 0 && !share && !personality))
           && sentIds.isSubsetOf(s.approved.ids) && disclosures.isSubsetOf(s.approved.disclosures);
-        const ordinary = !scope && !spec && (provider !== 'local' || mode === 'ask');
+        const ordinary = !scope && !spec;
         const direct = !!composer && !shareOnce && share !== true &&
           (ordinary || provider === 'local' && !!approved && !retry);
         pending.direct = direct;

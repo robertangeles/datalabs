@@ -48,7 +48,7 @@ module.exports = test => {
       const press = name => chat.getByRole('button', { name, exact: true }).click();
       await chat.getByLabel('Model name').fill('synthetic-model');
       await chat.getByLabel('Question').fill('Rename FixtureOrders to FixtureSales and add an integer fixture_quantity column.');
-      await press('Send'); await press('Send');
+      await press('Send');
       const accept = review.getByRole('button', { name: 'Accept all (one undo step)', exact: true });
       await accept.waitFor();
       const counts = await review.locator('#ai-review-counts').innerText();

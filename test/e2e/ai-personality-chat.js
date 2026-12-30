@@ -88,7 +88,7 @@ module.exports = test => {
       for (const old of [first, 'orchard', q1, a1]) assert.ok(!refreshed.includes(old), `fresh preview omitted ${old}`);
       await approve(refreshed, reply(a2), 2); await reply(a1).waitFor();
       const rename = 'Rename Orders to Sales'; await question.fill(rename);
-      const proposed = await submit(rename, next, card, history(q2, a2)); await press('Send');
+      const proposed = await submit(rename, next, review, history(q2, a2));
       assert.deepEqual(await state(), before);
       await approve(proposed, review, 3);
       assert.deepEqual(await state(), before, 'the preference cannot bypass proposal approval');

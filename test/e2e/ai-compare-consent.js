@@ -171,7 +171,7 @@ module.exports = test => {
       const before = await state(), review = page.locator('#ai-review');
       const replacement = 'Seasonal picking calendar', question = `Update the description of ${orchard.n} to ${replacement}.`;
       const proposal = JSON.stringify([{ op: 'setEntityDesc', e: 'E2', d: replacement }]);
-      await ask(false, question, proposal, chat.getByText('tried to replace a description that was not sent'), orchard, false);
+      await ask(false, question, proposal, chat.getByText('tried to replace a description that was not sent'));
       assert.equal(await review.isVisible(), false);
       assert.deepEqual(await state(), before);
       console.log('DR-17 off: original absent from request; replacement refused without review, model and history unchanged');

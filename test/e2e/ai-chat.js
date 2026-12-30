@@ -1,7 +1,7 @@
 // AI Assistant chat panel: preview, send, cancel, refusal and restart notice, in a preview launch only. Loopback server, synthetic data.
 const assert = require('assert'), fs = require('fs'), path = require('path');
 const { launch, stub, tmp, until, trackAiPreviews } = require('../helpers');
-const { createProvider, answer, hang } = require('../ai-fakes/provider');
+const { createProvider, answer, hang, status } = require('../ai-fakes/provider');
 
 module.exports = test => {
   test('ai chat: attached specification requires review and keeps source out of the model', async () => {
@@ -222,6 +222,31 @@ module.exports = test => {
       assert.deepEqual((await preview()).result.unclassified, ['Orders', 'Address', 'Sales Order', 'Order Line', 'Ledger', 'Customers']);
       assert.equal(await card.count(), 0);
       assert.equal(fake.count, 5);
+      await page.evaluate(() => { M.e = M.e.filter(e => e.id !== 't2'); commit(); });
+      const beforeEdit = await page.evaluate(() => [snap(), hi]);
+      await question.fill('Rename Orders to Transactions');
+      await send.evaluate(b => b.click());
+      await preview({ composerState: 'stale' });
+      await send.click(); await dlg.getByText('The model changed. Send it again.', { exact: true }).waitFor();
+      assert.equal(fake.count, 5);
+      await preview({});
+      fake.script(status(500, 'synthetic error'));
+      await question.press('Enter'); await dlg.getByText(/^HTTP 500:/).waitFor();
+      assert.equal(fake.count, 6);
+      assert.equal(await question.inputValue(), 'Rename Orders to Transactions');
+      fake.pause(); fake.script(answer(JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'Transactions' }])));
+      await send.click(); await arrived(7);
+      await question.press('Enter');
+      assert.equal(await card.count(), 0);
+      assert.doesNotMatch(await dlg.innerText(), /Included without classification|Waiting for your approval/);
+      assert.deepStrictEqual(fake.requests[6].body, Buffer.from((await preview()).result.body));
+      fake.resume();
+      const review = page.locator('#ai-review');
+      await review.getByRole('cell', { name: 'Transactions', exact: true }).waitFor();
+      assert.deepStrictEqual(await page.evaluate(() => [snap(), hi]), beforeEdit);
+      await review.getByRole('button', { name: 'Reject', exact: true }).click();
+      assert.deepStrictEqual(await page.evaluate(() => [snap(), hi]), beforeEdit);
+      assert.equal(fake.count, 7);
     } finally { await app.close(); await fake.close(); }
   });
 
@@ -478,8 +503,10 @@ module.exports = test => {
     const first = await createProvider(), second = await createProvider(), ud = tmp();
     try {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': first.port }));
-      const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1' } });
+      const channel = 'ai:preview';
+      const { app, page } = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', ER_TEST_IPC_DELAY: JSON.stringify({ [channel]: 'gate' }) } });
       try {
+        await app.evaluate((_, ch) => process.__ipcGate(ch, false), channel);
         await stub(app, 'showMessageBox', { response: 1 });
         await until(page, () => !!document.getElementById('ai-ask'));
         await page.evaluate(async () => { await api.ai.enable(); await api.ai.acceptTerms('local'); });
@@ -507,6 +534,20 @@ module.exports = test => {
         await button('Send').click(); await dlg.getByText('Answer from the second server', { exact: true }).waitFor();
         assert.deepStrictEqual(second.requests.map(r => r.body), [Buffer.from(body)]);
         assert.strictEqual(first.connections.length, 0);
+
+        // Pause a direct edit after main prepared it, before the renderer can dispatch it.
+        await preview({});
+        await app.evaluate((_, ch) => process.__ipcGate(ch, true), channel);
+        await dlg.getByLabel('Question').fill('Add an Inventory table');
+        await button('Send').click();
+        const held = () => app.evaluate((_, ch) => process.__ipcHeld[ch], channel);
+        for (let i = 0; i < 160 && !await held(); i++) await page.waitForTimeout(50);
+        assert.equal(await held(), 1);
+        assert.equal((await page.evaluate(port => api.ai.port(port), first.port)).ok, true);
+        assert.equal(await app.evaluate((_, ch) => process.__ipcRelease(ch), channel), 1);
+        await dlg.getByText(/Not sent\. Send it again\./).waitFor();
+        assert.deepStrictEqual([first.count, second.count], [0, 1]);
+        assert.equal(await card.count(), 0);
       } finally { await app.close(); }
     } finally { await Promise.all([first.close(), second.close()]); }
   });
@@ -835,7 +876,7 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const preview = await trackAiPreviews(app);
       const dlg = page.locator('#ai-chat'), question = dlg.getByLabel('Question');
-      const send = dlg.getByRole('button', { name: 'Send', exact: true });
+      const card = dlg.getByRole('heading', { name: 'Check before sending' });
       const review = page.locator('#ai-review'), accept = review.getByRole('button', { name: 'Accept all (one undo step)' });
       const snapshot = () => page.evaluate(() => [snap(), hi]);
       const salesFile = path.join(ud, 'selected-sales.erm');
@@ -860,29 +901,30 @@ module.exports = test => {
       const advice = '**C1 — Sales Order, description:**\n"A submitted sale."\n**C2 — Sales Order.ghost_id, logical rename**\n“Ghost Order Marker” (physical name unchanged). If this is external, use “External Marker” instead.\n**C3 — Order Status, definition:**\n"The order lifecycle stage."\n**C4 — R3 verb phrases:** places / is placed by.\n- C5: Which glossary definition should we use?\n- Alternative to C2: Create a Ghost entity instead.\nTo review selected edits, say Apply C1 or C3.';
       const ask = async (text = 'How should I improve the model?', reply = advice) => {
         const replies = dlg.locator('.ai-answer').getByText(reply.split('\n').at(-1).replace(/^[-*]\s+/, ''), { exact: false });
-        const next = replies.nth(await replies.count()), card = dlg.getByRole('heading', { name: 'Check before sending' });
+        const next = replies.nth(await replies.count());
         fake.script(answer(reply)); await question.fill(text); await question.press('Enter');
-        await card.and(dlg.locator(':visible')).or(next).first().waitFor();
-        if (await card.isVisible()) await send.click();
         await next.waitFor();
         await until(page, () => !document.querySelector('#ai-chat textarea').readOnly);
       };
       await dlg.getByLabel('Model name').fill('synthetic-model');
       fake.script(answer(JSON.stringify([{ clarify: 'Which attributes should a loan have?' }])));
       await question.fill('Build a model for library loans'); await question.press('Enter');
-      const firstCard = dlg.getByRole('heading', { name: 'Check before sending' });
-      await firstCard.waitFor({ timeout: 3000 }); await send.click();
       await dlg.getByText('Which attributes should a loan have?').waitFor();
+      assert.equal(fake.count, 1);
+      assert.equal(await card.count(), 0);
       assert.strictEqual((await preview()).request.mode, 'propose');
       await ask();
       assert.strictEqual((await preview()).request.mode, 'ask');
       assert.deepStrictEqual(await snapshot(), before);
       const submit = async (text, response, history = 'C5: Which glossary definition') => {
+        const sent = fake.count;
         fake.script(answer(JSON.stringify(response))); await question.fill(text); await question.press('Enter');
+        await until(page, () => !document.querySelector('#ai-chat textarea').readOnly || !!document.querySelector('#ai-review[open]'));
         const request = await preview();
         assert.strictEqual(request.request.mode, 'propose', text);
         assert.ok(request.result.body.includes(history));
-        if (await dlg.getByRole('heading', { name: 'Check before sending' }).isVisible()) await send.click();
+        assert.equal(fake.count, sent + 1, text);
+        assert.equal(await card.count(), 0);
       };
       const noteOnly = 'Use the relationship editor for this change.';
       const mixedNote = 'The relationship editor can help.\nNo edits were proposed.';
@@ -1344,7 +1386,7 @@ module.exports = test => {
       fake.script(answer(JSON.stringify([{ op: 'addEntity', ref: 'p', n: 'Product' },
         { op: 'addAttr', e: 'p', ref: 'id', n: 'product_id', t: 'INT', pk: true }])));
       await dlg.getByLabel('Question').fill('Add Product');
-      await press('Send'); await dlg.getByRole('heading', { name: 'Check before sending' }).waitFor(); await press('Send');
+      await press('Send');
       await page.locator('#ai-review').getByRole('button', { name: 'Accept all (one undo step)' }).click();
       await dlg.getByText('Changes applied.').waitFor();
       const [a, b] = await page.evaluate(() => M.e.map(e => {

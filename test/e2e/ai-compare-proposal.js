@@ -60,10 +60,6 @@ module.exports = test => {
       fake.script(answer(JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'Sales' }])));
       await chat.getByLabel('Question').fill('Rename Orders to Sales');
       await press('Send');
-      if (!reject) {
-        await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
-        await press('Send');
-      }
       assert.equal(await answers.locator('button, [aria-label="Exact request"]').count(), 0);
       const acceptName = 'Accept all (one undo step)', rejectName = 'Reject';
       const accept = review.getByRole('button', { name: acceptName, exact: true });
@@ -141,7 +137,7 @@ module.exports = test => {
       const chat = page.locator('#ai-chat'), review = page.locator('#ai-review');
       await chat.getByLabel('Model name').fill('synthetic-model');
       await chat.getByLabel('Question').fill('Rename Orders to Sales');
-      for (const name of ['Send', 'Send']) await chat.getByRole('button', { name, exact: true }).click();
+      await chat.getByRole('button', { name: 'Send', exact: true }).click();
       const accept = review.getByRole('button', { name: 'Accept all (one undo step)' });
       await accept.waitFor();
       assert.equal(await review.locator('tr.lvl3 td').last().textContent(), 'Sales');
