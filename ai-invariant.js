@@ -48,7 +48,7 @@ function index(model) {
   return result;
 }
 
-function invariant({ baseModel, aliasMap, sentText, scope = null, switches, allowNotes, lines, question = '', latestAdvice = '' }) {
+function invariant({ baseModel, aliasMap, sentText, scope = null, switches, allowNotes, lines }) {
   const before = baseModel, old = index(before), excluded = excludedRefs(before, scope, switches);
   const aliases = { e: new Set(), a: new Set(), r: new Set() };
   for (const [alias, id] of aliasMap) aliases[alias.includes('.') ? 'a' : alias.startsWith('E') ? 'e' : 'r'].add(id);
@@ -74,12 +74,10 @@ function invariant({ baseModel, aliasMap, sentText, scope = null, switches, allo
     held.get(entry).text.add(proposed);
     return true;
   }
-  function descriptionOmissions() {
+  function descriptionOmissions(independent) {
     if (!held.size) return {};
     const notes = [], heldText = new Set();
-    let coupled = ops.r.size > 0 || ['e', 'a'].some(kind => [...ops[kind].keys()].some(key => removed(kind, key))) ||
-      /\b(?:if|unless|provided that|together|all[ -]or[ -]nothing|depends? on)\b/i.test(question) ||
-      /\b(?:all[ -]or[ -]nothing|both or neither|only if[^.\n]*\bdescriptions?)\b/i.test(latestAdvice);
+    let coupled = !independent();
     for (const [entry, { k, id, text }] of held) {
       // Operations on the same object may describe one change in meaning, not two independent edits.
       coupled ||= [...ops[k].get(id)].some(op => op !== `set${title[k]}Desc`);

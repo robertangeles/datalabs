@@ -480,6 +480,39 @@ test('protected descriptions do not make coupled, invalid or unselected edits re
   }
 });
 
+test('a partial Review needs standalone recommendations, not merely distinct targets', async () => {
+  const model = editableModel(), column = model.e[0].a[0];
+  model.e[0].n = 'Glaze';
+  model.e[0].d = 'Includes pending and received intakes.';
+  Object.assign(column, { n: 'Hue', d: 'Kiln tile reference' });
+  model.e[0].a.push({ id: 'mix', n: 'Mix', t: 'INT', nn: false });
+  syncConcepts(model); syncPhysical(model);
+  const before = structuredClone(model);
+  const describe = { op: 'setAttrDesc', a: 'E1.1', d: 'Pigment' };
+  const rename = { op: 'renameAttr', a: 'E1.2', n: 'Blend' };
+  const headings = 'C3: Glaze.Hue description: "Pigment"\nC4: Rename Glaze.Mix to Blend';
+  for (const [advice, ops, question, review] of [
+    [`${headings}.`, [rename, describe], 'Please apply your recommendations.', true],
+    [`${headings}.\nC4 depends on C3. Do not rename Mix without changing Hue’s description.`, [rename, describe], 'Please apply your recommendations.', false],
+    [`${headings} once Hue carries the revised meaning.`, [describe, rename], 'Please apply your recommendations.', false],
+    [`${headings}.`, [describe, rename], 'Apply C3 and C4 as a single change.', false],
+    ['Change the definition of Glaze to exclude pending rows. Make Glaze.Mix required only after updating that definition.',
+      [{ op: 'setEntityDesc', e: 'E1', d: 'Includes received intakes only.' }, { op: 'setAttrNull', a: 'E1.2', nn: true }], 'Apply your suggestions.', false],
+  ]) {
+    const r = rig(); r.replies.push(answer(advice), answer(JSON.stringify(ops)));
+    await r.turn({ model, composer: true });
+    const { out } = await r.turn({ model, composer: true, question, mode: 'propose', namespace: 'logical' });
+    assert.equal(!!out.proposalId, review, `${advice}\n${question}\n${JSON.stringify(out)}`);
+    assert.match(out.omitted, review ? /not sent/ : /not be separated safely/);
+    if (review) {
+      const accepted = await r.api.claim('doc', { proposalId: out.proposalId, model });
+      assert.deepEqual(accepted.model.e[0].a[0], before.e[0].a[0]);
+      assert.equal(accepted.model.e[0].a[1].n, 'Blend');
+    }
+    assert.deepEqual(model, before);
+  }
+});
+
 test('a description on a new link is refused with a reason', async () => {
   const { api } = rig({ send: async () => ({ status: 200, bodyText: answer('[{"op":"addRel","p":"E1","c":"E1","d":"Each order line"}]') }) });
   const shown = await api.preview('doc', ask({ mode: 'propose', namespace: 'logical' }));

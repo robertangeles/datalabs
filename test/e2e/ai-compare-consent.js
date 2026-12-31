@@ -192,6 +192,13 @@ module.exports = test => {
       const describe = { op: 'setAttrDesc', a: 'E2.1', d: replacement }, column = `${orchard.n}.${orchard.a[0].n}`;
       const advice = `C1: Add nullable picked_on DATE to ${orchard.n}.\nC2: Describe ${column}: "${replacement}".`;
       const accept = review.getByRole('button', { name: 'Accept all (one undo step)', exact: true });
+      const dependency = 'C1 belongs in the model once the revised C2 definition is in place.';
+      await ask(false, 'What edits do you recommend?', `${advice}\n${dependency}`, chat.getByText(dependency, { exact: true }));
+      await ask(false, 'Please apply your recommendations.', JSON.stringify([addition, describe]),
+        chat.getByText(/Not included: The other changes could not be separated safely/));
+      assert.equal(await review.isVisible(), false);
+      assert.deepEqual(await state(), before);
+
       const requestReview = async numbered => {
         const extra = numbered ? 'C3: Consider a check rule.' : 'C3: Consider a unique rule.';
         await ask(false, 'What edits do you recommend?', `${advice}\n${extra}`, chat.getByText(extra, { exact: true }));
@@ -209,7 +216,7 @@ module.exports = test => {
       assert.deepEqual(await state(), before);
       await requestReview(false); await accept.click();
       await chat.getByText('Changes applied. One Undo restores the model.').waitFor();
-      assert.equal(await chat.getByText(/Not included: Description of FixtureOrchard\.Orchard_key/).count(), 2);
+      assert.equal(await chat.getByText(/Not included: Description of FixtureOrchard\.Orchard_key/).count(), 3);
       const accepted = await state(), expected = JSON.parse(before.bytes);
       const added = JSON.parse(accepted.bytes).e.find(e => e.id === orchard.id).a.at(-1);
       expected.e.find(e => e.id === orchard.id).a.push({ id: added.id, n: 'picked_on', t: 'DATE', pk: false, nn: false });

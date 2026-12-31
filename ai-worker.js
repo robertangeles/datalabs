@@ -444,6 +444,49 @@ function matchesColumnAddition(op, heading, names) {
     typeName.exec(type)?.[0] === type && fieldTypeMatches(type, op.t);
 }
 
+// shortcut: partial Review supports complete standalone declarations, not free-form dependencies.
+function standaloneRecommendations(ops, { question = '', latestAdvice = '', baseModel, aliasMap }) {
+  if (ops.every(({ op }) => op === 'setEntityDesc' || op === 'setAttrDesc')) return true;
+  const request = question.trim().replace(/^(?:(?:can|could|would|will)\s+y\s*o\s*u(?:\s+|(?=please\b)))?(?:please[, ]+)?/i, '').replace(/[.?!\s]+$/, '');
+  const apply = /^(?:apply|implement|add|make|do)\s+(?:(?:the|your|those)\s+(?:changes?|recomm?endations?|suggestions?)(?:\s+to (?:the|my) model)?|it|them|C\d+(?:\s*(?:[-–—,&]|and\b|to\b)\s*C?\d+)*)$/i;
+  const update = /^(?:change|revise|update|modify|edit)\s+(?:the|my|this)\s+(?:model|schema)\s+(?:as per|according to|based on|following|using|to reflect)\s+(?:the|your|those)\s+(?:changes|recomm?endations|suggestions)$/i;
+  if (!apply.test(request) && !update.test(request)) return false;
+  const targets = new Map(), counts = new Map();
+  const register = (id, kind, name) => {
+    const key = `${kind}:${name.toLowerCase()}`;
+    targets.set(`${kind}:${id}`, { name, key });
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  };
+  for (const e of baseModel.e) {
+    register(e.id, 'e', e.n);
+    for (const a of e.a) register(a.id, 'a', `${e.n}.${a.n}`);
+  }
+  const pending = new Set(ops), labels = new Set();
+  for (const line of latestAdvice.split(/\r?\n/).map(s => s.trim()).filter(Boolean)) {
+    const declaration = /^(C[1-9]\d*):\s*(.+)$/i.exec(line);
+    if (!declaration) return false;
+    const label = declaration[1].toUpperCase(), heading = declaration[2].replace(/\.$/, '');
+    if (labels.has(label)) return false;
+    labels.add(label);
+    if (/^Consider a (?:check|unique) rule$/i.test(heading)) continue; // An observation, not an edit.
+    const matching = [...pending].filter(op => {
+      const target = targets.get(`${op.a ? 'a' : 'e'}:${aliasMap.get(op.a ?? op.e)}`);
+      if (!target || counts.get(target.key) !== 1) return false;
+      const name = RegExp.escape(target.name);
+      if (op.op === 'setAttrDesc' || op.op === 'setEntityDesc') {
+        const value = new RegExp(`^(?:Describe ${name}|${name} description)(?::\\s*["“]([^"”]+)["”])?$`, 'iu').exec(heading);
+        return !!value && (value[1] === undefined || value[1] === op.d);
+      }
+      if (op.op === 'renameAttr' || op.op === 'renameEntity') return /^[\p{L}\p{N}_]+$/u.test(op.n) &&
+        new RegExp(`^Rename ${name} (?:to |→|->)\\s*${RegExp.escape(op.n)}$`, 'iu').test(heading);
+      return op.op === 'addAttr' && !op.nn && matchesColumnAddition(op, heading.replace(/^add a /i, 'Add '), [target.name.toLowerCase()]);
+    });
+    if (matching.length !== 1) return false;
+    pending.delete(matching[0]);
+  }
+  return pending.size === 0;
+}
+
 function checkSelection(ops, selected, { latestAdvice = '', clarifiedAdvice = '', baseModel, aliasMap, question, earlierQuestion = '' }, omitted, assistantNote) {
   const items = adviceItems(latestAdvice);
   const held = new Map();
@@ -1003,7 +1046,7 @@ else {
     if (jsonBytes(candidate) > jsonBytes(baseModel) + GROWTH_MAX) throw new Error('Proposal grows the model too much.');
     const reply = finish(candidate);
     refuseDamage(synced, candidate, { ...workerData, ops });
-    const held = descriptionOmissions();
+    const held = descriptionOmissions(() => standaloneRecommendations(ops, workerData));
     if (held.notes) {
       omitted = [omitted, ...held.notes].filter(Boolean).join('\n');
       const heldText = [...held.heldText];
