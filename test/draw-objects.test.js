@@ -52,7 +52,7 @@ const bad = M => m.validate(M), svg = (M, x = {}) => DG.standalone({ M, ...x });
   assert.deepStrictEqual([rows[0][1], rows[1][1], rows[2][1], rows[5][1], rows[6][1]], ['Untitled', 'Model1', 'Main Model', '1.0', String(new Date().getFullYear())]);
   { const t2 = O.addTitle(M, { x: 9, y: 9 }, undefined, '2026-11-17'); M.au = 'Ann'; M.ve = '2.5'; for (const b of [t, t2]) { const r = O.titleRows({ M, file: 'Model1' }, b); assert.deepStrictEqual([r[3][1], r[5][1]], ['Ann', '2.5'], 'every title block, old and new, shows the live Author and Version'); } delete M.au; delete M.ve; }
   t.au = 'Ann <script>'; t.pj = 'Shop'; assert.strictEqual(bad(M), null);
-  const s = svg(M, { file: 'My<File>', dg: null }); assert.ok(s.includes('Ann &#60;script&#62;') && s.includes('My&#60;File&#62;') && s.includes('Modified:  11/17/2026') && s.includes('Copyright (c)  2026'));
+  const s = svg(M, { file: 'My<File>', dg: null }); assert.ok(s.includes('Ann &#60;script&#62;') && s.includes('My&#60;File&#62;') && s.includes('Modified:  11/17/2026') && s.includes(`Copyright (c)  ${new Date().getFullYear()}</text>`));
   assert.strictEqual(O.titleRows({ M, dg: { n: 'Sales' } }, t)[2][1], 'Sales', 'the sub model name');
 }
 // ---- text block and the symbols of users and roles
