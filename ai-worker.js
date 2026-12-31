@@ -608,10 +608,33 @@ function refuseDamage(before, after, { ops, aliasMap, question = '' }) {
   }
 }
 
+const editInstruction = text => text.trim().replace(/^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?/i, '').replace(/[.!?]+$/, '');
+
+function singleEntityRename({ baseModel, latestAdvice, question = '', reviewFix }) {
+  const chosen = reviewFix && /^([^.!?\r\n]+)[.!?]\s+Why:[^\r\n]+?\s+Fix:\s+(.*)$/i.exec(reviewFix);
+  const cardRename = chosen && renameTo.test(chosen[2]);
+  if (!latestAdvice && !cardRename) return;
+  // The clicked action must still be one complete finding in the acknowledged reply.
+  if (cardRename && (!question.endsWith(reviewFix) || reviewFix.split(/\s+Fix:\s+/i).length !== 2 ||
+    !latestAdvice?.replace(/\r?\n[\t ]*(?=(?:Why|Fix):)/gi, ' ').split(/\r?\n/).some(line => line.trim() === reviewFix))) return {};
+  const instruction = editInstruction(chosen ? chosen[2] : question);
+  // Require the whole action to be a rename. A bare destination is one name, not an unparsed clause.
+  const rename = /^(?:logical )?rename\s+(.+?)\s+to\s+(?:([\p{L}\p{N}_]+)|["“`]([^"”`]+)["”`])$/iu.exec(instruction);
+  if (!rename) return cardRename ? {} : undefined;
+  const [, target, bare, quoted] = rename, name = bare ?? quoted;
+  if (!exampleName.test(name)) return cardRename ? {} : undefined;
+  const source = target.toLowerCase();
+  const bareSource = source.replace(/^the\s+/i, '').replace(/\s+(?:table|entity)$/i, '');
+  const matches = baseModel.e.filter(e => chosen && source === 'it'
+    ? new RegExp(`^${RegExp.escape(e.n)}(?=\\s|$)`, 'iu').test(chosen[1])
+    : [source, bareSource].includes(e.n.toLowerCase()));
+  if (cardRename || matches.length) return { id: matches.length === 1 ? matches[0].id : undefined, name };
+}
+
 // Resolve the current instruction against model identity, not the provider's choice of alias.
 function legacyClarification(ops, { baseModel, aliasMap, latestAdvice, question = '' }, selected) {
   if (!latestAdvice || !Array.isArray(ops)) return;
-  const instruction = question.trim().replace(/^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?/i, '').replace(/[.!?]+$/, '');
+  const instruction = editInstruction(question);
   const change = /^(?:make|set|change|mark)\s+(.+?)\s+(?:(?:to|as)\s+)?(\S+(?:\s+null)?)$/iu.exec(instruction);
   const rename = renameTo.test(instruction) && renameDestination(instruction.split(/\s+without\s+/i)[0]);
   const generic = UNVERIFIED_PREREQUISITES + '.';
@@ -1052,7 +1075,14 @@ else {
       parentPort.postMessage({ ok: true, reply: { clarify: 'Which alternative should I use? Name the option or the specific edits you want to apply.' } });
       return;
     }
-    const reason = !guidance && legacyClarification(ops, workerData, selected);
+    const rename = !guidance && !selected && singleEntityRename(workerData);
+    const [edit] = rename && Array.isArray(ops) ? ops : [];
+    if (rename && (!rename.id || ops?.length !== 1 || assistantNote || edit?.op !== 'renameEntity' ||
+      aliasMap.get(edit.e) !== rename.id || edit.n !== rename.name)) {
+      parentPort.postMessage({ ok: true, reply: { clarify: NO_REVIEW + UNVERIFIED_PREREQUISITES + '.' } });
+      return;
+    }
+    const reason = !guidance && !rename && legacyClarification(ops, workerData, selected);
     if (reason) {
       parentPort.postMessage({ ok: true, reply: { clarify: NO_REVIEW + reason } });
       return;

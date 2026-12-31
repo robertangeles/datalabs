@@ -88,6 +88,31 @@ test('a direct rename is not a partial application of earlier advice', async () 
   assert.equal((await run('Rename Source.Mix to Blend.')).model.e[0].a[1].n, 'Blend');
 });
 
+test('a selected model-review rename reviews only the explicitly drafted change', async () => {
+  const job = preview(), rename = { op: 'renameEntity', e: 'E1', n: 'Changed' };
+  const latestAdvice = 'Source has an unclear name. Why: readers cannot identify it. Fix: rename it to Changed.';
+  const question = `Make only the change that fixes this one problem, and nothing else: ${latestAdvice}`;
+  const run = (ops, overrides) => propose({ ...job, allowNotes: true, question,
+    latestAdvice: latestAdvice.replace(' Why:', '\nWhy:').replace(' Fix:', '\nFix:'), reviewFix: latestAdvice,
+    text: JSON.stringify(ops), ...overrides });
+  const direct = { question: 'Rename the Source table to Changed.', reviewFix: undefined };
+  assert.equal((await run([rename])).model?.e[0].n, 'Changed');
+  assert.equal((await run([rename], direct)).model?.e[0].n, 'Changed');
+  for (const ops of [[{ ...rename, e: 'E2' }], [{ ...rename, n: 'Wrong' }],
+    [rename, { op: 'addAttr', e: 'E1', n: 'extra', t: 'TEXT' }]]) {
+    assert.equal((await run(ops)).model, undefined);
+    assert.equal((await run(ops, direct)).model, undefined);
+  }
+  for (const overrides of [{ question: 'Please apply all your recommendations.' }, { reviewFix: undefined },
+    { latestAdvice: undefined }, { latestAdvice: 'Different finding.' }, { latestAdvice: `First update the description. ${latestAdvice}` }]) {
+    assert.equal((await run([rename], overrides)).model, undefined);
+  }
+  const conditional = latestAdvice.replace('Changed.', 'Changed only after updating its description.');
+  assert.equal((await run([rename], { question: question.replace(latestAdvice, conditional), latestAdvice: conditional,
+    reviewFix: conditional })).model, undefined);
+  assert.equal((await run([{ omitted: 'The prerequisite description was not updated.' }, rename])).model, undefined);
+});
+
 test('wrapped provider operations still honor numbered selection and omissions', async () => {
   const job = { ...preview(), proposalEnvelope: true, allowNotes: true,
     question: 'Apply C1 and C2', latestAdvice: 'C1: Rename Source to Changed.\nC2: Update relationship verb phrases.' };
