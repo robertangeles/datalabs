@@ -107,9 +107,17 @@ test('a selected model-review rename reviews only the explicitly drafted change'
     { latestAdvice: undefined }, { latestAdvice: 'Different finding.' }, { latestAdvice: `First update the description. ${latestAdvice}` }]) {
     assert.equal((await run([rename], overrides)).model, undefined);
   }
-  const conditional = latestAdvice.replace('Changed.', 'Changed only after updating its description.');
-  assert.equal((await run([rename], { question: question.replace(latestAdvice, conditional), latestAdvice: conditional,
-    reviewFix: conditional })).model, undefined);
+  for (const conditional of [
+    latestAdvice.replace('Changed.', 'Changed only after updating its description.'),
+    latestAdvice.replace('readers cannot identify it.', 'Rename Source only after Private is described.'),
+    latestAdvice.replace('readers cannot identify it.', 'readers cannot identify it. Establish the definition of Private first.'),
+    latestAdvice.replace('has an unclear name.', 'has an unclear name following a change to its definition.'),
+  ]) {
+    const reply = await run([rename], { question: question.replace(latestAdvice, conditional), latestAdvice: conditional,
+      reviewFix: conditional });
+    assert.match(reply.clarify, /did not open Review/, conditional);
+    assert.equal(reply.model, undefined);
+  }
   assert.equal((await run([{ omitted: 'The prerequisite description was not updated.' }, rename])).model, undefined);
 });
 

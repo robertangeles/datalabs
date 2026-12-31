@@ -611,13 +611,15 @@ function refuseDamage(before, after, { ops, aliasMap, question = '' }) {
 const editInstruction = text => text.trim().replace(/^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?/i, '').replace(/[.!?]+$/, '');
 
 function singleEntityRename({ baseModel, latestAdvice, question = '', reviewFix }) {
-  const chosen = reviewFix && /^([^.!?\r\n]+)[.!?]\s+Why:[^\r\n]+?\s+Fix:\s+(.*)$/i.exec(reviewFix);
-  const cardRename = chosen && renameTo.test(chosen[2]);
+  const chosen = reviewFix && /^([^.!?\r\n]+)[.!?]\s+Why:\s+([^\r\n]+?)\s+Fix:\s+(.*)$/i.exec(reviewFix);
+  const cardRename = chosen && renameTo.test(chosen[3]);
   if (!latestAdvice && !cardRename) return;
-  // The clicked action must still be one complete finding in the acknowledged reply.
-  if (cardRename && (!question.endsWith(reviewFix) || reviewFix.split(/\s+Fix:\s+/i).length !== 2 ||
+  // shortcut: only the Review Model prompt's naming-only form and its legacy equivalents are verifiable without structured findings.
+  const subject = cardRename && /^(.+?) (?:is a|has a[n]?) (?:vague|unclear) name$/iu.exec(chosen[1])?.[1];
+  if (cardRename && (!subject || !/^(?:readers cannot identify it|nobody knows what it holds)[.!]$/i.test(chosen[2]) ||
+    !question.endsWith(reviewFix) ||
     !latestAdvice?.replace(/\r?\n[\t ]*(?=(?:Why|Fix):)/gi, ' ').split(/\r?\n/).some(line => line.trim() === reviewFix))) return {};
-  const instruction = editInstruction(chosen ? chosen[2] : question);
+  const instruction = editInstruction(chosen ? chosen[3] : question);
   // Require the whole action to be a rename. A bare destination is one name, not an unparsed clause.
   const rename = /^(?:logical )?rename\s+(.+?)\s+to\s+(?:([\p{L}\p{N}_]+)|["“`]([^"”`]+)["”`])$/iu.exec(instruction);
   if (!rename) return cardRename ? {} : undefined;
@@ -625,9 +627,8 @@ function singleEntityRename({ baseModel, latestAdvice, question = '', reviewFix 
   if (!exampleName.test(name)) return cardRename ? {} : undefined;
   const source = target.toLowerCase();
   const bareSource = source.replace(/^the\s+/i, '').replace(/\s+(?:table|entity)$/i, '');
-  const matches = baseModel.e.filter(e => chosen && source === 'it'
-    ? new RegExp(`^${RegExp.escape(e.n)}(?=\\s|$)`, 'iu').test(chosen[1])
-    : [source, bareSource].includes(e.n.toLowerCase()));
+  const matches = baseModel.e.filter(e => (!cardRename || e.n.toLowerCase() === subject.toLowerCase()) &&
+    (cardRename && source === 'it' || [source, bareSource].includes(e.n.toLowerCase())));
   if (cardRename || matches.length) return { id: matches.length === 1 ? matches[0].id : undefined, name };
 }
 
