@@ -53,6 +53,19 @@ test('provider clarification never builds a candidate or mixes with operations',
   assert.equal(proposal.model.e[0].n, 'Changed');
 });
 
+test('legacy advice cannot silently tighten an existing column', async () => {
+  const job = preview();
+  job.baseModel.e[0].a.push({ id: 'received', n: 'received_on', t: 'DATE', nn: false });
+  const run = question => propose({ ...job, ...build(job.baseModel), allowNotes: true, question,
+    latestAdvice: 'Change the definition to exclude pending rows. Only then make received_on required.',
+    text: JSON.stringify([{ op: 'setAttrNull', a: 'E1.2', nn: true }]) });
+  const withheld = await run('Apply your suggestions.');
+  assert.ok(withheld.clarify);
+  assert.equal(withheld.model, undefined);
+  assert.equal((await run('Make Source.received_on required.')).model.e[0].a[1].nn, true);
+  assert.equal(job.baseModel.e[0].a[1].nn, false);
+});
+
 test('wrapped provider operations still honor numbered selection and omissions', async () => {
   const job = { ...preview(), proposalEnvelope: true, allowNotes: true,
     question: 'Apply C1 and C2', latestAdvice: 'C1: Rename Source to Changed.\nC2: Update relationship verb phrases.' };
@@ -234,6 +247,17 @@ test('numbered add-column advice requires the exact field, type, nullability and
     assert.equal((await run([{ ...date, nn: true }], required)).model.e[0].a.at(-1).nn, true);
     await assert.rejects(run([{ op: 'omitted' }, date]), /unselected|unknown operation/);
     assert.deepEqual(baseModel, baseline);
+  }
+});
+
+test('an add-column selection in mixed legacy advice must clarify its prerequisites', async () => {
+  const job = preview();
+  const headings = 'C3: Source.Key description: "Reference".\nC4: Rename Source to Parent.\nC5: Add nullable recorded_on DATE to Source.';
+  for (const note of ['C3 is required only for C4.', 'C3 is required for all changes.']) {
+    const result = await propose({ ...job, allowNotes: true, question: 'Apply C5 only.', latestAdvice: `${headings}\n${note}`,
+      text: JSON.stringify([{ op: 'addAttr', e: 'E1', ref: 'recorded', n: 'recorded_on', t: 'DATE', nn: false }]) });
+    assert.ok(result.clarify);
+    assert.equal(result.model, undefined);
   }
 });
 

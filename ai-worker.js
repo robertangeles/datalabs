@@ -435,9 +435,12 @@ function additions(ops, items, selected, question, earlierQuestion, clarifiedAdv
 }
 
 // shortcut: existing-table additions require a complete declaration, including the destination table.
+const columnDeclaration = heading => /^add\s+(?<nullability>nullable|not null)\s+(?<column>[\p{L}_][\p{L}\p{N}_]*)\s+(?<type>.+?)\s+to\s+(?<table>.+?)\.?$/iu.exec(heading)
+  ?? /^add\s+(?<column>[\p{L}_][\p{L}\p{N}_]*)\s*\(\s*(?<type>.+?)\s*,\s*(?<nullability>nullable|not null)\s*\)\s+to\s+(?<table>.+?)\.?$/iu.exec(heading);
+const UNVERIFIED_PREREQUISITES = 'The prerequisites for this recommendation could not be verified. Which changes belong together?';
+
 function matchesColumnAddition(op, heading, names) {
-  const decl = /^add\s+(?<nullability>nullable|not null)\s+(?<column>[\p{L}_][\p{L}\p{N}_]*)\s+(?<type>.+?)\s+to\s+(?<table>.+?)\.?$/iu.exec(heading)
-    ?? /^add\s+(?<column>[\p{L}_][\p{L}\p{N}_]*)\s*\(\s*(?<type>.+?)\s*,\s*(?<nullability>nullable|not null)\s*\)\s+to\s+(?<table>.+?)\.?$/iu.exec(heading);
+  const decl = columnDeclaration(heading);
   if (!decl || op.pk || op.d != null) return false;
   const { nullability, column, type, table } = decl.groups;
   return column === op.n && names.includes(table.toLowerCase()) && !!op.nn === /^not null$/i.test(nullability) &&
@@ -534,6 +537,9 @@ function checkSelection(ops, selected, { latestAdvice = '', clarifiedAdvice = ''
     omitted.add(`${label} offers more than one name. Say which name to use${column ? `, for example: Rename ${column} to ${name}.` : '.'}`);
   }
   if (accepted.length) build?.verify(accepted);
+  // Existing standalone column declarations stay selectable; a mixed list needs a validated plan.
+  if (!build && accepted.some(op => op.op === 'addAttr') && [...items].some(([label, item]) =>
+    !selected(label) && (!item || !columnDeclaration(item.heading)))) throw new Error(UNVERIFIED_PREREQUISITES);
   return accepted;
 }
 
@@ -579,6 +585,22 @@ function refuseDamage(before, after, { ops, aliasMap, question = '' }) {
     const a = now.get(aliasMap.get(op.a));
     if (a?.fk && a.n !== op.n) throw new Error(FK_RENAME);
   }
+}
+
+// Legacy advice has no validated prerequisites. Tightening an existing column needs a direct request.
+function ungroundedRequiredness(ops, { baseModel, aliasMap, latestAdvice, question = '' }) {
+  if (!latestAdvice || !Array.isArray(ops)) return false;
+  return ops.some(op => {
+    if (op?.op !== 'setAttrNull' || op.nn !== true) return false;
+    const id = aliasMap.get(op.a);
+    for (const e of baseModel.e) {
+      const a = e.a.find(a => a.id === id);
+      if (!a || a.nn || a.pk) continue;
+      const target = `(?:${RegExp.escape(e.n)}\\.)?${RegExp.escape(a.n)}`;
+      return !new RegExp(`^\\s*(?:please\\s+)?(?:make|set|change|mark)\\s+${target}\\s+(?:to\\s+|as\\s+)?(?:required|not null)[.!\\s]*$`, 'iu').test(question);
+    }
+    return false;
+  });
 }
 
 // Models wrap valid JSON in a code fence. Only a reply that is the fence and nothing else is unwrapped.
@@ -992,6 +1014,10 @@ else {
       parentPort.postMessage({ ok: true, reply: { clarify: 'Which alternative should I use? Name the option or the specific edits you want to apply.' } });
       return;
     }
+    if (!guidance && ungroundedRequiredness(ops, workerData)) {
+      parentPort.postMessage({ ok: true, reply: { clarify: 'Should the column be required? The prerequisites for this edit were not verified.' } });
+      return;
+    }
     const { record, finish } = require('./ai-invariant').invariant(workerData);
     const candidate = require('./ai-proposal').applyOps({ model: baseModel, ops, aliases: aliasMap, uid, record, preservePhysical: workerData.allowNotes });
     // Match commit()'s logical normalization before proving it stayed within the allow-list.
@@ -1008,5 +1034,8 @@ else {
       reply.trace = guidance.trace;
     }
     parentPort.postMessage({ ok: true, reply: { ...reply, ...(omitted && { omitted }), ...(assistantNote && { assistantNote }) } });
-  } catch (e) { parentPort.postMessage({ ok: false, error: e instanceof SyntaxError ? NOT_JSON : String(e?.message || e) }); }
+  } catch (e) {
+    if (e?.message === UNVERIFIED_PREREQUISITES) parentPort.postMessage({ ok: true, reply: { clarify: UNVERIFIED_PREREQUISITES } });
+    else parentPort.postMessage({ ok: false, error: e instanceof SyntaxError ? NOT_JSON : String(e?.message || e) });
+  }
 }
