@@ -170,9 +170,10 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
           meta: { ...(doc && { doc }), ...counts, turns: spec ? spec.thread.length : history.length, sw: { ...SW, text: !!spec || descriptions.sent > 0 } } });
         if (!previewId) return { error };
         if (spec && !/^127\.0\.0\.1:\d+$/.test(localEndpoint)) { admission.invalidate(docId); return { error: 'Attachments require a local server on this computer.' }; }
-        const genericApply = /^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:build\s+the model|(?:add|apply|create|do|make|implement|build)\s+(?:it|this|that|them|those|all|(?:this|that|those|the|your|the suggested|your suggested) (?:changes?|recommendations?|suggestions?)|what you suggested|the changes? you suggested))(?:\s+(?:for me|to (?:the|my) model|please))*[.?!\s]*$/i.test(question.trim());
+        const genericApply = /^(?:(?:can|could|would|will)\s+y\s*o\s*u(?:\s+|(?=please\b)))?(?:please[, ]+)?(?:build\s+the model|(?:add|apply|create|do|make|implement|build)\s+(?:it|this|that|them|those|all|(?:this|that|those|the|your|the suggested|your suggested) (?:changes?|recomm?endations?|suggestions?)|what you suggested|the changes? you suggested))(?:\s+(?:for me|to (?:the|my) model|please))*[.?!\s]*$/i.test(question.trim());
         const advice = proposing && !spec ? s.history.at(-1) : undefined;
-        const alternatives = proposing && !spec && genericApply && s.history.some(({ answerText }) =>
+        const referencesAdvice = /\b(?:as per|according to|based on|following|using|to reflect)\s+(?:the|your|those)\s+(?:changes|recomm?endations|suggestions)\b/i.test(question);
+        const alternatives = proposing && !spec && (genericApply || referencesAdvice) && s.history.some(({ answerText }) =>
           /\b(?:alternatives?|choose one)\b/i.test(answerText) || (answerText.match(/\boption\s+[a-z\d]+[.:]/gi)?.length ?? 0) > 1);
         s.pending = { previewId, provider, sentIds, question, modelName, expectedState, lines,
           shown: { personality: personality.length, bytes, objects: counts.n_sent, modelOmitted, descriptions: descriptions.sent, turns: history.length, ...(localEndpoint && { localEndpoint }), ...(shareOnce && { exception }) },

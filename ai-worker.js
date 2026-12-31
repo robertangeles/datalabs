@@ -992,8 +992,8 @@ else {
       parentPort.postMessage({ ok: true, reply: { clarify: 'Which alternative should I use? Name the option or the specific edits you want to apply.' } });
       return;
     }
-    const { record, finish } = require('./ai-invariant').invariant(workerData);
-    const candidate = require('./ai-proposal').applyOps({ model: baseModel, ops, aliases: aliasMap, uid, record, preservePhysical: workerData.allowNotes });
+    const { record, finish, holdDescription, descriptionOmissions } = require('./ai-invariant').invariant(workerData);
+    const candidate = require('./ai-proposal').applyOps({ model: baseModel, ops, aliases: aliasMap, uid, record, holdDescription, preservePhysical: workerData.allowNotes });
     // Match commit()'s logical normalization before proving it stayed within the allow-list.
     const pending = syncFks(candidate);
     const synced = structuredClone(baseModel), open = new Set(syncFks(synced).map(p => `${p.rel}:${p.key}`)); // gaps the user already had
@@ -1003,10 +1003,16 @@ else {
     if (jsonBytes(candidate) > jsonBytes(baseModel) + GROWTH_MAX) throw new Error('Proposal grows the model too much.');
     const reply = finish(candidate);
     refuseDamage(synced, candidate, { ...workerData, ops });
+    const held = descriptionOmissions();
+    if (held.notes) {
+      omitted = [omitted, ...held.notes].filter(Boolean).join('\n');
+      const heldText = [...held.heldText];
+      if (assistantNote) assistantNote = assistantNote.split(/\r\n?|\n/).filter(line => !heldText.some(text => line.includes(text))).join('\n');
+    }
     if (guidance) {
       guidance.ground(candidate, reply.groups.find(g => g.label === 'Additions').rows);
       reply.trace = guidance.trace;
     }
-    parentPort.postMessage({ ok: true, reply: { ...reply, ...(omitted && { omitted }), ...(assistantNote && { assistantNote }) } });
+    parentPort.postMessage({ ok: true, reply: { ...(!held.coupled && reply), ...(omitted && { omitted }), ...(assistantNote && { assistantNote }) } });
   } catch (e) { parentPort.postMessage({ ok: false, error: e instanceof SyntaxError ? NOT_JSON : String(e?.message || e) }); }
 }

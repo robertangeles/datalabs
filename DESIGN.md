@@ -11,7 +11,7 @@
 
 - Acting on advice is typed, never a button or a mode.
 - Only the Review dialog says Review is open. Numbered prose replies say they opened none.
-- Review lists clear selections, with each held or unsupported item on its own line under Not included. Refusals name what to fix when it can be identified safely.
+- A held item holds only itself and what depends on it. List it under Not included in Review and in the conversation. Refusals name what to fix when it can be identified safely.
 - The question box is at least five lines tall (105px), less on very short windows. Longer drafts scroll inside it.
 - A refusal that asks the person to send again says what to include and what to remove. Why: adding a sentence beside conflicting wording can bring the same refusal back.
 - One box. Enter sends, Shift+Enter adds a line. The message shows in the thread at once; if it gets no answer it goes back in the box.

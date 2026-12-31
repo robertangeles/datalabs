@@ -171,7 +171,9 @@ module.exports = test => {
       const before = await state(), review = page.locator('#ai-review');
       const replacement = 'Seasonal picking calendar', question = `Update the description of ${orchard.n} to ${replacement}.`;
       const proposal = JSON.stringify([{ op: 'setEntityDesc', e: 'E2', d: replacement }]);
-      await ask(false, question, proposal, chat.getByText('tried to replace a description that was not sent'));
+      await ask(false, question, proposal, chat.getByText(/Not included: Description of FixtureOrchard: its current text was not sent/));
+      await chat.getByText('DataLabs: this reply did not open Review or change your model.').waitFor();
+      assert.equal(await chat.getByLabel('Question').inputValue(), question);
       assert.equal(await review.isVisible(), false);
       assert.deepEqual(await state(), before);
       console.log('DR-17 off: original absent from request; replacement refused without review, model and history unchanged');
@@ -184,7 +186,45 @@ module.exports = test => {
       await chat.getByText('Rejected. Your model has not changed.').waitFor();
       assert.deepEqual(await state(), before);
       console.log(`DR-17 on: original sent; review showed ${allowed} -> ${replacement}; model and history unchanged through Reject`);
+
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(800, 720));
+      const addition = { op: 'addAttr', e: 'E2', ref: 'pick', n: 'picked_on', t: 'DATE', nn: false };
+      const describe = { op: 'setAttrDesc', a: 'E2.1', d: replacement }, column = `${orchard.n}.${orchard.a[0].n}`;
+      const advice = `C1: Add nullable picked_on DATE to ${orchard.n}.\nC2: Describe ${column}: "${replacement}".`;
+      const accept = review.getByRole('button', { name: 'Accept all (one undo step)', exact: true });
+      const requestReview = async numbered => {
+        const extra = numbered ? 'C3: Consider a check rule.' : 'C3: Consider a unique rule.';
+        await ask(false, 'What edits do you recommend?', `${advice}\n${extra}`, chat.getByText(extra, { exact: true }));
+        const edits = numbered ? [{ ...addition, item: 'C1' }, { ...describe, item: 'C2' }]
+          : [{ omitted: 'A unique rule needs the key editor.' }, addition, describe];
+        await ask(false, numbered ? 'Apply C1 and C2.' : 'Could yo uplease revise the model using your suggestions?', JSON.stringify(edits), accept);
+        assert.equal((await capture()).request.mode, 'propose');
+        assert.equal(await review.locator('#ai-review-counts').innerText(), '0 deletions · 0 renames · 0 changes · 1 addition · 0 descriptions');
+        assert.match(await review.locator('.ai-omissions').innerText(), /Description of FixtureOrchard\.Orchard_key:.*not sent/);
+        assert.ok(!(await review.innerText()).includes(replacement));
+        assert.deepEqual(await state(), before);
+        if (process.env.AI_SHOTS) await review.screenshot({ path: path.join(process.env.AI_SHOTS, 'protected-review.png') });
+      };
+      await requestReview(true); await review.getByRole('button', { name: 'Reject' }).click();
+      assert.deepEqual(await state(), before);
+      await requestReview(false); await accept.click();
+      await chat.getByText('Changes applied. One Undo restores the model.').waitFor();
+      assert.equal(await chat.getByText(/Not included: Description of FixtureOrchard\.Orchard_key/).count(), 2);
+      const accepted = await state(), expected = JSON.parse(before.bytes);
+      const added = JSON.parse(accepted.bytes).e.find(e => e.id === orchard.id).a.at(-1);
+      expected.e.find(e => e.id === orchard.id).a.push({ id: added.id, n: 'picked_on', t: 'DATE', pk: false, nn: false });
+      assert.equal(accepted.bytes, JSON.stringify(expected));
+      assert.deepEqual(accepted.hist, [...before.hist, accepted.bytes]);
       await button('Collapse').click();
+      const copy = path.join(ud, 'copy.erm');
+      await stub(app, 'showSaveDialog', { canceled: false, filePath: copy });
+      await command('saveAs'); await until(page, f => cur === f, copy);
+      await page.keyboard.press('Control+z');
+      assert.equal((await state()).bytes, before.bytes);
+      await command('closeModel'); await until(page, f => !docs.some(d => d.path === f), copy);
+      await open(copy);
+      assert.deepEqual(JSON.parse((await state()).bytes), JSON.parse(accepted.bytes));
+      console.log('Mixed follow-ups: numbered Reject and ordinary Accept; exact snapshot, saved copy, reopen and one Undo');
     } finally {
       try { if (app) await app.close(); } finally { await fake.close(); }
     }

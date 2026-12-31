@@ -1,6 +1,6 @@
 // Off-thread, local only. A diff row for an inserted/removed subtree includes the entire subtree.
 const { excludedRefs, REGISTER } = require('./ai-payload');
-const { colNameFor, tableNameFor, entNameProblem, fkLinks, parentKey, validate } = require('./model');
+const { colNameFor, tableNameFor, entNameProblem, fkLinks, parentKey, separatorLine, validate } = require('./model');
 
 const pointer = path => '/' + path.map(x => String(x).replaceAll('~', '~0').replaceAll('/', '~1')).join('/');
 const refuse = path => { throw new Error(`Proposal cannot change ${pointer(path)}`); };
@@ -48,7 +48,7 @@ function index(model) {
   return result;
 }
 
-function invariant({ baseModel, aliasMap, sentText, scope = null, switches }) {
+function invariant({ baseModel, aliasMap, sentText, scope = null, switches, allowNotes, lines, question = '', latestAdvice = '' }) {
   const before = baseModel, old = index(before), excluded = excludedRefs(before, scope, switches);
   const aliases = { e: new Set(), a: new Set(), r: new Set() };
   for (const [alias, id] of aliasMap) aliases[alias.includes('.') ? 'a' : alias.startsWith('E') ? 'e' : 'r'].add(id);
@@ -65,6 +65,31 @@ function invariant({ baseModel, aliasMap, sentText, scope = null, switches }) {
   const added = (k, id) => !old[k].has(id) && recorded(k, id, 'add' + title[k]);
   const removed = (k, id) => recorded(k, id, 'del' + title[k]);
   const textSent = (entry, field) => own(entry?.o, field) === undefined || sentText?.has(`${entry.loc}.${field}`);
+  const held = new Map();
+  function holdDescription(k, id, proposed) {
+    const entry = old[k].get(id);
+    if (!allowNotes || lines || textSent(entry, 'd')) return false;
+    if (separatorLine(proposed)) throw new Error('Invalid proposal model: invalid description');
+    if (!held.has(entry)) held.set(entry, { k, id, text: new Set([entry.o.d]) });
+    held.get(entry).text.add(proposed);
+    return true;
+  }
+  function descriptionOmissions() {
+    if (!held.size) return {};
+    const notes = [], heldText = new Set();
+    let coupled = ops.r.size > 0 || ['e', 'a'].some(kind => [...ops[kind].keys()].some(key => removed(kind, key))) ||
+      /\b(?:if|unless|provided that|together|all[ -]or[ -]nothing|depends? on)\b/i.test(question) ||
+      /\b(?:all[ -]or[ -]nothing|both or neither|only if[^.\n]*\bdescriptions?)\b/i.test(latestAdvice);
+    for (const [entry, { k, id, text }] of held) {
+      // Operations on the same object may describe one change in meaning, not two independent edits.
+      coupled ||= [...ops[k].get(id)].some(op => op !== `set${title[k]}Desc`);
+      const label = [k === 'a' ? entry.entity.n : undefined, entry.o.n].filter(Boolean).join('.').slice(0, 160);
+      notes.push(`Description of ${label}: its current text was not sent to the assistant, so it stays as it is. Edit it yourself if needed.`);
+      for (const value of text) for (const line of value.split(/\r\n?|\n/)) if (line.trim()) heldText.add(line.trim());
+    }
+    if (coupled) notes.push('The other changes could not be separated safely. Ask for the independent edits on their own.');
+    return { notes, heldText, coupled };
+  }
 
   function finish(after) {
     const next = index(after), changes = pathDiff(before, after);
@@ -203,7 +228,7 @@ function invariant({ baseModel, aliasMap, sentText, scope = null, switches }) {
     if (invalid) throw new Error(`Invalid proposal model: ${invalid}`);
     return { model: after, groups, counts: Object.fromEntries(groups.map(g => [g.label, g.rows.length])) };
   }
-  return { record, finish };
+  return { record, finish, holdDescription, descriptionOmissions };
 }
 
 module.exports = { pathDiff, invariant, HAS_DESCRIPTION };

@@ -80,7 +80,7 @@ function findObject(model, kind, id) {
   }
 }
 
-function applyOps({ model, ops, aliases, uid, preservePhysical = false, record = () => {} }) {
+function applyOps({ model, ops, aliases, uid, preservePhysical = false, record = () => {}, holdDescription = () => false }) {
   if (!Array.isArray(ops) || ops.length > 500) throw new Error('Expected a list of at most 500 proposal operations');
   if (!Array.isArray(model?.e) || !Array.isArray(model?.r) || !(aliases instanceof Map) || typeof uid !== 'function') {
     throw new Error('Expected a root model, preview alias map and ID allocator');
@@ -116,6 +116,10 @@ function applyOps({ model, ops, aliases, uid, preservePhysical = false, record =
       return id;
     };
     const { e, a, r, ref, n, t, d, pk = false, nn, ident = false, card = '1:N', opt = false } = op;
+    const describe = (kind, token) => {
+      const object = target(kind, token);
+      if (!holdDescription(kind, object.id, d)) object.d = d;
+    };
     const rename = (kind, object, physicalName) => {
       if (preservePhysical && aliases.has(kind === 'e' ? e : a) && !object.pn && physicalName(object) !== physicalName({ ...object, n })) {
         record(kind, object.id, 'retainPhysicalName');
@@ -131,7 +135,7 @@ function applyOps({ model, ops, aliases, uid, preservePhysical = false, record =
         break;
       }
       case 'renameEntity': rename('e', target('e', e), tableNameFor); break;
-      case 'setEntityDesc': target('e', e).d = d; break;
+      case 'setEntityDesc': describe('e', e); break;
       case 'delEntity': delEntity(after, target('e', e).id); break;
       case 'addAttr': {
         const owner = target('e', e);
@@ -143,7 +147,7 @@ function applyOps({ model, ops, aliases, uid, preservePhysical = false, record =
       case 'renameAttr': rename('a', target('a', a), colNameFor); break;
       case 'setAttrType': target('a', a).t = t; break;
       case 'setAttrNull': target('a', a).nn = nn; break;
-      case 'setAttrDesc': target('a', a).d = d; break;
+      case 'setAttrDesc': describe('a', a); break;
       case 'delAttr': delAttr(after, target('a', a).id); break;
       case 'addRel': {
         const p = target('e', op.p).id, c = target('e', op.c).id;

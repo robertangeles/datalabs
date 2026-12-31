@@ -29,7 +29,7 @@ const AI_HELP = [
     body: [['p', '**Ask:** describe the change to the logical model, for example, “Rename Orders to Sales.” Press **Enter**. Undo must be on in Options. Nothing changes until you review and accept.'],
       ['p', 'After an answer, type “Apply this recommendation please” or “Can you add that for me?”. You review the changes before anything changes.'],
       ['p', '**Review:** check each deletion, rename, change and addition. The model is not changed while you review. **Reject** or closing the review discards the proposal.'],
-      ['p', '**Accept:** **Accept all (one undo step)** applies every change. If the model has deletions, tick the box first. If the model changed since you asked, nothing is applied; ask again.'],
+      ['p', '**Accept:** If part of a request cannot be applied safely, Review lists it under **Not included**. **Accept all (one undo step)** applies only the changes shown. If the model has deletions, tick the box first. If the model changed since you asked, nothing is applied; ask again.'],
       ['p', '**Refused:** the assistant cannot delete an entity or column that has a description, because it may not have seen that description. Delete it yourself. It also refuses a change to the primary key of an existing table, a rename of a foreign key column, a new table with no columns, a link from a table with no primary key, a column moved into a new child table that is not history or a subtype, and deleting a column when the fix offered to keep it. Make those yourself. If the reply was not usable as a change, ask again.'],
       ['p', '**Undo:** close the assistant and choose Undo once to restore the model as it was.']],
     see: ['ai-chat', 'ai-scope'] },

@@ -6,9 +6,10 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const button = (textContent, onclick) => el('button', { type: 'button', textContent, onclick });
   const inline = text => text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__)/).map((s, i) => i % 2
     ? s.startsWith('`') ? el('code', { textContent: s.slice(1, -1) }) : el('strong', {}, ...inline(s.slice(2, -2))) : s);
-  const answerArticle = (blocks, source, context) => el('article', { className: 'ai-answer' },
+  const answerArticle = (blocks, source, noReview) => el('article', { className: 'ai-answer' },
     el('header', {}, el('b', { textContent: 'Assistant' }), el('small', { textContent: ` · ${source}` })),
-    ...(/\bC[1-9]\d*\b/i.test(context) ? [el('p', { className: 'ai-no-review', textContent: 'DataLabs: this reply did not open Review or change your model.' })] : []), ...blocks);
+    ...(noReview ? [el('p', { className: 'ai-no-review', textContent: 'DataLabs: this reply did not open Review or change your model.' })] : []), ...blocks);
+  const omissionLines = text => (text?.split('\n') ?? []).map(line => el('p', { textContent: `Not included: ${line}` }));
   // shortcut: render basic answer markup only; unsupported Markdown stays literal.
   function formatAnswer(text, source, asked = '') {
     const blocks = [];
@@ -33,7 +34,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       if (line.trim()) blocks.push(el(heading ? 'h4' : 'p', {}, ...inline(heading ? heading[1] : line)));
     }
     if (code) blocks.push(el('pre', { textContent: code.join('\n') }));
-    return answerArticle(blocks, source, `${asked}\n${text}`);
+    return answerArticle(blocks, source, /\bC[1-9]\d*\b/i.test(`${asked}\n${text}`));
   }
   // shortcut: recognize clear English requests locally; ask rather than guessing at the rest.
   function inferIntent(text) {
@@ -57,7 +58,9 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     return 'ask';
   }
   // shortcut: recognize English references to the last reply; do not infer a target from older turns.
-  const meansSuggestion = text => /^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:add|apply|create|make|do|implement)\s+(?:that|those|it|them|this|(?:this|that|those|the|your|the suggested|your suggested) (?:changes?|recommendations?|suggestions?)|what you suggested|the changes? you suggested)(?:\s+(?:for me|to (?:the|my) model|please))*[\s.?!]*$/i.test(text.trim());
+  const adviceCommand = text => text.trim().replace(/^(?:can|could|would|will)\s+y\s*o\s*u(?:\s+|(?=please\b))/i, '').replace(/^please[, ]+/i, '');
+  const meansSuggestion = text => /^(?:add|apply|create|make|do|implement)\s+(?:that|those|it|them|this|(?:this|that|those|the|your|the suggested|your suggested) (?:changes?|recomm?endations?|suggestions?)|what you suggested|the changes? you suggested)(?:\s+(?:for me|to (?:the|my) model|please))*[\s.?!]*$/i.test(text) ||
+    /^(?:change|revise|update|modify|edit)\s+(?:the|my|this)\s+(?:model|schema)\s+(?:as per|according to|based on|following|using|to reflect)\s+(?:the|your|those)\s+(?:changes|recomm?endations|suggestions)[\s.?!]*$/i.test(text);
   // A request to apply a range, option or named subset still refers to the latest advice.
   const modelReference = text => /^(?:please\s+)?build\s+(?:it|the model)(?:\s+please)?[.?!\s]*$/i.test(text.trim());
   const appliesAdvice = text => /^(?:change of plan\s*[:.!]\s*(?:[^\s.!?][^.!?\r\n]*[.!]\s+)*?)?(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:apply|implement|build)\s+(?:only\s+)?(?:[a-z]?\d+\b|all\b|(?:the\s+)?option\b|the\s+(?:first|second|third|last|chosen|preferred)\b|the\s+(?:descriptions?|renames?|recommendations?|changes?|suggestions?)\b)/i.test(text.trim());
@@ -265,7 +268,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (!chosen || cloud() && !catalogId) return show('idle', cloud() ? 'Choose a model first.' : 'Type the model name first.');
     const text = question.value;
     if (!text.trim()) return show('idle', 'Type a question first.');
-    const whole = !spec && (meansSuggestion(text) || modelReference(text)), followUp = whole || !spec && (appliesAdvice(text) || numberedAfterSentence(text)), last = advice.get(doc);
+    const whole = !spec && (meansSuggestion(adviceCommand(text)) || modelReference(text)), followUp = whole || !spec && (appliesAdvice(text) || numberedAfterSentence(text)), last = advice.get(doc);
     if (followUp && (!last || last.view !== VIEW || last.revision !== editorRevision)) {
       if (modelReference(text) && !last) return show('idle', 'What should the model cover?');
       return show('idle', last ? 'The model changed since that suggestion. Ask for fresh advice or describe the change.' : 'Which recommendation should I apply? Describe the change or ask for advice first.');
@@ -418,10 +421,10 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     if (r.clarify || r.omitted || r.assistantNote) {
       const posted = keep(); retries.delete(doc);
+      if (r.omitted) restore(posted);
       const notes = r.assistantNote ? [el('p', { className: 'ai-note', textContent: `Assistant's note: ${r.assistantNote}` })] : [];
-      for (const line of r.omitted?.split('\n') ?? []) notes.push(el('p', { textContent: `Not included: ${line}` }));
-      const reply = r.clarify ? formatAnswer(r.clarify, chosen, posted.text)
-        : answerArticle(notes, chosen, `${posted.text}\n${r.assistantNote ?? ''}\n${r.omitted ?? ''}`);
+      notes.push(...omissionLines(r.omitted));
+      const reply = r.clarify ? formatAnswer(r.clarify, chosen, posted.text) : answerArticle(notes, chosen, true);
       chats.get(doc).append(reply);
       if (r.numberedClarification) {
         const ack = await call(() => api.ai.acknowledge(sentDoc.id, id));
@@ -481,7 +484,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (!groups.some(g => g.rows.length)) { restore(posted); return show('idle', [assistantNote, omitted].filter(Boolean).join(' ') || 'The assistant proposed no changes. Treat that fix as advice only.'); }
     // The request and what became of it stay readable in the conversation.
     const outcome = el('p', { textContent: 'Proposed changes: waiting for your review.' }), chat = chats.get(doc);
-    chat.append(outcome);
+    chat.append(outcome, ...omissionLines(omitted));
+    if (assistantNote) chat.append(el('p', { className: 'ai-note', textContent: `Assistant's note: ${assistantNote}` }));
     posted.node.scrollIntoView({ block: 'start' });
     const before = base;
     openReview({ target: doc, before, model: () => JSON.parse(before), proposalId, groups, omitted, assistantNote, trace, provider: provider.selectedOptions[0].textContent },

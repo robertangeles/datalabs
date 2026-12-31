@@ -980,8 +980,8 @@ module.exports = test => {
       const multilineNote = `${assistantNote}\nThe rename is still open.`;
       await submit('Apply C1 to C4. Keep physical names and keys unchanged.', [{ omitted: multilineNote }, ...selected]);
       await accept.waitFor();
-      const held = await review.locator('.ai-omissions').textContent();
-      assert.match(held, /C4 verb phrases for R3[^\n]*\nC2 offers more than one name.*Legacy Order Id/);
+      const held = (await review.locator('.ai-omissions').allTextContents()).join('\n');
+      assert.match(held, /Not included: C4 verb phrases for R3[^\n]*\nNot included: C2 offers more than one name.*Legacy Order Id/);
       assert.ok(!held.includes(assistantNote));
       const note = review.locator('p').filter({ hasText: /^Assistant's note:/ });
       assert.equal(await note.innerText({ timeout: 3000 }), `Assistant's note: ${multilineNote}`);
