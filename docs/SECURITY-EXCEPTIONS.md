@@ -7,6 +7,7 @@ Known advisories we accept for now, with the reason and the condition for lookin
 | Package | Was | Now | Advisories |
 |---|---|---|---|
 | cross-spawn (via eslint, builder-util, @malept/cross-spawn-promise) | 7.0.6 | 7.1.2 | critical GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f |
+| js-yaml (via app-builder-lib, builder-util, dmg-builder) | 4.3.2 | 4.3.3 | high GHSA-2xrw-5p2q-h55j; remove the override when all three parents require 4.3.3 or later |
 | tar (via app-builder-lib, node-gyp) | 7.5.23 | 8.1.9 | high: the symlink/PAX escape and DoS family, all fixed only in 8.x (the last in 8.0.2) |
 | plist (via app-builder-lib, @electron/osx-sign, @electron/universal) | 3.1.0 | 5.2.2 | high GHSA-rwwr-mcmf-whxp (uncontrolled recursion in the binary parser), fixed in 5.0.1 |
 
