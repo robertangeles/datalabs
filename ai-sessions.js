@@ -52,7 +52,9 @@ function why(message) {
 }
 const STALE = 'This proposal can no longer be used. Ask again.';
 const hash = model => createHash('sha256').update(JSON.stringify(model) ?? '').digest('hex');
-const adviceJSON = text => /^\s*(?:```(?:json)?\s*)?\{|\[\s*\{|\{\s*(?:"|(?:recommendations|operations|op|apply|requires)\b)/im.test(text);
+const adviceJSON = text => /^\s*(?:```(?:json)?\s*)?(?:\{|\[\s*\{)/i.test(text) ||
+  /(?:\{|,(?=\s*["']))\s*["']?(?:recommendations|operations|op|apply|requires|proposal|omitted|clarify)\b["']?\s*(?::|$)/i
+    .test(text.replace(/\\u([\da-f]{4})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16))));
 const SHOWN = new Set(['EXCLUDED_NAME', 'PAYLOAD_TOO_LARGE', 'COMBINING_MARKS']); // safe, fixed-format messages
 // No model text or SQL literal is in the payload, except descriptions the user switched on (text is then true).
 const SW = { text: false, imported_text: false, literals_masked: true };

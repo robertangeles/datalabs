@@ -584,6 +584,7 @@ test('only complete advice plans are rendered; prefaced and malformed plans stay
     [`Here is the plan: ${plan}`, unreadable],
     [`Here is the plan:\n${fenced}`, unreadable],
     [`Here is the plan: ${JSON.stringify([add])}`, unreadable],
+    ['Here is the plan: [{"e":"E1","\\u006fp":"renameEntity","n":"Sales"}]', unreadable],
     ['Here is the plan:\n{"recommendations": [', unreadable],
   ]) {
     const r = rig(), model = editableModel(), before = structuredClone(model);
