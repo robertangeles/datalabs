@@ -470,7 +470,7 @@ function standaloneRecommendations(ops, { question = '', latestAdvice = '', base
     register(e.id, 'e', e.n);
     for (const a of e.a) register(a.id, 'a', `${e.n}.${a.n}`);
   }
-  const pending = new Set(ops), labels = new Set(), descriptions = new Set();
+  const pending = new Set(ops), labels = new Set(), descriptions = new Set(), withheld = new Set();
   let complete = true;
   const lines = latestAdvice.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   // A heading may introduce the list, but no trailing explanation is discarded.
@@ -495,7 +495,16 @@ function standaloneRecommendations(ops, { question = '', latestAdvice = '', base
     });
     if (matching.length === 1) pending.delete(matching[0]);
     // The provider may leave out a requested description before applyOps ever sees it.
-    else if (matching.length || !described || !holdDescription(described.kind, described.id)) complete = false;
+    const held = described && holdDescription(described.kind, described.id);
+    if (held) withheld.add(label);
+    if (matching.length !== 1 && (matching.length || !held)) complete = false;
+  }
+  // An apply-time note can contradict earlier advice. Only whole omission statements about
+  // verified withheld items can coexist with a partial Review; never discard unparsed clauses.
+  if (withheld.size && assistantNote) for (const line of assistantNote.split(/\r\n?|\n/)) {
+    if (!line.trim()) continue;
+    const item = /^(C[1-9]\d*)(?::\s+omitted| was not (?:applied|provided)| cannot be applied because the current description was not provided)\.?$/i.exec(line.trim());
+    if (!item || !withheld.has(item[1].toUpperCase())) complete = false;
   }
   return { followsAdvice, independent: followsAdvice && complete && pending.size === 0 };
 }
@@ -1111,6 +1120,7 @@ else {
     const first = workerData.allowNotes && text !== undefined && Array.isArray(ops) ? ops[0] : undefined;
     const note = value => typeof value === 'string' && value.length <= 1000 ? value.trim() || undefined : undefined;
     const keys = entry => entry && Object.keys(entry).length;
+    let attachedNote;
     const clarify = ops?.length === 1 && keys(first) === 1 ? note(first.clarify) : undefined;
     // A bounded standalone omission is prose, not an operation, even when returned last or in operation form.
     const omission = entry => note(keys(entry) === 1 ? entry.omitted
@@ -1126,7 +1136,10 @@ else {
       if (first && !assistantNote && ops.length > 1 && (assistantNote = omission(ops.at(-1)))) ops.pop();
       if (ops.length > 500) throw new Error('Expected a list of at most 500 proposal operations');
       // Some providers attach commentary to the first edit; show only its validated operation and app-generated omissions.
-      if (!assistantNote && typeof first?.op === 'string' && typeof first.omitted === 'string' && first.omitted.length <= 1000) delete first.omitted;
+      if (!assistantNote && typeof first?.op === 'string' && typeof first.omitted === 'string' && first.omitted.length <= 1000) {
+        attachedNote = note(first.omitted);
+        delete first.omitted;
+      }
       const notes = new Set();
       ({ accepted: ops, incomplete } = checkSelection(ops, selected, workerData, notes, assistantNote));
       omitted = [...notes].join('\n');
@@ -1148,7 +1161,8 @@ else {
       return;
     }
     const { reply, holdDescription, descriptionOmissions } = checkedCandidate(ops, workerData);
-    const { followsAdvice, independent } = !guidance && workerData.allowNotes ? standaloneRecommendations(ops, workerData, holdDescription, assistantNote) : {};
+    const { followsAdvice, independent } = !guidance && workerData.allowNotes
+      ? standaloneRecommendations(ops, workerData, holdDescription, assistantNote ?? attachedNote) : {};
     const hasChanges = reply.groups.some(g => g.rows.length);
     const held = descriptionOmissions(!hasChanges || independent, followsAdvice && !selected && assistantNote);
     if (held.notes?.length) {

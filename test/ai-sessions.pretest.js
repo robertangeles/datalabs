@@ -426,8 +426,8 @@ for (const destination of [{ provider: 'openai', modelName: 'gpt-4.1-mini' }, al
     const add = { op: 'addAttr', e: 'E1', ref: 'recorded', n: 'recorded_on', t: 'DATE', nn: false };
     const describe = { op: 'setAttrDesc', a: 'E1.1', d: 'Proposed column wording' };
     const missing = 'Index on Table_t2: use the index editor.\nWhether Table_t2 needs a required field is undecided.';
-    const note = { omitted: `${missing}\nSuggested text: ${describe.d}` };
     for (const [text, share] of [[undefined, false], ['', false], ['Original fixture wording', true], ['Original fixture wording', false]]) {
+      const note = { omitted: text !== undefined && !share ? 'C2: omitted.' : `${missing}\nSuggested text: ${describe.d}` };
       for (const edits of [[add], [describe], [note, add, describe], [describe, add]]) {
         const model = editableModel(), column = model.e[0].a[0], r = rig();
         if (text !== undefined) Object.assign(column, { d: text, dtyp: descMark(text) });
@@ -449,7 +449,7 @@ for (const destination of [{ provider: 'openai', modelName: 'gpt-4.1-mini' }, al
         if (!out.proposalId) continue;
         assert.equal(out.counts.Additions, Number(edits.includes(add)));
         assert.equal(out.counts.Descriptions, Number(!held && edits.includes(describe)));
-        if (edits.includes(note)) assert.equal(out.assistantNote, held ? missing : note.omitted);
+        if (edits.includes(note)) assert.equal(out.assistantNote, note.omitted);
         const accepted = await r.api.claim('doc', { proposalId: out.proposalId, model });
         assert.equal(accepted.model.e[0].a[0].d, !held && edits.includes(describe) ? describe.d : text);
       }
@@ -504,6 +504,7 @@ test('a partial Review needs standalone recommendations, not merely distinct tar
     [`${headings}.\n${condition}`, [rename], request, false],
     [`${intro}\n${headings}.`, [rename, describe], request, true],
     [`${intro}\n${headings}.`, [omitted, rename], request, true],
+    [`${headings}.`, [{ ...describe, omitted: condition }, rename], 'Apply C3 and C4.', false],
     [`${intro} Apply C4 only together with C3.\n${headings}.`, [omitted, rename], request, false],
     [`${headings} once Hue carries the revised meaning.`, [describe, rename], 'Please apply your recommendations.', false],
     [`${headings}.`, [describe, rename], 'Apply C3 and C4 as a single change.', false],
@@ -521,6 +522,38 @@ test('a partial Review needs standalone recommendations, not merely distinct tar
       assert.equal(accepted.model.e[0].a[1].n, 'Blend');
     }
     assert.deepEqual(model, before);
+  }
+});
+
+test('apply-time prerequisites invalidate otherwise standalone recommendations', async () => {
+  const model = editableModel();
+  model.e[0].d = 'Original fixture wording';
+  const desc = { op: 'setEntityDesc', e: 'E1', d: 'New wording' };
+  const add = { op: 'addAttr', e: 'E2', ref: 'snapshot', n: 'snapshot_on', t: 'DATE', nn: false };
+  const advice = 'C1: Describe Table_t1: "New wording".\nC2: Add a nullable snapshot_on DATE to Table_t2.';
+  const question = 'Apply your suggestions.';
+  for (const [note, review] of [
+    [undefined, true],
+    ['C1 was not applied.', true],
+    ['C1 was not applied. Do not add Table_t2.snapshot_on until C1 is applied; C2 depends on C1.', false],
+    ['C1 was not applied. Leave the rest alone until the definition is changed.', false],
+    ['C1 was not applied.\nSuggested text: New wording', false],
+    ['C2 was not applied.', false],
+  ]) for (const operations of [[desc, add], [add]]) {
+    const r = rig();
+    r.replies.push(answer(advice), answer(JSON.stringify(note ? [{ omitted: note }, ...operations] : operations)));
+    await r.turn({ model, composer: true });
+    const { p, out } = await r.turn({ model, question, composer: true, mode: 'propose', namespace: 'logical' });
+    assert.equal(p.body.includes(model.e[0].d), false);
+    assert.equal(!!out.proposalId, review, note);
+    if (!review) {
+      assert.match(out.omitted, /not be separated safely/);
+      if (operations.includes(desc)) assert.doesNotMatch(JSON.stringify(out), /New wording/);
+    } else {
+      const accepted = await r.api.claim('doc', { model, proposalId: out.proposalId });
+      assert.equal(accepted.model.e[0].d, model.e[0].d);
+      assert.equal(accepted.model.e[1].a.at(-1).n, 'snapshot_on');
+    }
   }
 });
 

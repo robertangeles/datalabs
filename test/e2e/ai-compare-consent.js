@@ -221,6 +221,12 @@ module.exports = test => {
       assert.deepEqual(await state(), before);
 
       const adviceRequest = 'What edits do you recommend?', numberedRequest = 'Apply C1 and C2.';
+      const firstItem = chat.getByText(advice.split('\n')[0], { exact: true });
+      await ask(false, adviceRequest, advice, firstItem.nth(await firstItem.count()));
+      await ask(false, 'Please apply your recommendations.', JSON.stringify([{ omitted: dependency }, addition, describe]), refused.nth(2));
+      assert.equal(await review.isVisible(), false);
+      assert.deepEqual(await state(), before);
+
       const extra = 'C3: Consider a check rule.';
       await ask(false, adviceRequest, `${advice}\n${extra}`, chat.getByText(extra, { exact: true }));
       await ask(false, numberedRequest, JSON.stringify([{ ...addition, item: 'C1' }, { ...describe, item: 'C2' }]), clarify.nth(await clarify.count()));
