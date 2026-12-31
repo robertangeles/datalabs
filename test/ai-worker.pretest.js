@@ -53,6 +53,74 @@ test('provider clarification never builds a candidate or mixes with operations',
   assert.equal(proposal.model.e[0].n, 'Changed');
 });
 
+test('legacy advice cannot silently tighten an existing column', async () => {
+  const job = preview();
+  job.baseModel.e[0].a.push({ id: 'received', n: 'received_on', t: 'DATE', nn: false });
+  const run = question => propose({ ...job, ...build(job.baseModel), allowNotes: true, question,
+    latestAdvice: 'Change the definition to exclude pending rows. Only then make received_on required.',
+    text: JSON.stringify([{ op: 'setAttrNull', a: 'E1.2', nn: true }]) });
+  const withheld = await run('Apply your suggestions.');
+  assert.match(withheld.clarify, /did not open Review[\s\S]*Change Source\.received_on to required\./);
+  for (const question of ['Make Source.received_on mandatory.', 'Change Source.received_on to mandatory.']) {
+    assert.equal((await run(question)).model.e[0].a[1].nn, true);
+  }
+  for (const question of ['Change Other.received_on to required.', 'Change Source.received_on to optional.']) {
+    assert.ok((await run(question)).clarify);
+  }
+  assert.equal(withheld.model, undefined);
+  assert.equal((await run('Make Source.received_on required.')).model.e[0].a[1].nn, true);
+  assert.equal(job.baseModel.e[0].a[1].nn, false);
+});
+
+test('a direct rename is not a partial application of earlier advice', async () => {
+  const job = preview();
+  job.baseModel.e[0].a[0].d = 'Unsent';
+  job.baseModel.e[0].a.push({ id: 'mix', n: 'Mix', t: 'INT' });
+  const latestAdvice = 'C3: Source.Key description: "Pigment"\nC4: Rename Source.Mix to Blend.\nC4 depends on C3.';
+  const run = (question, advice = latestAdvice) => propose({ ...job, ...build(job.baseModel), allowNotes: true, latestAdvice: advice, question,
+    text: JSON.stringify([{ op: 'renameAttr', a: 'E1.2', n: 'Blend' }]) });
+  // A repeated C4 heading is already rejected before selection.
+  await assert.rejects(run('Apply C4 only.'), /Unmatched recommendation C4/);
+  assert.ok((await run('Apply C4 only.', latestAdvice.replace('C4 depends on C3.', 'Both changes belong together.'))).clarify);
+  for (const question of ['Please apply all your recommendations.', 'Rename Source.Key to Blend.', 'Rename Mix to Other.']) {
+    assert.ok((await run(question)).clarify, question);
+  }
+  assert.equal((await run('Rename Source.Mix to Blend.')).model.e[0].a[1].n, 'Blend');
+});
+
+test('a selected model-review rename reviews only the explicitly drafted change', async () => {
+  const job = preview(), rename = { op: 'renameEntity', e: 'E1', n: 'Changed' };
+  const latestAdvice = 'Source has an unclear name. Why: readers cannot identify it. Fix: rename it to Changed.';
+  const question = `Make only the change that fixes this one problem, and nothing else: ${latestAdvice}`;
+  const run = (ops, overrides) => propose({ ...job, allowNotes: true, question,
+    latestAdvice: latestAdvice.replace(' Why:', '\nWhy:').replace(' Fix:', '\nFix:'), reviewFix: latestAdvice,
+    text: JSON.stringify(ops), ...overrides });
+  const direct = { question: 'Rename the Source table to Changed.', reviewFix: undefined };
+  assert.equal((await run([rename])).model?.e[0].n, 'Changed');
+  assert.equal((await run([rename], direct)).model?.e[0].n, 'Changed');
+  for (const ops of [[{ ...rename, e: 'E2' }], [{ ...rename, n: 'Wrong' }],
+    [rename, { op: 'addAttr', e: 'E1', n: 'extra', t: 'TEXT' }]]) {
+    assert.equal((await run(ops)).model, undefined);
+    assert.equal((await run(ops, direct)).model, undefined);
+  }
+  for (const overrides of [{ question: 'Please apply all your recommendations.' }, { reviewFix: undefined },
+    { latestAdvice: undefined }, { latestAdvice: 'Different finding.' }, { latestAdvice: `First update the description. ${latestAdvice}` }]) {
+    assert.equal((await run([rename], overrides)).model, undefined);
+  }
+  for (const conditional of [
+    latestAdvice.replace('Changed.', 'Changed only after updating its description.'),
+    latestAdvice.replace('readers cannot identify it.', 'Rename Source only after Private is described.'),
+    latestAdvice.replace('readers cannot identify it.', 'readers cannot identify it. Establish the definition of Private first.'),
+    latestAdvice.replace('has an unclear name.', 'has an unclear name following a change to its definition.'),
+  ]) {
+    const reply = await run([rename], { question: question.replace(latestAdvice, conditional), latestAdvice: conditional,
+      reviewFix: conditional });
+    assert.match(reply.clarify, /did not open Review/, conditional);
+    assert.equal(reply.model, undefined);
+  }
+  assert.equal((await run([{ omitted: 'The prerequisite description was not updated.' }, rename])).model, undefined);
+});
+
 test('wrapped provider operations still honor numbered selection and omissions', async () => {
   const job = { ...preview(), proposalEnvelope: true, allowNotes: true,
     question: 'Apply C1 and C2', latestAdvice: 'C1: Rename Source to Changed.\nC2: Update relationship verb phrases.' };
@@ -234,6 +302,17 @@ test('numbered add-column advice requires the exact field, type, nullability and
     assert.equal((await run([{ ...date, nn: true }], required)).model.e[0].a.at(-1).nn, true);
     await assert.rejects(run([{ op: 'omitted' }, date]), /unselected|unknown operation/);
     assert.deepEqual(baseModel, baseline);
+  }
+});
+
+test('an add-column selection in mixed legacy advice must clarify its prerequisites', async () => {
+  const job = preview();
+  const headings = 'C3: Source.Key description: "Reference".\nC4: Rename Source to Parent.\nC5: Add nullable recorded_on DATE to Source.';
+  for (const note of ['C3 is required only for C4.', 'C3 is required for all changes.']) {
+    const result = await propose({ ...job, allowNotes: true, question: 'Apply C5 only.', latestAdvice: `${headings}\n${note}`,
+      text: JSON.stringify([{ op: 'addAttr', e: 'E1', ref: 'recorded', n: 'recorded_on', t: 'DATE', nn: false }]) });
+    assert.ok(result.clarify);
+    assert.equal(result.model, undefined);
   }
 });
 

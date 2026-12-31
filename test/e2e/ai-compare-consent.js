@@ -184,6 +184,22 @@ module.exports = test => {
       await chat.getByText('Rejected. Your model has not changed.').waitFor();
       assert.deepEqual(await state(), before);
       console.log(`DR-17 on: original sent; review showed ${allowed} -> ${replacement}; model and history unchanged through Reject`);
+
+      const direct = `Add nullable recorded_on DATE to ${orchard.n}.`;
+      const mixed = `C1: Describe ${orchard.n}.\nC2: ${direct}`;
+      const add = JSON.stringify([{ op: 'addAttr', e: 'E2', ref: 'newDate', n: 'recorded_on', t: 'DATE', nn: false }]);
+      await ask(false, 'What edits do you recommend?', mixed, chat.getByText(`C2: ${direct}`, { exact: true }));
+      const clarify = chat.getByText(/These recommendations may depend on each other/);
+      await ask(false, 'Apply C2 only.', add, clarify);
+      assert.equal(await review.isVisible(), false);
+      assert.deepEqual(await state(), before);
+      const example = (await clarify.innerText()).split('for example: ')[1];
+      assert.equal(example, direct);
+      await ask(false, example, add, review.getByRole('button', { name: 'Reject' }));
+      assert.match(await review.innerText(), /1 addition/);
+      await review.getByRole('button', { name: 'Reject' }).click();
+      assert.deepEqual(await state(), before);
+      console.log('Mixed advice clarified; displayed example opened Review; Reject unchanged');
       await button('Collapse').click();
     } finally {
       try { if (app) await app.close(); } finally { await fake.close(); }

@@ -292,6 +292,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     base = change ? snap() : null; // the model the proposal is made against
     const r = await call(() => api.ai.preview({ docId: doc.id, model: change ? JSON.parse(base) : aiView(M), provider: id, modelName: chosen, mode: requestMode,
+      ...(text === handed?.text && editorRevision === handed.revision && { reviewFix: handed.fix }),
       ...(id !== 'local' && { catalogId: catalog }), ...(change && { namespace: VIEW }), question: text, spec, retry: pending.retry, descriptions: false }, token));
     if (mine !== step) return;
     if (!r.previewId) { show('idle', r.error); if (r.error?.startsWith('Model list changed')) void refreshModels(); return; }
@@ -559,7 +560,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   document.head.append(el('link', { rel: 'stylesheet', href: 'ai-review-dialog.css' }));
 
   // Other panels fill in the question; the user still sends it here.
-  openAiChat = async (text, mode, to) => { if (await open() && stop.hidden) { detach(); show('idle'); handed = { text, draft: question.value, mode }; question.value = text; answered = to; } };
+  openAiChat = async (text, mode, to, fix) => { if (await open() && stop.hidden) { detach(); show('idle'); handed = { text, draft: question.value, mode, fix, revision: editorRevision }; question.value = text; answered = to; } };
 
   // Turn off closes the chat. The question stays in it; true says there is one, so the user can be told.
   closeAiChat = () => {

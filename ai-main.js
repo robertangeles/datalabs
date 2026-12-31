@@ -147,7 +147,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
       return { ids: [...(exclusions.get(docId) || [])] };
     }),
     // Raw overrideIds and policy switches remain ignored. A one-request candidate is checked against the live model.
-    'ai:preview': forDoc(async (docId, { model, scope, provider, modelName, mode, namespace, question, descriptions, shareOnce, catalogId, spec, retry, composerState }) => {
+    'ai:preview': forDoc(async (docId, { model, scope, provider, modelName, mode, namespace, question, descriptions, shareOnce, catalogId, spec, retry, composerState, reviewFix }) => {
       if (spec !== undefined && provider !== 'local') return { error: 'Attachments require Local.' };
       const localPort = provider === 'local' && localServer().port;
       let catalogValid;
@@ -165,7 +165,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
         return live;
       } : undefined;
       return sessions.preview(docId, { personality: savedPersonality ?? '', model, scope: Array.isArray(scope) ? new Set(scope) : scope, provider, modelName, mode, namespace, question, descriptions,
-        spec, retry, excludedIds, shareOnce, catalogValid, readLive, composer: !!composerState });
+        spec, retry, excludedIds, shareOnce, catalogValid, readLive, composer: !!composerState, reviewFix: composerState ? reviewFix : undefined });
     }),
     'ai:send': forDoc((docId, { previewId, intent }) => {
       const frame = window().webContents.mainFrame;

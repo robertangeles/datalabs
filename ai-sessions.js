@@ -112,7 +112,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
 
   return {
     // Only these fields are read. In particular overrideIds and excludeLaw are never taken from the request.
-    async preview(docId, { personality = '', model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed, descriptions: share, shareOnce, readLive, catalogValid, spec, retry, composer }) {
+    async preview(docId, { personality = '', model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed, descriptions: share, shareOnce, readLive, catalogValid, spec, retry, composer, reviewFix }) {
       const s = session(docId);
       if (s.inflight) return { error: 'busy' };
       s.pending = s.proposal = s.unacknowledged = null;
@@ -180,6 +180,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         // One-step send: only the destination and the model objects the user last sent, never more.
         const approval = JSON.stringify([provider, modelName, localEndpoint ?? '', share === true, [...excludedIds ?? []].sort(), personality, spec && hash([spec.id, spec.text])]);
         const pending = Object.assign(s.pending, { approval, proposing, disclosures, blank: emptyCatalog });
+        if (proposing && !spec && typeof reviewFix === 'string' && reviewFix.length <= 4000) pending.job.reviewFix = reviewFix;
         if (request.proposalEnvelope) s.pending.job.proposalEnvelope = true;
         if (spec && proposing) {
           for (const text of [...spec.thread.map(t => t?.user), question]) {
