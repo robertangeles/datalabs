@@ -60,10 +60,32 @@ test('legacy advice cannot silently tighten an existing column', async () => {
     latestAdvice: 'Change the definition to exclude pending rows. Only then make received_on required.',
     text: JSON.stringify([{ op: 'setAttrNull', a: 'E1.2', nn: true }]) });
   const withheld = await run('Apply your suggestions.');
-  assert.ok(withheld.clarify);
+  assert.match(withheld.clarify, /did not open Review[\s\S]*Change Source\.received_on to required\./);
+  for (const question of ['Make Source.received_on mandatory.', 'Change Source.received_on to mandatory.']) {
+    assert.equal((await run(question)).model.e[0].a[1].nn, true);
+  }
+  for (const question of ['Change Other.received_on to required.', 'Change Source.received_on to optional.']) {
+    assert.ok((await run(question)).clarify);
+  }
   assert.equal(withheld.model, undefined);
   assert.equal((await run('Make Source.received_on required.')).model.e[0].a[1].nn, true);
   assert.equal(job.baseModel.e[0].a[1].nn, false);
+});
+
+test('a direct rename is not a partial application of earlier advice', async () => {
+  const job = preview();
+  job.baseModel.e[0].a[0].d = 'Unsent';
+  job.baseModel.e[0].a.push({ id: 'mix', n: 'Mix', t: 'INT' });
+  const latestAdvice = 'C3: Source.Key description: "Pigment"\nC4: Rename Source.Mix to Blend.\nC4 depends on C3.';
+  const run = (question, advice = latestAdvice) => propose({ ...job, ...build(job.baseModel), allowNotes: true, latestAdvice: advice, question,
+    text: JSON.stringify([{ op: 'renameAttr', a: 'E1.2', n: 'Blend' }]) });
+  // A repeated C4 heading is already rejected before selection.
+  await assert.rejects(run('Apply C4 only.'), /Unmatched recommendation C4/);
+  assert.ok((await run('Apply C4 only.', latestAdvice.replace('C4 depends on C3.', 'Both changes belong together.'))).clarify);
+  for (const question of ['Please apply all your recommendations.', 'Rename Source.Key to Blend.', 'Rename Mix to Other.']) {
+    assert.ok((await run(question)).clarify, question);
+  }
+  assert.equal((await run('Rename Source.Mix to Blend.')).model.e[0].a[1].n, 'Blend');
 });
 
 test('wrapped provider operations still honor numbered selection and omissions', async () => {

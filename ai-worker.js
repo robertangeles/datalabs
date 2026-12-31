@@ -122,12 +122,16 @@ function fieldTypeMatches(afterName, actual) {
   return canonical(expected) === canonical(proposed);
 }
 
+function adviceLines(text) {
+  return text.replace(/([.!?])[\t ]+(?=\**C\d+\b)/gi, '$1\n')
+    .replace(/^((?:#{1,6}[\t ]+)?\**C\d+\**)[\t ]*:?\s*\r?\n[\t ]*(?=add\s)/gim, '$1: ').split(/\r?\n/);
+}
+
 // Only name-bearing expressions inside a recommendation can supply or contest its destination.
 function adviceItems(text) {
   const items = new Map();
   let current;
-  const lines = text.replace(/([.!?])[\t ]+(?=\**C\d+\b)/gi, '$1\n')
-    .replace(/^((?:#{1,6}[\t ]+)?\**C\d+\**)[\t ]*:?\s*\r?\n[\t ]*(?=add\s)/gim, '$1: ').split(/\r?\n/);
+  const lines = adviceLines(text);
   const nextDetail = i => {
     while (++i < lines.length && !lines[i].trim()) { /* skip Markdown paragraph spacing */ }
     return i;
@@ -280,7 +284,6 @@ function additions(ops, items, selected, question, earlierQuestion, clarifiedAdv
   const refinements = new Map();
   const revisions = adviceItems(clarifiedAdvice);
   const clauses = text => (text.match(/[^.!?\r\n]+[!?]?/g) ?? []).map(clause => clause.replace(/`/g, '').trim());
-  const requiredText = value => /^(?:not null|nn|required|mandatory)$/i.test(value);
   const nullability = '(not null|nullable|null|nn|required|mandatory|optional)';
   for (const [key, source] of items) {
     if (!source || !selected(key)) continue;
@@ -437,7 +440,9 @@ function additions(ops, items, selected, question, earlierQuestion, clarifiedAdv
 // shortcut: existing-table additions require a complete declaration, including the destination table.
 const columnDeclaration = heading => /^add\s+(?<nullability>nullable|not null)\s+(?<column>[\p{L}_][\p{L}\p{N}_]*)\s+(?<type>.+?)\s+to\s+(?<table>.+?)\.?$/iu.exec(heading)
   ?? /^add\s+(?<column>[\p{L}_][\p{L}\p{N}_]*)\s*\(\s*(?<type>.+?)\s*,\s*(?<nullability>nullable|not null)\s*\)\s+to\s+(?<table>.+?)\.?$/iu.exec(heading);
-const UNVERIFIED_PREREQUISITES = 'The prerequisites for this recommendation could not be verified. Which changes belong together?';
+const requiredText = value => /^(?:not null|nn|required|mandatory)$/i.test(value);
+const NO_REVIEW = 'DataLabs: this reply did not open Review or change your model.\n\n';
+const UNVERIFIED_PREREQUISITES = 'These recommendations may depend on each other, and that could not be checked. Type the full change you want';
 
 function matchesColumnAddition(op, heading, names) {
   const decl = columnDeclaration(heading);
@@ -467,7 +472,7 @@ function checkSelection(ops, selected, { latestAdvice = '', clarifiedAdvice = ''
       omitted.add(`${label} verb phrases for ${rel.toUpperCase()}. Chat cannot edit verb phrases; use the relationship editor.`);
     }
   }
-  const targets = new Map(), counts = new Map(), addedColumns = new Set();
+  const targets = new Map(), counts = new Map(), addedColumns = new Set(), covered = new Set();
   const register = (id, kind, names) => {
     const distinct = [...new Set(names.map(name => name.toLowerCase()))];
     targets.set(id, distinct);
@@ -526,6 +531,7 @@ function checkSelection(ops, selected, { latestAdvice = '', clarifiedAdvice = ''
         return !!wording && op.d === wording && names.includes(heading.split(/\s+\(/, 1)[0].trim().toLowerCase());
       }).map(([key]) => key);
       if (label ? !matched.includes(label) : matched.length !== 1 || !selected(matched[0])) throw new Error(UNSELECTED);
+      covered.add(label ?? matched[0]);
     }
     delete op.item;
     return true;
@@ -537,9 +543,24 @@ function checkSelection(ops, selected, { latestAdvice = '', clarifiedAdvice = ''
     omitted.add(`${label} offers more than one name. Say which name to use${column ? `, for example: Rename ${column} to ${name}.` : '.'}`);
   }
   if (accepted.length) build?.verify(accepted);
-  // Existing standalone column declarations stay selectable; a mixed list needs a validated plan.
-  if (!build && accepted.some(op => op.op === 'addAttr') && [...items].some(([label, item]) =>
-    !selected(label) && (!item || !columnDeclaration(item.heading)))) throw new Error(UNVERIFIED_PREREQUISITES);
+  // A selected rename does not account for a dropped change to a described object.
+  if (!build && accepted.some(op => /^rename(?:Entity|Attr)$/.test(op.op))) {
+    const described = baseModel.e.flatMap(e => [e, ...e.a]).filter(o => o.d !== undefined);
+    for (const [key, item] of items) {
+      if (!covered.has(key) && (!item || described.some(o => targets.get(o.id).some(name => namesTarget(item.heading, name))))) {
+        throw new Error(UNVERIFIED_PREREQUISITES + '.');
+      }
+    }
+  }
+  if (!build && accepted.some(op => op.op === 'addAttr') &&
+    (adviceLines(latestAdvice).some(line => line.trim() && !adviceHeading.test(line)) ||
+      [...items.values()].some(item => !item || !columnDeclaration(item.heading)))) {
+    const add = accepted.find(op => op.op === 'addAttr' && !op.nn);
+    const table = add && baseModel.e.find(e => e.id === aliasMap.get(add.e));
+    const example = table && exampleName.test(table.n) && /^\p{L}/u.test(table.n) && typeName.exec(add.t)?.[0] === add.t
+      ? `, for example: Add nullable ${add.n} ${add.t} to ${table.n}.` : '.';
+    throw new Error(UNVERIFIED_PREREQUISITES + example);
+  }
   return accepted;
 }
 
@@ -587,20 +608,37 @@ function refuseDamage(before, after, { ops, aliasMap, question = '' }) {
   }
 }
 
-// Legacy advice has no validated prerequisites. Tightening an existing column needs a direct request.
-function ungroundedRequiredness(ops, { baseModel, aliasMap, latestAdvice, question = '' }) {
-  if (!latestAdvice || !Array.isArray(ops)) return false;
-  return ops.some(op => {
-    if (op?.op !== 'setAttrNull' || op.nn !== true) return false;
-    const id = aliasMap.get(op.a);
-    for (const e of baseModel.e) {
-      const a = e.a.find(a => a.id === id);
-      if (!a || a.nn || a.pk) continue;
-      const target = `(?:${RegExp.escape(e.n)}\\.)?${RegExp.escape(a.n)}`;
-      return !new RegExp(`^\\s*(?:please\\s+)?(?:make|set|change|mark)\\s+${target}\\s+(?:to\\s+|as\\s+)?(?:required|not null)[.!\\s]*$`, 'iu').test(question);
+// Resolve the current instruction against model identity, not the provider's choice of alias.
+function legacyClarification(ops, { baseModel, aliasMap, latestAdvice, question = '' }, selected) {
+  if (!latestAdvice || !Array.isArray(ops)) return;
+  const instruction = question.trim().replace(/^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?/i, '').replace(/[.!?]+$/, '');
+  const change = /^(?:make|set|change|mark)\s+(.+?)\s+(?:(?:to|as)\s+)?(\S+(?:\s+null)?)$/iu.exec(instruction);
+  const rename = renameTo.test(instruction) && renameDestination(instruction.split(/\s+without\s+/i)[0]);
+  const generic = UNVERIFIED_PREREQUISITES + '.';
+  for (const op of ops) {
+    if (!selected && op?.op === 'addAttr' && op.nn === true && aliasMap.has(op.e)) {
+      const tables = baseModel.e.filter(e => matchesColumnAddition(op, instruction, [e.n.toLowerCase()]));
+      if (tables.length !== 1 || tables[0].id !== aliasMap.get(op.e)) return generic;
     }
-    return false;
-  });
+    const tighten = op?.op === 'setAttrNull' && op.nn === true;
+    if (!tighten && op?.op !== 'renameAttr' && op?.op !== 'renameEntity') continue;
+    if (selected && !tighten) continue; // Already bound by checkSelection.
+    const target = (tighten ? change?.[1] : rename?.target)?.toLowerCase();
+    const matches = [], id = aliasMap.get(op.a ?? op.e);
+    let column;
+    for (const e of baseModel.e) {
+      if (!op.a && e.n.toLowerCase() === target) matches.push(e.id);
+      if (op.a) for (const a of e.a) {
+        const qualified = `${e.n}.${a.n}`;
+        if (a.id === id && !a.pk && !a.nn && exampleName.test(e.n) && exampleName.test(a.n)) column = qualified;
+        if (a.n.toLowerCase() === target || qualified.toLowerCase() === target) matches.push(a.id);
+      }
+    }
+    if (matches.length === 1 && matches[0] === id && (tighten ? requiredText(change[2]) :
+      rename.destination === op.n && rename.alternative === undefined)) continue;
+    if (tighten && column) return `Required rule on ${column}: its prerequisites could not be checked. If you want it required, type: Change ${column} to required.`;
+    return generic;
+  }
 }
 
 // Models wrap valid JSON in a code fence. Only a reply that is the fence and nothing else is unwrapped.
@@ -1014,8 +1052,9 @@ else {
       parentPort.postMessage({ ok: true, reply: { clarify: 'Which alternative should I use? Name the option or the specific edits you want to apply.' } });
       return;
     }
-    if (!guidance && ungroundedRequiredness(ops, workerData)) {
-      parentPort.postMessage({ ok: true, reply: { clarify: 'Should the column be required? The prerequisites for this edit were not verified.' } });
+    const reason = !guidance && legacyClarification(ops, workerData, selected);
+    if (reason) {
+      parentPort.postMessage({ ok: true, reply: { clarify: NO_REVIEW + reason } });
       return;
     }
     const { record, finish } = require('./ai-invariant').invariant(workerData);
@@ -1035,7 +1074,7 @@ else {
     }
     parentPort.postMessage({ ok: true, reply: { ...reply, ...(omitted && { omitted }), ...(assistantNote && { assistantNote }) } });
   } catch (e) {
-    if (e?.message === UNVERIFIED_PREREQUISITES) parentPort.postMessage({ ok: true, reply: { clarify: UNVERIFIED_PREREQUISITES } });
+    if (e?.message?.startsWith(UNVERIFIED_PREREQUISITES)) parentPort.postMessage({ ok: true, reply: { clarify: e.message } });
     else parentPort.postMessage({ ok: false, error: e instanceof SyntaxError ? NOT_JSON : String(e?.message || e) });
   }
 }
