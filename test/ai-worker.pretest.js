@@ -88,8 +88,14 @@ test('whole-advice review accepts Markdown labels without ignoring prerequisites
     assert.equal(withheld.model, undefined);
     assert.match(withheld.omitted, /not be separated safely/);
   }
-  const omitted = [{ omitted: 'C1 requires C2, which was not provided.' }, JSON.parse(text)[0]];
-  assert.equal((await run(latestAdvice, JSON.stringify(omitted))).model, undefined);
+  const [add] = JSON.parse(text);
+  const withNote = note => run(latestAdvice, JSON.stringify([{ omitted: note }, add]));
+  const reported = (await withNote('C2: omitted.')).model;
+  assert.ok(reported);
+  reviewed.model.e[0].a.at(-1).id = reported.e[0].a.at(-1).id; // Each proposal allocates a fresh ID.
+  assert.deepEqual(reported, reviewed.model);
+  assert.equal((await withNote('C2 description was not provided.')).model, undefined);
+  assert.equal((await withNote('C1 requires C2, which was not provided.')).model, undefined);
 });
 
 test('a direct rename is not a partial application of earlier advice', async () => {
