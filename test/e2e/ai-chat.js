@@ -606,11 +606,24 @@ module.exports = test => {
       assert.doesNotMatch(await dlg.innerText(), /You are asking/);
       assert.strictEqual(fake.connections.length, 0);
       if (process.env.AI_SHOTS) await dlg.screenshot({ path: `${process.env.AI_SHOTS}/ai-intent-question-${width}.png` });
-      fake.script(answer(rename)); // even valid proposal JSON is only answer text in Ask
-      await press('Send'); await says(rename);
-      assert.strictEqual((await preview()).request.mode, 'ask');
-      assert.strictEqual(await review.isVisible(), false);
-      assert.strictEqual(await page.evaluate(() => snap()), before);
+      const prose = ['Update the referencing foreign keys before changing the primary key.',
+        'Store the settings in a JSONB column, for example {"theme": "dark"}. No change to keys is needed.',
+        'A line-items column could hold [{"sku": "A1", "qty": 2}], but a child table is better.'];
+      const unreadable = 'The recommendations could not be read. Your model has not changed. Ask again.';
+      const undoBeforeAsk = await page.evaluate(() => hi);
+      for (const [reply, expected] of [...prose.map(text => [text, text]), [rename, unreadable], [`Here is the change:\n${rename}`, unreadable]]) {
+        const count = fake.count;
+        await dlg.getByLabel('Question').fill(advice); fake.script(answer(reply)); await press('Send');
+        const latest = dlg.locator('.ai-answer').last();
+        await latest.getByText(expected, { exact: true }).waitFor();
+        assert.deepStrictEqual(await latest.locator('p').allTextContents(), [expected]);
+        assert.ok(!(await dlg.textContent()).includes(rename), 'Ask never shows the raw proposal');
+        assert.strictEqual((await preview()).request.mode, 'ask');
+        assert.strictEqual(await review.isVisible(), false);
+        assert.deepStrictEqual(await page.evaluate(() => [snap(), hi]), [before, undoBeforeAsk]);
+        assert.strictEqual(fake.count, count + 1);
+      }
+      assert.strictEqual(fake.count, prose.length + 2);
       // The already-approved local structure can be used to propose without another check.
       const propose = async () => {
         const count = fake.count;

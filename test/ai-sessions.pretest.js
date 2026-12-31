@@ -557,6 +557,80 @@ test('apply-time prerequisites invalidate otherwise standalone recommendations',
   }
 });
 
+test('a whole-plan request reviews only the displayed change and rejects stale context', async () => {
+  const r = rig(), model = editableModel(), config = { ...alternate, model, namespace: 'logical', composer: true };
+  const add = { op: 'addAttr', e: 'E2', ref: 'recorded', n: 'recorded_on', t: 'DATE', nn: false };
+  r.replies.push(answer(JSON.stringify({ recommendations: [{ operations: [add], requires: [] }] })), answer('[{"apply":["C1"]}]'));
+  const advice = await r.turn({ ...config, question: 'What edits do you recommend?' });
+  assert.match(advice.out.answer, /C1: Add nullable recorded_on DATE to Table_t2/);
+  const request = { ...config, mode: 'propose', question: 'Could yo uplease revise the model using your suggestions?' };
+  const { out } = await r.turn(request);
+  assert.ok(out.proposalId, JSON.stringify(out));
+  const accepted = await r.api.claim('doc', { proposalId: out.proposalId, model });
+  assert.equal(accepted.model.e[1].a.at(-1).n, add.n);
+  assert.match((await r.api.preview('doc', { ...request, model: accepted.model })).error, /no longer/);
+  assert.equal(r.dials.length, 2);
+});
+
+test('only complete advice plans are rendered; prefaced and malformed plans stay unreadable', async () => {
+  const add = { op: 'addAttr', e: 'E2', ref: 'recorded', n: 'recorded_on', t: 'DATE', nn: false };
+  const plan = JSON.stringify({ recommendations: [{ operations: [add], requires: [] }] });
+  const fenced = '```json\n' + plan + '\n```';
+  const prose = 'C1: Add a nullable date to Table_t2.';
+  const unreadable = 'The recommendations could not be read. Your model has not changed. Ask again.';
+  for (const [reply, expected] of [
+    [prose, prose],
+    [fenced, 'C1: Add nullable recorded_on DATE to Table_t2'],
+    [`Here is the plan: ${plan}`, unreadable],
+    [`Here is the plan:\n${fenced}`, unreadable],
+    [`Here is the plan: ${JSON.stringify([add])}`, unreadable],
+    ['Here is the plan: [{"e":"E1","\\u006fp":"renameEntity","n":"Sales"}]', unreadable],
+    ['Here is the plan:\n{"recommendations": [', unreadable],
+  ]) {
+    const r = rig(), model = editableModel(), before = structuredClone(model);
+    r.replies.push(answer(reply));
+    const { p, out } = await r.turn({ ...alternate, model, namespace: 'logical', composer: true, question: 'What edits do you recommend?' });
+    assert.equal(out.answer, expected);
+    assert.equal(out.proposalId, undefined);
+    assert.deepEqual(model, before);
+    assert.deepEqual(r.dials, [p.body], 'only the approved request was sent');
+  }
+});
+
+test('ordinary advice retains independent C5 while withholding C4 and its prerequisite', async () => {
+  const model = editableModel(), original = 'Original definition';
+  model.e[0].d = original;
+  const before = structuredClone(model);
+  const description = { op: 'setEntityDesc', e: 'E1', d: 'Proposed definition' };
+  const rename = { op: 'renameEntity', e: 'E1', n: 'Receipts' };
+  const add = { op: 'addAttr', e: 'E2', ref: 'recorded', n: 'recorded_on', t: 'DATE', nn: false };
+  const r = rig(), config = { model, modelName: 'gpt-4.1-mini', namespace: 'logical', composer: true };
+  r.replies.push(answer(JSON.stringify({ recommendations: [
+    { requires: null, operations: [add] }, { requires: null, operations: [add] },
+    { requires: [], operations: [description] }, { requires: [3], operations: [rename] }, { requires: [], operations: [add] },
+  ] })));
+  const advice = await r.turn({ ...config, question: 'What improvements do you recommend?' });
+  assert.match(advice.out.answer, /C4: Requires C3.*\nC5: Add nullable recorded_on DATE to Table_t2/);
+  assert.doesNotMatch(advice.out.answer, /Original definition|Proposed definition/);
+  const apply = async n => {
+    r.replies.push(answer(JSON.stringify({ operations: [{ apply: [`C${n}`] }] })));
+    return r.turn({ ...config, mode: 'propose', question: `Apply C${n} only.` });
+  };
+  const held = await apply(4);
+  assert.match(held.out.omitted, /C4: Requires C3/);
+  assert.equal(held.out.proposalId, undefined);
+  const { p, out } = await apply(5);
+  assert.equal(out.counts.Additions, 1);
+  assert.equal(r.dials.length, 3);
+  assert.equal(r.dials.at(-1), p.body);
+  const accepted = await r.api.claim('doc', { proposalId: out.proposalId, model });
+  assert.equal(accepted.model.e[0].d, original);
+  assert.equal(accepted.model.e[0].n, before.e[0].n);
+  const { n, t, nn } = accepted.model.e[1].a.at(-1);
+  assert.deepEqual([n, t, nn], ['recorded_on', 'DATE', false]);
+  assert.deepEqual(model, before);
+});
+
 test('a description on a new link is refused with a reason', async () => {
   const { api } = rig({ send: async () => ({ status: 200, bodyText: answer('[{"op":"addRel","p":"E1","c":"E1","d":"Each order line"}]') }) });
   const shown = await api.preview('doc', ask({ mode: 'propose', namespace: 'logical' }));

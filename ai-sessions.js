@@ -4,7 +4,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const { build, checkRequestBody } = require('./ai-payload.js');
 const { TARGETS, WIRES, profileBlocked } = require('./ai-providers.js');
 const { redactQuestion } = require('./ai-redact.js');
-const { propose, numberedBuild, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED, BUILD_CONFLICT, MISSING_FIELD, RENAME_CHOICE, TEXT_CHOICE, TEXT_MISMATCH } = require('./ai-worker.js');
+const { propose, numberedBuild, selectedItems, wholeUpdate, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED, BUILD_CONFLICT, MISSING_FIELD, RENAME_CHOICE, TEXT_CHOICE, TEXT_MISMATCH } = require('./ai-worker.js');
 const { HAS_DESCRIPTION } = require('./ai-invariant.js');
 const { forbiddenField } = require('./ai-proposal.js');
 
@@ -52,6 +52,9 @@ function why(message) {
 }
 const STALE = 'This proposal can no longer be used. Ask again.';
 const hash = model => createHash('sha256').update(JSON.stringify(model) ?? '').digest('hex');
+const adviceJSON = text => /^\s*(?:```(?:json)?\s*)?(?:\{|\[\s*\{)/i.test(text) ||
+  /(?:\{|,(?=\s*["']))\s*["']?(?:recommendations|operations|op|apply|requires|proposal|omitted|clarify)\b["']?\s*(?::|$)/i
+    .test(text.replace(/\\u([\da-f]{4})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16))));
 const SHOWN = new Set(['EXCLUDED_NAME', 'PAYLOAD_TOO_LARGE', 'COMBINING_MARKS']); // safe, fixed-format messages
 // No model text or SQL literal is in the payload, except descriptions the user switched on (text is then true).
 const SW = { text: false, imported_text: false, literals_masked: true };
@@ -140,6 +143,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
             const live = await readLive();
             if (!live) return { error: 'The model changed. Send it again.' };
             ({ model, expectedState } = live);
+            namespace = live.namespace ?? namespace;
           }
           finally { s.inflight = null; }
           if (flight.signal.aborted) return { error: 'Cancelled.' };
@@ -163,20 +167,28 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         const prior = s.history.at(-1);
         const design = numbered && prior?.design?.hash === hash(model) ? prior.design : undefined;
         const history = spec ? [] : numbered ? [...s.history.slice(-1), ...(design ? [design] : [])] : s.history;
-        const request = wire.request(`${modelOmitted ? '' : `${payload}\n\n`}${personality ? `Model Personality:\n\n${personality}\n\n` : ''}${input}`, history, modelName, mode, question, modelOmitted ? undefined : model.target, !!spec);
+        const genericApply = /^(?:(?:can|could|would|will)\s+y\s*o\s*u(?:\s+|(?=please\b)))?(?:please[, ]+)?(?:build\s+the model|(?:add|apply|create|do|make|implement|build)\s+(?:it|this|that|them|those|all|(?:all\s+)?(?:this|that|those|the|your|the suggested|your suggested) (?:changes?|recomm?endations?|suggestions?)|what you suggested|the changes? you suggested))(?:\s+(?:for me|to (?:the|my) model|please))*[.?!\s]*$/i.test(question.trim());
+        const advice = proposing && !spec ? s.history.at(-1) : undefined;
+        const referencesAdvice = /\b(?:as per|according to|based on|following|using|to reflect)\s+(?:the|your|those)\s+(?:changes|recomm?endations|suggestions)\b/i;
+        const wholeAdvice = genericApply || wholeUpdate(question);
+        const plan = advice?.recommendations && (wholeAdvice || referencesAdvice.test(question) || selectedItems(question) || /^(?:please\s+)?(?:apply|implement)\b/i.test(question));
+        const recommend = mode === 'ask' && namespace === 'logical' && !shareOnce && !emptyCatalog;
+        const context = (plan || recommend) && hash([expectedState ?? model, [...aliasMap], [...sentText], modelName]);
+        if (plan && advice.recommendations.context !== context) return { error: STALE };
+        const request = wire.request(`${modelOmitted ? '' : `${payload}\n\n`}${personality ? `Model Personality:\n\n${personality}\n\n` : ''}${input}`, history, modelName, mode, question, modelOmitted ? undefined : model.target, !!spec, plan ? 'select' : recommend ? 'recommend' : undefined);
         const { payload: body, bytes, estimatedTokens } = checkRequestBody(request.body, deniedNames);
         const doc = docPath(docId);
         const { previewId, localEndpoint, error } = admission.preview(docId, { provider, model: modelName, path: request.path, body, catalogValid, parse: (status, bodyText, key) => wire.parse(status, bodyText, key, mode),
           meta: { ...(doc && { doc }), ...counts, turns: spec ? spec.thread.length : history.length, sw: { ...SW, text: !!spec || descriptions.sent > 0 } } });
         if (!previewId) return { error };
         if (spec && !/^127\.0\.0\.1:\d+$/.test(localEndpoint)) { admission.invalidate(docId); return { error: 'Attachments require a local server on this computer.' }; }
-        const genericApply = /^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:build\s+the model|(?:add|apply|create|do|make|implement|build)\s+(?:it|this|that|them|those|all|(?:this|that|those|the|your|the suggested|your suggested) (?:changes?|recommendations?|suggestions?)|what you suggested|the changes? you suggested))(?:\s+(?:for me|to (?:the|my) model|please))*[.?!\s]*$/i.test(question.trim());
-        const advice = proposing && !spec ? s.history.at(-1) : undefined;
-        const alternatives = proposing && !spec && genericApply && s.history.some(({ answerText }) =>
+        const alternatives = proposing && !spec && (genericApply || referencesAdvice.test(question)) && s.history.some(({ answerText }) =>
           /\b(?:alternatives?|choose one)\b/i.test(answerText) || (answerText.match(/\boption\s+[a-z\d]+[.:]/gi)?.length ?? 0) > 1);
+        const validation = { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question };
         s.pending = { previewId, provider, sentIds, question, modelName, expectedState, lines,
           shown: { personality: personality.length, bytes, objects: counts.n_sent, modelOmitted, descriptions: descriptions.sent, turns: history.length, ...(localEndpoint && { localEndpoint }), ...(shareOnce && { exception }) },
-          ...(proposing && { modelHash: hash(model), numbered, job: { namespace, baseModel: model, aliasMap, sentText, scope, switches: { excludedIds }, question, firstSpec: spec?.thread.length === 0, alternatives, latestAdvice: advice?.answerText, clarifiedAdvice: design?.answerText, earlierQuestion: design?.question ?? advice?.question } }) };
+          ...(recommend && { adviceJob: validation, context }),
+          ...(proposing && { modelHash: hash(model), numbered, job: { ...validation, wholeAdvice, ...(plan && { plan: advice.recommendations.plan }), firstSpec: spec?.thread.length === 0, alternatives, latestAdvice: advice?.answerText, clarifiedAdvice: design?.answerText, earlierQuestion: design?.question ?? advice?.question } }) };
         // One-step send: only the destination and the model objects the user last sent, never more.
         const approval = JSON.stringify([provider, modelName, localEndpoint ?? '', share === true, [...excludedIds ?? []].sort(), personality, spec && hash([spec.id, spec.text])]);
         const pending = Object.assign(s.pending, { approval, proposing, disclosures, blank: emptyCatalog });
@@ -219,12 +231,18 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         if (turn.expectedState && turn.expectedState !== await editorState?.()) return { error: 'The model changed. Send it again.' };
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // cancelled, closed or turned off while asking
         s.approved = { key: turn.approval, blank: turn.provider === 'local' && turn.blank && !turn.proposing, ids: turn.sentIds, disclosures: turn.disclosures, proposing: turn.proposing || (s.approved?.key === turn.approval && s.approved.proposing) };
-        const reply = await admission.send(docId, previewId, flight.signal, turn.provider === 'local' && !turn.job ? progress : undefined,
+        // Keep the SSE parser active, but display only prose before a possible plan or fence.
+        const partial = turn.adviceJob && progress ? text => {
+          const prefix = text.split(/[[{]|```/, 1)[0];
+          if (prefix.trim()) progress(prefix);
+        } : progress;
+        const reply = await admission.send(docId, previewId, flight.signal, turn.provider === 'local' && !turn.job ? partial : undefined,
           turn.expectedState && (async () => turn.expectedState === await editorState?.()));
+        const structured = turn.adviceJob && typeof reply.answer === 'string' && adviceJSON(reply.answer);
         const stale = !flight.signal.aborted && typeof reply.answer === 'string' && editorState && (before === null || before !== await editorState());
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // a late answer is not shown or remembered
         if (stale) {
-          if (!turn.job && before && await movedSince?.(before) && !flight.signal.aborted) return { ...reply, moved: true }; // display only, never history
+          if (!structured && !turn.job && before && await movedSince?.(before) && !flight.signal.aborted) return { ...reply, moved: true }; // display only, never history
           return { error: 'The model changed. Send it again.' };
         }
         // A proposal is not remembered as a turn: its aliases belong to this preview only.
@@ -240,7 +258,17 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
           return reply.warning && !reviewed.error ? { ...reviewed, warning: reply.warning } : reviewed;
         }
         if (typeof reply.answer === 'string') {
-          s.unacknowledged = { previewId, before, answerText: reply.answer, question: turn.question, provider: turn.provider, sentIds: turn.sentIds };
+          let recommendations;
+          if (structured) {
+            let result;
+            try { result = await propose({ ...turn.adviceJob, recommend: true, allowNotes: true, text: reply.answer }, flight.signal); } catch { /* never display unvalidated operations */ }
+            if (flight.signal.aborted) return { error: 'Cancelled.' };
+            if (editorState && before !== await editorState()) return { error: 'The model changed. Send it again.' };
+            if (flight.signal.aborted) return { error: 'Cancelled.' };
+            reply.answer = result?.answer ?? 'The recommendations could not be read. Your model has not changed. Ask again.';
+            recommendations = { context: turn.context, plan: result?.plan ?? [] };
+          }
+          s.unacknowledged = { previewId, before, answerText: reply.answer, question: turn.question, provider: turn.provider, sentIds: turn.sentIds, recommendations };
         }
         return reply;
       } finally {
@@ -257,8 +285,8 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
       s.unacknowledged = null;
       if (current === null || current !== pending.before) return { ok: false };
       if (pending.design) { s.history.at(-1).design = pending.design; return { ok: true }; }
-      const { question, answerText, provider, sentIds } = pending;
-      s.history.push({ question, answerText });
+      const { question, answerText, provider, sentIds, recommendations } = pending;
+      s.history.push({ question, answerText, recommendations });
       s.provider = provider;
       // Earlier turns stay in the history, so keep everything any of them sent.
       s.sentIds = s.history.length > 1 ? s.sentIds.union(sentIds) : sentIds;

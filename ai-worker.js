@@ -476,7 +476,7 @@ function standaloneRecommendations(ops, { question = '', latestAdvice = '', base
   // A heading may introduce the list, but no trailing explanation is discarded.
   if (/^(?:(?:Here are (?:(?:my|the|some) )?)?(?:recommendations|suggestions)|Here is what I suggest)[:.]?$/i.test(lines[0])) lines.shift();
   for (const line of lines) {
-    const declaration = /^(C[1-9]\d*):\s*(.+)$/i.exec(line);
+    const declaration = /^(C[1-9]\d*):\s*(.+)$/i.exec(unbullet(line).replace(/^\*\*(C[1-9]\d*:)\*\*(?=\s)/i, '$1'));
     if (!declaration) { complete = false; continue; }
     const label = declaration[1].toUpperCase(), heading = declaration[2].replace(/\.$/, '');
     if (labels.has(label)) complete = false;
@@ -1097,6 +1097,80 @@ function checkedCandidate(ops, job) {
   return { reply, holdDescription, descriptionOmissions };
 }
 
+const label = i => `C${i + 1}`;
+const visibleRows = groups => groups.flatMap(({ label, rows }) => rows.filter(r => !r.path.startsWith('/seq/')).map(row => ({ label, ...row })));
+function describeChange({ label, kind, name, entityName, path, before, after }) {
+  const target = kind === 'a' ? `${entityName}.${name}` : name;
+  const field = path.split('/').at(-1);
+  if (label === 'Additions') {
+    if (kind === 'a' && !after?.fk) return `Add ${after?.pk ? 'primary key ' : ''}${after?.pk || after?.nn ? 'not null' : 'nullable'} ${name} ${after?.t} to ${entityName}${after?.d === undefined ? '' : ` (description: ${JSON.stringify(after.d)})`}`;
+    if (kind === 'r') return `Add ${after.card} relationship ${target} (${after.opt ? 'optional' : 'required'}${after.ident ? ', identifying' : ''})`;
+    return `Add ${kind === 'e' ? 'table ' : ''}${target}${kind === 'e' && after.d !== undefined ? ` (description: ${JSON.stringify(after.d)})` : ''}`;
+  }
+  if (label === 'Deletions') return `Remove ${target}`;
+  if (label === 'Renames') return `Rename ${kind === 'a' ? `${entityName}.` : ''}${before} to ${after}`;
+  if (label === 'Descriptions') return `${target} description: ${JSON.stringify(after)}`;
+  return `Change ${target} ${field === 't' ? 'type' : field === 'nn' ? 'nullability' : field} to ${field === 'nn' ? after ? 'not null' : 'nullable' : JSON.stringify(after)}`;
+}
+
+function prepareAdvice(text, job) {
+  const data = parseOps(unfence(text));
+  const { recommendations } = data ?? {};
+  if (Object.keys(data ?? {}).length !== 1 || !Array.isArray(recommendations) || !recommendations.length || recommendations.length > 12) throw new Error(NOT_JSON);
+  let total = 0;
+  const ready = [], entries = [], protectedTargets = new Set();
+  const targets = ops => ops.flatMap(op => [op.a ?? (op.op !== 'addAttr' ? op.e : undefined), op.p, op.c].filter(Boolean));
+  for (const [i, entry] of recommendations.entries()) {
+    const { operations, requires } = entry ?? {};
+    if (Object.keys(entry ?? {}).length !== 2 || !Array.isArray(operations) || !operations.length || (total += operations.length) > 30 ||
+      requires !== null && (!Array.isArray(requires) || requires.some(n => !Number.isInteger(n) || n < 1 || n > i) || new Set(requires).size !== requires.length)) throw new Error(NOT_JSON);
+    let note, rows;
+    try {
+      const result = checkedCandidate(operations, job);
+      note = result.descriptionOmissions(true).notes?.join(' ');
+      if (note) for (const op of operations) if (/^set(?:Entity|Attr)Desc$/.test(op.op)) protectedTargets.add(op.a ?? op.e);
+      rows = visibleRows(result.reply.groups);
+    } catch { note = 'This change could not be validated.'; }
+    entries.push({ requires, operations, note, rows });
+  }
+  const answer = entries.map(({ requires, operations, note, rows }, i) => {
+    const missing = requires?.filter(n => !ready[n - 1]?.operations);
+    note ??= requires === null ? 'This change needs a decision or a check outside the model.'
+      : missing.length ? `Requires ${missing.map(n => label(n - 1)).join(', ')}, which cannot be reviewed.`
+      : targets(operations).some(ref => protectedTargets.has(ref)) ? 'This change shares a target with a protected description.'
+      : !rows?.length ? 'This change does not alter the model.' : undefined;
+    ready.push(note ? { note } : { requires, operations });
+    return `${label(i)}: ${note ?? rows.map(describeChange).join('; ')}${!note && requires.length ? ` (requires ${requires.map(n => label(n - 1)).join(', ')})` : ''}`;
+  }).join('\n');
+  checkedCandidate(ready.flatMap(item => item.operations ?? []), job);
+  return { answer, plan: ready };
+}
+
+function selectAdvice(ops, job) {
+  const { plan, question } = job;
+  const numbered = /^(?:(?:can|could|would|will) you\s+)?(?:please[, ]+)?(?:apply|implement|build)\s+(?:only\s+)?C?\d+(?:\s*(?:[-–—,&]|\band\b|\bto\b)\s*C?\d+)*(?:\s+only)?[.\s]*$/i.test(question.trim());
+  const selected = numbered && selectedItems(question);
+  if (!job.wholeAdvice && !selected) return { clarify: NO_REVIEW + UNVERIFIED_PREREQUISITES + '.' };
+  const picks = ops?.[0]?.apply;
+  if (ops?.length !== 1 || Object.keys(ops[0] ?? {}).length !== 1 || !Array.isArray(picks) || !picks.length || new Set(picks).size !== picks.length ||
+    picks.some(item => !plan.some((_, i) => item === label(i)) || selected && !selected(item))) throw new Error(UNSELECTED);
+  if (plan.some(({ operations }, i) => operations && (!selected || selected(label(i))) && !picks.includes(label(i)))) return { clarify: NO_REVIEW + UNVERIFIED_PREREQUISITES + '.' };
+  const accepted = new Set(), omitted = [];
+  const operations = plan.flatMap(({ operations, requires, note }, i) => {
+    const item = label(i);
+    if (selected && !selected(item)) return [];
+    if (note) { if (picks.includes(item) || job.wholeAdvice || selected) omitted.push(`${item}: ${note}`); return []; }
+    if (!picks.includes(item)) return [];
+    const missing = requires.filter(n => !accepted.has(n));
+    if (missing.length) { omitted.push(`${item}: requires ${missing.map(n => label(n - 1)).join(', ')}.`); return []; }
+    accepted.add(i + 1);
+    return operations;
+  });
+  const result = operations.length ? checkedCandidate(operations, job) : undefined;
+  if (result?.descriptionOmissions(false).notes?.length) throw new Error(UNSELECTED);
+  return { ...(result?.reply ?? {}), ...(omitted.length && { omitted: omitted.join('\n') }) };
+}
+
 // The caller supplies rootOf(M), aliasMap, sentText, scope and switches from its trusted preview.
 // Pass the provider's text, or ops already parsed. signal stops the worker.
 async function propose(job, signal) {
@@ -1104,11 +1178,12 @@ async function propose(job, signal) {
   return offThread('ai-worker.js', job, { ms: 10_000, mb: 512, signal });
 }
 
-if (isMainThread) module.exports = { propose, numberedBuild, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED, BUILD_CONFLICT, MISSING_FIELD, RENAME_CHOICE, TEXT_CHOICE, TEXT_MISMATCH };
+if (isMainThread) module.exports = { propose, numberedBuild, selectedItems, wholeUpdate, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED, BUILD_CONFLICT, MISSING_FIELD, RENAME_CHOICE, TEXT_CHOICE, TEXT_MISMATCH };
 else {
   try {
     requireLogical(workerData);
     const { text, proposalEnvelope } = workerData;
+    if (workerData.recommend) { parentPort.postMessage({ ok: true, reply: prepareAdvice(text, workerData) }); return; }
     const selected = workerData.allowNotes && selectedItems(workerData.question);
     const raw = selected && !proposalEnvelope && !workerData.lines && typeof text === 'string' ? withoutQuestionEcho(text, workerData.question) : text;
     const parsed = raw === undefined ? workerData.ops : parseOps(proposalEnvelope ? raw : unfence(raw));
@@ -1130,6 +1205,7 @@ else {
       parentPort.postMessage({ ok: true, reply: clarify ? { clarify } : { assistantNote } });
       return;
     }
+    if (workerData.plan) { parentPort.postMessage({ ok: true, reply: selectAdvice(ops, workerData) }); return; }
     if (assistantNote) ops.shift();
     let omitted, incomplete;
     if (selected && Array.isArray(ops)) {

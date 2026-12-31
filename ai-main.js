@@ -116,7 +116,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
   const liveModel = async (docId, proposing) => {
     const data = JSON.parse(await window().webContents.mainFrame.executeJavaScript('JSON.stringify([curDoc.id, VIEW, editorRevision, snap(), aiView(M)])'));
     if (data[0] !== docId || (proposing && data[1] !== 'logical')) throw new Error('Not the active model');
-    return { expectedState: JSON.stringify(data.slice(0, 4)), model: proposing ? JSON.parse(data[3]) : data[4] };
+    return { expectedState: JSON.stringify(data.slice(0, 4)), namespace: data[1], model: proposing ? JSON.parse(data[3]) : data[4] };
   };
 
   const handlers = {
