@@ -1,6 +1,5 @@
-// run: node test/dev-deps.test.js — the build toolchain must not pull in a version of cross-spawn, tar or plist with a known critical/high advisory.
-// Reads package-lock.json, so it checks every copy npm would install, nested ones included. The accepted moderates are listed in
-// docs/SECURITY-EXCEPTIONS.md; this test also checks the overrides that fix the three above stay in package.json.
+// run: node test/dev-deps.test.js — guard against known critical/high advisories in the build toolchain.
+// Checks every lockfile copy, including nested copies, and the overrides documented in docs/SECURITY-EXCEPTIONS.md.
 const assert = require('assert'), fs = require('fs'), path = require('path');
 const root = path.join(__dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -11,8 +10,8 @@ const atLeast = (v, min) => { const a = parse(v), b = parse(min); for (let i = 0
 const copies = name => Object.entries(lock.packages).filter(([p]) => p === 'node_modules/' + name || p.endsWith('/node_modules/' + name)).map(([p, e]) => [p, e.version]);
 
 // The first version clear of every advisory npm audit reported against the range we had (cross-spawn GHSA-ghv9-86vm-4v8m and others, fixed in 7.1.1;
-// tar: the last advisory is fixed in 8.0.2; plist: GHSA-rwwr-mcmf-whxp, fixed in 5.0.1).
-const floor = { 'cross-spawn': '7.1.1', tar: '8.0.2', plist: '5.0.1' };
+// tar: 8.0.2; plist GHSA-rwwr-mcmf-whxp: 5.0.1; js-yaml GHSA-2xrw-5p2q-h55j: 4.3.3).
+const floor = { 'cross-spawn': '7.1.1', tar: '8.0.2', plist: '5.0.1', 'js-yaml': '4.3.3' };
 for (const [name, min] of Object.entries(floor)) {
   const found = copies(name);
   assert.ok(found.length > 0, `${name} is no longer in the lockfile: drop its override and this check`);
