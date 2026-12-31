@@ -193,15 +193,22 @@ module.exports = test => {
       const advice = `C1: Add nullable picked_on DATE to ${orchard.n}.\nC2: Describe ${column}: "${replacement}".`;
       const accept = review.getByRole('button', { name: 'Accept all (one undo step)', exact: true });
       const dependency = 'C1 belongs in the model once the revised C2 definition is in place.';
+      const refused = chat.getByText(/Not included: The other changes could not be separated safely/);
       await ask(false, 'What edits do you recommend?', `${advice}\n${dependency}`, chat.getByText(dependency, { exact: true }));
       await ask(false, 'Please apply your recommendations.', JSON.stringify([addition, describe]),
-        chat.getByText(/Not included: The other changes could not be separated safely/));
+        refused.nth(0));
+      assert.equal(await review.isVisible(), false);
+      assert.deepEqual(await state(), before);
+      const missing = { omitted: 'C2 was not provided.' };
+      await ask(false, 'What edits do you recommend?', `${advice}\n${dependency}`, chat.getByText(dependency, { exact: true }).nth(1));
+      await ask(false, 'Please apply your recommendations.', JSON.stringify([missing, addition]), refused.nth(1));
       assert.equal(await review.isVisible(), false);
       assert.deepEqual(await state(), before);
 
       const requestReview = async numbered => {
         const extra = numbered ? 'C3: Consider a check rule.' : 'C3: Consider a unique rule.';
-        await ask(false, 'What edits do you recommend?', `${advice}\n${extra}`, chat.getByText(extra, { exact: true }));
+        const intro = numbered ? '' : 'Here is what I suggest.\n';
+        await ask(false, 'What edits do you recommend?', `${intro}${advice}\n${extra}`, chat.getByText(extra, { exact: true }));
         const edits = numbered ? [{ ...addition, item: 'C1' }, { ...describe, item: 'C2' }]
           : [{ omitted: 'A unique rule needs the key editor.' }, addition, describe];
         await ask(false, numbered ? 'Apply C1 and C2.' : 'Could yo uplease revise the model using your suggestions?', JSON.stringify(edits), accept);
@@ -216,7 +223,7 @@ module.exports = test => {
       assert.deepEqual(await state(), before);
       await requestReview(false); await accept.click();
       await chat.getByText('Changes applied. One Undo restores the model.').waitFor();
-      assert.equal(await chat.getByText(/Not included: Description of FixtureOrchard\.Orchard_key/).count(), 3);
+      assert.equal(await chat.getByText(/Not included: Description of FixtureOrchard\.Orchard_key/).count(), 4);
       const accepted = await state(), expected = JSON.parse(before.bytes);
       const added = JSON.parse(accepted.bytes).e.find(e => e.id === orchard.id).a.at(-1);
       expected.e.find(e => e.id === orchard.id).a.push({ id: added.id, n: 'picked_on', t: 'DATE', pk: false, nn: false });

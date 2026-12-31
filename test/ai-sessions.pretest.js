@@ -491,9 +491,20 @@ test('a partial Review needs standalone recommendations, not merely distinct tar
   const describe = { op: 'setAttrDesc', a: 'E1.1', d: 'Pigment' };
   const rename = { op: 'renameAttr', a: 'E1.2', n: 'Blend' };
   const headings = 'C3: Glaze.Hue description: "Pigment"\nC4: Rename Glaze.Mix to Blend';
+  const request = 'Please apply your recommendations.';
+  const intro = 'Here are my recommendations:';
+  const condition = 'C4 depends on C3. Do not rename Mix without changing Hue’s description.';
+  const omitted = { omitted: 'C3 cannot be applied because the current description was not provided.' };
   for (const [advice, ops, question, review] of [
-    [`${headings}.`, [rename, describe], 'Please apply your recommendations.', true],
-    [`${headings}.\nC4 depends on C3. Do not rename Mix without changing Hue’s description.`, [rename, describe], 'Please apply your recommendations.', false],
+    [`${headings}.`, [rename, describe], request, true],
+    [`${headings}.\n${condition}`, [rename, describe], request, false],
+    [`${headings}.\n${condition}`, [omitted, rename], request, false],
+    [`${headings}.`, [omitted, rename], 'Only if all changes are possible, apply them.', false],
+    [`${headings}.\nLeave Mix as it stands until Hue has its new definition.`, [omitted, rename], 'Apply C3 and C4.', false],
+    [`${headings}.\n${condition}`, [rename], request, false],
+    [`${intro}\n${headings}.`, [rename, describe], request, true],
+    [`${intro}\n${headings}.`, [omitted, rename], request, true],
+    [`${intro} Apply C4 only together with C3.\n${headings}.`, [omitted, rename], request, false],
     [`${headings} once Hue carries the revised meaning.`, [describe, rename], 'Please apply your recommendations.', false],
     [`${headings}.`, [describe, rename], 'Apply C3 and C4 as a single change.', false],
     ['Change the definition of Glaze to exclude pending rows. Make Glaze.Mix required only after updating that definition.',
@@ -503,7 +514,7 @@ test('a partial Review needs standalone recommendations, not merely distinct tar
     await r.turn({ model, composer: true });
     const { out } = await r.turn({ model, composer: true, question, mode: 'propose', namespace: 'logical' });
     assert.equal(!!out.proposalId, review, `${advice}\n${question}\n${JSON.stringify(out)}`);
-    assert.match(out.omitted, review ? /not sent/ : /not be separated safely/);
+    assert.match(out.omitted, review ? /not sent/ : /not be separated safely/, `${question}\n${JSON.stringify(out)}`);
     if (review) {
       const accepted = await r.api.claim('doc', { proposalId: out.proposalId, model });
       assert.deepEqual(accepted.model.e[0].a[0], before.e[0].a[0]);

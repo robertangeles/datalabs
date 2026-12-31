@@ -68,19 +68,19 @@ function invariant({ baseModel, aliasMap, sentText, scope = null, switches, allo
   const held = new Map();
   function holdDescription(k, id, proposed) {
     const entry = old[k].get(id);
-    if (!allowNotes || lines || textSent(entry, 'd')) return false;
-    if (separatorLine(proposed)) throw new Error('Invalid proposal model: invalid description');
+    if (!allowNotes || lines || !visible(k, id) || textSent(entry, 'd')) return false;
+    if (proposed !== undefined && separatorLine(proposed)) throw new Error('Invalid proposal model: invalid description');
     if (!held.has(entry)) held.set(entry, { k, id, text: new Set([entry.o.d]) });
-    held.get(entry).text.add(proposed);
+    if (proposed !== undefined) held.get(entry).text.add(proposed);
     return true;
   }
-  function descriptionOmissions(independent) {
-    if (!held.size) return {};
+  function descriptionOmissions(independent, providerOmitted) {
+    if (!held.size && !providerOmitted) return {};
     const notes = [], heldText = new Set();
-    let coupled = !independent();
+    let coupled = !independent;
     for (const [entry, { k, id, text }] of held) {
       // Operations on the same object may describe one change in meaning, not two independent edits.
-      coupled ||= [...ops[k].get(id)].some(op => op !== `set${title[k]}Desc`);
+      coupled ||= [...(ops[k].get(id) ?? [])].some(op => op !== `set${title[k]}Desc`);
       const label = [k === 'a' ? entry.entity.n : undefined, entry.o.n].filter(Boolean).join('.').slice(0, 160);
       notes.push(`Description of ${label}: its current text was not sent to the assistant, so it stays as it is. Edit it yourself if needed.`);
       for (const value of text) for (const line of value.split(/\r\n?|\n/)) if (line.trim()) heldText.add(line.trim());

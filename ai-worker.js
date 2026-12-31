@@ -445,46 +445,51 @@ function matchesColumnAddition(op, heading, names) {
 }
 
 // shortcut: partial Review supports complete standalone declarations, not free-form dependencies.
-function standaloneRecommendations(ops, { question = '', latestAdvice = '', baseModel, aliasMap }) {
-  if (ops.every(({ op }) => op === 'setEntityDesc' || op === 'setAttrDesc')) return true;
+function standaloneRecommendations(ops, { question = '', latestAdvice = '', baseModel, aliasMap }, holdDescription, assistantNote) {
   const request = question.trim().replace(/^(?:(?:can|could|would|will)\s+y\s*o\s*u(?:\s+|(?=please\b)))?(?:please[, ]+)?/i, '').replace(/[.?!\s]+$/, '');
   const apply = /^(?:apply|implement|add|make|do)\s+(?:(?:the|your|those)\s+(?:changes?|recomm?endations?|suggestions?)(?:\s+to (?:the|my) model)?|it|them|C\d+(?:\s*(?:[-–—,&]|and\b|to\b)\s*C?\d+)*)$/i;
   const update = /^(?:change|revise|update|modify|edit)\s+(?:the|my|this)\s+(?:model|schema)\s+(?:as per|according to|based on|following|using|to reflect)\s+(?:the|your|those)\s+(?:changes|recomm?endations|suggestions)$/i;
-  if (!apply.test(request) && !update.test(request)) return false;
-  const targets = new Map(), counts = new Map();
+  const followsAdvice = apply.test(request) || update.test(request);
+  if (!latestAdvice || !followsAdvice && !assistantNote) return {};
+  const targets = new Map(), names = new Map();
   const register = (id, kind, name) => {
-    const key = `${kind}:${name.toLowerCase()}`;
-    targets.set(`${kind}:${id}`, { name, key });
-    counts.set(key, (counts.get(key) ?? 0) + 1);
+    const key = name.toLowerCase(), target = { id, kind, name, key };
+    targets.set(`${kind}:${id}`, target);
+    names.set(key, names.has(key) ? null : target);
   };
   for (const e of baseModel.e) {
     register(e.id, 'e', e.n);
     for (const a of e.a) register(a.id, 'a', `${e.n}.${a.n}`);
   }
-  const pending = new Set(ops), labels = new Set();
-  for (const line of latestAdvice.split(/\r?\n/).map(s => s.trim()).filter(Boolean)) {
+  const pending = new Set(ops), labels = new Set(), descriptions = new Set();
+  let complete = true;
+  const lines = latestAdvice.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  // A heading may introduce the list, but no trailing explanation is discarded.
+  if (/^(?:(?:Here are (?:(?:my|the|some) )?)?(?:recommendations|suggestions)|Here is what I suggest)[:.]?$/i.test(lines[0])) lines.shift();
+  for (const line of lines) {
     const declaration = /^(C[1-9]\d*):\s*(.+)$/i.exec(line);
-    if (!declaration) return false;
+    if (!declaration) { complete = false; continue; }
     const label = declaration[1].toUpperCase(), heading = declaration[2].replace(/\.$/, '');
-    if (labels.has(label)) return false;
+    if (labels.has(label)) complete = false;
     labels.add(label);
     if (/^Consider a (?:check|unique) rule$/i.test(heading)) continue; // An observation, not an edit.
+    const desc = /^(?:Describe (.+?)|(.+?) description)(?::\s*["“]([^"”]+)["”])?$/iu.exec(heading);
+    const described = desc && names.get((desc[1] ?? desc[2]).toLowerCase());
+    if (described && descriptions.has(described)) complete = false;
+    if (described) descriptions.add(described);
     const matching = [...pending].filter(op => {
       const target = targets.get(`${op.a ? 'a' : 'e'}:${aliasMap.get(op.a ?? op.e)}`);
-      if (!target || counts.get(target.key) !== 1) return false;
-      const name = RegExp.escape(target.name);
-      if (op.op === 'setAttrDesc' || op.op === 'setEntityDesc') {
-        const value = new RegExp(`^(?:Describe ${name}|${name} description)(?::\\s*["“]([^"”]+)["”])?$`, 'iu').exec(heading);
-        return !!value && (value[1] === undefined || value[1] === op.d);
-      }
+      if (!target || names.get(target.key) !== target) return false;
+      if (op.op === 'setAttrDesc' || op.op === 'setEntityDesc') return target === described && (desc[3] === undefined || desc[3] === op.d);
       if (op.op === 'renameAttr' || op.op === 'renameEntity') return /^[\p{L}\p{N}_]+$/u.test(op.n) &&
-        new RegExp(`^Rename ${name} (?:to |→|->)\\s*${RegExp.escape(op.n)}$`, 'iu').test(heading);
+        new RegExp(`^Rename ${RegExp.escape(target.name)} (?:to |→|->)\\s*${RegExp.escape(op.n)}$`, 'iu').test(heading);
       return op.op === 'addAttr' && !op.nn && matchesColumnAddition(op, heading.replace(/^add a /i, 'Add '), [target.name.toLowerCase()]);
     });
-    if (matching.length !== 1) return false;
-    pending.delete(matching[0]);
+    if (matching.length === 1) pending.delete(matching[0]);
+    // The provider may leave out a requested description before applyOps ever sees it.
+    else if (matching.length || !described || !holdDescription(described.kind, described.id)) complete = false;
   }
-  return pending.size === 0;
+  return { followsAdvice, independent: followsAdvice && complete && pending.size === 0 };
 }
 
 function checkSelection(ops, selected, { latestAdvice = '', clarifiedAdvice = '', baseModel, aliasMap, question, earlierQuestion = '' }, omitted, assistantNote) {
@@ -1046,8 +1051,10 @@ else {
     if (jsonBytes(candidate) > jsonBytes(baseModel) + GROWTH_MAX) throw new Error('Proposal grows the model too much.');
     const reply = finish(candidate);
     refuseDamage(synced, candidate, { ...workerData, ops });
-    const held = descriptionOmissions(() => standaloneRecommendations(ops, workerData));
-    if (held.notes) {
+    const { followsAdvice, independent } = !guidance && workerData.allowNotes ? standaloneRecommendations(ops, workerData, holdDescription, assistantNote) : {};
+    const hasChanges = reply.groups.some(g => g.rows.length);
+    const held = descriptionOmissions(!hasChanges || independent, followsAdvice && !selected && assistantNote);
+    if (held.notes?.length) {
       omitted = [omitted, ...held.notes].filter(Boolean).join('\n');
       const heldText = [...held.heldText];
       if (assistantNote) assistantNote = assistantNote.split(/\r\n?|\n/).filter(line => !heldText.some(text => line.includes(text))).join('\n');
