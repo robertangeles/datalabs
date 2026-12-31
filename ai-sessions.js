@@ -52,7 +52,7 @@ function why(message) {
 }
 const STALE = 'This proposal can no longer be used. Ask again.';
 const hash = model => createHash('sha256').update(JSON.stringify(model) ?? '').digest('hex');
-const adviceJSON = text => /^\s*(?:```(?:json)?\s*)?\{/i.test(text);
+const adviceJSON = text => /^\s*(?:```(?:json)?\s*)?\{|\[\s*\{|\{\s*(?:"|(?:recommendations|operations|op|apply|requires)\b)/im.test(text);
 const SHOWN = new Set(['EXCLUDED_NAME', 'PAYLOAD_TOO_LARGE', 'COMBINING_MARKS']); // safe, fixed-format messages
 // No model text or SQL literal is in the payload, except descriptions the user switched on (text is then true).
 const SW = { text: false, imported_text: false, literals_masked: true };
@@ -229,7 +229,11 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         if (turn.expectedState && turn.expectedState !== await editorState?.()) return { error: 'The model changed. Send it again.' };
         if (flight.signal.aborted) return { error: 'Cancelled.' }; // cancelled, closed or turned off while asking
         s.approved = { key: turn.approval, blank: turn.provider === 'local' && turn.blank && !turn.proposing, ids: turn.sentIds, disclosures: turn.disclosures, proposing: turn.proposing || (s.approved?.key === turn.approval && s.approved.proposing) };
-        const partial = turn.adviceJob && progress ? text => { if (!/^\s*(?:\{|`)/.test(text)) progress(text); } : progress;
+        // Keep the SSE parser active, but display only prose before a possible plan or fence.
+        const partial = turn.adviceJob && progress ? text => {
+          const prefix = text.split(/[[{]|```/, 1)[0];
+          if (prefix.trim()) progress(prefix);
+        } : progress;
         const reply = await admission.send(docId, previewId, flight.signal, turn.provider === 'local' && !turn.job ? partial : undefined,
           turn.expectedState && (async () => turn.expectedState === await editorState?.()));
         const structured = turn.adviceJob && typeof reply.answer === 'string' && adviceJSON(reply.answer);
@@ -259,7 +263,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
             if (flight.signal.aborted) return { error: 'Cancelled.' };
             if (editorState && before !== await editorState()) return { error: 'The model changed. Send it again.' };
             if (flight.signal.aborted) return { error: 'Cancelled.' };
-            reply.answer = result?.answer ?? 'These recommendations could not be validated. Your model has not changed.';
+            reply.answer = result?.answer ?? 'The recommendations could not be read. Your model has not changed. Ask again.';
             recommendations = { context: turn.context, plan: result?.plan ?? [] };
           }
           s.unacknowledged = { previewId, before, answerText: reply.answer, question: turn.question, provider: turn.provider, sentIds: turn.sentIds, recommendations };

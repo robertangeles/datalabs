@@ -572,6 +572,30 @@ test('a whole-plan request reviews only the displayed change and rejects stale c
   assert.equal(r.dials.length, 2);
 });
 
+test('only complete advice plans are rendered; prefaced and malformed plans stay unreadable', async () => {
+  const add = { op: 'addAttr', e: 'E2', ref: 'recorded', n: 'recorded_on', t: 'DATE', nn: false };
+  const plan = JSON.stringify({ recommendations: [{ operations: [add], requires: [] }] });
+  const fenced = '```json\n' + plan + '\n```';
+  const prose = 'C1: Add a nullable date to Table_t2.';
+  const unreadable = 'The recommendations could not be read. Your model has not changed. Ask again.';
+  for (const [reply, expected] of [
+    [prose, prose],
+    [fenced, 'C1: Add nullable recorded_on DATE to Table_t2'],
+    [`Here is the plan: ${plan}`, unreadable],
+    [`Here is the plan:\n${fenced}`, unreadable],
+    [`Here is the plan: ${JSON.stringify([add])}`, unreadable],
+    ['Here is the plan:\n{"recommendations": [', unreadable],
+  ]) {
+    const r = rig(), model = editableModel(), before = structuredClone(model);
+    r.replies.push(answer(reply));
+    const { p, out } = await r.turn({ ...alternate, model, namespace: 'logical', composer: true, question: 'What edits do you recommend?' });
+    assert.equal(out.answer, expected);
+    assert.equal(out.proposalId, undefined);
+    assert.deepEqual(model, before);
+    assert.deepEqual(r.dials, [p.body], 'only the approved request was sent');
+  }
+});
+
 test('ordinary advice retains independent C5 while withholding C4 and its prerequisite', async () => {
   const model = editableModel(), original = 'Original definition';
   model.e[0].d = original;
