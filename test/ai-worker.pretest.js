@@ -72,6 +72,26 @@ test('legacy advice cannot silently tighten an existing column', async () => {
   assert.equal(job.baseModel.e[0].a[1].nn, false);
 });
 
+test('whole-advice review accepts Markdown labels without ignoring prerequisites', async () => {
+  const job = preview();
+  job.baseModel.e[0].a[0].d = 'Unsent';
+  const latestAdvice = 'Here are my recommendations:\n- **C1:** Add nullable recorded_on DATE to Source.\n- **C2:** Describe Source.Key: "Revised".';
+  const text = JSON.stringify([{ op: 'addAttr', e: 'E1', ref: 'recorded', n: 'recorded_on', t: 'DATE', nn: false },
+    { op: 'setAttrDesc', a: 'E1.1', d: 'Revised' }]);
+  const run = (advice, ops = text) => propose({ ...job, ...build(job.baseModel), allowNotes: true, latestAdvice: advice,
+    question: 'Update the model as per your recommendations.', text: ops });
+  const reviewed = await run(latestAdvice);
+  assert.deepEqual(reviewed.model?.e[0].a.map(({ n, d }) => [n, d]), [['Key', 'Unsent'], ['recorded_on', undefined]]);
+  assert.match(reviewed.omitted, /Description of Source\.Key:.*not sent/);
+  for (const advice of [latestAdvice + '\nC1 requires C2.', latestAdvice.replace('to Source.', 'to Source only after C2.')]) {
+    const withheld = await run(advice);
+    assert.equal(withheld.model, undefined);
+    assert.match(withheld.omitted, /not be separated safely/);
+  }
+  const omitted = [{ omitted: 'C1 requires C2, which was not provided.' }, JSON.parse(text)[0]];
+  assert.equal((await run(latestAdvice, JSON.stringify(omitted))).model, undefined);
+});
+
 test('a direct rename is not a partial application of earlier advice', async () => {
   const job = preview();
   job.baseModel.e[0].a[0].d = 'Unsent';

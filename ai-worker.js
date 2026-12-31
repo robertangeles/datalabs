@@ -476,7 +476,7 @@ function standaloneRecommendations(ops, { question = '', latestAdvice = '', base
   // A heading may introduce the list, but no trailing explanation is discarded.
   if (/^(?:(?:Here are (?:(?:my|the|some) )?)?(?:recommendations|suggestions)|Here is what I suggest)[:.]?$/i.test(lines[0])) lines.shift();
   for (const line of lines) {
-    const declaration = /^(C[1-9]\d*):\s*(.+)$/i.exec(line);
+    const declaration = /^(C[1-9]\d*):\s*(.+)$/i.exec(unbullet(line).replace(/^\*\*(C[1-9]\d*:)\*\*(?=\s)/i, '$1'));
     if (!declaration) { complete = false; continue; }
     const label = declaration[1].toUpperCase(), heading = declaration[2].replace(/\.$/, '');
     if (labels.has(label)) complete = false;

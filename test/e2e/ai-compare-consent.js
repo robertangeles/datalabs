@@ -233,7 +233,11 @@ module.exports = test => {
       await ask(false, numberedRequest, JSON.stringify([{ ...addition, item: 'C1' }, { ...describe, item: 'C2' }]), clarify.nth(await clarify.count()));
       assert.equal(await review.isVisible(), false);
       assert.deepEqual(await state(), before);
+      const notices = chat.getByText(/Not included: (?:C2: )?Description of FixtureOrchard\.Orchard_key/);
+      const legacyNotices = await notices.allTextContents();
+      assert.equal(legacyNotices.length, 3);
       const requestReview = async numbered => {
+        const priorNotices = await notices.allTextContents();
         const shown = chat.getByText(`C1: Add nullable picked_on DATE to ${orchard.n}`, { exact: true });
         const wire = await ask(false, adviceRequest, JSON.stringify({ recommendations: [
           { operations: [addition], requires: [] }, { operations: [describe], requires: [] },
@@ -243,6 +247,7 @@ module.exports = test => {
         assert.equal((await capture()).request.mode, 'propose');
         assert.equal(await review.locator('#ai-review-counts').innerText(), '0 deletions · 0 renames · 0 changes · 1 addition · 0 descriptions');
         assert.match(await review.locator('.ai-omissions').innerText(), /Description of FixtureOrchard\.Orchard_key:.*not sent/);
+        assert.deepEqual(await notices.allTextContents(), [...priorNotices, (await review.locator('.ai-omissions').innerText()).trim()]);
         assert.ok(!(await review.innerText()).includes(replacement));
         assert.deepEqual(await state(), before);
         if (process.env.AI_SHOTS) await review.screenshot({ path: path.join(process.env.AI_SHOTS, 'protected-review.png') });
@@ -251,7 +256,9 @@ module.exports = test => {
       assert.deepEqual(await state(), before);
       await requestReview(true); await accept.click();
       await chat.getByText('Changes applied. One Undo restores the model.').waitFor();
-      assert.equal(await chat.getByText(/Not included: (?:C2: )?Description of FixtureOrchard\.Orchard_key/).count(), 4);
+      const finalNotices = await notices.allTextContents();
+      assert.equal(finalNotices.length, legacyNotices.length + 2);
+      assert.deepEqual(finalNotices.slice(0, legacyNotices.length), legacyNotices);
       const accepted = await state(), expected = JSON.parse(before.bytes);
       const added = JSON.parse(accepted.bytes).e.find(e => e.id === orchard.id).a.at(-1);
       expected.e.find(e => e.id === orchard.id).a.push({ id: added.id, n: 'picked_on', t: 'DATE', pk: false, nn: false });
