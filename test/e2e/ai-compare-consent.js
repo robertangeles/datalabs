@@ -171,7 +171,9 @@ module.exports = test => {
       const before = await state(), review = page.locator('#ai-review');
       const replacement = 'Seasonal picking calendar', question = `Update the description of ${orchard.n} to ${replacement}.`;
       const proposal = JSON.stringify([{ op: 'setEntityDesc', e: 'E2', d: replacement }]);
-      await ask(false, question, proposal, chat.getByText('tried to replace a description that was not sent'));
+      await ask(false, question, proposal, chat.getByText(/Not included: Description of FixtureOrchard: its current text was not sent/));
+      await chat.getByText('DataLabs: this reply did not open Review or change your model.').waitFor();
+      assert.equal(await chat.getByLabel('Question').inputValue(), question);
       assert.equal(await review.isVisible(), false);
       assert.deepEqual(await state(), before);
       console.log('DR-17 off: original absent from request; replacement refused without review, model and history unchanged');
@@ -200,6 +202,36 @@ module.exports = test => {
       await review.getByRole('button', { name: 'Reject' }).click();
       assert.deepEqual(await state(), before);
       console.log('Mixed advice clarified; displayed example opened Review; Reject unchanged');
+
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(800, 720));
+      const addition = { op: 'addAttr', e: 'E2', ref: 'pick', n: 'picked_on', t: 'DATE', nn: false };
+      const describe = { op: 'setAttrDesc', a: 'E2.1', d: replacement }, column = `${orchard.n}.${orchard.a[0].n}`;
+      const advice = `C1: Add nullable picked_on DATE to ${orchard.n}.\nC2: Describe ${column}: "${replacement}".`;
+      const dependency = 'C1 belongs in the model once the revised C2 definition is in place.';
+      const refused = chat.getByText(/Not included: The other changes could not be separated safely/);
+      await ask(false, 'What edits do you recommend?', `${advice}\n${dependency}`, chat.getByText(dependency, { exact: true }));
+      await ask(false, 'Please apply your recommendations.', JSON.stringify([addition, describe]),
+        refused.nth(0));
+      assert.equal(await review.isVisible(), false);
+      assert.deepEqual(await state(), before);
+      const missing = { omitted: 'C2 was not provided.' };
+      await ask(false, 'What edits do you recommend?', `${advice}\n${dependency}`, chat.getByText(dependency, { exact: true }).nth(1));
+      await ask(false, 'Please apply your recommendations.', JSON.stringify([missing, addition]), refused.nth(1));
+      assert.equal(await review.isVisible(), false);
+      assert.deepEqual(await state(), before);
+
+      const adviceRequest = 'What edits do you recommend?', numberedRequest = 'Apply C1 and C2.';
+      const firstItem = chat.getByText(advice.split('\n')[0], { exact: true });
+      await ask(false, adviceRequest, advice, firstItem.nth(await firstItem.count()));
+      await ask(false, 'Please apply your recommendations.', JSON.stringify([{ omitted: dependency }, addition, describe]), refused.nth(2));
+      assert.equal(await review.isVisible(), false);
+      assert.deepEqual(await state(), before);
+
+      const extra = 'C3: Consider a check rule.';
+      await ask(false, adviceRequest, `${advice}\n${extra}`, chat.getByText(extra, { exact: true }));
+      await ask(false, numberedRequest, JSON.stringify([{ ...addition, item: 'C1' }, { ...describe, item: 'C2' }]), clarify.nth(await clarify.count()));
+      assert.equal(await review.isVisible(), false);
+      assert.deepEqual(await state(), before);
       await button('Collapse').click();
     } finally {
       try { if (app) await app.close(); } finally { await fake.close(); }

@@ -452,6 +452,63 @@ function matchesColumnAddition(op, heading, names) {
     typeName.exec(type)?.[0] === type && fieldTypeMatches(type, op.t);
 }
 
+const adviceCommand = question => question.trim().replace(/^(?:(?:can|could|would|will)\s+y\s*o\s*u(?:\s+|(?=please\b)))?(?:please[, ]+)?/i, '').replace(/[.?!\s]+$/, '');
+const wholeUpdate = question => /^(?:change|revise|update|modify|edit)\s+(?:the|my|this)\s+(?:model|schema)\s+(?:as per|according to|based on|following|using|to reflect)\s+(?:the|your|those)\s+(?:changes|recomm?endations|suggestions)$/i.test(adviceCommand(question));
+
+// shortcut: partial Review supports complete standalone declarations, not free-form dependencies.
+function standaloneRecommendations(ops, { question = '', latestAdvice = '', baseModel, aliasMap }, holdDescription, assistantNote) {
+  const apply = /^(?:apply|implement|add|make|do)\s+(?:(?:all\s+)?(?:the|your|those)\s+(?:changes?|recomm?endations?|suggestions?)(?:\s+to (?:the|my) model)?|it|them|C\d+(?:\s*(?:[-–—,&]|and\b|to\b)\s*C?\d+)*)$/i;
+  const followsAdvice = apply.test(adviceCommand(question)) || wholeUpdate(question);
+  if (!latestAdvice || !followsAdvice && !assistantNote) return {};
+  const targets = new Map(), names = new Map();
+  const register = (id, kind, name) => {
+    const key = name.toLowerCase(), target = { id, kind, name, key };
+    targets.set(`${kind}:${id}`, target);
+    names.set(key, names.has(key) ? null : target);
+  };
+  for (const e of baseModel.e) {
+    register(e.id, 'e', e.n);
+    for (const a of e.a) register(a.id, 'a', `${e.n}.${a.n}`);
+  }
+  const pending = new Set(ops), labels = new Set(), descriptions = new Set(), withheld = new Set();
+  let complete = true;
+  const lines = latestAdvice.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  // A heading may introduce the list, but no trailing explanation is discarded.
+  if (/^(?:(?:Here are (?:(?:my|the|some) )?)?(?:recommendations|suggestions)|Here is what I suggest)[:.]?$/i.test(lines[0])) lines.shift();
+  for (const line of lines) {
+    const declaration = /^(C[1-9]\d*):\s*(.+)$/i.exec(line);
+    if (!declaration) { complete = false; continue; }
+    const label = declaration[1].toUpperCase(), heading = declaration[2].replace(/\.$/, '');
+    if (labels.has(label)) complete = false;
+    labels.add(label);
+    const desc = /^(?:Describe (.+?)|(.+?) description)(?::\s*["“]([^"”]+)["”])?$/iu.exec(heading);
+    const described = desc && names.get((desc[1] ?? desc[2]).toLowerCase());
+    if (described && descriptions.has(described)) complete = false;
+    if (described) descriptions.add(described);
+    const matching = [...pending].filter(op => {
+      const target = targets.get(`${op.a ? 'a' : 'e'}:${aliasMap.get(op.a ?? op.e)}`);
+      if (!target || names.get(target.key) !== target) return false;
+      if (op.op === 'setAttrDesc' || op.op === 'setEntityDesc') return target === described && (desc[3] === undefined || desc[3] === op.d);
+      if (op.op === 'renameAttr' || op.op === 'renameEntity') return /^[\p{L}\p{N}_]+$/u.test(op.n) &&
+        new RegExp(`^Rename ${RegExp.escape(target.name)} (?:to |→|->)\\s*${RegExp.escape(op.n)}$`, 'iu').test(heading);
+      return op.op === 'addAttr' && !op.nn && matchesColumnAddition(op, heading.replace(/^add a /i, 'Add '), [target.name.toLowerCase()]);
+    });
+    if (matching.length === 1) pending.delete(matching[0]);
+    // The provider may leave out a requested description before applyOps ever sees it.
+    const held = described && holdDescription(described.kind, described.id);
+    if (held) withheld.add(label);
+    if (matching.length !== 1 && (matching.length || !held)) complete = false;
+  }
+  // An apply-time note can contradict earlier advice. Only whole omission statements about
+  // verified withheld items can coexist with a partial Review; never discard unparsed clauses.
+  if (withheld.size && assistantNote) for (const line of assistantNote.split(/\r\n?|\n/)) {
+    if (!line.trim()) continue;
+    const item = /^(C[1-9]\d*)(?::\s+omitted| was not (?:applied|provided)| cannot be applied because the current description was not provided)\.?$/i.exec(line.trim());
+    if (!item || !withheld.has(item[1].toUpperCase())) complete = false;
+  }
+  return { followsAdvice, independent: followsAdvice && complete && pending.size === 0 };
+}
+
 function checkSelection(ops, selected, { latestAdvice = '', clarifiedAdvice = '', baseModel, aliasMap, question, earlierQuestion = '' }, omitted, assistantNote) {
   const items = adviceItems(latestAdvice);
   const held = new Map();
@@ -548,7 +605,7 @@ function checkSelection(ops, selected, { latestAdvice = '', clarifiedAdvice = ''
     const described = baseModel.e.flatMap(e => [e, ...e.a]).filter(o => o.d !== undefined);
     for (const [key, item] of items) {
       if (!covered.has(key) && (!item || described.some(o => targets.get(o.id).some(name => namesTarget(item.heading, name))))) {
-        throw new Error(UNVERIFIED_PREREQUISITES + '.');
+        return { accepted, incomplete: true };
       }
     }
   }
@@ -561,7 +618,7 @@ function checkSelection(ops, selected, { latestAdvice = '', clarifiedAdvice = ''
       ? `, for example: Add nullable ${add.n} ${add.t} to ${table.n}.` : '.';
     throw new Error(UNVERIFIED_PREREQUISITES + example);
   }
-  return accepted;
+  return { accepted, incomplete: false };
 }
 
 // A foreign key column is the same column however often it is generated.
@@ -1024,6 +1081,22 @@ function requireLogical({ namespace, baseModel }) {
   if (namespace !== 'logical' || isMounted(baseModel)) throw new Error('Proposals require the logical model.');
 }
 
+function checkedCandidate(ops, job) {
+  const { baseModel, aliasMap } = job;
+  const { record, finish, holdDescription, descriptionOmissions } = require('./ai-invariant').invariant(job);
+  const candidate = require('./ai-proposal').applyOps({ model: baseModel, ops, aliases: aliasMap, uid, record, holdDescription, preservePhysical: job.allowNotes });
+  // Match commit()'s logical normalization before proving it stayed within the allow-list.
+  const pending = syncFks(candidate);
+  const synced = structuredClone(baseModel), open = new Set(syncFks(synced).map(p => `${p.rel}:${p.key}`));
+  const unresolved = pending.find(p => !open.has(`${p.rel}:${p.key}`));
+  if (unresolved) throw new Error(`Proposal cannot resolve recursive foreign key at /r/${unresolved.rel}`);
+  syncConcepts(candidate); syncPhysical(candidate);
+  if (jsonBytes(candidate) > jsonBytes(baseModel) + GROWTH_MAX) throw new Error('Proposal grows the model too much.');
+  const reply = finish(candidate);
+  refuseDamage(synced, candidate, { ...job, ops });
+  return { reply, holdDescription, descriptionOmissions };
+}
+
 // The caller supplies rootOf(M), aliasMap, sentText, scope and switches from its trusted preview.
 // Pass the provider's text, or ops already parsed. signal stops the worker.
 async function propose(job, signal) {
@@ -1035,7 +1108,7 @@ if (isMainThread) module.exports = { propose, numberedBuild, NOT_JSON, KEY_LOST,
 else {
   try {
     requireLogical(workerData);
-    const { baseModel, text, aliasMap, proposalEnvelope } = workerData;
+    const { text, proposalEnvelope } = workerData;
     const selected = workerData.allowNotes && selectedItems(workerData.question);
     const raw = selected && !proposalEnvelope && !workerData.lines && typeof text === 'string' ? withoutQuestionEcho(text, workerData.question) : text;
     const parsed = raw === undefined ? workerData.ops : parseOps(proposalEnvelope ? raw : unfence(raw));
@@ -1047,6 +1120,7 @@ else {
     const first = workerData.allowNotes && text !== undefined && Array.isArray(ops) ? ops[0] : undefined;
     const note = value => typeof value === 'string' && value.length <= 1000 ? value.trim() || undefined : undefined;
     const keys = entry => entry && Object.keys(entry).length;
+    let attachedNote;
     const clarify = ops?.length === 1 && keys(first) === 1 ? note(first.clarify) : undefined;
     // A bounded standalone omission is prose, not an operation, even when returned last or in operation form.
     const omission = entry => note(keys(entry) === 1 ? entry.omitted
@@ -1057,14 +1131,17 @@ else {
       return;
     }
     if (assistantNote) ops.shift();
-    let omitted;
+    let omitted, incomplete;
     if (selected && Array.isArray(ops)) {
       if (first && !assistantNote && ops.length > 1 && (assistantNote = omission(ops.at(-1)))) ops.pop();
       if (ops.length > 500) throw new Error('Expected a list of at most 500 proposal operations');
       // Some providers attach commentary to the first edit; show only its validated operation and app-generated omissions.
-      if (!assistantNote && typeof first?.op === 'string' && typeof first.omitted === 'string' && first.omitted.length <= 1000) delete first.omitted;
+      if (!assistantNote && typeof first?.op === 'string' && typeof first.omitted === 'string' && first.omitted.length <= 1000) {
+        attachedNote = note(first.omitted);
+        delete first.omitted;
+      }
       const notes = new Set();
-      ops = checkSelection(ops, selected, workerData, notes, assistantNote);
+      ({ accepted: ops, incomplete } = checkSelection(ops, selected, workerData, notes, assistantNote));
       omitted = [...notes].join('\n');
       if (!ops.length && (assistantNote || omitted)) {
         parentPort.postMessage({ ok: true, reply: { ...(omitted && { omitted }), ...(assistantNote && { assistantNote }) } });
@@ -1079,31 +1156,31 @@ else {
     const rename = !guidance && !selected && singleEntityRename(workerData);
     const [edit] = rename && Array.isArray(ops) ? ops : [];
     if (rename && (!rename.id || ops?.length !== 1 || assistantNote || edit?.op !== 'renameEntity' ||
-      aliasMap.get(edit.e) !== rename.id || edit.n !== rename.name)) {
+      workerData.aliasMap.get(edit.e) !== rename.id || edit.n !== rename.name)) {
       parentPort.postMessage({ ok: true, reply: { clarify: NO_REVIEW + UNVERIFIED_PREREQUISITES + '.' } });
       return;
     }
-    const reason = !guidance && !rename && legacyClarification(ops, workerData, selected);
+    const { reply, holdDescription, descriptionOmissions } = checkedCandidate(ops, workerData);
+    const { followsAdvice, independent } = !guidance && workerData.allowNotes
+      ? standaloneRecommendations(ops, workerData, holdDescription, assistantNote ?? attachedNote) : {};
+    const hasChanges = reply.groups.some(g => g.rows.length);
+    const held = descriptionOmissions(!hasChanges || independent, followsAdvice && !selected && assistantNote);
+    if (held.notes?.length) {
+      omitted = [omitted, ...held.notes].filter(Boolean).join('\n');
+      const heldText = [...held.heldText];
+      if (assistantNote) assistantNote = assistantNote.split(/\r\n?|\n/).filter(line => !heldText.some(text => line.includes(text))).join('\n');
+    }
+    const reason = !guidance && !held.coupled && (incomplete ? UNVERIFIED_PREREQUISITES + '.' :
+      !independent && !rename && legacyClarification(ops, workerData, selected));
     if (reason) {
       parentPort.postMessage({ ok: true, reply: { clarify: NO_REVIEW + reason } });
       return;
     }
-    const { record, finish } = require('./ai-invariant').invariant(workerData);
-    const candidate = require('./ai-proposal').applyOps({ model: baseModel, ops, aliases: aliasMap, uid, record, preservePhysical: workerData.allowNotes });
-    // Match commit()'s logical normalization before proving it stayed within the allow-list.
-    const pending = syncFks(candidate);
-    const synced = structuredClone(baseModel), open = new Set(syncFks(synced).map(p => `${p.rel}:${p.key}`)); // gaps the user already had
-    const unresolved = pending.find(p => !open.has(`${p.rel}:${p.key}`));
-    if (unresolved) throw new Error(`Proposal cannot resolve recursive foreign key at /r/${unresolved.rel}`);
-    syncConcepts(candidate); syncPhysical(candidate);
-    if (jsonBytes(candidate) > jsonBytes(baseModel) + GROWTH_MAX) throw new Error('Proposal grows the model too much.');
-    const reply = finish(candidate);
-    refuseDamage(synced, candidate, { ...workerData, ops });
     if (guidance) {
-      guidance.ground(candidate, reply.groups.find(g => g.label === 'Additions').rows);
+      guidance.ground(reply.model, reply.groups.find(g => g.label === 'Additions').rows);
       reply.trace = guidance.trace;
     }
-    parentPort.postMessage({ ok: true, reply: { ...reply, ...(omitted && { omitted }), ...(assistantNote && { assistantNote }) } });
+    parentPort.postMessage({ ok: true, reply: { ...(!held.coupled && reply), ...(omitted && { omitted }), ...(assistantNote && { assistantNote }) } });
   } catch (e) {
     if (e?.message?.startsWith(UNVERIFIED_PREREQUISITES)) parentPort.postMessage({ ok: true, reply: { clarify: e.message } });
     else parentPort.postMessage({ ok: false, error: e instanceof SyntaxError ? NOT_JSON : String(e?.message || e) });
