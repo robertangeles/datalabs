@@ -82,7 +82,10 @@ test('a direct rename is not a partial application of earlier advice', async () 
   // A repeated C4 heading is already rejected before selection.
   await assert.rejects(run('Apply C4 only.'), /Unmatched recommendation C4/);
   assert.ok((await run('Apply C4 only.', latestAdvice.replace('C4 depends on C3.', 'Both changes belong together.'))).clarify);
-  for (const question of ['Please apply all your recommendations.', 'Rename Source.Key to Blend.', 'Rename Mix to Other.']) {
+  const denied = await run('Please apply all your recommendations.');
+  assert.equal(denied.model, undefined);
+  assert.match(denied.omitted, /Description of Source\.Key:.*not sent[\s\S]*not be separated safely/);
+  for (const question of ['Rename Source.Key to Blend.', 'Rename Mix to Other.']) {
     assert.ok((await run(question)).clarify, question);
   }
   assert.equal((await run('Rename Source.Mix to Blend.')).model.e[0].a[1].n, 'Blend');

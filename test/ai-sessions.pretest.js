@@ -4,7 +4,7 @@ const fs = require('node:fs'), os = require('node:os'), path = require('node:pat
 const { createAiAdmission } = require('../ai-admission.js'), { createAiSessions } = require('../ai-sessions.js');
 const transport = require('../ai-transport.js'), { createTlsProvider } = require('./ai-fakes/tls-provider');
 const { createProvider, answer: fakeAnswer } = require('./ai-fakes/provider'), { createAiCredentials } = require('../ai-credentials.js');
-const { PROVIDER_TERMS } = require('../ai-providers.js'), OPTS = require('../options-store.js'), { descMark } = require('../model.js');
+const { PROVIDER_TERMS } = require('../ai-providers.js'), OPTS = require('../options-store.js'), { descMark, syncFks, syncConcepts, syncPhysical } = require('../model.js');
 
 const KEY = 'synthetic"key-fixture', HOST = 'api.openai.com';
 const answer = text => JSON.stringify({ choices: [{ message: { content: text } }] });
@@ -414,12 +414,114 @@ test('one dialog at a time, and a cancel while it is open wins over a later Send
   assert.equal(asked, 1); assert.deepEqual(r.dials, []);
 });
 
-test('a refused description overwrite says why, without internal IDs', async () => {
-  const model = M(); model.e[0].d = 'Kept private';
-  const { api } = rig({ send: async () => ({ status: 200, bodyText: answer('[{"op":"setEntityDesc","e":"E1","d":"new"}]') }) });
-  const shown = await api.preview('doc', ask({ model, mode: 'propose', namespace: 'logical' }));
-  assert.equal((await api.send('doc', shown.previewId)).error,
-    'The assistant tried to replace a description that was not sent to it. Your model has not changed. Ask again.');
+function editableModel() {
+  const model = M();
+  for (const entity of model.e) { Object.assign(entity, { x: 0, y: 0 }); entity.a[0].t = 'INT'; }
+  syncFks(model); syncConcepts(model); syncPhysical(model);
+  return model;
+}
+
+for (const destination of [{ provider: 'openai', modelName: 'gpt-4.1-mini' }, alternate]) {
+  test(`${destination.provider}: an independent recommendation survives a protected description`, async () => {
+    const add = { op: 'addAttr', e: 'E1', ref: 'recorded', n: 'recorded_on', t: 'DATE', nn: false };
+    const describe = { op: 'setAttrDesc', a: 'E1.1', d: 'Proposed column wording' };
+    const missing = 'Index on Table_t2: use the index editor.\nWhether Table_t2 needs a required field is undecided.';
+    const note = { omitted: `${missing}\nSuggested text: ${describe.d}` };
+    for (const [text, share] of [[undefined, false], ['', false], ['Original fixture wording', true], ['Original fixture wording', false]]) {
+      for (const edits of [[add], [describe], [note, add, describe], [describe, add]]) {
+        const model = editableModel(), column = model.e[0].a[0], r = rig();
+        if (text !== undefined) Object.assign(column, { d: text, dtyp: descMark(text) });
+        const reply = destination.provider === 'openai' ? { operations: edits } : edits;
+        const held = text !== undefined && !share && edits.includes(describe);
+        r.replies.push(answer('C1: Add a nullable recorded_on DATE to Table_t1.\nC2: Describe Table_t1.col_t1.'), answer(JSON.stringify(reply)));
+        await r.turn({ ...destination, model, descriptions: share, composer: true });
+        const question = 'Apply your recommendations to the model.';
+        const { p, out } = await r.turn({ ...destination, model, descriptions: share, composer: true, mode: 'propose', namespace: 'logical', question });
+        assert.deepEqual(r.dials, [r.dials[0], p.body], 'one ordinary request per Send, no resend');
+        assert.equal(p.direct, !share);
+        assert.equal(p.body.includes('Original fixture wording'), share);
+        assert.match(p.body, /C1: Add a nullable recorded_on DATE/);
+        if (held) {
+          assert.match(out.omitted ?? out.error, /description.+not sent/i);
+          assert.doesNotMatch(JSON.stringify(out), /Original fixture wording|Proposed column wording/);
+        }
+        assert.equal(!!out.proposalId, !held || edits.includes(add), JSON.stringify(out));
+        if (!out.proposalId) continue;
+        assert.equal(out.counts.Additions, Number(edits.includes(add)));
+        assert.equal(out.counts.Descriptions, Number(!held && edits.includes(describe)));
+        if (edits.includes(note)) assert.equal(out.assistantNote, held ? missing : note.omitted);
+        const accepted = await r.api.claim('doc', { proposalId: out.proposalId, model });
+        assert.equal(accepted.model.e[0].a[0].d, !held && edits.includes(describe) ? describe.d : text);
+      }
+    }
+  });
+}
+
+test('protected descriptions do not make coupled, invalid or unselected edits reviewable', async () => {
+  const model = editableModel();
+  model.e[0].d = 'Private catalog wording';
+  const desc = { op: 'setEntityDesc', e: 'E1', d: 'New wording' };
+  const rename = { op: 'renameEntity', e: 'E2', n: 'Other' };
+  const advice = 'C1: Describe Table_t1: "New wording".\nC2: Rename Table_t2 to Other.';
+  for (const [ops, question, why, prior = advice] of [
+    [[desc, { ...rename, e: 'E1' }], 'Apply your suggestions.', /not be separated safely/],
+    [[desc, { op: 'addRel', p: 'E1', c: 'E2' }], 'Apply your suggestions.', /not be separated safely/],
+    [[desc, rename], 'Only if all changes are possible, apply them.', /not be separated safely/],
+    [[desc, rename], 'Apply your suggestions.', /not be separated safely/, `${advice}\nBoth or neither.`],
+    [[{ ...desc, d: 'GO' }, rename], 'Apply your suggestions.', /was refused/],
+    [[desc, { ...rename, item: 'C2' }], 'Apply C1 only.', /more than you selected/],
+  ]) {
+    const r = rig(); r.replies.push(answer(prior), answer(JSON.stringify(ops)));
+    await r.turn({ model });
+    const { out } = await r.turn({ model, mode: 'propose', namespace: 'logical', question });
+    assert.match(out.omitted ?? out.error, why);
+    assert.equal(out.proposalId, undefined);
+    assert.doesNotMatch(JSON.stringify(out), /Private catalog wording|New wording/);
+  }
+});
+
+test('a partial Review needs standalone recommendations, not merely distinct targets', async () => {
+  const model = editableModel(), column = model.e[0].a[0];
+  model.e[0].n = 'Glaze';
+  model.e[0].d = 'Includes pending and received intakes.';
+  Object.assign(column, { n: 'Hue', d: 'Kiln tile reference' });
+  model.e[0].a.push({ id: 'mix', n: 'Mix', t: 'INT', nn: false });
+  syncConcepts(model); syncPhysical(model);
+  const before = structuredClone(model);
+  const describe = { op: 'setAttrDesc', a: 'E1.1', d: 'Pigment' };
+  const rename = { op: 'renameAttr', a: 'E1.2', n: 'Blend' };
+  const headings = 'C3: Glaze.Hue description: "Pigment"\nC4: Rename Glaze.Mix to Blend';
+  const request = 'Please apply your recommendations.';
+  const intro = 'Here are my recommendations:';
+  const condition = 'C4 depends on C3. Do not rename Mix without changing Hue’s description.';
+  const omitted = { omitted: 'C3 cannot be applied because the current description was not provided.' };
+  for (const [advice, ops, question, review] of [
+    [`${headings}.`, [rename, describe], request, true],
+    [`${headings}.\n${condition}`, [rename, describe], request, false],
+    [`${headings}.\n${condition}`, [omitted, rename], request, false],
+    [`${headings}.`, [omitted, rename], 'Only if all changes are possible, apply them.', false],
+    [`${headings}.\nLeave Mix as it stands until Hue has its new definition.`, [omitted, rename], 'Apply C3 and C4.', false],
+    [`${headings}.\n${condition}`, [rename], request, false],
+    [`${intro}\n${headings}.`, [rename, describe], request, true],
+    [`${intro}\n${headings}.`, [omitted, rename], request, true],
+    [`${intro} Apply C4 only together with C3.\n${headings}.`, [omitted, rename], request, false],
+    [`${headings} once Hue carries the revised meaning.`, [describe, rename], 'Please apply your recommendations.', false],
+    [`${headings}.`, [describe, rename], 'Apply C3 and C4 as a single change.', false],
+    ['Change the definition of Glaze to exclude pending rows. Make Glaze.Mix required only after updating that definition.',
+      [{ op: 'setEntityDesc', e: 'E1', d: 'Includes received intakes only.' }, { op: 'setAttrNull', a: 'E1.2', nn: true }], 'Apply your suggestions.', false],
+  ]) {
+    const r = rig(); r.replies.push(answer(advice), answer(JSON.stringify(ops)));
+    await r.turn({ model, composer: true });
+    const { out } = await r.turn({ model, composer: true, question, mode: 'propose', namespace: 'logical' });
+    assert.equal(!!out.proposalId, review, `${advice}\n${question}\n${JSON.stringify(out)}`);
+    assert.match(out.omitted, review ? /not sent/ : /not be separated safely/, `${question}\n${JSON.stringify(out)}`);
+    if (review) {
+      const accepted = await r.api.claim('doc', { proposalId: out.proposalId, model });
+      assert.deepEqual(accepted.model.e[0].a[0], before.e[0].a[0]);
+      assert.equal(accepted.model.e[0].a[1].n, 'Blend');
+    }
+    assert.deepEqual(model, before);
+  }
 });
 
 test('a description on a new link is refused with a reason', async () => {
