@@ -27,8 +27,8 @@
   const el = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
   const head = el('p', { role: 'status' }), body = el('ol'), opinion = el('div', {});
   const opinions = new WeakMap(); // document -> the last AI answer, for this run only
-  const ASK = 'Review this model as a senior data modeller, including what the target database needs for keys, unique values and indexes. Also check for facts copied from another table, history lost when a value such as pay is overwritten, wrong money types, and personal data with no stated purpose. Give your own judgement on design and naming problems, worst first, in plain words. Do not repeat basic checks such as missing keys or types. One problem per line, at most 12 lines, no other text, each as: problem. Why: reason. Fix: change.';
-  const ai = (text, how, to) => { dlg.close(); openAiChat(text, how, to); };
+  const ASK = 'Review this model as a senior data modeller, including what the target database needs for keys, unique values and indexes. Also check for facts copied from another table, history lost when a value such as pay is overwritten, wrong money types, and personal data with no stated purpose. Give your own judgement on design and naming problems, worst first, in plain words. Do not repeat basic checks such as missing keys or types. One problem per line, at most 12 lines, no other text, each as: problem. Why: reason. Fix: change. For a standalone table rename with no other action or prerequisite, use: CurrentName has an unclear name. Why: readers cannot identify it. Fix: rename it to NewName. For other fixes, include any prerequisites in the same finding.';
+  const ai = (text, how, to, fix) => { dlg.close(); openAiChat(text, how, to, fix); };
   // One line per problem: a Why or Fix on its own line, or text below a bare "Why:", joins the line above.
   const oneLine = s => s.replace(/\n\s*(?:(?:[-•*]|\d+[.)])\s+)?(?=[*_]*(?:why|fix)[*_ ]*:)/gi, ' ').replace(/\b((?:why|fix)[*_ ]*:[*_ ]*)\n\s*/gi, '$1 ');
   const heard = doc => (answer, source) => { opinions.set(doc, { lines: oneLine(answer).split('\n').map(s => s.trim()).filter(Boolean), source }); if (curDoc === doc) CMDS.reviewModel(); };
@@ -36,7 +36,7 @@
     const said = opinions.get(curDoc);
     opinion.replaceChildren(...(said ? [el('h4', { textContent: 'AI opinion, not checked' }), el('p', {}, el('small', { textContent: said.source })),
       el('ol', {}, ...said.lines.map(line => el('li', {}, el('p', {}, el('b', { textContent: 'AI opinion: ' }), line),
-        el('button', { type: 'button', className: 'review-ask-ai', textContent: 'Fix this one', onclick: () => ai(`Make only the change that fixes this one problem, and nothing else: ${line}`, 'propose') }))))] : []));
+        el('button', { type: 'button', className: 'review-ask-ai', textContent: 'Fix this one', onclick: () => ai(`Make only the change that fixes this one problem, and nothing else: ${line}`, 'propose', undefined, line) }))))] : []));
   }
   const dlg = el('dialog', { id: 'review-dlg', className: 'wide', ariaLabel: 'Review My Model' }, el('h3', { textContent: 'Review My Model' }), head, body, opinion,
     el('menu', {}, el('button', { type: 'button', className: 'review-ask-ai', textContent: 'Ask the AI', onclick: () => ai(ASK, 'ask', heard(curDoc)) }), el('button', { type: 'button', textContent: 'Close', onclick: () => dlg.close() })));

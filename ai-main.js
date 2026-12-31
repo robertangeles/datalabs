@@ -116,7 +116,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
   const liveModel = async (docId, proposing) => {
     const data = JSON.parse(await window().webContents.mainFrame.executeJavaScript('JSON.stringify([curDoc.id, VIEW, editorRevision, snap(), aiView(M)])'));
     if (data[0] !== docId || (proposing && data[1] !== 'logical')) throw new Error('Not the active model');
-    return { expectedState: JSON.stringify(data.slice(0, 4)), model: proposing ? JSON.parse(data[3]) : data[4] };
+    return { expectedState: JSON.stringify(data.slice(0, 4)), namespace: data[1], model: proposing ? JSON.parse(data[3]) : data[4] };
   };
 
   const handlers = {
@@ -147,7 +147,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
       return { ids: [...(exclusions.get(docId) || [])] };
     }),
     // Raw overrideIds and policy switches remain ignored. A one-request candidate is checked against the live model.
-    'ai:preview': forDoc(async (docId, { model, scope, provider, modelName, mode, namespace, question, descriptions, shareOnce, catalogId, spec, retry, composerState }) => {
+    'ai:preview': forDoc(async (docId, { model, scope, provider, modelName, mode, namespace, question, descriptions, shareOnce, catalogId, spec, retry, composerState, reviewFix }) => {
       if (spec !== undefined && provider !== 'local') return { error: 'Attachments require Local.' };
       const localPort = provider === 'local' && localServer().port;
       let catalogValid;
@@ -165,7 +165,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
         return live;
       } : undefined;
       return sessions.preview(docId, { personality: savedPersonality ?? '', model, scope: Array.isArray(scope) ? new Set(scope) : scope, provider, modelName, mode, namespace, question, descriptions,
-        spec, retry, excludedIds, shareOnce, catalogValid, readLive, composer: !!composerState });
+        spec, retry, excludedIds, shareOnce, catalogValid, readLive, composer: !!composerState, reviewFix: composerState ? reviewFix : undefined });
     }),
     'ai:send': forDoc((docId, { previewId, intent }) => {
       const frame = window().webContents.mainFrame;

@@ -187,6 +187,22 @@ module.exports = test => {
       assert.deepEqual(await state(), before);
       console.log(`DR-17 on: original sent; review showed ${allowed} -> ${replacement}; model and history unchanged through Reject`);
 
+      const direct = `Add nullable recorded_on DATE to ${orchard.n}.`;
+      const mixed = `C1: Describe ${orchard.n}.\nC2: ${direct}`;
+      const add = JSON.stringify([{ op: 'addAttr', e: 'E2', ref: 'newDate', n: 'recorded_on', t: 'DATE', nn: false }]);
+      await ask(false, 'What edits do you recommend?', mixed, chat.getByText(`C2: ${direct}`, { exact: true }));
+      const clarify = chat.getByText(/These recommendations may depend on each other/);
+      await ask(false, 'Apply C2 only.', add, clarify);
+      assert.equal(await review.isVisible(), false);
+      assert.deepEqual(await state(), before);
+      const example = (await clarify.innerText()).split('for example: ')[1];
+      assert.equal(example, direct);
+      await ask(false, example, add, review.getByRole('button', { name: 'Reject' }));
+      assert.match(await review.innerText(), /1 addition/);
+      await review.getByRole('button', { name: 'Reject' }).click();
+      assert.deepEqual(await state(), before);
+      console.log('Mixed advice clarified; displayed example opened Review; Reject unchanged');
+
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(800, 720));
       const addition = { op: 'addAttr', e: 'E2', ref: 'pick', n: 'picked_on', t: 'DATE', nn: false };
       const describe = { op: 'setAttrDesc', a: 'E2.1', d: replacement }, column = `${orchard.n}.${orchard.a[0].n}`;
@@ -205,13 +221,25 @@ module.exports = test => {
       assert.equal(await review.isVisible(), false);
       assert.deepEqual(await state(), before);
 
+      const adviceRequest = 'What edits do you recommend?', numberedRequest = 'Apply C1 and C2.';
+      const firstItem = chat.getByText(advice.split('\n')[0], { exact: true });
+      await ask(false, adviceRequest, advice, firstItem.nth(await firstItem.count()));
+      await ask(false, 'Please apply your recommendations.', JSON.stringify([{ omitted: dependency }, addition, describe]), refused.nth(2));
+      assert.equal(await review.isVisible(), false);
+      assert.deepEqual(await state(), before);
+
+      const extra = 'C3: Consider a check rule.';
+      await ask(false, adviceRequest, `${advice}\n${extra}`, chat.getByText(extra, { exact: true }));
+      await ask(false, numberedRequest, JSON.stringify([{ ...addition, item: 'C1' }, { ...describe, item: 'C2' }]), clarify.nth(await clarify.count()));
+      assert.equal(await review.isVisible(), false);
+      assert.deepEqual(await state(), before);
       const requestReview = async numbered => {
-        const extra = numbered ? 'C3: Consider a check rule.' : 'C3: Consider a unique rule.';
-        const intro = numbered ? '' : 'Here is what I suggest.\n';
-        await ask(false, 'What edits do you recommend?', `${intro}${advice}\n${extra}`, chat.getByText(extra, { exact: true }));
-        const edits = numbered ? [{ ...addition, item: 'C1' }, { ...describe, item: 'C2' }]
-          : [{ omitted: 'A unique rule needs the key editor.' }, addition, describe];
-        await ask(false, numbered ? 'Apply C1 and C2.' : 'Could yo uplease revise the model using your suggestions?', JSON.stringify(edits), accept);
+        const shown = chat.getByText(`C1: Add nullable picked_on DATE to ${orchard.n}`, { exact: true });
+        const wire = await ask(false, adviceRequest, JSON.stringify({ recommendations: [
+          { operations: [addition], requires: [] }, { operations: [describe], requires: [] },
+        ] }), shown.nth(await shown.count()));
+        assert.match(wire.toString(), /recommendations.*requires/);
+        await ask(false, numbered ? numberedRequest : 'Could yo uplease revise the model using your suggestions?', JSON.stringify([{ apply: ['C1', 'C2'] }]), accept);
         assert.equal((await capture()).request.mode, 'propose');
         assert.equal(await review.locator('#ai-review-counts').innerText(), '0 deletions · 0 renames · 0 changes · 1 addition · 0 descriptions');
         assert.match(await review.locator('.ai-omissions').innerText(), /Description of FixtureOrchard\.Orchard_key:.*not sent/);
@@ -219,11 +247,11 @@ module.exports = test => {
         assert.deepEqual(await state(), before);
         if (process.env.AI_SHOTS) await review.screenshot({ path: path.join(process.env.AI_SHOTS, 'protected-review.png') });
       };
-      await requestReview(true); await review.getByRole('button', { name: 'Reject' }).click();
+      await requestReview(false); await review.getByRole('button', { name: 'Reject' }).click();
       assert.deepEqual(await state(), before);
-      await requestReview(false); await accept.click();
+      await requestReview(true); await accept.click();
       await chat.getByText('Changes applied. One Undo restores the model.').waitFor();
-      assert.equal(await chat.getByText(/Not included: Description of FixtureOrchard\.Orchard_key/).count(), 4);
+      assert.equal(await chat.getByText(/Not included: (?:C2: )?Description of FixtureOrchard\.Orchard_key/).count(), 4);
       const accepted = await state(), expected = JSON.parse(before.bytes);
       const added = JSON.parse(accepted.bytes).e.find(e => e.id === orchard.id).a.at(-1);
       expected.e.find(e => e.id === orchard.id).a.push({ id: added.id, n: 'picked_on', t: 'DATE', pk: false, nn: false });
@@ -238,7 +266,7 @@ module.exports = test => {
       await command('closeModel'); await until(page, f => !docs.some(d => d.path === f), copy);
       await open(copy);
       assert.deepEqual(JSON.parse((await state()).bytes), JSON.parse(accepted.bytes));
-      console.log('Mixed follow-ups: numbered Reject and ordinary Accept; exact snapshot, saved copy, reopen and one Undo');
+      console.log('Mixed follow-ups: unverified numbered refused; whole-plan Reject and validated numbered Accept; exact snapshot, saved copy, reopen and one Undo');
     } finally {
       try { if (app) await app.close(); } finally { await fake.close(); }
     }
