@@ -76,7 +76,7 @@ function localStream(partial) {
   };
 }
 
-async function send(targetId, wireRequest, binding, signal, localConfig, discovery = false) {
+async function send(targetId, wireRequest, binding, signal, localConfig, discovery = false, offlineOpenAiCa) {
   // Main supplies the hosted credential binding OR current user options and its listener ports.
   // Never populate localConfig from a model, imported text or send IPC arguments.
   const local = targetId === 'local', protocol = local ? 'HTTP' : 'HTTPS';
@@ -127,7 +127,7 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
       req = (local ? http : https).request({ hostname: host, port, method: discovery ? 'GET' : 'POST', path, headers, ...options });
       req.on('error', ({ code }) => {
         if (!local && /^(?:ERR_(?:TLS|SSL)_|CERT_|DEPTH_ZERO_|SELF_SIGNED_|UNABLE_TO_VERIFY_|UNABLE_TO_GET_)/.test(code || '')) return finish(tlsFailed());
-        if (/^(?:ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ENETDOWN)$/.test(code || '')) return finish(failure('offline', 'Provider is unreachable'));
+        if ((offlineOpenAiCa && code === 'ENOENT') || /^(?:ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ENETDOWN)$/.test(code || '')) return finish(failure('offline', 'Provider is unreachable'));
         finish(code === 'ETIMEDOUT' ? timedOut() : failed());
       });
       req.on('socket', connected => {
@@ -179,6 +179,12 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
       if (local) {
         // A fresh direct connection. Node bypasses lookup for IP literals; fail closed if it ever asks.
         return start({ agent: false, lookup: (_host, _options, cb) => cb(new Error('Loopback DNS disabled')) });
+      }
+      if (offlineOpenAiCa) {
+        // The measured offline worker's private relay. No IP, DNS, proxy or alternate destination.
+        agent = new https.Agent({ keepAlive: false, maxCachedSessions: 0 });
+        return start({ servername: host, agent, socketPath: '../openai.sock', ca: offlineOpenAiCa,
+          rejectUnauthorized: true, minVersion: 'TLSv1.2' });
       }
       if (qaOpenRouter) {
         // An absent isolated egress socket never becomes a connection to public DNS or an ordinary route.
@@ -312,4 +318,9 @@ const profileKeys = file => {
     revokeSecret: async slot => { const r = await ask('clear', slot); return r.ok === true ? { ok: true } : { error: 'failed' }; },
   };
 };
-module.exports = { send, localModels, hostedModels, testLocalModel, brokerCall, profileAvailable, profileSend, profileKeys, profileCatalog };
+function sendOfflineOpenAi(request, binding, signal, ca) {
+  if (!ca?.length || process.platform !== 'linux') return Promise.resolve(failure('offline', 'Private OpenAI relay is unavailable'));
+  return send('openai', request, binding, signal, undefined, false, ca);
+}
+
+module.exports = { send, sendOfflineOpenAi, localModels, hostedModels, testLocalModel, brokerCall, profileAvailable, profileSend, profileKeys, profileCatalog };

@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 
-const OFFLINE_FILES = Object.freeze(['ai-admission.js', 'ai-qa-admission.js', 'ai-redact.js',
+const OFFLINE_FILES = Object.freeze(['ai-admission.js', 'ai-qa-admission.js', 'ai-redact.js', 'ai-transport.js', 'ai-providers.js', 'ai-payload.js',
   'build/qa-openai-offline.js', 'build/qa-openai-owner.js']);
 function measureOfflineApp(stage) {
   const root = fs.realpathSync(stage);
@@ -23,7 +23,7 @@ function measureOfflineApp(stage) {
   return createHash('sha256').update(JSON.stringify(manifest)).digest('hex');
 }
 
-// Trusted owner only; stage must stay immutable through process lifetime. No live slot or shared socket.
+// Trusted owner only; stage must stay immutable through process lifetime. No live slot or host broker socket.
 function launchOffline({ stage, appDigest, issuerKey }) {
   require('../ai-qa-admission').createQaProofVerifier(issuerKey);
   const root = fs.realpathSync(stage);
