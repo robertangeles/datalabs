@@ -60,7 +60,7 @@ module.exports = test => {
       const chat = page.locator('#ai-chat'), setup = page.locator('#ai-dlg');
       // The dock collapses; provider setup still has its own Close button.
       const button = (dialog, name) => dialog.getByRole('button', { name: dialog === chat && name === 'Close' ? 'Collapse' : name, exact: true });
-      const pick = chat.getByLabel('Provider');
+      const pick = chat.locator('#ai-compose-provider');
       const card = chat.getByRole('heading', { name: 'Check before sending' });
       const notice = chat.getByRole('status').filter({ hasText: 'Conversation restarted: what may be sent changed. Earlier turns will no longer be sent.' });
       const audit = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
@@ -94,7 +94,7 @@ module.exports = test => {
       await open('#ai-ask');
       assert.equal(await pick.inputValue(), 'local');
       assert.equal(await pick.locator('option[value=openai]').count(), 0, 'OpenAI is not eligible before terms');
-      await chat.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(chat, 'synthetic-model');
       const first = await preview(firstQuestion);
       await button(chat, 'Send').click();
       await chat.getByText(firstAnswer, { exact: true }).waitFor();
@@ -121,7 +121,7 @@ module.exports = test => {
           assert.ok(cedar.includes(cedarQuestion) && !cedar.includes('Spring Orchard'));
           await visit('first.erm');
         }
-        await chat.getByLabel('Model name').fill(newModel);
+        await require('../helpers').chooseLocal(chat, newModel);
         const followUp = async (index, question, reply, prior, foreign) => {
           assert.equal(await pick.inputValue(), 'local');
           const exact = await preview(question);
@@ -153,12 +153,12 @@ module.exports = test => {
         return;
       }
       // Another model name on the same provider keeps the history.
-      await chat.getByLabel('Model name').fill('synthetic-alternate');
+      await require('../helpers').chooseLocal(chat, 'synthetic-alternate');
       const replay = await preview(nextQuestion);
       for (const turn of [firstQuestion, firstAnswer]) assert.ok(replay.includes(turn), `same provider retains: ${turn}`);
       assert.equal(await notice.count(), 0);
       assert.equal(await card.count(), 0);
-      await chat.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(chat, 'synthetic-model');
       await button(chat, 'Collapse').click();
 
       const terms = setup.getByText('OpenAI does not train on API inputs or outputs', { exact: false });
@@ -206,14 +206,14 @@ module.exports = test => {
         await switchTo('second.erm');
         await open('#ai-ask');
         await chat.getByText('Willow Creek inventory.', { exact: true }).waitFor();
-        await pick.selectOption('openai');
+        await require('../helpers').chooseProvider(chat, 'openai');
         await button(chat, 'Collapse').click();
         await switchTo('first.erm');
       }
       await open('#ai-ask');
       await chat.getByText(firstAnswer, { exact: true }).waitFor();
       if (revisit) assert.equal(await pick.inputValue(), 'openai');
-      else await pick.selectOption('openai');
+      else await require('../helpers').chooseProvider(chat, 'openai');
       await chat.getByLabel('Question').fill(nextQuestion);
       await chat.getByText('gpt-5-mini · External · OpenAI', { exact: true }).waitFor();
       assert.deepEqual([local.count, hosted.count], [localTurns, 0], 'preview and consent send nothing');
@@ -243,8 +243,8 @@ module.exports = test => {
         assert.deepEqual(JSON.parse(local.requests.at(-1).body).messages, [{ role: 'user', content: 'Reply OK.' }]);
         await shot('after');
 
-        await pick.selectOption('openai');
-        await chat.getByLabel('Model', { exact: true }).selectOption('gpt-5-mini');
+        await require('../helpers').chooseProvider(chat, 'openai');
+        await require('../helpers').chooseHosted(chat, 'gpt-5-mini');
         hosted.pause();
         await button(chat, 'Send').click();
         await chat.getByText('Waiting for gpt-5-mini…', { exact: true }).waitFor();

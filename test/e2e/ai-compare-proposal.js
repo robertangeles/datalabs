@@ -31,7 +31,7 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), review = page.locator('#ai-review');
       const press = name => chat.getByRole('button', { name, exact: true }).click();
-      await chat.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(chat, 'synthetic-model');
       const answers = chat.locator('.ai-answer');
       if (reject) {
         const example = '<span class="approved" style="color:red">Orders</span> [Accept](#orders) ![diagram](#diagram)';
@@ -135,7 +135,7 @@ module.exports = test => {
       fake.script(answer(JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'Sales' }])));
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), review = page.locator('#ai-review');
-      await chat.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(chat, 'synthetic-model');
       await chat.getByLabel('Question').fill('Rename Orders to Sales');
       await chat.getByRole('button', { name: 'Send', exact: true }).click();
       const accept = review.getByRole('button', { name: 'Accept all (one undo step)' });

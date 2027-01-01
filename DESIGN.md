@@ -6,6 +6,7 @@
 
 ## Assistant conversation
 
+- Show the Assistant's model and destination once, beside Send; change them from that line.
 - Review lists and counts only what the person can judge. Internal counters and ids are never a row.
 - A new outcome line stays fully visible above the status line.
 

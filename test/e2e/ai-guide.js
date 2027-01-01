@@ -101,7 +101,7 @@ module.exports = test => {
       assert.strictEqual(await body.getByText('Guide me: step 1 of 7').isVisible(), false);
       await page.locator('#ai-chat-reopen').click();
       assert.strictEqual(await question.inputValue(), draft);
-      await dlg.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(dlg, 'synthetic-model');
       const card = dlg.getByRole('heading', { name: 'Check before sending' });
       await require('./support/preview-local')(page);
       const { request, result: { body: shown } } = await capture();

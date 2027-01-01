@@ -71,7 +71,7 @@ if (process.type === 'browser') {
       await page.evaluate(() => CMDS.askAssistant());
       const chat = page.locator('#ai-chat'), question = chat.getByLabel('Question'), review = page.locator('#ai-review');
       const diagnostic = async () => assert.fail(`Missing reply (${posts.length} POSTs, ${approved.length} approvals): ${await chat.getByRole('status', { includeHidden: true }).allTextContents()}`);
-      await chat.getByLabel('Provider').selectOption('openai');
+      await require('../helpers').chooseProvider(chat, 'openai');
       const submit = async text => {
         await question.fill(text);
         await chat.getByRole('button', { name: 'Send', exact: true }).click();

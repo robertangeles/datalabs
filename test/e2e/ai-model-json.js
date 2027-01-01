@@ -94,7 +94,7 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       const card = chat.getByRole('heading', { name: 'Check before sending' });
-      await chat.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(chat, 'synthetic-model');
       await chat.getByLabel('Question').fill('Summarize the inventory schema.');
       const local = 'Locally entered replenishment notes.';
       const preview = async (optIn, typed) => {

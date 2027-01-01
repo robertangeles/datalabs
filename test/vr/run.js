@@ -177,7 +177,7 @@ async function runSize(W, H, outRoot) {
   const ask = async (q, recheck = false) => {
     if (recheck) {
       const model = chat().getByLabel('Model name');
-      await model.fill(await model.inputValue() === 'fixture-model' ? 'fixture-model-review' : 'fixture-model');
+      await require('../helpers').chooseLocal(chat(), await model.inputValue() === 'fixture-model' ? 'fixture-model-review' : 'fixture-model');
     }
     await preview(q); await card().waitFor();
   };

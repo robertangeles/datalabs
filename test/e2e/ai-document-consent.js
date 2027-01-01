@@ -37,7 +37,7 @@ module.exports = test => {
         assert.equal(await page.evaluate(() => curDoc.id), doc.id);
         await page.keyboard.press('F1'); await page.click('#ai-ask');
         await capture(descriptions ? { descriptions: true } : {});
-        await chat.getByLabel('Model name').fill('synthetic-model');
+        await require('../helpers').chooseLocal(chat, 'synthetic-model');
         await chat.getByLabel('Question').fill('Describe this model.');
         if (descriptions) { await button('Send').click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor(); }
         else await require('./support/preview-local')(page);

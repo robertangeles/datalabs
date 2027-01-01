@@ -37,8 +37,8 @@ module.exports = test => {
       }
       async function activate(target) { await tabTo(target); await key('Enter'); }
       await key('F1'); await tabTo(page.locator('#ai-ask'), 'Shift+Tab'); await key('Enter');
-      await tabTo(chat.getByLabel('Model name')); await key('Control+a'); await page.keyboard.type('synthetic-model');
-      await tabTo(chat.getByLabel('Question')); await page.keyboard.type('Rename Orders to Sales');
+      await activate(chat.locator('#ai-chat-line button').first()); await tabTo(chat.getByLabel('Model name')); await key('Control+a'); await page.keyboard.type('synthetic-model'); await key('Enter');
+      await tabTo(chat.getByLabel('Question'), 'Shift+Tab'); await page.keyboard.type('Rename Orders to Sales');
       const card = chat.getByRole('heading', { name: 'Check before sending' });
       await preview({ descriptions: true });
       await activate(button('Send')); await card.waitFor();

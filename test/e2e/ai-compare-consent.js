@@ -57,7 +57,7 @@ module.exports = test => {
       const button = name => chat.getByRole('button', { name: name === 'Close' ? 'Collapse' : name, exact: true });
       const showChat = async () => {
         await page.keyboard.press('F1'); await page.click('#ai-ask');
-        await chat.getByLabel('Model name').fill('synthetic-model');
+        await require('../helpers').chooseLocal(chat, 'synthetic-model');
       };
       const tabs = page.locator('#doctabs').getByRole('tab');
       const switchChat = async file => {

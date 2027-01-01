@@ -62,7 +62,7 @@ module.exports = test => {
       await press(chat, 'Collapse'); await chat.waitFor({ state: 'hidden' });
       await page.locator('#ai-chat-reopen').click();
       assert.strictEqual(await question.inputValue(), draft);
-      await chat.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(chat, 'synthetic-model');
       assert.strictEqual(fake.requests.length, 0); // shown before anything is sent
       // One opinion per problem, also when the AI puts Why and Fix on lines of their own
       fake.script(answer('Stuff is a vague name.\nWhy: nobody knows what it holds.\nFix: rename it to Note.\n\n2. **Orders has no date**\n\n   - **Why:** nobody can sort them.\n   - **Fix**:\n     add a date.\nOrders has no customer. Why: nobody knows who paid. Fix: add one.'));

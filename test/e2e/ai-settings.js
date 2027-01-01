@@ -65,8 +65,8 @@ module.exports = test => {
       await press('Close');
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const manual = page.locator('#ai-chat'), question = manual.getByLabel('Question');
-      await manual.getByLabel('Provider').selectOption('local');
-      await manual.getByLabel('Model name').fill('demo/one');
+      await require('../helpers').chooseProvider(manual, 'local');
+      await require('../helpers').chooseLocal(manual, 'demo/one');
       await question.fill('Describe this model');
       const before = requests.length;
       await question.press('Enter');
@@ -304,7 +304,7 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => api.ai.revokeKey('openrouter')), { ok: true });
       await page.click('#opt-cancel'); await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat');
-      await chat.getByLabel('Provider').selectOption('local');
+      await require('../helpers').chooseProvider(chat, 'local');
       assert.strictEqual(await chat.getByLabel('Model name').inputValue(), 'fallback-model');
     } finally { await new Promise(resolve => server.close(resolve)); }
     await app.close();

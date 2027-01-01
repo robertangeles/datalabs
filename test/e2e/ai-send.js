@@ -65,7 +65,7 @@ module.exports = test => {
       const open = async doc => {
         await page.locator('#doctabs [role=tab]').filter({ hasText: `${doc}.erm` }).locator('.dtl').click();
         await page.evaluate(() => CMDS.askAssistant());
-        await chat.getByLabel('Model name').fill('synthetic-model');
+        await require('../helpers').chooseLocal(chat, 'synthetic-model');
       };
       const card = chat.getByRole('heading', { name: 'Check before sending' });
       const preview = await trackAiPreviews(s.app);
@@ -147,7 +147,7 @@ module.exports = test => {
       for (const [i, doc] of ['A', 'B', 'A', 'B'].entries()) {
         await page.locator('#doctabs [role=tab]').filter({ hasText: `${doc}.erm` }).locator('.dtl').click();
         await page.evaluate(() => CMDS.askAssistant());
-        await chat.getByLabel('Model name').fill('synthetic-model');
+        await require('../helpers').chooseLocal(chat, 'synthetic-model');
         if (i === 2) await page.evaluate(() => api.ai.exclusions(curDoc.id, 't1'));
         await chat.getByLabel('Question').fill(questions[i]);
         await click('Send');
@@ -187,7 +187,7 @@ module.exports = test => {
       for (const [i, doc] of ['A', 'B', 'A'].entries()) {
         await page.locator('#doctabs [role=tab]').filter({ hasText: `${doc}.erm` }).locator('.dtl').click();
         await page.evaluate(() => CMDS.askAssistant());
-        await chat.getByLabel('Model name').fill('synthetic-model');
+        await require('../helpers').chooseLocal(chat, 'synthetic-model');
         await chat.getByLabel('Question').fill(`List the tables for turn ${i + 1}.`);
         await trackPreview(i === 0 ? { shareOnce: 't1' } : {});
         await click('Send');
@@ -426,7 +426,7 @@ module.exports = test => {
       const chat = page.locator('#ai-chat'), question = chat.getByLabel('Question'), review = page.locator('#ai-review');
       fake.script(status(200, { data: [{ id: modelName }] }));
       await page.evaluate(() => CMDS.askAssistant());
-      await chat.getByRole('combobox', { name: 'Model', exact: true }).locator(`option[value="${modelName}"]`).waitFor({ state: 'attached', timeout: 5000 });
+      await chat.getByLabel('Model', { exact: true }).locator(`option[value="${modelName}"]`).waitFor({ state: 'attached', timeout: 5000 });
       const preview = await trackAiPreviews(app);
       const send = async (text, twice = false) => {
         await question.fill(text); await question.press('Enter');
@@ -508,7 +508,7 @@ module.exports = test => {
     const capture = await trackAiPreviews(s.app), chat = s.page.locator('#ai-chat');
     fake.script(status(200, { data: [{ id: modelName, architecture: { input_modalities: ['text'], output_modalities: ['text'] } }] }));
     await s.page.evaluate(() => CMDS.askAssistant());
-    await chat.getByLabel('Model', { exact: true }).selectOption(modelName);
+    await require('../helpers').chooseHosted(chat, modelName);
     fake.reset();
     await s.page.evaluate(() => { M.e.push({ id: 'orders', n: 'Orders', x: 0, y: 0, a: [], d: 'Sales orders', dtyp: descMark('Sales orders') }); commit(); });
     const send = chat.getByRole('button', { name: 'Send', exact: true });

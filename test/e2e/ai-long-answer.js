@@ -46,7 +46,7 @@ module.exports = test => {
       const open = async name => {
         if (name) await page.locator('#doctabs [role=tab]').filter({ hasText: `${name}.erm` }).locator('.dtl').click();
         await page.keyboard.press('F1'); await page.click('#ai-ask');
-        await chat.getByLabel('Model name').fill('synthetic-model');
+        await require('../helpers').chooseLocal(chat, 'synthetic-model');
       };
       if (switchDocs) {
         for (const name of ['Orchid', 'Maple']) {

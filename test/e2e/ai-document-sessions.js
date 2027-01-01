@@ -35,7 +35,7 @@ module.exports = test => {
       const openChat = async () => { await page.keyboard.press('F1'); await page.click('#ai-ask'); };
       const send = async (question, reply, model, { shot, doubleSend = false } = {}) => {
         const connections = fake.connections.length, count = fake.count;
-        await chat.getByLabel('Model name').fill(model);
+        await require('../helpers').chooseLocal(chat, model);
         await chat.getByLabel('Question').fill(question);
         const card = chat.getByRole('heading', { name: 'Check before sending' });
         assert.equal(await card.isVisible(), false, 'no card before asking');

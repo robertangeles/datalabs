@@ -51,7 +51,7 @@ module.exports = test => {
       const turn = async (question, reply, restarted = false, approved = false) => {
         if (!await chat.isVisible()) {
           await page.keyboard.press('F1'); await page.click('#ai-ask');
-          await chat.getByLabel('Model name').fill('synthetic-model');
+          await require('../helpers').chooseLocal(chat, 'synthetic-model');
         }
         fake.script(answer(reply));
         await chat.getByLabel('Question').fill(question);

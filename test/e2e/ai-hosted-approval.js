@@ -44,7 +44,7 @@ module.exports = test => {
         status(200, { data: [MODEL, 'gpt-4o', 'gpt-5.4-mini', 'gpt-4o-realtime-preview'].map(id => ({ id })) }));
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), question = chat.getByLabel('Question'), said = text => chat.getByText(text, { exact: true });
-      const provider = chat.getByLabel('Provider');
+      const provider = chat.locator('#ai-compose-provider');
       const model = chat.getByLabel('Model', { exact: true });
       await said('Could not reach OpenAI. Check your connection.').waitFor();
       assert.equal(hosted.count, 0);
@@ -52,23 +52,23 @@ module.exports = test => {
       await chat.getByRole('button', { name: 'Try again', exact: true }).click();
       await said('OpenAI refused the saved key.').waitFor();
       assert.equal(await chat.getByRole('button', { name: 'Replace key' }).isVisible(), true);
-      await provider.selectOption('openrouter');
+      await require('../helpers').chooseProvider(chat, 'openrouter');
       await said('No OpenRouter key saved.').waitFor();
       assert.equal(await provider.locator('option:checked').textContent(), 'OpenRouter (no key)');
       assert.equal(hosted.count, 1, 'missing key never probes with another provider key');
-      await provider.selectOption('openai');
+      await require('../helpers').chooseProvider(chat, 'openai');
       await said('OpenAI listed no models that DataLabs can use.').waitFor();
       await chat.getByRole('button', { name: 'Try again', exact: true }).click();
       await model.locator(`option[value="${MODEL}"]`).waitFor({ state: 'attached' });
       assert.equal(await said('Models listed by OpenAI. Not tested until you send.').count(), 0);
       assert.deepEqual(await model.locator('option').evaluateAll(options => options.map(o => o.value)), ['', MODEL, 'gpt-4o', 'gpt-5.4-mini']);
-      await model.selectOption(MODEL);
+      await require('../helpers').chooseHosted(chat, MODEL);
       assert.deepEqual(hosted.requests.map(({ method, url, body }) => [method, url, body.length]), Array(3).fill(['GET', '/v1/models', 0]));
       hosted.reset();
-      await provider.selectOption('openrouter');
+      await require('../helpers').chooseProvider(chat, 'openrouter');
       await said('No OpenRouter key saved.').waitFor();
       hosted.script(status(200, { data: [MODEL, 'gpt-4o'].map(id => ({ id })) }));
-      await provider.selectOption('openai');
+      await require('../helpers').chooseProvider(chat, 'openai');
       await model.locator(`option[value="${MODEL}"]`).waitFor({ state: 'attached' });
       assert.equal(await model.inputValue(), MODEL, 'retain the explicit choice before sending');
       hosted.reset();
@@ -107,7 +107,7 @@ module.exports = test => {
       for (const name of names) assert.ok(populated.includes(name), name);
       await question.fill('Which has the shortest name?');
       assert.match(await openai('Synthetic follow-up.', () => send.dblclick()), /Five synthetic tables/);
-      assert.equal(await chat.locator('#ai-chat-line').innerText(), `${MODEL} · External · OpenAI`);
+      assert.equal(await chat.locator('#ai-chat-line').textContent(), `${MODEL} · External · OpenAI`);
       const [draft, refused] = await page.evaluate(async ({ request }) => {
         const draft = await api.ai.preview(request);
         return [draft, await api.ai.send(request.docId, draft.previewId, 'direct')];
@@ -124,14 +124,14 @@ module.exports = test => {
       const routedModel = 'synthetic/route';
       assert.deepEqual(await page.evaluate(() => api.ai.setKey('openrouter', 'r'.repeat(16))), { ok: true });
       hosted.script(status(200, { data: [{ id: routedModel, architecture: { input_modalities: ['text'], output_modalities: ['text'] } }] }));
-      await provider.selectOption('openrouter');
-      await model.selectOption(routedModel);
+      await require('../helpers').chooseProvider(chat, 'openrouter');
+      await require('../helpers').chooseHosted(chat, routedModel);
       await question.fill(sentence);
       assert.doesNotMatch(await checkSend(hosted, routedModel, '/api/v1/chat/completions', 'Synthetic routed answer.', () => question.press('Enter')), /Address|Five synthetic tables/);
 
       const beforeCatalog = hosted.count;
       hosted.script(status(200, { data: [{ id: 'gpt-stale' }] })); hosted.pause();
-      await provider.selectOption('openai'); await said('Getting models from OpenAI…').waitFor();
+      await require('../helpers').chooseProvider(chat, 'openai'); await said('Getting models from OpenAI…').waitFor();
       for (let i = 0; i < 100 && hosted.count === beforeCatalog; i++) await new Promise(r => setTimeout(r, 50));
       assert.equal(hosted.count, beforeCatalog + 1);
       assert.deepEqual(await page.evaluate(() => api.ai.revokeKey('openai')), { ok: true });

@@ -49,7 +49,7 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       const card = chat.getByRole('heading', { name: 'Check before sending' });
-      await chat.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(chat, 'synthetic-model');
       await chat.getByLabel('Question').fill('Describe the plant schema.');
       for (const optIn of [false, true]) {
         await capture(optIn ? { descriptions: true } : {});

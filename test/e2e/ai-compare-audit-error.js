@@ -47,7 +47,7 @@ module.exports = test => {
         await require('./support/preview-local')(page);
         return (await capture()).result.body;
       };
-      await chat.getByLabel('Model name').fill(providerModel);
+      await require('../helpers').chooseLocal(chat, providerModel);
       await chat.getByLabel('Question').fill(prompt);
       const log = path.join(ud, 'ai-audit.jsonl');
       await run({ page, fake, chat, button, preview, capture, log, copied: copied.n });

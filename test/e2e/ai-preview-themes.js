@@ -111,7 +111,7 @@ module.exports = test => {
       const button = name => chat.getByRole('button', { name, exact: true });
       const question = chat.getByLabel('Question');
       const cancelledQuestion = 'What is in the synthetic inventory?';
-      await chat.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(chat, 'synthetic-model');
       await preview({ descriptions: true });
       await question.fill(cancelledQuestion);
       await button('Send').click();

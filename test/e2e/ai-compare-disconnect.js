@@ -48,7 +48,7 @@ module.exports = test => {
       const audit = () => fs.readFileSync(path.join(ud, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(JSON.parse).filter(row => row.req);
       const prefix = response.kind === 'drop' ? 'disconnect' : 'content-type';
       const shot = async name => { if (process.env.AI_SHOTS) await page.screenshot({ path: path.join(process.env.AI_SHOTS, `e8-${prefix}-${name}.png`) }); };
-      await chat.getByLabel('Model name').fill('synthetic-model'); await question.fill(prompt);
+      await require('../helpers').chooseLocal(chat, 'synthetic-model'); await question.fill(prompt);
       await require('./support/preview-local')(page);
       const reviewed = (await capture()).result.body;
       assert.ok(reviewed.includes(copied.n), 'preview includes the Compare copy');

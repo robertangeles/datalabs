@@ -19,7 +19,15 @@
 #ai-chat :is(select,input){max-width:100%}
 #ai-chat .ai-model-picker :is(select,input){display:block;width:100%;box-sizing:border-box;margin-block:3px}
 #ai-chat .ai-model-picker [hidden],#ai-chat .ai-model-picker p:empty{display:none}
-#ai-chat .ai-model-picker p{margin:4px 0;font-size:12px}
+#ai-chat footer p:empty{display:none}
+#ai-chat footer p,#ai-chat-line{margin:4px 0 0;font-size:12px}
+#ai-chat-line:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;column-gap:3px}
+#ai-chat-line button{min-height:24px;max-width:100%;padding:0;border:0;background:none;color:var(--accent);font:inherit;text-decoration:underline;text-underline-offset:2px;white-space:normal;overflow-wrap:anywhere;text-align:left;cursor:pointer}
+#ai-chat-line button:disabled{color:inherit;text-decoration:none;cursor:default;opacity:1}
+#ai-chat-line button:focus-visible{outline:2px solid var(--focus,#3b6fd4);outline-offset:1px}
+#ai-chat .ai-model-picker strong{display:block}
+#ai-chat .ai-model-picker select{height:auto;max-height:min(200px,30vh)}
+#ai-chat .ai-model-picker{max-height:36vh;overflow:auto;padding:3px}
 #main:has(#ai-chat[open]) #explorer{max-width:26vw}
 #main:has(#ai-chat[open]) .ex-tabs button{padding-inline:3px}
 #main:has(#ai-chat[open]) #rdock{max-width:18vw}
