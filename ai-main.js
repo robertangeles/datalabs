@@ -36,14 +36,15 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
   // Single-install profile: keys and hosted sends use the host broker's fixed socket, not the in-app keyring or network.
   const profile = singleInstall(), keys = profile && transport.profileKeys(), ordinary = profile ? transport.profileSend() : transport.send;
   const send = openAi ? (provider, request, binding, signal, local) => {
-    if (provider === 'openai') return openAi.send(request, signal);
+    if (provider === openAi.provider) return openAi.send(provider, request, binding, signal);
     if (provider === 'local') return ordinary(provider, request, binding, signal, local);
     return Promise.resolve({ error: { class: 'refused', msg: 'Provider unavailable in this preview.' } });
   } : ordinary;
   if (profile) ({ getSecret, setSecret, revokeSecret } = keys);
   if (openAi) {
-    getSecret = slot => slot === 'ai:openai' ? openAi.binding() : Promise.resolve(null);
+    getSecret = slot => slot === `ai:${openAi.provider}` ? openAi.binding() : Promise.resolve(null);
     setSecret = revokeSecret = async () => ({ error: 'Read-only preview' });
+    if (openAi.close) app.once('will-quit', () => { void openAi.close(); });
   }
   // A Turn off that could not be saved still counts as off until a later save works.
   let latched = false, finding, discovered;
@@ -69,7 +70,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
   const cloudAvailable = openAi ? () => true : profile ? transport.profileAvailable : () => Object.values(os.networkInterfaces()).flat().some(address => !address.internal);
   const table = pageCards(PROVIDER_TERMS);
   const credentials = createAiCredentials({ table, read: current, cloudAvailable, keyring, getSecret, setSecret, revokeSecret, localServer, brokered: profile || !!openAi });
-  const fetchCatalog = openAi ? async () => ({ models: [{ id: openAi.model, name: openAi.model }] })
+  const fetchCatalog = openAi ? async () => { const model = await openAi.model; return { models: model ? [{ id: model, name: model }] : [] }; }
     : profile ? transport.profileCatalog() : transport.hostedModels;
   let catalog;
   const clearCatalog = () => { catalog?.controller.abort(); catalog = undefined; };

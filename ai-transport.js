@@ -189,9 +189,12 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
       if (qaOpenRouter) {
         // An absent isolated egress socket never becomes a connection to public DNS or an ordinary route.
         agent = new https.Agent({ keepAlive: false, maxCachedSessions: 0 });
-        // The disconnected QA worker may construct the HTTPS request but never open a socket.
-        if (binding.offlineRouter) agent.createConnection = () => { throw Error('Offline QA'); };
-        return start({ servername: host, agent, socketPath: '/run/out/openrouter.sock', rejectUnauthorized: true, minVersion: 'TLSv1.2' });
+        // Only the disconnected worker's measured stage can select this fixture CA and private relay.
+        const ca = binding.offlineRouter === true && require('node:fs').existsSync('router.pem')
+          ? require('node:fs').readFileSync('router.pem') : undefined;
+        if (binding.offlineRouter && !ca?.length) agent.createConnection = () => { throw Error('Offline QA'); };
+        return start({ servername: host, agent, ...(ca?.length ? { ca, socketPath: '../router.sock' } : { socketPath: '/run/out/openrouter.sock' }),
+          rejectUnauthorized: true, minVersion: 'TLSv1.2' });
       }
       const addresses = Object.hasOwn(binding, 'qaPin')
         ? Promise.resolve([{ address: binding.qaPin, family: net.isIP(binding.qaPin) }])
