@@ -4,6 +4,7 @@
 // ai-transport send (fixed host and path, public DNS pinning, TLS, no redirects, size and time bounds).
 // One request per connection. A send may emit a write receipt before the final JSON reply. Never log keys.
 const net = require('node:net');
+const { performance } = require('node:perf_hooks');
 const { execFile } = require('node:child_process');
 const { send, hostedModels, brokerCall } = require('./ai-transport.js');
 const { TARGETS } = require('./ai-providers.js');
@@ -15,6 +16,7 @@ const FIELDS = { available: [], get: ['provider'], set: ['provider', 'key'], cle
 const FAIL = { error: 'failed' };
 const REFUSED = { result: { error: { class: 'refused', msg: 'HTTPS request refused' } } };
 const QA_OPENROUTER_MODEL = 'deepseek/deepseek-v4.1-flash-1214';
+const QA_CONSENT_MS = 30_000;
 
 // secret-tool, fixed binary, argument list only; the key travels on stdin and never in argv.
 const runTool = (args, input, signal) => new Promise(resolve => {
@@ -76,8 +78,9 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
   const qa = routerQA || qaPin !== undefined || qaSocket !== undefined;
   const qaProvider = routerQA ? 'openrouter' : 'openai', scope = `qa-${qaProvider}`;
   const relay = routerQA ? qaOpenRouterSocket : qaSocket;
-  const { downstream, lookup: routerLookup, approve: routerApprove, send: routerSend } = qaOpenRouter ?? {};
-  const routerBound = downstream === 'deepseek' && [routerLookup, routerApprove, routerSend].every(fn => typeof fn === 'function');
+  const { lookup: routerLookup, approve: routerApprove } = qaOpenRouter ?? {};
+  const routerBound = qaOpenRouter && Object.keys(qaOpenRouter).length === 2 &&
+    ['lookup', 'approve'].every(k => Object.hasOwn(qaOpenRouter, k) && typeof qaOpenRouter[k] === 'function');
   const crypto = require('node:crypto');
   const session = crypto.randomBytes(32);
   // Ordinary app clients get only a broker-session, provider-bound fingerprint, never the key.
@@ -131,13 +134,22 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
       const value = await routerLookup(signal), handle = fingerprint(qaProvider, value);
       if (q.op === 'available') return { available: handle !== undefined };
       if (q.op === 'get') return handle === undefined ? FAIL : { value: handle };
-      if (!handle || q.key !== handle || signal.aborted ||
-          (q.op === 'send' && (!validCompletion(q.body, QA_OPENROUTER_MODEL) || !safeJson(q.body, value))) ||
-          await routerApprove(q.op, q.body, signal) !== true || signal.aborted ||
+      if (!handle || q.key !== handle || signal.aborted || (q.op === 'send' && !validCompletion(q.body, QA_OPENROUTER_MODEL))) return FAIL;
+      // Approve the final wire as well as the app preview. A permit belongs to this invocation only.
+      const body = q.op === 'send' ? `${q.body.slice(0, -1)},"provider":{"only":["deepseek"],"allow_fallbacks":false}}` : undefined;
+      if (body !== undefined && !safeJson(body, value)) return FAIL;
+      const request = Object.freeze({ op: q.op, provider: qaProvider, model: QA_OPENROUTER_MODEL,
+        path: q.path, body, preview: q.body, slot: handle });
+      const permit = Symbol(), expires = performance.now() + QA_CONSENT_MS;
+      if (await routerApprove(request, permit, signal) !== permit || signal.aborted ||
           await routerLookup(signal) !== value || signal.aborted) return FAIL;
+      if (performance.now() >= expires) return FAIL;
       if (q.op === 'catalog') return { result: { models: [{ id: QA_OPENROUTER_MODEL, name: QA_OPENROUTER_MODEL }] } };
-      const result = await routerSend({ path: q.path, body: q.body, onSent }, signal);
-      return safeJson(JSON.stringify(result), value) && (result.bodyText === undefined || safeJson(result.bodyText, value)) ? { result } : FAIL;
+      const result = await send(qaProvider, { path: q.path, body, onSent },
+        { provider: qaProvider, host: TARGETS[qaProvider].host, value, qaOpenRouter: true }, signal);
+      if (result.status !== 200) return Number.isInteger(result.status) ? { result: { status: result.status } } : FAIL;
+      return typeof result.bodyText === 'string' && safeJson(result.bodyText, value) &&
+        JSON.parse(result.bodyText)?.provider === 'DeepSeek' ? { result } : FAIL;
     }
     const value = await lookup('openai', signal);
     if (q.op === 'available') return { available: value !== undefined };

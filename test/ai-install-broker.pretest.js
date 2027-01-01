@@ -218,14 +218,17 @@ test('OpenRouter QA requires its own downstream, scope, binding and approval', a
   const model = 'deepseek/deepseek-v4.1-flash-1214';
   const target = require('../ai-providers').TARGETS.openrouter;
   const exact = require('../ai-providers').WIRES.openrouter.request('Fixture', [], model, 'ask').body;
-  const sent = [], permits = [];
-  let slot = KEY, rotate = false;
-  const route = { downstream: 'deepseek', lookup: async () => slot,
-    approve: async (op, body) => {
-      if (rotate) slot = 'synthetic-replacement';
-      return op !== 'send' || permits.shift() === body;
-    },
-    send: async (wire) => { sent.push(wire.body); return { status: 200, bodyText: '{}' }; } };
+  const sent = [];
+  let now = 0;
+  t.mock.method(require('node:perf_hooks').performance, 'now', () => now);
+  const deepSeekReply = '{"provider":"DeepSeek"}';
+  let slot = KEY, approve = () => false, status = 200, bodyText = deepSeekReply;
+  t.after(require('./fake-openrouter-qa')((options, body) => {
+    sent.push({ path: options.path, auth: options.headers.authorization, body });
+    return { status, bodyText, type: status === 503 ? 'text/plain' : 'application/json' };
+  }));
+  const body = `${exact.slice(0, -1)},"provider":{"only":["deepseek"],"allow_fallbacks":false}}`;
+  const route = { lookup: async () => slot, approve: (...args) => approve(...args) };
   const host = await rig(t, { qaOpenRouter: route });
   const client = await rig(t, { qaOpenRouterSocket: host.file });
   const direct = { op: 'get', provider: 'openrouter' };
@@ -240,12 +243,40 @@ test('OpenRouter QA requires its own downstream, scope, binding and approval', a
     assert.ok((await client.call({ ...submit, ...denial })).error);
   }
   assert.deepEqual(sent, []);
-  permits.push(exact);
-  assert.deepEqual(await client.call(submit), { result: { status: 200, bodyText: '{}' } });
+  let reused;
+  const both = Promise.withResolvers();
+  approve = async (request, permit) => {
+    assert.deepEqual(request, { op: 'send', provider: 'openrouter', model, path: target.path, body, preview: exact, slot: key });
+    if (reused) both.resolve();
+    reused ??= permit;
+    await both.promise;
+    return reused;
+  };
+  const success = { result: { status: 200, bodyText: deepSeekReply } };
+  const replies = await Promise.all([client.call(submit), client.call(submit)]);
+  assert.equal(replies.filter(r => r.result?.status === 200).length, 1);
+  assert.equal(replies.filter(r => r.error).length, 1);
+  approve = () => reused;
   assert.ok((await client.call(submit)).error, 'no replay without fresh approval');
-  permits.push(exact); rotate = true;
+  assert.ok((await client.call({ ...submit, body: exact.replace('Fixture', 'Different') })).error);
+  approve = () => true;
+  assert.ok((await client.call(submit)).error, 'a boolean is not a request-bound approval');
+  approve = (_request, permit) => { now += 60_000; return permit; };
+  assert.ok((await client.call(submit)).error, 'expired approval');
+  approve = (_request, permit) => { slot = 'synthetic-replacement'; return permit; };
   assert.ok((await client.call(submit)).error, 'approval cannot outlive the bound slot');
-  assert.deepEqual(sent, [exact]);
+  const outgoing = { path: target.path, auth: `Bearer ${KEY}`, body };
+  assert.deepEqual(sent, [outgoing]);
+  slot = KEY; approve = (_request, permit) => permit;
+  for (status of [302, 401, 429, 503]) {
+    bodyText = JSON.stringify({ error: { message: `masked…${KEY.slice(-4)}; private upstream detail` } });
+    assert.deepEqual(await client.call(submit), { result: { status } });
+  }
+  status = 200;
+  for (bodyText of ['{}', '{"provider":"Unapproved"}']) assert.ok((await client.call(submit)).error);
+  bodyText = deepSeekReply;
+  assert.deepEqual(await client.call(submit), success);
+  assert.deepEqual(sent, Array(8).fill(outgoing));
   const unapproved = await rig(t, { qaOpenRouter: { ...route, downstream: 'unknown' }, openRouter: true });
   assert.ok((await unapproved.call({ ...direct, scope: 'qa-openrouter' })).error);
   const gone = await rig(t, { qaOpenRouterSocket: `${host.file}-absent`, openRouter: true });

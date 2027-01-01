@@ -1,11 +1,12 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const { EventEmitter, once } = require('node:events');
 const { createBroker } = require('../../ai-install-broker');
+const fakeProvider = require('../fake-openrouter-qa');
 const { cmd, launch, stub, tmp, trackAiPreviews, until } = require('../helpers');
 
 module.exports = test => {
   if (process.platform !== 'linux') return;
-  test('ai isolated OpenRouter: approved recommendation and follow-up reach Review', async () => {
+  for (const accept of [false, true]) test(`ai isolated OpenRouter: ${accept ? 'accept, save, reopen and undo' : 'reject without a change'}`, async () => {
     const home = tmp(), file = path.join(home, 'sales.erm');
     const model = 'deepseek/deepseek-v4.1-flash-1214';
     const addition = { op: 'addAttr', e: 'E1', ref: 'rec', n: 'recorded_on', t: 'DATE', nn: false };
@@ -14,16 +15,16 @@ module.exports = test => {
     let fallbacks = 0;
     const forbidden = () => { fallbacks++; throw Error('Unexpected ordinary provider operation'); };
     const host = createBroker({ run: forbidden, send: forbidden, catalog: forbidden, qaOpenRouter: {
-      downstream: 'deepseek', lookup: async () => 'synthetic-slot-only',
-      approve: (op, body, signal) => op === 'catalog' || new Promise(resolve => {
+      lookup: async () => 'synthetic-slot-only',
+      approve: (request, permit, signal) => request.op === 'catalog' ? permit : new Promise(resolve => {
         signal.addEventListener('abort', () => resolve(false), { once: true });
-        approval.emit('exact', body, resolve);
+        approval.emit('exact', request, () => resolve(permit));
       }),
-      send: async ({ path, body, onSent }) => {
-        writes.push({ path, body }); onSent();
-        return { status: 200, bodyText: JSON.stringify({ choices: [{ message: { content: replies.shift() } }] }) };
-      },
     } });
+    const restoreProvider = fakeProvider(({ path }, body) => {
+      writes.push({ path, body });
+      return { bodyText: JSON.stringify({ provider: 'DeepSeek', choices: [{ message: { content: replies.shift() } }] }) };
+    });
     const hostFile = path.join(home, 'slot'), socket = path.join(home, 'app');
     const broker = createBroker({ run: forbidden, send: forbidden, catalog: forbidden, qaOpenRouterSocket: hostFile });
     let app;
@@ -59,11 +60,13 @@ module.exports = test => {
       const submit = async (text, mode) => {
         const count = writes.length, pending = once(approval, 'exact', { signal: AbortSignal.timeout(8000) });
         await question.fill(text);
-        const [[body, allow]] = await Promise.all([pending, question.press('Enter')]), preview = await capture();
+        const [[request, allow]] = await Promise.all([pending, question.press('Enter')]), preview = await capture();
         assert.equal(writes.length, count, 'nothing reached the downstream before approval');
-        assert.deepEqual([preview.request.provider, preview.request.mode, JSON.parse(body).model], ['openrouter', mode, model]);
-        assert.deepEqual(Buffer.from(body), Buffer.from(preview.result.body));
-        allow(true);
+        assert.deepEqual([preview.request.provider, preview.request.mode, request.provider, request.model], ['openrouter', mode, 'openrouter', model]);
+        assert.deepEqual(Buffer.from(request.preview), Buffer.from(preview.result.body));
+        const body = `${request.preview.slice(0, -1)},"provider":{"only":["deepseek"],"allow_fallbacks":false}}`;
+        assert.equal(request.body, body);
+        allow();
         return { path: '/api/v1/chat/completions', body };
       };
       const first = await submit('What edits do you recommend?', 'ask');
@@ -76,10 +79,37 @@ module.exports = test => {
       assert.deepEqual(writes, [first, second]);
       assert.equal(fallbacks, 0);
       assert.deepEqual(await snapshot(), before);
-      await review.getByRole('button', { name: 'Reject', exact: true }).click();
-      assert.deepEqual(await snapshot(), before);
+      if (!accept) {
+        await review.getByRole('button', { name: 'Reject', exact: true }).click();
+        assert.deepEqual(await snapshot(), before);
+        return;
+      }
+      const original = fs.readFileSync(file), copy = path.join(home, 'saved.erm');
+      await review.getByRole('button', { name: 'Accept all (one undo step)', exact: true }).click();
+      await chat.getByText('Changes applied. One Undo restores the model.').waitFor();
+      const [after, index] = await snapshot(), expected = JSON.parse(before[0]);
+      const added = JSON.parse(after).e[0].a.at(-1);
+      assert.ok(added.id);
+      expected.e[0].a.push({ id: added.id, n: 'recorded_on', t: 'DATE', pk: false, nn: false });
+      assert.equal(index, before[1] + 1);
+      assert.deepEqual(JSON.parse(after), expected);
+      await chat.getByRole('button', { name: 'Collapse', exact: true }).click();
+      await stub(app, 'showSaveDialog', { canceled: false, filePath: copy });
+      await cmd(page, 'saveAs'); await until(page, f => cur === f, copy);
+      assert.deepEqual(fs.readFileSync(file), original);
+      await page.keyboard.press('Control+z'); await until(page, b => snap() === b, before[0]);
+      assert.equal(fallbacks, 0); assert.deepEqual(writes, [first, second]);
+      await app.close(); app = null;
+      const fresh = fs.mkdtempSync(path.join(home, 'fresh-'));
+      const reopened = await launch(fresh, { env: { HOME: fresh, DBUS_SESSION_BUS_ADDRESS: `unix:path=${fresh}/no-bus` } });
+      app = reopened.app;
+      await stub(app, 'showOpenDialog', { canceled: false, filePaths: [copy] });
+      await cmd(reopened.page, 'open'); await until(reopened.page, f => cur === f, copy);
+      assert.deepEqual(await reopened.page.evaluate(() => JSON.parse(snap())), expected);
     } finally {
-      try { await app?.close(); } finally { await broker.close(); await host.close(); fs.rmSync(home, { recursive: true }); }
+      try { await app?.close(); } finally {
+        await broker.close(); await host.close(); fs.rmSync(home, { recursive: true }); restoreProvider();
+      }
     }
   });
 };
