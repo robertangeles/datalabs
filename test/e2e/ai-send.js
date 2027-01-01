@@ -250,7 +250,7 @@ module.exports = test => {
       await page.evaluate(() => CMDS.askAssistant());
       const chat = page.locator('#ai-chat'), ask = chat.getByRole('textbox', { name: 'Question' });
       const click = name => chat.getByRole('button', { name, exact: true }).click({ timeout: 2000 });
-      await chat.getByRole('textbox', { name: 'Model name' }).fill('synthetic-model');
+      await require('../helpers').chooseLocal(chat, 'synthetic-model');
       const preview = await trackAiPreviews(s.app), card = chat.getByRole('heading', { name: 'Check before sending' });
       await page.evaluate(() => api.ai.exclusions(curDoc.id, 't1'));
       const options = path.join(path.dirname(s.log), 'options.json');
