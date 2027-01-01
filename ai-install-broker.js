@@ -15,7 +15,8 @@ const SECRET_TOOL = '/usr/bin/secret-tool', MAX_REQUEST = 2 * 1024 * 1024, TOOL_
 const FIELDS = { available: [], get: ['provider'], set: ['provider', 'key'], clear: ['provider'], send: ['provider', 'key', 'path', 'body'], catalog: ['provider', 'key'] };
 const FAIL = { error: 'failed' };
 const REFUSED = { result: { error: { class: 'refused', msg: 'HTTPS request refused' } } };
-const QA_OPENROUTER_MODEL = 'deepseek/deepseek-v4.1-flash-1214';
+const DEEPSEEK_MODEL = 'deepseek/deepseek-v4.1-flash-1214';
+const deepSeekOnly = body => `${body.slice(0, -1)},"provider":{"only":["deepseek"],"allow_fallbacks":false}}`;
 const QA_CONSENT_MS = 30_000;
 
 // secret-tool, fixed binary, argument list only; the key travels on stdin and never in argv.
@@ -68,6 +69,14 @@ function safeJson(text, value, suffix) {
   } catch { return false; }
 }
 
+function deepSeekReply(bodyText, value) {
+  if (typeof bodyText !== 'string' || !safeJson(bodyText, value)) return false;
+  const reply = JSON.parse(bodyText);
+  // OpenRouter can report generation errors with HTTP 200; withhold details and partial output.
+  return reply?.provider === 'DeepSeek' && reply.error == null &&
+    !(Array.isArray(reply.choices) && reply.choices.some(choice => choice?.error != null || choice?.finish_reason === 'error'));
+}
+
 function createBroker({ run = runTool, send: sendRequest = send, catalog = hostedModels, readMs = 10_000, maxConnections = 4, openRouter = false,
   qaPin, qaSocket, approve, qaOpenRouter, qaOpenRouterSocket, offlineRouter = false } = {}) {
   // Constructor-only bindings; the CLI never selects this route or supplies a downstream.
@@ -113,9 +122,19 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
       const value = await lookup(provider, signal);
       if (value === undefined) return FAIL;
       if (signal.aborted || fingerprint(provider, value) !== key || !safeJson(body, value)) return REFUSED;
+      const locked = provider === 'openrouter' && JSON.parse(body)?.model === DEEPSEEK_MODEL;
+      if (locked) {
+        if (!validCompletion(body, DEEPSEEK_MODEL)) return REFUSED;
+        body = deepSeekOnly(body);
+        if (!safeJson(body, value)) return REFUSED;
+      }
       const result = await sendRequest(provider, { path, body, onSent }, { provider, host: TARGETS[provider].host, value }, signal);
       const { status, bodyText } = result;
       const httpFailure = Number.isInteger(status) && status >= 400 && status <= 599;
+      if (locked && status !== undefined) {
+        if (httpFailure) return { result: { status, bodyText: '' } };
+        return status === 200 && deepSeekReply(bodyText, value) ? { result } : FAIL;
+      }
       if ((bodyText === undefined || safeJson(bodyText, value, httpFailure ? value.slice(-4) : undefined)) &&
           safeJson(JSON.stringify(result), value)) return { result };
       // Keep HTTP failure classification, but never return its unsafe detail.
@@ -134,27 +153,22 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
       const value = await routerLookup(signal), handle = fingerprint(qaProvider, value);
       if (q.op === 'available') return { available: handle !== undefined };
       if (q.op === 'get') return handle === undefined ? FAIL : { value: handle };
-      if (!handle || q.key !== handle || signal.aborted || (q.op === 'send' && !validCompletion(q.body, QA_OPENROUTER_MODEL))) return FAIL;
+      if (!handle || q.key !== handle || signal.aborted || (q.op === 'send' && !validCompletion(q.body, DEEPSEEK_MODEL))) return FAIL;
       // Approve the final wire as well as the app preview. A permit belongs to this invocation only.
-      const body = q.op === 'send' ? `${q.body.slice(0, -1)},"provider":{"only":["deepseek"],"allow_fallbacks":false}}` : undefined;
+      const body = q.op === 'send' ? deepSeekOnly(q.body) : undefined;
       if (body !== undefined && !safeJson(body, value)) return FAIL;
-      const request = Object.freeze({ op: q.op, provider: qaProvider, model: QA_OPENROUTER_MODEL,
+      const request = Object.freeze({ op: q.op, provider: qaProvider, model: DEEPSEEK_MODEL,
         path: q.path, body, preview: q.body, slot: handle });
       if (offlineRouter && previewOnly) return request;
       const permit = Symbol(), expires = performance.now() + QA_CONSENT_MS;
       if (await routerApprove(request, permit, signal) !== permit || signal.aborted ||
           await routerLookup(signal) !== value || signal.aborted) return FAIL;
       if (performance.now() >= expires) return FAIL;
-      if (q.op === 'catalog') return { result: { models: [{ id: QA_OPENROUTER_MODEL, name: QA_OPENROUTER_MODEL }] } };
+      if (q.op === 'catalog') return { result: { models: [{ id: DEEPSEEK_MODEL, name: DEEPSEEK_MODEL }] } };
       const result = await send(qaProvider, { path: q.path, body, onSent },
         { provider: qaProvider, host: TARGETS[qaProvider].host, value, qaOpenRouter: true, offlineRouter }, signal);
       if (result.status !== 200) return Number.isInteger(result.status) ? { result: { status: result.status } } : FAIL;
-      if (typeof result.bodyText !== 'string' || !safeJson(result.bodyText, value)) return FAIL;
-      const reply = JSON.parse(result.bodyText);
-      // OpenRouter can report generation errors with HTTP 200; withhold details and partial output.
-      if (reply?.provider !== 'DeepSeek' || reply.error != null ||
-          (Array.isArray(reply.choices) && reply.choices.some(choice => choice?.error != null || choice?.finish_reason === 'error'))) return FAIL;
-      return { result };
+      return deepSeekReply(result.bodyText, value) ? { result } : FAIL;
     }
     const value = await lookup('openai', signal);
     if (q.op === 'available') return { available: value !== undefined };

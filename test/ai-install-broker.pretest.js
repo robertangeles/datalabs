@@ -1,5 +1,5 @@
 // run: node --test test/ai-install-broker.pretest.js: host broker and profile client over a private Unix socket in a temp dir.
-// Synthetic fixtures only: a fake secret-tool runner and a fake send. No keyring, DNS, provider or TCP.
+// Synthetic fixtures only: no real keyring, DNS, provider or TCP.
 const nodeTest = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), os = require('node:os'), path = require('node:path'), net = require('node:net');
 const { createBroker } = require('../ai-install-broker.js'), T = require('../ai-transport.js');
 const test = (name, fn) => nodeTest(name, { skip: process.platform !== 'linux' }, fn);
@@ -32,16 +32,35 @@ test('installed app handlers use both saved slots without receiving or returning
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-30T00:00:00Z') });
   const { TARGETS } = require('../ai-providers'), { createAiHandlers } = require('../ai-main');
   const marker = 'synthetic"saved-fixture', calls = [], requests = [], replies = [], receipts = [];
-  let response = 'ok';
+  const deepseek = 'deepseek/deepseek-v4.1-flash-1214';
+  let response = 'ok', upstream;
+  const { EventEmitter } = require('node:events');
+  t.mock.method(require('node:dns/promises'), 'lookup', async () => [{ address: '93.184.216.34', family: 4 }]);
+  t.mock.method(require('node:https'), 'request', ({ hostname, path, method }) => {
+    const req = new EventEmitter(), socket = new EventEmitter(), reply = new EventEmitter();
+    req.destroy = socket.destroy = reply.destroy = () => {};
+    socket.authorized = true;
+    req.end = body => {
+      calls.push({ host: hostname, path, method, body });
+      req.emit('finish');
+      const answer = JSON.stringify({ provider: upstream, choices: [{ message: { content: response } }] });
+      reply.statusCode = response === 'refused' ? 401 : 200;
+      reply.headers = { 'content-type': 'application/json' };
+      req.emit('response', reply);
+      const text = response === 'refused' ? JSON.stringify({ error: { message: marker } })
+        : response === 'echo' ? answer.replace('echo', marker.replace('"', '\\u0022')) : answer;
+      reply.emit('data', Buffer.from(text));
+      reply.emit('end');
+    };
+    queueMicrotask(() => { req.emit('socket', socket); socket.emit('secureConnect'); });
+    return req;
+  });
   const r = await rig(t, { openRouter: true,
-    catalog: async (id, { value }) => { assert.ok(value === marker); return { models: [{ id, name: id }] }; },
-    send: async (id, { path, body, onSent }, { host, value }) => {
+    catalog: async (id, { value }) => {
       assert.ok(value === marker);
-      calls.push({ id, host, path, body }); onSent();
-      const answer = JSON.stringify({ choices: [{ message: { content: response } }] });
-      return response === 'refused' ? { status: 401, bodyText: JSON.stringify({ error: { message: marker } }) }
-        : { status: 200, bodyText: response === 'echo' ? answer.replace('echo', marker.replace('"', '\\u0022')) : answer };
+      return { models: (id === 'openrouter' ? [id, deepseek] : [id]).map(id => ({ id, name: id })) };
     },
+    send: T.send,
   });
   const connect = net.createConnection, exists = fs.existsSync;
   t.mock.method(fs, 'existsSync', file => file === '/run/adl/host' ? true : exists(file));
@@ -53,9 +72,11 @@ test('installed app handlers use both saved slots without receiving or returning
     return socket;
   });
   let opts = { 'ai.terms': {} };
-  const model = { name: 'Fixture', e: [], r: [] }, docId = 'fixture';
+  const model = { name: 'Sales', target: 'postgres', e: [{ id: 'sales', n: 'Sales', x: 0, y: 0, a: [{ id: 'sid', n: 'sale_id', t: 'INT', pk: true }] }], r: [] }, docId = 'fixture';
+  const { syncFks, syncConcepts, syncPhysical } = require('../model');
+  syncFks(model); syncConcepts(model); syncPhysical(model);
   const editor = JSON.stringify([docId, 'logical', 0, JSON.stringify(model)]);
-  const app = new (require('node:events').EventEmitter)(); app.getVersion = () => '1.0.0';
+  const app = new EventEmitter(); app.getVersion = () => '1.0.0';
   const win = { isDestroyed: () => false, webContents: {
     mainFrame: { executeJavaScript: async script => script.includes('aiView') ? `${editor.slice(0, -1)},${JSON.stringify(model)}]` : editor },
     send: (...args) => receipts.push(args),
@@ -71,20 +92,50 @@ test('installed app handlers use both saved slots without receiving or returning
     const catalog = await h['ai:hostedModels'](provider);
     assert.ok(!Buffer.concat(replies).toString().includes(JSON.stringify(marker).slice(1, -1)), 'broker must not return the stored key');
     assert.deepEqual(status, { configured: true });
-    assert.deepEqual(catalog.models, [{ id: provider, name: provider }]);
-    const preview = question => h['ai:preview']({ docId, provider, modelName: provider, model, mode: 'ask', question, catalogId: catalog.catalogId, composerState: editor });
+    assert.deepEqual(catalog.models.map(m => m.id), provider === 'openrouter' ? [provider, deepseek] : [provider]);
+    const preview = (question, modelName = provider, mode = 'ask') => h['ai:preview']({ docId, provider, modelName, model, mode,
+      namespace: 'logical', question, catalogId: catalog.catalogId, composerState: editor });
     const submit = p => h['ai:send']({ docId, previewId: p.previewId, intent: 'direct' });
     const p = await preview('Describe the schema.'), count = calls.length;
-    assert.equal(p.direct, true);
+    assert.equal(p.direct, true, p.error);
     assert.deepEqual(await submit(p), { answer: 'ok' });
     assert.ok((await submit(p)).error);
-    assert.deepEqual(calls.slice(count), [{ id: provider, host: TARGETS[provider].host, path: TARGETS[provider].path, body: p.body }]);
+    assert.deepEqual(calls.slice(count), [{ method: 'POST', host: TARGETS[provider].host, path: TARGETS[provider].path, body: p.body }]);
     assert.deepEqual(receipts.at(-1), ['ai:sent', p.previewId]);
     response = 'refused';
     assert.match((await submit(await preview('What is a key?'))).error, /provider refused the API key/);
     response = 'echo';
     assert.ok((await submit(await preview('What is a table?'))).error);
     response = 'ok';
+    if (provider === 'openrouter') {
+      upstream = 'DeepSeek';
+      const sendSales = async (question, mode) => {
+        const before = calls.length, p = await preview(question, deepseek, mode);
+        assert.ok(p.previewId, p.error);
+        assert.equal(calls.length, before, 'preview must not send');
+        const reply = await submit(p);
+        assert.equal(calls.length, before + 1);
+        const { body, ...route } = calls.at(-1);
+        assert.deepEqual(route, { method: 'POST', host: 'openrouter.ai', path: '/api/v1/chat/completions' });
+        assert.deepEqual(JSON.parse(body).provider, { only: ['deepseek'], allow_fallbacks: false });
+        assert.equal(body, `${p.body.slice(0, -1)},"provider":{"only":["deepseek"],"allow_fallbacks":false}}`);
+        return { p, reply };
+      };
+      const add = { op: 'addAttr', e: 'E1', ref: 'recorded', n: 'recorded_on', t: 'DATE', nn: false };
+      response = JSON.stringify({ recommendations: [{ operations: [add], requires: [] }] });
+      const advice = await sendSales('How can we improve this model?');
+      assert.match(advice.reply.answer, /C1: Add nullable recorded_on DATE to Sales/);
+      assert.deepEqual(await h['ai:acknowledge']({ docId, previewId: advice.p.previewId }), { ok: true });
+      response = '[{"apply":["C1"]}]';
+      const applied = await sendSales('Update the model as per your recommendations.', 'propose');
+      assert.ok(applied.reply.proposalId, JSON.stringify(applied.reply));
+      response = 'ok';
+      for (upstream of ['Other', undefined]) {
+        const { reply } = await sendSales('Describe the Sales schema.');
+        assert.ok(reply.error);
+        assert.equal(reply.answer, undefined);
+      }
+    }
     const stale = await preview('Will a rotated key send?'), before = calls.length;
     r.store.set(provider, 'synthetic-rotated-fixture');
     assert.ok((await submit(stale)).error);
