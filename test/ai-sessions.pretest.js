@@ -642,6 +642,57 @@ test('Sales advice keeps valid items alongside malformed and unsupported items w
   assert.equal(held.proposalId, undefined);
 });
 
+test('ordinary OpenAI Sales Apply meets the JSON-object contract before Review', async t => {
+  const model = editableModel();
+  model.name = 'Sales';
+  model.e = [{ id: 'sales', n: 'Sales', x: 0, y: 0, a: [{ id: 'sid', n: 'sale_id', t: 'INT', pk: true }] }];
+  syncFks(model); syncConcepts(model); syncPhysical(model);
+  const before = structuredClone(model);
+  const fields = [['sale_date', 'DATE'], ['customer_id', 'INT'], ['total_amount', 'DECIMAL(12,2)']];
+  const operations = fields.map(([n, type]) => ({ op: 'addAttr', e: 'E1', ref: n, n, t: type, nn: false }));
+  const replies = [{ recommendations: [{ requires: [], operations }] },
+    { operations: [{ apply: ['C1'] }] }, { operations: [{ op: 'addAttr', e: 'E1', n: 'unreviewed' }] }];
+  const bodies = [];
+  const r = rig({ send: async (_provider, wire) => {
+    bodies.push(wire.body);
+    const { messages, response_format } = JSON.parse(wire.body);
+    if (process.env.AI_TRACE_SALES === '1' && bodies.length <= 2) t.diagnostic(wire.body);
+    if (response_format?.type === 'json_object' && !messages.some(({ content }) => /json/i.test(content))) {
+      return { status: 400, bodyText: JSON.stringify({ error: { message: 'messages must contain the word json to use json_object' } }) };
+    }
+    return { status: 200, bodyText: answer(JSON.stringify(replies[bodies.length - 1])) };
+  } });
+  const config = { model, modelName: 'gpt-4.1-mini', namespace: 'logical', composer: true };
+  const advice = await r.turn({ ...config, question: 'How can we improve this model?' });
+  assert.equal(advice.p.objects, 1);
+  assert.equal(advice.p.direct, true);
+  assert.match(advice.out.answer, /C1:/);
+  for (const [name] of fields) assert.ok(advice.out.answer.includes(name), advice.out.answer);
+  assert.equal(advice.out.proposalId, undefined);
+  assert.deepEqual(model, before);
+
+  const { p, out } = await r.turn({ ...config, mode: 'propose', question: 'Update the model as per your recommendations.' });
+  assert.equal(p.direct, true);
+  assert.deepEqual(bodies, [advice.p.body, p.body]);
+  const { messages, response_format } = JSON.parse(p.body);
+  assert.deepEqual(response_format, { type: 'json_object' });
+  assert.match(messages.at(-1).content, /Update the model as per your recommendations\.$/);
+  assert.ok(out.proposalId, out.error ?? out.omitted);
+  assert.equal(out.counts.Additions, 3);
+  assert.deepEqual(model, before, 'Review does not mutate Sales');
+  const { model: accepted } = await r.api.claim('doc', { proposalId: out.proposalId, model });
+  const additions = accepted.e[0].a.slice(1);
+  assert.deepEqual(additions.map(({ n, t, nn }) => [n, t, nn]), fields.map(([n, type]) => [n, type, false]));
+  before.e[0].a.push(...additions);
+  assert.deepEqual(accepted, before);
+
+  const invalid = await r.turn({ ...config, mode: 'propose', question: 'Update the model as per your recommendations.' });
+  assert.equal(invalid.out.proposalId, undefined);
+  assert.ok(invalid.out.error ?? invalid.out.omitted);
+  assert.deepEqual(bodies, [advice.p.body, p.body, invalid.p.body]);
+  assert.deepEqual(model.e[0].a.map(a => a.n), ['sale_id']);
+});
+
 test('ordinary advice retains independent C5 while withholding C4 and its prerequisite', async () => {
   const model = editableModel(), original = 'Original definition';
   model.e[0].d = original;
