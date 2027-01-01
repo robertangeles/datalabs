@@ -214,6 +214,51 @@ test('QA profile uses an opaque OpenAI binding through the isolated broker, neve
   for (const [args] of host.calls) assert.deepEqual(args, ['lookup', ...ATTR, 'provider', 'openai']);
 });
 
+test('OpenRouter QA requires its own downstream, scope, binding and approval', async t => {
+  const model = 'deepseek/deepseek-v4.1-flash-1214';
+  const target = require('../ai-providers').TARGETS.openrouter;
+  const exact = require('../ai-providers').WIRES.openrouter.request('Fixture', [], model, 'ask').body;
+  const sent = [], permits = [];
+  let slot = KEY, rotate = false;
+  const route = { downstream: 'deepseek', lookup: async () => slot,
+    approve: async (op, body) => {
+      if (rotate) slot = 'synthetic-replacement';
+      return op !== 'send' || permits.shift() === body;
+    },
+    send: async (wire) => { sent.push(wire.body); return { status: 200, bodyText: '{}' }; } };
+  const host = await rig(t, { qaOpenRouter: route });
+  const client = await rig(t, { qaOpenRouterSocket: host.file });
+  const direct = { op: 'get', provider: 'openrouter' };
+  assert.deepEqual(await host.call(direct), { error: 'invalid' });
+  assert.deepEqual(await host.call({ ...direct, scope: 'qa-openai' }), { error: 'invalid' });
+  const { value: key } = await client.call(direct);
+  assert.match(key, /^[a-f0-9]{64}$/);
+  assert.notEqual(key, KEY);
+  const submit = { op: 'send', provider: 'openrouter', path: target.path, body: exact, key };
+  for (const denial of [{ key: KEY }, { provider: 'openai' }, { path: '/elsewhere' }, { body: exact.replace(model, 'fixture/other') },
+    { body: exact.replace('"stream":false', '"provider":{"allow_fallbacks":true},"stream":false') }, {}]) {
+    assert.ok((await client.call({ ...submit, ...denial })).error);
+  }
+  assert.deepEqual(sent, []);
+  permits.push(exact);
+  assert.deepEqual(await client.call(submit), { result: { status: 200, bodyText: '{}' } });
+  assert.ok((await client.call(submit)).error, 'no replay without fresh approval');
+  permits.push(exact); rotate = true;
+  assert.ok((await client.call(submit)).error, 'approval cannot outlive the bound slot');
+  assert.deepEqual(sent, [exact]);
+  const unapproved = await rig(t, { qaOpenRouter: { ...route, downstream: 'unknown' }, openRouter: true });
+  assert.ok((await unapproved.call({ ...direct, scope: 'qa-openrouter' })).error);
+  const gone = await rig(t, { qaOpenRouterSocket: `${host.file}-absent`, openRouter: true });
+  assert.ok((await gone.call(direct)).error);
+  const ordinary = await rig(t, { openRouter: true });
+  const wrong = await rig(t, { qaOpenRouterSocket: ordinary.file });
+  assert.ok((await wrong.call(direct)).error);
+  const openAI = await rig(t, { qaSocket: host.file, openRouter: true });
+  assert.ok((await openAI.call(direct)).error, 'OpenAI proxy cannot dispatch OpenRouter even with the ordinary flag');
+  assert.throws(() => createBroker({ qaSocket: host.file, qaOpenRouter: route }), /Conflicting isolated/);
+  assert.deepEqual([host, client, unapproved, gone, ordinary, wrong, openAI].flatMap(r => r.calls), [], 'no ordinary keyring fallback');
+});
+
 test('credentials: fixed OpenAI attributes and key on stdin only', async t => {
   const r = await rig(t);
   assert.deepEqual(await r.call({ op: 'set', provider: 'openai', key: KEY }), { ok: true });
