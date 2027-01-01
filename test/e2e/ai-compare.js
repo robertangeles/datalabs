@@ -215,9 +215,9 @@ module.exports = test => {
         const chat = page.locator('#ai-chat');
         const checkLabels = !phy && toTarget; // Leave the current-model E17 turn-off case independent.
         const source = 'Assistant · synthetic-model';
-        const destination = /^synthetic-model · On this computer · Local$/;
+        const destination = /^synthetic-model · Local$/;
         const addressedSend = chat.getByRole('button', { name: 'Send', exact: true,
-          description: /^Model: synthetic-model\. Change · On this computer · Provider: Local\. Change$/ });
+          description: /^Model: synthetic-model\. Change Provider: Local\. Change$/ });
         const identifiesDestination = async turn => {
           assert.ok(await chat.getByText(destination).isVisible(), `DR-22: ${turn} preview displays its destination`);
           assert.ok(await addressedSend.isVisible(), `DR-22: ${turn} Send identifies its provider and model`);

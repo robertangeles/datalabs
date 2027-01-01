@@ -170,6 +170,7 @@ module.exports = test => {
         await chat.evaluate((el, w) => { el.style.width = `${w + 25}px`; }, width);
         if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, `composer-${width}.png`) });
       }
+      assert.equal(await chat.locator('#ai-chat-line').textContent(), `${deep} · OpenRouter`);
       await chat.evaluate(el => el.style.removeProperty('width'));
       await chat.getByRole('button', { name: /^Provider: / }).press('Space');
       assert.equal(await chat.locator('[aria-current=true]').innerText(), 'OpenRouter ✓');

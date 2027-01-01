@@ -21,7 +21,9 @@
 #ai-chat .ai-model-picker [hidden],#ai-chat .ai-model-picker p:empty{display:none}
 #ai-chat footer p:empty{display:none}
 #ai-chat footer p,#ai-chat-line{margin:4px 0 0;font-size:12px}
-#ai-chat-line:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;column-gap:3px}
+#ai-chat-line:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;column-gap:4px}
+#ai-chat-line>span{display:flex;align-items:center;column-gap:4px;max-width:100%}
+#ai-chat-line>span button{min-width:0}
 #ai-chat-line button{min-height:24px;max-width:100%;padding:0;border:0;background:none;color:var(--accent);font:inherit;text-decoration:underline;text-underline-offset:2px;white-space:normal;overflow-wrap:anywhere;text-align:left;cursor:pointer}
 #ai-chat-line button:disabled{color:inherit;text-decoration:none;cursor:default;opacity:1}
 #ai-chat-line button:focus-visible{outline:2px solid var(--focus,#3b6fd4);outline-offset:1px}

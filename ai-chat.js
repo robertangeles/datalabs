@@ -97,7 +97,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const localPanel = el('div', {}, model, apply), cloudPanel = el('div', {}, search, hosted, fullName);
   const picker = el('div', { className: 'ai-model-picker', hidden: true }, providers, localPanel, cloudPanel);
   const modelLink = button('', () => toggle(modelLink)), providerLink = button('', () => toggle(providerLink));
-  const route = el('span', {}), fileNote = el('p', {});
+  const dot = el('span', { ariaHidden: 'true' }), fileNote = el('p', {});
   let active, previous;
   function dismiss(focus = true) {
     if (!active) return;
@@ -275,7 +275,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     e.preventDefault();
     if (!e.repeat) submit();
   };
-  const line = el('div', { id: 'ai-chat-line' }, modelLink, el('span', {}, route, providerLink));
+  const line = el('div', { id: 'ai-chat-line' }, el('span', {}, modelLink, dot), providerLink);
   api.ai.onSent(id => { if (stream && stream.id === id && !stream.partial) said.textContent = stream.waiting; });
   ask.className = sendIt.className = 'primary'; sendIt.setAttribute('aria-describedby', destination.id);
   ask.setAttribute('aria-describedby', line.id);
@@ -301,7 +301,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const setup = provider.options.length > 1;
     modelLink.hidden = !setup;
     modelLink.textContent = (provider.value && modelName()) || (cloud() && !catalogId && fixCatalog.hidden ? 'Getting models…' : 'Choose a model');
-    route.textContent = !setup ? '' : !provider.value ? ' · ' : cloud() ? ' · External · ' : ' · On this computer · ';
+    dot.textContent = setup ? ' · ' : '';
     providerLink.textContent = provider.value === 'local' ? 'Local' : provider.selectedOptions[0]?.text || 'Choose a provider';
     providerLink.disabled = provider.disabled || !setup;
     modelLink.disabled = provider.disabled || !provider.value || (cloud() && !catalogId);
