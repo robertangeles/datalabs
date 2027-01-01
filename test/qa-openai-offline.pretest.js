@@ -7,6 +7,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 
+async function stop(child, requestStop) {
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, 'exit');
+  requestStop(child);
+  await exited;
+}
+
 // Independent synthetic issuer. Its ephemeral private key never leaves this process.
 if (process.argv[2] === '--issuer') {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
@@ -18,7 +25,15 @@ if (process.argv[2] === '--issuer') {
 } else test('staged OpenAI process admits only pinned QA and consumes exact offline approval', { timeout: 8000 }, async t => {
   const { launchOffline, measureOfflineApp, OFFLINE_FILES } = require('../build/qa-openai-owner');
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'datalabs-qa-stage-'));
-  t.after(() => fs.rmSync(stage, { recursive: true }));
+  let issuer, child;
+  t.after(async () => {
+    // Windows locks the stage while the worker uses it as its working directory.
+    await Promise.all([
+      stop(issuer, proc => proc.kill()),
+      stop(child, proc => { if (proc.connected) proc.disconnect(); }),
+    ]);
+    fs.rmSync(stage, { recursive: true });
+  });
   for (const file of OFFLINE_FILES ?? []) {
     const target = path.join(stage, file);
     fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -26,8 +41,7 @@ if (process.argv[2] === '--issuer') {
   }
   assert.equal(typeof launchOffline, 'function', 'missing product owner handoff');
   const appDigest = measureOfflineApp(stage);
-  const issuer = fork(__filename, ['--issuer'], { env: {}, execArgv: [], stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
-  t.after(() => issuer.kill());
+  issuer = fork(__filename, ['--issuer'], { env: {}, execArgv: [], stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
   const [issuerKey] = await once(issuer, 'message');
   const issue = async claims => {
     const receipt = once(issuer, 'message');
@@ -40,10 +54,9 @@ if (process.argv[2] === '--issuer') {
   fs.writeFileSync(drift, 'synthetic');
   assert.throws(() => launchOffline({ stage, appDigest, issuerKey }), /refused/);
   fs.unlinkSync(drift);
-  const child = fork(path.join(stage, 'build/qa-openai-owner.js'), [], {
+  child = fork(path.join(stage, 'build/qa-openai-owner.js'), [], {
     env: {}, execArgv: [], stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
   });
-  t.after(() => { if (child.connected) child.disconnect(); });
   const challengeReply = once(child, 'message');
   child.send({ stage, appDigest, issuerKey });
   const [{ challenge }] = await challengeReply;

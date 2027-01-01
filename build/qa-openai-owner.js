@@ -48,7 +48,10 @@ function launch(stage, sha, review, pin, lookup) {
 if (require.main === module) {
   if (!process.send || process.argv.length !== 2) process.exit(2);
   let child;
-  process.on('disconnect', () => { child?.kill(); process.exit(1); });
+  process.on('disconnect', () => {
+    if (child) child.kill(); // The worker's exit handler finishes the owner shutdown.
+    else process.exit(1);
+  });
   const timeout = setTimeout(() => process.exit(2), 2000);
   process.once('message', config => {
     clearTimeout(timeout);
