@@ -24,12 +24,12 @@ function measureOfflineApp(stage) {
 }
 
 // Trusted owner only; stage must stay immutable through process lifetime. No live slot or host broker socket.
-function launchOffline({ stage, appDigest, issuerKey }) {
+function launchOffline({ stage, appDigest, issuerKey, execPath = process.execPath }) {
   require('../ai-qa-admission').createQaProofVerifier(issuerKey);
   const root = fs.realpathSync(stage);
   if (measureOfflineApp(root) !== appDigest) throw Error('QA stage refused');
   const child = fork(path.join(root, 'build/qa-openai-offline.js'), [], {
-    cwd: root, env: {}, execArgv: ['--permission', `--allow-fs-read=${root}`], stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    cwd: root, env: {}, execPath, execArgv: ['--permission', `--allow-fs-read=${root}`], stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
   });
   child.send({ appDigest, issuerKey });
   return child;
