@@ -117,6 +117,8 @@ module.exports = test => {
       await improve('How can we improve this model', { operations: [add] }, /C1: Not included.*missing change details/);
       const countReply = 'Five entities: Address, Customer, Ledger, Order Line, Sales Order.';
       await send('How many entites do we have in this model?', countReply);
+      assert.match(JSON.parse((await preview()).result.body).messages[0].content,
+        /For a factual question \(counts, names, what exists\), give only the fact: no advice, heading or trade-off\./);
       assert.deepEqual(await latest.locator('p').allTextContents(), [countReply]);
       for (const action of ['Reject', 'Accept']) {
         await improve('How can we improve it', invalid, /C1: Not included.*not supported/);
