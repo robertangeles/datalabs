@@ -215,7 +215,7 @@ module.exports = test => {
       if (revisit) assert.equal(await pick.inputValue(), 'openai');
       else await require('../helpers').chooseProvider(chat, 'openai');
       await chat.getByLabel('Question').fill(nextQuestion);
-      await chat.getByText('gpt-5-mini · External · OpenAI', { exact: true }).waitFor();
+      await chat.getByText('gpt-5-mini · OpenAI', { exact: true }).waitFor();
       assert.deepEqual([local.count, hosted.count], [localTurns, 0], 'preview and consent send nothing');
       if (localChoice) {
         const localModel = 'demo/chosen', question = chat.getByLabel('Question'), model = chat.getByLabel('Model name');

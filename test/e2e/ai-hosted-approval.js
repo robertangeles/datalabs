@@ -107,7 +107,7 @@ module.exports = test => {
       for (const name of names) assert.ok(populated.includes(name), name);
       await question.fill('Which has the shortest name?');
       assert.match(await openai('Synthetic follow-up.', () => send.dblclick()), /Five synthetic tables/);
-      assert.equal(await chat.locator('#ai-chat-line').textContent(), `${MODEL} · External · OpenAI`);
+      assert.equal(await chat.locator('#ai-chat-line').textContent(), `${MODEL} · OpenAI`);
       const [draft, refused] = await page.evaluate(async ({ request }) => {
         const draft = await api.ai.preview(request);
         return [draft, await api.ai.send(request.docId, draft.previewId, 'direct')];
