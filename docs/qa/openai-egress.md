@@ -10,6 +10,7 @@ The worker returns a fresh `{appDigest, instance}` challenge. The issuer signs t
 
 Installed acceptance, an independently authenticated production issuer, an authorized app-only saved binding and enforced OS egress isolation are separate deployment gates. This worker does not enable them.
 
+For Assistant Send, the trusted unpackaged preview bootstrap must bind `build/openai-composer.js` in Electron main before handler registration. It supplies the reviewed stage and runtime, the independently pinned issuer public key and QA subject, a private signed-proof channel, and a read-only lookup of the fixed `ai:openai` slot returning only its opaque broker fingerprint. The composer checks existing opt-in and binding, then requests session and exact-preview proofs from that issuer. A correctly signed session for a different QA operator also fails. The normal launch never binds this route. `xvfb-run -a node test/e2e.js 'ai isolated OpenAI'` uses the real composer and synthetic bootstrap, issuer, slot and TLS receiver. It cannot use the saved provider token. No live issuer or live slot is provisioned here.
 ## Existing isolated slot and relay
 
 Offline only. This does not authorize hosted traffic, real bindings, installation or activation. Use a fresh disconnected lab per run: single-ID user namespace, private network namespace with no default routes, mock TLS peer on a private link, disposable app session and synthetic slot. Never run on the desktop or grant host capabilities. If the lab cannot install its own nft rules, stop.

@@ -8,7 +8,7 @@ exports.tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'er-'));
 exports.launch = async (userData, opts = {}) => {
   const env = { ...process.env, ER_USER_DATA: userData, ER_TEST_MSGBOX: JSON.stringify(opts.msgbox || []), ...opts.env };
   delete env.WAYLAND_DISPLAY; // under xvfb-run Electron 45 would otherwise open real windows on the desktop's Wayland compositor; a hard kill of such a client crashed gnome-shell (2026-11-20)
-  const app = await _electron.launch({ args: ['--ozone-platform=x11', '-r', path.join(__dirname, 'stub-dialogs.js'), root, ...(opts.args || [])], env });
+  const app = await _electron.launch({ args: ['--ozone-platform=x11', '-r', path.join(__dirname, 'stub-dialogs.js'), ...(opts.preload ? ['-r', opts.preload] : []), root, ...(opts.args || [])], env });
   const page = await app.firstWindow();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 1000)); // taller than the real default window: the panel under the canvas would otherwise cover the fixed click positions below
   await page.waitForLoadState('load');

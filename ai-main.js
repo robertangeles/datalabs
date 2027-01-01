@@ -32,15 +32,25 @@ function salt(userData) {
 // openDocs is main's own map of the window's open documents: docId -> { path, dir }.
 function createAiHandlers({ app, dialog, window, safeStorage, userData, read, write, getSecret, setSecret, revokeSecret, openDocs }) {
   loadPage(app);
+  const openAi = require('./build/openai-composer').takeStartup();
   // Single-install profile: keys and hosted sends use the host broker's fixed socket, not the in-app keyring or network.
-  const profile = singleInstall(), keys = profile && transport.profileKeys(), send = profile ? transport.profileSend() : transport.send;
+  const profile = singleInstall(), keys = profile && transport.profileKeys(), ordinary = profile ? transport.profileSend() : transport.send;
+  const send = openAi ? (provider, request, binding, signal, local) => {
+    if (provider === 'openai') return openAi.send(request, signal);
+    if (provider === 'local') return ordinary(provider, request, binding, signal, local);
+    return Promise.resolve({ error: { class: 'refused', msg: 'Provider unavailable in this preview.' } });
+  } : ordinary;
   if (profile) ({ getSecret, setSecret, revokeSecret } = keys);
+  if (openAi) {
+    getSecret = slot => slot === 'ai:openai' ? openAi.binding() : Promise.resolve(null);
+    setSecret = revokeSecret = async () => ({ error: 'Read-only preview' });
+  }
   // A Turn off that could not be saved still counts as off until a later save works.
   let latched = false, finding, discovered;
   const cancelLocal = () => { finding?.abort(); discovered = undefined; };
   const current = () => latched ? { ...read(), 'ai.on': false } : read();
   const save = next => { write(next); latched = false; };
-  const keyring = profile ? keys.keyring : async () => await safeStorage.isAsyncEncryptionAvailable() && safeStorage.getSelectedStorageBackend?.() !== 'basic_text';
+  const keyring = openAi ? async () => true : profile ? keys.keyring : async () => await safeStorage.isAsyncEncryptionAvailable() && safeStorage.getSelectedStorageBackend?.() !== 'basic_text';
 
   // Model Personality: main alone reads and writes it. Text that fails the checks is never returned, logged or sent.
   const PERSONALITY_MAX = 2000, personalityFile = path.join(userData, 'ai-personality.json');
@@ -56,10 +66,11 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
   // No AI listener runs in this app yet, so there is no own port to refuse.
   const localServer = () => ({ host: '127.0.0.1', port: current()['ai.localPort'], listenerPorts: [] });
   // A loopback-only launch cannot reach Cloud. An interface is not a connection test.
-  const cloudAvailable = profile ? transport.profileAvailable : () => Object.values(os.networkInterfaces()).flat().some(address => !address.internal);
+  const cloudAvailable = openAi ? () => true : profile ? transport.profileAvailable : () => Object.values(os.networkInterfaces()).flat().some(address => !address.internal);
   const table = pageCards(PROVIDER_TERMS);
-  const credentials = createAiCredentials({ table, read: current, cloudAvailable, keyring, getSecret, setSecret, revokeSecret, localServer, brokered: profile });
-  const fetchCatalog = profile ? transport.profileCatalog() : transport.hostedModels;
+  const credentials = createAiCredentials({ table, read: current, cloudAvailable, keyring, getSecret, setSecret, revokeSecret, localServer, brokered: profile || !!openAi });
+  const fetchCatalog = openAi ? async () => ({ models: [{ id: openAi.model, name: openAi.model }] })
+    : profile ? transport.profileCatalog() : transport.hostedModels;
   let catalog;
   const clearCatalog = () => { catalog?.controller.abort(); catalog = undefined; };
   const keyChange = handler => async request => {
