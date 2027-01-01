@@ -4,7 +4,6 @@ const { fork, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const { createQaProofVerifier } = require('../ai-qa-admission');
 
 const OFFLINE_FILES = Object.freeze(['ai-admission.js', 'ai-qa-admission.js', 'ai-redact.js',
   'build/qa-openai-offline.js', 'build/qa-openai-owner.js']);
@@ -26,7 +25,7 @@ function measureOfflineApp(stage) {
 
 // Trusted owner only; stage must stay immutable through process lifetime. No live slot or shared socket.
 function launchOffline({ stage, appDigest, issuerKey }) {
-  createQaProofVerifier(issuerKey);
+  require('../ai-qa-admission').createQaProofVerifier(issuerKey);
   const root = fs.realpathSync(stage);
   if (measureOfflineApp(root) !== appDigest) throw Error('QA stage refused');
   const child = fork(path.join(root, 'build/qa-openai-offline.js'), [], {

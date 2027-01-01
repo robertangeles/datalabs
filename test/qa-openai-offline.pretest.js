@@ -15,7 +15,7 @@ if (process.argv[2] === '--issuer') {
     const payload = JSON.stringify(claims);
     process.send({ payload, signature: sign(null, Buffer.from(payload), privateKey).toString('base64url') });
   });
-} else test('staged OpenAI process admits only pinned QA and consumes exact offline approval', async t => {
+} else test('staged OpenAI process admits only pinned QA and consumes exact offline approval', { timeout: 8000 }, async t => {
   const { launchOffline, measureOfflineApp, OFFLINE_FILES } = require('../build/qa-openai-owner');
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'datalabs-qa-stage-'));
   t.after(() => fs.rmSync(stage, { recursive: true }));
@@ -36,7 +36,11 @@ if (process.argv[2] === '--issuer') {
   };
   assert.throws(() => launchOffline({ stage, appDigest, issuerKey: '' }), /refused/);
   assert.throws(() => launchOffline({ stage, appDigest: '0'.repeat(64), issuerKey }), /refused/);
-  const child = fork(path.join(__dirname, '../build/qa-openai-owner.js'), [], {
+  const drift = path.join(stage, 'unreviewed-file');
+  fs.writeFileSync(drift, 'synthetic');
+  assert.throws(() => launchOffline({ stage, appDigest, issuerKey }), /refused/);
+  fs.unlinkSync(drift);
+  const child = fork(path.join(stage, 'build/qa-openai-owner.js'), [], {
     env: {}, execArgv: [], stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
   });
   t.after(() => { if (child.connected) child.disconnect(); });
@@ -63,6 +67,7 @@ if (process.argv[2] === '--issuer') {
   assert.equal(preview.body, body);
   const consent = await issue({ ...claims, purpose: 'consent', previewId: preview.previewId, path: '/v1/chat/completions', body });
   const other = await issue({ ...claims, purpose: 'consent', previewId: preview.previewId, path: '/v1/chat/completions', body: body + ' ' });
+  assert.deepEqual(await request({ op: 'execute', proof: await issue({ ...claims, purpose: 'consent', previewId: preview.previewId, path: '/v1/models', body }) }), refused);
   assert.deepEqual(await request({ op: 'execute', proof: other }), refused);
   assert.deepEqual(await request({ op: 'execute', proof: consent }), { status: 200, bodyText: '{"choices":[{"message":{"content":"Offline simulation; nothing sent."}}]}' });
   assert.deepEqual(await request({ op: 'execute', proof: consent }), refused);
