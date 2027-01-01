@@ -577,7 +577,7 @@ test('only complete advice plans are rendered; prefaced and malformed plans stay
   const plan = JSON.stringify({ recommendations: [{ operations: [add], requires: [] }] });
   const fenced = '```json\n' + plan + '\n```';
   const prose = 'C1: Add a nullable date to Table_t2.';
-  const unreadable = 'The recommendations could not be read. Your model has not changed. Ask again.';
+  const unreadable = 'Improvement suggestions are unavailable. DataLabs could not read this reply.';
   for (const [reply, expected] of [
     [prose, prose],
     [fenced, 'C1: Add nullable recorded_on DATE to Table_t2'],
@@ -591,10 +591,55 @@ test('only complete advice plans are rendered; prefaced and malformed plans stay
     r.replies.push(answer(reply));
     const { p, out } = await r.turn({ ...alternate, model, namespace: 'logical', composer: true, question: 'What edits do you recommend?' });
     assert.equal(out.answer, expected);
+    if (expected === unreadable) assert.match(out.advice, /Your model has not changed\..*open Review My Model/);
+    if (reply === fenced) assert.match(out.advice, /apply C1/);
     assert.equal(out.proposalId, undefined);
     assert.deepEqual(model, before);
     assert.deepEqual(r.dials, [p.body], 'only the approved request was sent');
   }
+});
+
+test('Sales advice keeps valid items alongside malformed and unsupported items without applying anything', async t => {
+  const r = rig(), model = editableModel();
+  model.e[0].n = 'Sales Order';
+  const before = structuredClone(model);
+  const config = { model, modelName: 'gpt-4.1-mini', namespace: 'logical', composer: true };
+  const add = { op: 'addAttr', e: 'E1', ref: 'date', n: 'order_date', t: 'DATE', nn: false };
+  const good = { requires: [], operations: [add] };
+  const unsupported = { requires: [], operations: [{ op: 'PRIVATE_UNSUPPORTED_FIXTURE', e: 'E1' }] };
+  for (const [question, broken, reason] of [
+    ['How can we improve this model', { operations: [add] }, /missing change details/],
+    ['How can we improve it', unsupported, /not supported/],
+  ]) await t.test(question, async () => {
+    r.replies.push(answer(JSON.stringify({ recommendations: [broken, good] })));
+    const { p, out } = await r.turn({ ...config, question });
+    assert.match(out.answer, /C2: Add nullable order_date DATE to Sales Order/);
+    assert.match(out.answer, reason);
+    assert.doesNotMatch(out.answer, /PRIVATE_UNSUPPORTED_FIXTURE|"operations"/);
+    assert.match(out.advice, /apply C2/);
+    assert.equal(out.proposalId, undefined);
+    assert.deepEqual(model, before);
+    assert.equal(r.dials.at(-1), p.body);
+  });
+  const apply = async label => {
+    r.replies.push(answer(JSON.stringify({ operations: [{ apply: [label] }] })));
+    return (await r.turn({ ...config, mode: 'propose', question: `Apply ${label} only.` })).out;
+  };
+  const refused = await apply('C1');
+  assert.equal(refused.proposalId, undefined);
+  assert.match(refused.omitted, /C1:.*not supported/);
+  const review = await apply('C2');
+  assert.equal(review.counts.Additions, 1);
+  assert.deepEqual(model, before);
+  const { model: accepted } = await r.api.claim('doc', { proposalId: review.proposalId, model });
+  assert.deepEqual(accepted.e[0].a.map(({ n, t, nn }) => [n, t, nn]),
+    [...before.e[0].a.map(({ n, t, nn }) => [n, t, nn]), ['order_date', 'DATE', false]]);
+  assert.equal(r.dials.length, 4);
+  r.replies.push(answer(JSON.stringify({ recommendations: [{ ...good, requires: [1] }, { ...good, requires: [1] }] })));
+  const { out: held } = await r.turn({ ...config, question: 'What would you change?' });
+  assert.match(held.answer, /^No suggested change can be applied\.\nC1: Not included.*valid prerequisites.*\nC2: Not included.*Requires C1/);
+  assert.match(held.advice, /open Review My Model/);
+  assert.equal(held.proposalId, undefined);
 });
 
 test('ordinary advice retains independent C5 while withholding C4 and its prerequisite', async () => {
@@ -610,7 +655,7 @@ test('ordinary advice retains independent C5 while withholding C4 and its prereq
     { requires: [], operations: [description] }, { requires: [3], operations: [rename] }, { requires: [], operations: [add] },
   ] })));
   const advice = await r.turn({ ...config, question: 'What improvements do you recommend?' });
-  assert.match(advice.out.answer, /C4: Requires C3.*\nC5: Add nullable recorded_on DATE to Table_t2/);
+  assert.match(advice.out.answer, /C4: Not included\. Requires C3.*\nC5: Add nullable recorded_on DATE to Table_t2/);
   assert.doesNotMatch(advice.out.answer, /Original definition|Proposed definition/);
   const apply = async n => {
     r.replies.push(answer(JSON.stringify({ operations: [{ apply: [`C${n}`] }] })));

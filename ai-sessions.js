@@ -265,8 +265,13 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
             if (flight.signal.aborted) return { error: 'Cancelled.' };
             if (editorState && before !== await editorState()) return { error: 'The model changed. Send it again.' };
             if (flight.signal.aborted) return { error: 'Cancelled.' };
-            reply.answer = result?.answer ?? 'The recommendations could not be read. Your model has not changed. Ask again.';
-            recommendations = { context: turn.context, plan: result?.plan ?? [] };
+            const plan = result?.plan ?? [];
+            const labels = plan.flatMap(({ operations }, i) => operations ? [`C${i + 1}`] : []);
+            reply.answer = !result ? 'Improvement suggestions are unavailable. DataLabs could not read this reply.'
+              : labels.length ? result.answer : `No suggested change can be applied.\n${result.answer}`;
+            reply.advice = 'Your model has not changed. ' + (labels.length ? `To open Review, type “apply ${labels.join(', ')}”.`
+              : 'For checks that do not use the assistant, open Review My Model.');
+            recommendations = { context: turn.context, plan };
           }
           s.unacknowledged = { previewId, before, answerText: reply.answer, question: turn.question, provider: turn.provider, sentIds: turn.sentIds, recommendations };
         }

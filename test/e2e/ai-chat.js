@@ -609,14 +609,15 @@ module.exports = test => {
       const prose = ['Update the referencing foreign keys before changing the primary key.',
         'Store the settings in a JSONB column, for example {"theme": "dark"}. No change to keys is needed.',
         'A line-items column could hold [{"sku": "A1", "qty": 2}], but a child table is better.'];
-      const unreadable = 'The recommendations could not be read. Your model has not changed. Ask again.';
+      const unreadable = 'Improvement suggestions are unavailable. DataLabs could not read this reply.';
       const undoBeforeAsk = await page.evaluate(() => hi);
       for (const [reply, expected] of [...prose.map(text => [text, text]), [rename, unreadable], [`Here is the change:\n${rename}`, unreadable]]) {
         const count = fake.count;
         await dlg.getByLabel('Question').fill(advice); fake.script(answer(reply)); await press('Send');
         const latest = dlg.locator('.ai-answer').last();
         await latest.getByText(expected, { exact: true }).waitFor();
-        assert.deepStrictEqual(await latest.locator('p').allTextContents(), [expected]);
+        assert.deepStrictEqual(await latest.locator('p').allTextContents(), expected !== unreadable ? [expected]
+          : [expected, 'Your model has not changed. For checks that do not use the assistant, open Review My Model.']);
         assert.ok(!(await dlg.textContent()).includes(rename), 'Ask never shows the raw proposal');
         assert.strictEqual((await preview()).request.mode, 'ask');
         assert.strictEqual(await review.isVisible(), false);
