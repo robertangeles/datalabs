@@ -2,11 +2,13 @@
 
 ## App-owned offline operation
 
-`build/qa-openai-owner.js` accepts `{stage, appDigest, issuerKey}` as its first message on inherited Node IPC only. Start it from a trusted bootstrap, with the independently pinned digest of an immutable, reviewed staging tree and the synthetic issuer’s Ed25519 SPKI public key. Do not take either pin from QA messages. The owner measures the tree, refuses symlinks and digest drift, and forks the staged worker with no inherited host environment, no shared socket, and Node permissions restricted to reading the staged tree.
+`build/qa-openai-owner.js` accepts `{stage, appDigest, issuerKey}` as its first message on inherited Node IPC only. Start it from a trusted bootstrap, with the independently pinned digest of an immutable, reviewed staging tree and the synthetic issuer’s Ed25519 SPKI public key. Do not take either pin from QA messages. The owner measures the tree, refuses symlinks and digest drift, and forks the staged worker with no inherited host environment or host broker socket. Node file permissions restrict it to reading the stage.
 
 The worker returns a fresh `{appDigest, instance}` challenge. The issuer signs the UTF-8 JSON `payload`; send `{payload, signature}` where `signature` is base64url Ed25519. Session claims include the challenge, `purpose: "session"`, `provider`, authenticated `subject` and `expiresAt` (Unix milliseconds, at most 120 seconds away). After `admit`, `preview` returns the exact bytes and preview ID. `execute` requires a separate proof with `purpose: "consent"`, the same subject and challenge, the exact `previewId`, `path` and `body`, and its own bounded `expiresAt`. `revoke` and parent disconnect invalidate access; successful execution consumes the preview before awaiting work.
 
-`node --test test/qa-openai-offline.pretest.js` exercises the product owner and staged worker with a separate synthetic issuer. The worker performs a no-send simulation through DataLabs request admission; it cannot select the hosted transport, access a credential store, or activate the desktop. This is not acceptance of the installed package, a real QA issuer, or an OS isolation boundary. Those remain separate deployment gates.
+`node --test test/qa-openai-offline.pretest.js` exercises the product owner, staged worker and DataLabs HTTPS transport with a separate synthetic issuer. On Linux, the trusted offline bootstrap places `openai.sock` beside the stage inside the same private lab directory and measures the fixture CA at `openai-relay.pem` inside the stage. Only that socket and CA can be used; the transport verifies TLS for `api.openai.com` and cannot fall back to DNS or direct HTTPS. The test gateway forwards only to a mock on loopback. The worker uses a fixed non-credential fixture value; no saved key, keyring or desktop is used. Without the relay the operation fails closed.
+
+Installed acceptance, an independently authenticated production issuer, an authorized app-only saved binding and enforced OS egress isolation are separate deployment gates. This worker does not enable them.
 
 ## Existing isolated slot and relay
 

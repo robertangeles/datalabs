@@ -1,20 +1,24 @@
 'use strict';
 const { createAiAdmission } = require('../ai-admission');
 const { createQaAdmission, createQaProofVerifier } = require('../ai-qa-admission');
+const { existsSync, readFileSync } = require('node:fs');
+const { sendOfflineOpenAi } = require('../ai-transport');
 const provider = 'openai', model = 'gpt-4.1-mini', path = '/v1/chat/completions';
 const refused = { error: 'QA access refused' };
 
 function start({ appDigest, issuerKey }) {
+  const ca = process.platform === 'linux' && existsSync('openai-relay.pem') ? readFileSync('openai-relay.pem') : undefined;
   const verify = createQaProofVerifier(issuerKey);
   const admission = createQaAdmission({ appDigest, verify: proof => {
     const claims = verify(proof);
     return claims?.purpose === 'session' ? claims : null;
   } });
   let session, subject, pending;
-  const send = createAiAdmission({ app: 'offline-qa', binding: async () => ({ value: 'offline-only-no-provider-key' }), audit: { append: async () => ({ ok: true }) },
-    send: async () => {
+  const send = createAiAdmission({ app: 'offline-qa',
+    binding: async () => ({ provider, host: 'api.openai.com', value: 'offline-only-no-provider-key' }), audit: { append: async () => ({ ok: true }) },
+    send: async (_provider, request, binding, signal) => {
       session.assertActive(provider);
-      return { status: 200, bodyText: '{"choices":[{"message":{"content":"Offline simulation; nothing sent."}}]}' };
+      return sendOfflineOpenAi(request, binding, signal, ca);
     } });
   process.on('message', async message => {
     const respond = reply => { if (process.connected) process.send(reply); };
@@ -44,7 +48,8 @@ function start({ appDigest, issuerKey }) {
           claims.expiresAt - Date.now() > 120_000) return respond(refused);
       const { previewId } = pending;
       pending = undefined;
-      return respond(await send.send('qa', previewId, session.signal, undefined, () => claims.expiresAt > Date.now()));
+      const signal = AbortSignal.any([session.signal, AbortSignal.timeout(Math.max(0, claims.expiresAt - Date.now()))]);
+      return respond(await send.send('qa', previewId, signal, undefined, () => claims.expiresAt > Date.now()));
     } catch { respond(refused); }
   });
   process.send({ challenge: admission.challenge });
