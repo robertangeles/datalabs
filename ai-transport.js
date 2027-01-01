@@ -80,6 +80,7 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
   // Main supplies the hosted credential binding OR current user options and its listener ports.
   // Never populate localConfig from a model, imported text or send IPC arguments.
   const local = targetId === 'local', protocol = local ? 'HTTP' : 'HTTPS';
+  const qaOpenRouter = binding != null && Object.hasOwn(binding, 'qaOpenRouter');
   const refused = () => failure('refused', `${protocol} request refused`);
   const failed = () => failure('server', `${protocol} request failed`);
   const timedOut = () => failure('timeout', `${protocol} request timed out. Preview and send again.`);
@@ -90,6 +91,7 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
     if (!target?.enabled || (signal != null && !(signal instanceof AbortSignal))
       || process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0' || !(discovery ? CATALOG[targetId] === path && body === '' : path === target.path)
       || typeof body !== 'string') return refused();
+    if (qaOpenRouter && (binding.qaOpenRouter !== true || targetId !== 'openrouter' || discovery || Object.hasOwn(binding, 'qaPin'))) return refused();
     let auth;
     if (local) {
       const { host: literal, port: selectedPort, listenerPorts } = localConfig || {};
@@ -146,6 +148,7 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
         const status = response.statusCode;
         response.on('error', () => finish(failed()));
         response.on('aborted', () => finish(failed()));
+        if (qaOpenRouter && status !== 200) return finish({ status });
         if (status >= 300 && status < 400) return finish(failure('redirect', `HTTP ${status} redirect refused`));
         if (local && !discovery && status === 200 && wireRequest.partial &&
           /^text\/event-stream(?:\s*;[^\r\n]*)?$/i.test(response.headers['content-type'] || '')) {
@@ -176,6 +179,11 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
       if (local) {
         // A fresh direct connection. Node bypasses lookup for IP literals; fail closed if it ever asks.
         return start({ agent: false, lookup: (_host, _options, cb) => cb(new Error('Loopback DNS disabled')) });
+      }
+      if (qaOpenRouter) {
+        // An absent isolated egress socket never becomes a connection to public DNS or an ordinary route.
+        agent = new https.Agent({ keepAlive: false, maxCachedSessions: 0 });
+        return start({ servername: host, agent, socketPath: '/run/out/openrouter.sock', rejectUnauthorized: true, minVersion: 'TLSv1.2' });
       }
       const addresses = Object.hasOwn(binding, 'qaPin')
         ? Promise.resolve([{ address: binding.qaPin, family: net.isIP(binding.qaPin) }])

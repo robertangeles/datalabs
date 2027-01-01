@@ -4,6 +4,7 @@
 // ai-transport send (fixed host and path, public DNS pinning, TLS, no redirects, size and time bounds).
 // One request per connection. A send may emit a write receipt before the final JSON reply. Never log keys.
 const net = require('node:net');
+const { performance } = require('node:perf_hooks');
 const { execFile } = require('node:child_process');
 const { send, hostedModels, brokerCall } = require('./ai-transport.js');
 const { TARGETS } = require('./ai-providers.js');
@@ -14,6 +15,8 @@ const SECRET_TOOL = '/usr/bin/secret-tool', MAX_REQUEST = 2 * 1024 * 1024, TOOL_
 const FIELDS = { available: [], get: ['provider'], set: ['provider', 'key'], clear: ['provider'], send: ['provider', 'key', 'path', 'body'], catalog: ['provider', 'key'] };
 const FAIL = { error: 'failed' };
 const REFUSED = { result: { error: { class: 'refused', msg: 'HTTPS request refused' } } };
+const QA_OPENROUTER_MODEL = 'deepseek/deepseek-v4.1-flash-1214';
+const QA_CONSENT_MS = 30_000;
 
 // secret-tool, fixed binary, argument list only; the key travels on stdin and never in argv.
 const runTool = (args, input, signal) => new Promise(resolve => {
@@ -24,12 +27,12 @@ const runTool = (args, input, signal) => new Promise(resolve => {
 });
 
 // A request is exactly { op, ...FIELDS[op] } with the right types, or nothing happens.
-function parse(line, openRouter, qaHost) {
+function parse(line, openRouter, scope) {
   let q;
   try { q = JSON.parse(line); } catch { return null; }
   if (!q || Object.getPrototypeOf(q) !== Object.prototype || typeof q.op !== 'string' || !Object.hasOwn(FIELDS, q.op)) return null;
-  if (qaHost) {
-    if (q.scope !== 'qa-openai') return null;
+  if (scope) {
+    if (q.scope !== scope) return null;
     delete q.scope;
   }
   const keys = Object.keys(q);
@@ -39,9 +42,10 @@ function parse(line, openRouter, qaHost) {
   return q;
 }
 
-function validCompletion(body) {
+function validCompletion(body, exactModel) {
   const { checkRequestBody, OPENAI_PROPOSAL_FORMAT } = require('./ai-payload');
   const { model, stream, messages, response_format } = JSON.parse(checkRequestBody(body, new Set()).payload);
+  if (exactModel && (model !== exactModel || response_format !== undefined)) return false;
   if (!require('./ai-providers').selectableModel(model) || stream !== false || !Array.isArray(messages) ||
       messages.length < 2 || messages.length % 2 || !messages.every(({ role, content }, i) =>
         role === (i === 0 ? 'system' : i % 2 ? 'user' : 'assistant') && typeof content === 'string' && content.length)) return false;
@@ -64,8 +68,19 @@ function safeJson(text, value, suffix) {
   } catch { return false; }
 }
 
-function createBroker({ run = runTool, send: sendRequest = send, catalog = hostedModels, readMs = 10_000, maxConnections = 4, openRouter = false, qaPin, qaSocket, approve } = {}) {
-  const qa = qaPin !== undefined || qaSocket !== undefined;
+function createBroker({ run = runTool, send: sendRequest = send, catalog = hostedModels, readMs = 10_000, maxConnections = 4, openRouter = false,
+  qaPin, qaSocket, approve, qaOpenRouter, qaOpenRouterSocket } = {}) {
+  // Constructor-only bindings; the CLI never selects this route or supplies a downstream.
+  const routerQA = qaOpenRouter !== undefined || qaOpenRouterSocket !== undefined;
+  if (routerQA && (qaPin !== undefined || qaSocket !== undefined || (qaOpenRouter !== undefined && qaOpenRouterSocket !== undefined))) {
+    throw Error('Conflicting isolated broker bindings');
+  }
+  const qa = routerQA || qaPin !== undefined || qaSocket !== undefined;
+  const qaProvider = routerQA ? 'openrouter' : 'openai', scope = `qa-${qaProvider}`;
+  const relay = routerQA ? qaOpenRouterSocket : qaSocket;
+  const { lookup: routerLookup, approve: routerApprove } = qaOpenRouter ?? {};
+  const routerBound = qaOpenRouter && Object.keys(qaOpenRouter).length === 2 &&
+    ['lookup', 'approve'].every(k => Object.hasOwn(qaOpenRouter, k) && typeof qaOpenRouter[k] === 'function');
   const crypto = require('node:crypto');
   const session = crypto.randomBytes(32);
   // Ordinary app clients get only a broker-session, provider-bound fingerprint, never the key.
@@ -111,8 +126,35 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
   // Only an opaque, per-process handle crosses into QA. Recheck the slot on each use.
   async function isolated(q, signal, onSent) {
     if (!['available', 'get', 'catalog', 'send'].includes(q.op) ||
-        (q.op === 'send' && (q.path !== TARGETS.openai.path || !q.body))) return { error: 'invalid' };
-    if (qaSocket !== undefined) return brokerCall({ ...q, scope: 'qa-openai' }, signal, qaSocket, onSent);
+        (q.provider !== undefined && q.provider !== qaProvider) ||
+        (q.op === 'send' && (q.path !== TARGETS[qaProvider].path || !q.body))) return { error: 'invalid' };
+    if (relay !== undefined) return brokerCall({ ...q, scope }, signal, relay, onSent);
+    if (routerQA) {
+      if (!routerBound || signal.aborted) return FAIL;
+      const value = await routerLookup(signal), handle = fingerprint(qaProvider, value);
+      if (q.op === 'available') return { available: handle !== undefined };
+      if (q.op === 'get') return handle === undefined ? FAIL : { value: handle };
+      if (!handle || q.key !== handle || signal.aborted || (q.op === 'send' && !validCompletion(q.body, QA_OPENROUTER_MODEL))) return FAIL;
+      // Approve the final wire as well as the app preview. A permit belongs to this invocation only.
+      const body = q.op === 'send' ? `${q.body.slice(0, -1)},"provider":{"only":["deepseek"],"allow_fallbacks":false}}` : undefined;
+      if (body !== undefined && !safeJson(body, value)) return FAIL;
+      const request = Object.freeze({ op: q.op, provider: qaProvider, model: QA_OPENROUTER_MODEL,
+        path: q.path, body, preview: q.body, slot: handle });
+      const permit = Symbol(), expires = performance.now() + QA_CONSENT_MS;
+      if (await routerApprove(request, permit, signal) !== permit || signal.aborted ||
+          await routerLookup(signal) !== value || signal.aborted) return FAIL;
+      if (performance.now() >= expires) return FAIL;
+      if (q.op === 'catalog') return { result: { models: [{ id: QA_OPENROUTER_MODEL, name: QA_OPENROUTER_MODEL }] } };
+      const result = await send(qaProvider, { path: q.path, body, onSent },
+        { provider: qaProvider, host: TARGETS[qaProvider].host, value, qaOpenRouter: true }, signal);
+      if (result.status !== 200) return Number.isInteger(result.status) ? { result: { status: result.status } } : FAIL;
+      if (typeof result.bodyText !== 'string' || !safeJson(result.bodyText, value)) return FAIL;
+      const reply = JSON.parse(result.bodyText);
+      // OpenRouter can report generation errors with HTTP 200; withhold details and partial output.
+      if (reply?.provider !== 'DeepSeek' || reply.error != null ||
+          (Array.isArray(reply.choices) && reply.choices.some(choice => choice?.error != null || choice?.finish_reason === 'error'))) return FAIL;
+      return { result };
+    }
     const value = await lookup('openai', signal);
     if (q.op === 'available') return { available: value !== undefined };
     if (value === null && q.op === 'get') return { value: null };
@@ -152,7 +194,8 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
       const end = chunk.indexOf(10);
       if (end < 0) return;
       started = true; clearTimeout(timer);
-      const q = end === chunk.length - 1 && parse(Buffer.concat(chunks, size - 1).toString('utf8'), !qa && openRouter, qaPin !== undefined);
+      const q = end === chunk.length - 1 && parse(Buffer.concat(chunks, size - 1).toString('utf8'), routerQA || (!qa && openRouter),
+        qaPin !== undefined || qaOpenRouter !== undefined ? scope : undefined);
       chunks.length = 0;
       if (!q) return socket.end(`${JSON.stringify({ error: 'invalid' })}\n`);
       timer = setTimeout(() => socket.destroy(), q.op === 'send' ? 130_000 : 15_000);
