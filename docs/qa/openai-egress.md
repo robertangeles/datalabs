@@ -1,5 +1,15 @@
 # OpenAI-only QA launch (Linux)
 
+## App-owned offline operation
+
+`build/qa-openai-owner.js` accepts `{stage, appDigest, issuerKey}` as its first message on inherited Node IPC only. Start it from a trusted bootstrap, with the independently pinned digest of an immutable, reviewed staging tree and the synthetic issuer’s Ed25519 SPKI public key. Do not take either pin from QA messages. The owner measures the tree, refuses symlinks and digest drift, and forks the staged worker with no inherited host environment, no shared socket, and Node permissions restricted to reading the staged tree.
+
+The worker returns a fresh `{appDigest, instance}` challenge. The issuer signs the UTF-8 JSON `payload`; send `{payload, signature}` where `signature` is base64url Ed25519. Session claims include the challenge, `purpose: "session"`, `provider`, authenticated `subject` and `expiresAt` (Unix milliseconds, at most 120 seconds away). After `admit`, `preview` returns the exact bytes and preview ID. `execute` requires a separate proof with `purpose: "consent"`, the same subject and challenge, the exact `previewId`, `path` and `body`, and its own bounded `expiresAt`. `revoke` and parent disconnect invalidate access; successful execution consumes the preview before awaiting work.
+
+`node --test test/qa-openai-offline.pretest.js` exercises the product owner and staged worker with a separate synthetic issuer. The worker performs a no-send simulation through DataLabs request admission; it cannot select the hosted transport, access a credential store, or activate the desktop. This is not acceptance of the installed package, a real QA issuer, or an OS isolation boundary. Those remain separate deployment gates.
+
+## Existing isolated slot and relay
+
 Offline only. This does not authorize hosted traffic, real bindings, installation or activation. Use a fresh disconnected lab per run: single-ID user namespace, private network namespace with no default routes, mock TLS peer on a private link, disposable app session and synthetic slot. Never run on the desktop or grant host capabilities. If the lab cannot install its own nft rules, stop.
 
 The trusted app calls `launch(stage, sourceSha, reviewManifestSha, reviewedIp, lookup)` from `build/qa-openai-owner.js`. Include the launcher, owner, slot, gateway and broker modules in review. Supply only an already authorized read-only app lookup for the saved OpenAI item (`lookup app archos-datalabs-single-install provider openai`, returning `{code, stdout}`). There is no keyring fallback, bus forwarding or standalone shell entry with ambient authority. No real slot is wired up here.
