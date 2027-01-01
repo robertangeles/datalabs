@@ -5,18 +5,19 @@ const provider = 'openrouter', path = require('../ai-providers').TARGETS.openrou
 const refused = { error: 'QA access refused' };
 
 // Trusted app only: independently pinned issuer and immutable stage, never request parameters.
-function launch({ stage, appDigest, issuerKey }) {
+function launch({ stage, appDigest, issuerKey }, composer = false) {
   createQaProofVerifier(issuerKey);
   const root = require('node:fs').realpathSync(stage);
   if (require('./qa-openai-owner').measureOfflineApp(root) !== appDigest) throw Error('QA stage refused');
   const child = require('node:child_process').fork(require('node:path').join(root, 'ai-install-broker.js'), [], {
-    cwd: root, env: {}, execArgv: ['--permission', `--allow-fs-read=${root}`], stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    cwd: root, env: {}, execPath: composer ? composer.execPath : process.execPath,
+    execArgv: ['--permission', `--allow-fs-read=${root}`], stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
   });
-  child.send({ appDigest, issuerKey });
+  child.send({ appDigest, issuerKey, composer: !!composer });
   return child;
 }
 
-function start({ appDigest, issuerKey }, createBroker) {
+function start({ appDigest, issuerKey, composer }, createBroker) {
   const verify = createQaProofVerifier(issuerKey);
   const admission = createQaAdmission({ appDigest, verify: proof => {
     const claims = verify(proof);
@@ -42,6 +43,7 @@ function start({ appDigest, issuerKey }, createBroker) {
     if (op === 'admit') {
       session = await admission.open(provider, proof);
       subject = verify(proof).subject;
+      if (composer) return broker.isolated({ op: 'get', provider }, session.signal);
       return { ok: true };
     }
     session.assertActive(provider);
@@ -64,7 +66,8 @@ function start({ appDigest, issuerKey }, createBroker) {
     const exact = pending;
     pending = undefined;
     approval = claims;
-    return broker.isolated({ op: 'send', provider, path, body: exact.preview, key: exact.slot }, session.signal);
+    const sent = composer ? () => { if (process.connected) process.send({ sent: true }); } : undefined;
+    return broker.isolated({ op: 'send', provider, path, body: exact.preview, key: exact.slot }, session.signal, sent);
   }
   process.on('message', message => handle(message).catch(() => refused).then(reply => { if (process.connected) process.send(reply); }));
   process.send({ challenge: admission.challenge });
@@ -84,4 +87,14 @@ if (require.main === module) {
     process.on('message', request => { if (child.connected) child.send(request); });
   });
 }
-module.exports = { launch, start };
+// Private offline worker tree only. The trusted launcher separately pins the result before use.
+function stageOpenRouter(stage) {
+  const fs = require('node:fs'), paths = require('node:path');
+  const { OFFLINE_FILES, measureOfflineApp } = require('./qa-openai-owner');
+  fs.mkdirSync(stage, { mode: 0o700 });
+  fs.mkdirSync(paths.join(stage, 'build'));
+  for (const file of [...OFFLINE_FILES, 'ai-install-broker.js', 'ai-openrouter-send.js', 'build/qa-openrouter.js'])
+    fs.copyFileSync(paths.join(__dirname, '..', file), paths.join(stage, file));
+  return { stage, appDigest: measureOfflineApp(stage) };
+}
+module.exports = { launch, start, stageOpenRouter };

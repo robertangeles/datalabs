@@ -6,23 +6,31 @@ const model = 'gpt-4.1-mini', provider = 'openai', path = '/v1/chat/completions'
 const refusal = { error: { class: 'cancelled', msg: 'QA access refused. Nothing was sent.' } };
 let startup, sealed = false;
 // Private main startup only; not reachable from renderer, CLI, env or keyring.
-function bindStartup({ stage, appDigest, issuerKey, execPath, subject, issue, lookup }) {
-  if (sealed || startup || typeof subject !== 'string' || !subject || typeof issue !== 'function' || typeof lookup !== 'function') throw Error('OpenAI startup refused');
-  startup = Object.freeze({ stage, appDigest, issuerKey, execPath, subject, verify: createQaProofVerifier(issuerKey), issue, lookup });
+function bindStartup({ provider: target = provider, stage, appDigest, issuerKey, execPath, subject, issue, lookup, proof }) {
+  if (sealed || startup || typeof subject !== 'string' || !subject ||
+      !(target === provider ? typeof issue === 'function' && typeof lookup === 'function' : target === 'openrouter' && typeof proof === 'function')) throw Error('Protected preview startup refused');
+  startup = Object.freeze({ target, stage, appDigest, issuerKey, execPath, subject, verify: createQaProofVerifier(issuerKey), issue, lookup, proof });
 }
 function takeStartup() {
   sealed = true;
   if (!startup) return;
-  const { subject, verify, issue, lookup, ...owner } = startup;
+  const { target, subject, verify, issue, lookup, proof, ...owner } = startup;
   startup = undefined;
+  if (target === 'openrouter') {
+    const ready = Promise.resolve().then(() => require('../ai-openrouter-send').createOpenRouterSend({
+      ...owner, subject, proof: async (fields, signal) => { const signed = await proof(fields, signal); return verify(signed)?.subject === subject ? signed : null; },
+    })).catch(() => null);
+    return { provider: target, model: ready.then(adapter => adapter?.model), binding: async () => (await ready)?.value,
+      async send(...args) { return (await ready)?.send(...args) ?? refusal; }, close: async () => (await ready)?.close() };
+  }
   return {
-    model,
+    provider, model,
     // Only the opaque existing binding comes into the composer; never a provider key.
     async binding() {
       const value = await lookup('ai:openai');
       return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value) ? value : null;
     },
-    async send(request, signal) {
+    async send(_target, request, _binding, signal) {
       if (request.path !== path || signal?.aborted) return refusal;
       let child;
       const stop = new AbortController();

@@ -78,6 +78,7 @@
       "ai-admission.js",
       "ai-qa-admission.js",
       "ai-install-broker.js",
+      "ai-openrouter-send.js",
       "build/openai-composer.js",
       "build/qa-openai-owner.js",
       "build/qa-openai-offline.js",
