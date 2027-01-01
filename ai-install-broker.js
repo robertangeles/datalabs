@@ -76,6 +76,28 @@ function deepSeekReply(bodyText, value) {
     !(Array.isArray(reply.choices) && reply.choices.some(choice => choice?.error != null || choice?.finish_reason === 'error'));
 }
 
+function openRouter404(bodyText) {
+  let error;
+  if (typeof bodyText === 'string' && Buffer.byteLength(bodyText) <= 2048) {
+    try { error = JSON.parse(bodyText)?.error; } catch { /* Unknown response shape. */ }
+  }
+  // OpenRouter has no stable routing subtype for 404. Match whole known messages; never relay the input.
+  let message = 'OpenRouter returned an error without a recognised reason. Ask your OpenRouter administrator to check the failed request.';
+  if (error?.code === 404) {
+    switch (error.message) {
+      case 'No endpoints available matching your guardrail restrictions and data policy. Configure: https://openrouter.ai/settings/privacy':
+      case 'No endpoints found matching your data policy (Zero data retention). Configure: https://openrouter.ai/settings/privacy':
+        message = 'OpenRouter found no route that meets the current access and privacy rules. Ask your OpenRouter administrator to check which routes are allowed.';
+        break;
+      case `No endpoints found for ${DEEPSEEK_MODEL}`:
+      case `No endpoints found for ${DEEPSEEK_MODEL}.`:
+        message = 'OpenRouter found no available endpoint for this request. Check whether this model is currently available through DeepSeek.';
+        break;
+    }
+  }
+  return JSON.stringify({ error: { message } });
+}
+
 function createBroker({ run = runTool, send: sendRequest = send, catalog = hostedModels, readMs = 10_000, maxConnections = 4, openRouter = false,
   qaPin, qaSocket, approve, qaOpenRouter, qaOpenRouterSocket, offlineRouter = false } = {}) {
   // Constructor-only bindings; the CLI never selects this route or supplies a downstream.
@@ -131,7 +153,7 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
       const { status, bodyText } = result;
       const httpFailure = Number.isInteger(status) && status >= 400 && status <= 599;
       if (locked && status !== undefined) {
-        if (httpFailure) return { result: { status, bodyText: '' } };
+        if (httpFailure) return { result: { status, bodyText: status === 404 ? openRouter404(bodyText) : '' } };
         return status === 200 && deepSeekReply(bodyText, value) ? { result } : FAIL;
       }
       if ((bodyText === undefined || safeJson(bodyText, value, httpFailure ? value.slice(-4) : undefined)) &&

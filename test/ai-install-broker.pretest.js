@@ -488,6 +488,47 @@ test('ordinary OpenRouter broker refuses missing or changed DeepSeek routing wit
   assert.equal(writes, 0);
 });
 
+test('locked OpenRouter 404s expose only fixed diagnostics without resending', async t => {
+  const { WIRES, TARGETS } = require('../ai-providers');
+  const { DEEPSEEK_MODEL, DEEPSEEK_ROUTING } = require('../ai-payload');
+  const bare = WIRES.openrouter.request('synthetic model prompt', [], DEEPSEEK_MODEL, 'ask').body;
+  const body = `${bare.slice(0, -1)},"provider":${JSON.stringify(DEEPSEEK_ROUTING)}}`;
+  const { path } = TARGETS.openrouter;
+  const sent = [], logged = [];
+  for (const method of ['log', 'warn', 'error']) t.mock.method(console, method, (...args) => logged.push(args));
+  let status = 404, bodyText;
+  const r = await rig(t, { openRouter: true, send: async (provider, wire) => {
+    sent.push([provider, wire.path, wire.body]);
+    return { status, bodyText, id: 'private-request-id' };
+  } });
+  r.store.set('openrouter', KEY);
+  const key = await T.profileKeys(r.file).getSecret('ai:openrouter');
+  const submit = () => r.call({ op: 'send', provider: 'openrouter', path, key, body });
+  const policy = 'No endpoints available matching your guardrail restrictions and data policy. Configure: https://openrouter.ai/settings/privacy';
+  const retention = 'No endpoints found matching your data policy (Zero data retention). Configure: https://openrouter.ai/settings/privacy';
+  const unavailable = `No endpoints found for ${DEEPSEEK_MODEL}`;
+  const envelope = (message, code = 404) => JSON.stringify({ error: { code, message, metadata: { raw: `${KEY}: synthetic model prompt`, id: 'private-request-id' } } });
+  const policyCopy = 'OpenRouter found no route that meets the current access and privacy rules. Ask your OpenRouter administrator to check which routes are allowed.';
+  const unavailableCopy = 'OpenRouter found no available endpoint for this request. Check whether this model is currently available through DeepSeek.';
+  const unknownCopy = 'OpenRouter returned an error without a recognised reason. Ask your OpenRouter administrator to check the failed request.';
+  for (const [raw, expected] of [[envelope(policy), policyCopy], [envelope(retention), policyCopy],
+    [envelope(unavailable), unavailableCopy], [envelope(`${unavailable}.`), unavailableCopy],
+    [envelope(`${policy} ${KEY}`), unknownCopy], [envelope('not found'), unknownCopy],
+    [envelope(unavailable, '404'), unknownCopy], [policy, unknownCopy], [undefined, unknownCopy],
+    [`${envelope(policy)}${' '.repeat(2048)}`, unknownCopy]]) {
+    bodyText = raw;
+    const writes = sent.length;
+    const { result } = await submit();
+    assert.deepEqual(result, { status: 404, bodyText: JSON.stringify({ error: { message: expected } }) });
+    assert.equal(WIRES.openrouter.parse(result.status, result.bodyText, key, 'ask').error.msg, `HTTP 404: ${expected}`);
+    assert.deepEqual(sent.slice(writes), [['openrouter', path, body]]);
+  }
+  status = 429; bodyText = envelope(policy);
+  assert.deepEqual(await submit(), { result: { status, bodyText: '' } });
+  assert.deepEqual(logged, []);
+  assert.ok(r.calls.every(([args]) => args[0] === 'lookup' && args.at(-1) === 'openrouter'));
+});
+
 test('only fixed DeepSeek routing metadata is exempt from excluded-name checks', () => {
   const { checkRequestBody } = require('../ai-payload');
   const body = JSON.stringify({ model: 'deepseek/deepseek-v4.1-flash-1214', provider: { only: ['deepseek'], allow_fallbacks: false } });
