@@ -442,6 +442,9 @@ const OPENAI_PROPOSE = `Propose model changes for review. Reply with only a JSON
 const PROPOSAL_FORMAT = Object.freeze({ type: 'json_schema', json_schema: Object.freeze({ name: 'model_proposal',
   schema: Object.freeze({ type: 'array', items: Object.freeze({ type: 'object', additionalProperties: true }) }) }) });
 const FIXED_PROPOSAL_FORMATS = [PROPOSAL_FORMAT, OPENAI_PROPOSAL_FORMAT].map(format => JSON.stringify(format));
+const DEEPSEEK_MODEL = 'deepseek/deepseek-v4.1-flash-1214';
+const DEEPSEEK_ROUTING = Object.freeze({ only: Object.freeze(['deepseek']), allow_fallbacks: false });
+const FIXED_DEEPSEEK_ROUTING = JSON.stringify(DEEPSEEK_ROUTING);
 // Only the user's words and the target database choose guides. Catalog text and replies never do.
 function topicsOf(question, target) {
   const topics = new Set(Object.keys(TOPICS).filter(key => TOPICS[key].test(question) || (REVIEWED.has(key) && REVIEW.test(question))));
@@ -490,6 +493,7 @@ function bodyMentions(data, matches) {
     if (Array.isArray(value)) return value.some(v => walk(v, key, value));
     return Object.entries(value).some(([k, v]) => {
       if (value === data && k === 'response_format' && FIXED_PROPOSAL_FORMATS.includes(JSON.stringify(v))) return false;
+      if (value === data && k === 'provider' && data.model === DEEPSEEK_MODEL && JSON.stringify(v) === FIXED_DEEPSEEK_ROUTING) return false;
       return (!BODY_KEYS.has(k) && mentions(k, matches)) || walk(v, k, value);
     });
   }
@@ -625,4 +629,5 @@ function build(M, scope = null, switches = {}) {
   return { ...ready, emptyCatalog, aliasMap, sentText, disclosures, unknown: unknown.map(n => escapedName(String(n))), unclassified, overridden, descriptions, withheldNames, deniedNames, sentIds, counts, mentionsExcluded };
 }
 
-module.exports = { INSTRUCTIONS, GUIDES, PROPOSAL_FORMAT, OPENAI_PROPOSE, OPENAI_SELECT, OPENAI_PROPOSAL_FORMAT, instructionFor, build, checkRequestBody, excludedRefs, REGISTER };
+module.exports = { INSTRUCTIONS, GUIDES, PROPOSAL_FORMAT, OPENAI_PROPOSE, OPENAI_SELECT, OPENAI_PROPOSAL_FORMAT,
+  DEEPSEEK_MODEL, DEEPSEEK_ROUTING, instructionFor, build, checkRequestBody, excludedRefs, REGISTER };

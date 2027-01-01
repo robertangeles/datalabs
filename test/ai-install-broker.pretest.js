@@ -1,5 +1,5 @@
 // run: node --test test/ai-install-broker.pretest.js: host broker and profile client over a private Unix socket in a temp dir.
-// Synthetic fixtures only: a fake secret-tool runner and a fake send. No keyring, DNS, provider or TCP.
+// Synthetic fixtures only: no real keyring, DNS, provider or TCP.
 const nodeTest = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), os = require('node:os'), path = require('node:path'), net = require('node:net');
 const { createBroker } = require('../ai-install-broker.js'), T = require('../ai-transport.js');
 const test = (name, fn) => nodeTest(name, { skip: process.platform !== 'linux' }, fn);
@@ -32,16 +32,35 @@ test('installed app handlers use both saved slots without receiving or returning
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-30T00:00:00Z') });
   const { TARGETS } = require('../ai-providers'), { createAiHandlers } = require('../ai-main');
   const marker = 'synthetic"saved-fixture', calls = [], requests = [], replies = [], receipts = [];
-  let response = 'ok';
+  const deepseek = 'deepseek/deepseek-v4.1-flash-1214';
+  let response = 'ok', upstream;
+  const { EventEmitter } = require('node:events');
+  t.mock.method(require('node:dns/promises'), 'lookup', async () => [{ address: '93.184.216.34', family: 4 }]);
+  t.mock.method(require('node:https'), 'request', ({ hostname, path, method }) => {
+    const req = new EventEmitter(), socket = new EventEmitter(), reply = new EventEmitter();
+    req.destroy = socket.destroy = reply.destroy = () => {};
+    socket.authorized = true;
+    req.end = body => {
+      calls.push({ host: hostname, path, method, body });
+      req.emit('finish');
+      const answer = JSON.stringify({ provider: upstream, choices: [{ message: { content: response } }] });
+      reply.statusCode = response === 'refused' ? 401 : 200;
+      reply.headers = { 'content-type': 'application/json' };
+      req.emit('response', reply);
+      const text = response === 'refused' ? JSON.stringify({ error: { message: marker } })
+        : response === 'echo' ? answer.replace('echo', marker.replace('"', '\\u0022')) : answer;
+      reply.emit('data', Buffer.from(text));
+      reply.emit('end');
+    };
+    queueMicrotask(() => { req.emit('socket', socket); socket.emit('secureConnect'); });
+    return req;
+  });
   const r = await rig(t, { openRouter: true,
-    catalog: async (id, { value }) => { assert.ok(value === marker); return { models: [{ id, name: id }] }; },
-    send: async (id, { path, body, onSent }, { host, value }) => {
+    catalog: async (id, { value }) => {
       assert.ok(value === marker);
-      calls.push({ id, host, path, body }); onSent();
-      const answer = JSON.stringify({ choices: [{ message: { content: response } }] });
-      return response === 'refused' ? { status: 401, bodyText: JSON.stringify({ error: { message: marker } }) }
-        : { status: 200, bodyText: response === 'echo' ? answer.replace('echo', marker.replace('"', '\\u0022')) : answer };
+      return { models: (id === 'openrouter' ? [id, deepseek] : [id]).map(id => ({ id, name: id })) };
     },
+    send: T.send,
   });
   const connect = net.createConnection, exists = fs.existsSync;
   t.mock.method(fs, 'existsSync', file => file === '/run/adl/host' ? true : exists(file));
@@ -53,9 +72,11 @@ test('installed app handlers use both saved slots without receiving or returning
     return socket;
   });
   let opts = { 'ai.terms': {} };
-  const model = { name: 'Fixture', e: [], r: [] }, docId = 'fixture';
+  const model = { name: 'Sales', target: 'postgres', e: [{ id: 'sales', n: 'Sales', x: 0, y: 0, a: [{ id: 'sid', n: 'sale_id', t: 'INT', pk: true }] }], r: [] }, docId = 'fixture';
+  const { syncFks, syncConcepts, syncPhysical } = require('../model');
+  syncFks(model); syncConcepts(model); syncPhysical(model);
   const editor = JSON.stringify([docId, 'logical', 0, JSON.stringify(model)]);
-  const app = new (require('node:events').EventEmitter)(); app.getVersion = () => '1.0.0';
+  const app = new EventEmitter(); app.getVersion = () => '1.0.0';
   const win = { isDestroyed: () => false, webContents: {
     mainFrame: { executeJavaScript: async script => script.includes('aiView') ? `${editor.slice(0, -1)},${JSON.stringify(model)}]` : editor },
     send: (...args) => receipts.push(args),
@@ -71,20 +92,64 @@ test('installed app handlers use both saved slots without receiving or returning
     const catalog = await h['ai:hostedModels'](provider);
     assert.ok(!Buffer.concat(replies).toString().includes(JSON.stringify(marker).slice(1, -1)), 'broker must not return the stored key');
     assert.deepEqual(status, { configured: true });
-    assert.deepEqual(catalog.models, [{ id: provider, name: provider }]);
-    const preview = question => h['ai:preview']({ docId, provider, modelName: provider, model, mode: 'ask', question, catalogId: catalog.catalogId, composerState: editor });
+    assert.deepEqual(catalog.models.map(m => m.id), provider === 'openrouter' ? [provider, deepseek] : [provider]);
+    const preview = (question, modelName = provider, mode = 'ask') => h['ai:preview']({ docId, provider, modelName, model, mode,
+      namespace: 'logical', question, catalogId: catalog.catalogId, composerState: editor });
     const submit = p => h['ai:send']({ docId, previewId: p.previewId, intent: 'direct' });
     const p = await preview('Describe the schema.'), count = calls.length;
-    assert.equal(p.direct, true);
+    assert.equal(p.direct, true, p.error);
     assert.deepEqual(await submit(p), { answer: 'ok' });
     assert.ok((await submit(p)).error);
-    assert.deepEqual(calls.slice(count), [{ id: provider, host: TARGETS[provider].host, path: TARGETS[provider].path, body: p.body }]);
+    assert.deepEqual(calls.slice(count), [{ method: 'POST', host: TARGETS[provider].host, path: TARGETS[provider].path, body: p.body }]);
     assert.deepEqual(receipts.at(-1), ['ai:sent', p.previewId]);
     response = 'refused';
     assert.match((await submit(await preview('What is a key?'))).error, /provider refused the API key/);
     response = 'echo';
     assert.ok((await submit(await preview('What is a table?'))).error);
     response = 'ok';
+    if (provider === 'openrouter') {
+      upstream = 'DeepSeek';
+      const sendSales = async (question, mode) => {
+        const before = calls.length, p = await preview(question, deepseek, mode);
+        assert.ok(p.previewId, p.error);
+        assert.equal(calls.length, before, 'preview must not send');
+        const reply = await submit(p);
+        assert.equal(calls.length, before + 1);
+        const { body, ...route } = calls.at(-1);
+        assert.deepEqual(route, { method: 'POST', host: 'openrouter.ai', path: '/api/v1/chat/completions' });
+        assert.deepEqual(Buffer.from(body), Buffer.from(p.body), 'the approved preview must equal HTTPS bytes');
+        assert.equal(p.bytes, Buffer.byteLength(body));
+        assert.deepEqual(JSON.parse(p.body).provider, { only: ['deepseek'], allow_fallbacks: false });
+        const row = fs.readFileSync(path.join(path.dirname(r.file), 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+          .find(row => row.event === 'send' && row.req === p.previewId);
+        assert.equal(row.bytes_out, p.bytes);
+        assert.equal(row.sha256_out, require('node:crypto').createHash('sha256').update(body).digest('hex'));
+        assert.ok((await submit(p)).error, 'preview cannot be replayed');
+        assert.equal(calls.length, before + 1);
+        return { p, reply };
+      };
+      const add = { op: 'addAttr', e: 'E1', ref: 'recorded', n: 'recorded_on', t: 'DATE', nn: false };
+      response = JSON.stringify({ recommendations: [{ operations: [add], requires: [] }] });
+      const advice = await sendSales('How can we improve this model?');
+      assert.match(advice.reply.answer, /C1: Add nullable recorded_on DATE to Sales/);
+      assert.deepEqual(await h['ai:acknowledge']({ docId, previewId: advice.p.previewId }), { ok: true });
+      response = '[{"apply":["C1"]}]';
+      const apply = () => sendSales('Update the model as per your recommendations.', 'propose');
+      for (upstream of ['Other', undefined, null, '', 'deepseek', 'DeepSeek ']) {
+        const { reply } = await apply();
+        assert.ok(reply.error);
+        assert.equal(reply.proposalId, undefined);
+      }
+      upstream = 'DeepSeek';
+      const applied = await apply();
+      assert.ok(applied.reply.proposalId, JSON.stringify(applied.reply));
+      response = 'ok';
+      for (upstream of ['Other', undefined]) {
+        const { reply } = await sendSales('Describe the Sales schema.');
+        assert.ok(reply.error);
+        assert.equal(reply.answer, undefined);
+      }
+    }
     const stale = await preview('Will a rotated key send?'), before = calls.length;
     r.store.set(provider, 'synthetic-rotated-fixture');
     assert.ok((await submit(stale)).error);
@@ -239,7 +304,8 @@ test('OpenRouter QA requires its own downstream, scope, binding and approval', a
   assert.notEqual(key, KEY);
   const submit = { op: 'send', provider: 'openrouter', path: target.path, body: exact, key };
   for (const denial of [{ key: KEY }, { provider: 'openai' }, { path: '/elsewhere' }, { body: exact.replace(model, 'fixture/other') },
-    { body: exact.replace('"stream":false', '"provider":{"allow_fallbacks":true},"stream":false') }, {}]) {
+    { body: body.replace('"allow_fallbacks":false', '"allow_fallbacks":true') },
+    { body: body.replace('["deepseek"]', '["deepseek","other"]') }, {}]) {
     assert.ok((await client.call({ ...submit, ...denial })).error);
   }
   assert.deepEqual(sent, []);
@@ -291,7 +357,13 @@ test('OpenRouter QA requires its own downstream, scope, binding and approval', a
   assert.deepEqual(results, failures.map(() => ({ error: { class: 'server', msg: 'HTTPS request failed' } })));
   bodyText = deepSeekReply;
   assert.deepEqual(await appSend('openrouter', wire, { value: key }), success.result);
-  assert.deepEqual(sent, Array(8 + failures.length).fill(outgoing));
+  approve = (request, permit) => {
+    assert.equal(request.preview, body);
+    assert.equal(request.body, body);
+    return permit;
+  };
+  assert.deepEqual(await appSend('openrouter', { ...wire, body }, { value: key }), success.result);
+  assert.deepEqual(sent, Array(9 + failures.length).fill(outgoing));
   const unapproved = await rig(t, { qaOpenRouter: { ...route, downstream: 'unknown' }, openRouter: true });
   assert.ok((await unapproved.call({ ...direct, scope: 'qa-openrouter' })).error);
   const gone = await rig(t, { qaOpenRouterSocket: `${host.file}-absent`, openRouter: true });
@@ -396,6 +468,33 @@ test('private broker: uses only the OpenRouter slot and exact completion route',
   assert.deepEqual(receipts, [path]);
   assert.equal(await keys.getSecret('ai:openai'), null);
   assert.ok((await r.call({ op: 'get', provider: 'meta' })).error);
+});
+
+test('ordinary OpenRouter broker refuses missing or changed DeepSeek routing without transport', async t => {
+  let writes = 0;
+  const r = await rig(t, { openRouter: true, send: async () => { writes++; return { status: 200, bodyText: '{"provider":"DeepSeek"}' }; } });
+  r.store.set('openrouter', KEY);
+  const key = await T.profileKeys(r.file).getSecret('ai:openrouter');
+  const model = 'deepseek/deepseek-v4.1-flash-1214';
+  const bare = require('../ai-providers').WIRES.openrouter.request('Fixture', [], model, 'ask').body;
+  const route = '"provider":{"only":["deepseek"],"allow_fallbacks":false}';
+  const locked = `${bare.slice(0, -1)},${route}}`;
+  for (const body of [bare, locked.replace('"allow_fallbacks":false', '"allow_fallbacks":true'),
+    locked.replace('["deepseek"]', '["deepseek","other"]'), locked.replace(model, 'fixture/other'),
+    `${locked.slice(0, -1)},${route}}`, `${locked.slice(0, -1)},"models":["fixture/other"]}`]) {
+    const reply = await r.call({ op: 'send', provider: 'openrouter', path: '/api/v1/chat/completions', key, body });
+    assert.equal(reply.result?.error?.class, 'refused');
+  }
+  assert.equal(writes, 0);
+});
+
+test('only fixed DeepSeek routing metadata is exempt from excluded-name checks', () => {
+  const { checkRequestBody } = require('../ai-payload');
+  const body = JSON.stringify({ model: 'deepseek/deepseek-v4.1-flash-1214', provider: { only: ['deepseek'], allow_fallbacks: false } });
+  const denied = new Set(['deepseek']);
+  assert.equal(checkRequestBody(body, denied).payload, body);
+  assert.throws(() => checkRequestBody(body.replace('false', 'true'), denied), { code: 'EXCLUDED_NAME' });
+  assert.throws(() => checkRequestBody(body.replace(/}$/, ',"messages":[{"role":"user","content":"deepseek"}]}'), denied), { code: 'EXCLUDED_NAME' });
 });
 
 for (const [provider, path] of [['openai', '/v1/chat/completions'], ['openrouter', '/api/v1/chat/completions']]) {

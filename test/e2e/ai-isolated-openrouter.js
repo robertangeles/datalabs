@@ -64,10 +64,10 @@ module.exports = test => {
         assert.equal(writes.length, count, 'nothing reached the downstream before approval');
         assert.deepEqual([preview.request.provider, preview.request.mode, request.provider, request.model], ['openrouter', mode, 'openrouter', model]);
         assert.deepEqual(Buffer.from(request.preview), Buffer.from(preview.result.body));
-        const body = `${request.preview.slice(0, -1)},"provider":{"only":["deepseek"],"allow_fallbacks":false}}`;
-        assert.equal(request.body, body);
+        assert.equal(request.body, request.preview);
+        assert.deepEqual(JSON.parse(request.body).provider, { only: ['deepseek'], allow_fallbacks: false });
         allow();
-        return { path: '/api/v1/chat/completions', body };
+        return { path: '/api/v1/chat/completions', body: request.body };
       };
       const first = await submit('What edits do you recommend?', 'ask');
       await chat.getByText('C1: Add nullable recorded_on DATE to Sales', { exact: true }).waitFor();
