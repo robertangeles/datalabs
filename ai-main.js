@@ -103,7 +103,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
   };
   const onSent = id => { const win = window(); if (win && !win.isDestroyed()) win.webContents.send('ai:sent', id); };
   const sessions = createAiSessions({ confirmSend, noKey: credentials.noKey, admission: createAiAdmission({ binding: credentials.binding, localServer, audit, send, app: version, onSent }), audit, app: version,
-    docPath: id => openDocs.get(id)?.path ?? openDocs.get(id)?.dir ?? undefined });
+    brokeredOpenRouter: profile && !openAi, docPath: id => openDocs.get(id)?.path ?? openDocs.get(id)?.dir ?? undefined });
   const mcp = createAiMcp({ on: () => current()['ai.on'], confirm, window, openDocs, propose: sessions.offer,
     audit: async row => (await audit.append({ v: 1, ts: new Date().toISOString(), app: version, event: 'mcp_call', ...row }))?.ok === true });
   for (const event of ['will-quit', 'render-process-gone']) app.on(event, () => { void mcp.stop(); }); // closing removes the socket before stop returns

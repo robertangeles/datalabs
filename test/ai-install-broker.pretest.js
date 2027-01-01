@@ -117,8 +117,15 @@ test('installed app handlers use both saved slots without receiving or returning
         assert.equal(calls.length, before + 1);
         const { body, ...route } = calls.at(-1);
         assert.deepEqual(route, { method: 'POST', host: 'openrouter.ai', path: '/api/v1/chat/completions' });
-        assert.deepEqual(JSON.parse(body).provider, { only: ['deepseek'], allow_fallbacks: false });
-        assert.equal(body, `${p.body.slice(0, -1)},"provider":{"only":["deepseek"],"allow_fallbacks":false}}`);
+        assert.deepEqual(Buffer.from(body), Buffer.from(p.body), 'the approved preview must equal HTTPS bytes');
+        assert.equal(p.bytes, Buffer.byteLength(body));
+        assert.deepEqual(JSON.parse(p.body).provider, { only: ['deepseek'], allow_fallbacks: false });
+        const row = fs.readFileSync(path.join(path.dirname(r.file), 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+          .find(row => row.event === 'send' && row.req === p.previewId);
+        assert.equal(row.bytes_out, p.bytes);
+        assert.equal(row.sha256_out, require('node:crypto').createHash('sha256').update(body).digest('hex'));
+        assert.ok((await submit(p)).error, 'preview cannot be replayed');
+        assert.equal(calls.length, before + 1);
         return { p, reply };
       };
       const add = { op: 'addAttr', e: 'E1', ref: 'recorded', n: 'recorded_on', t: 'DATE', nn: false };
@@ -127,7 +134,14 @@ test('installed app handlers use both saved slots without receiving or returning
       assert.match(advice.reply.answer, /C1: Add nullable recorded_on DATE to Sales/);
       assert.deepEqual(await h['ai:acknowledge']({ docId, previewId: advice.p.previewId }), { ok: true });
       response = '[{"apply":["C1"]}]';
-      const applied = await sendSales('Update the model as per your recommendations.', 'propose');
+      const apply = () => sendSales('Update the model as per your recommendations.', 'propose');
+      for (upstream of ['Other', undefined, null, '', 'deepseek', 'DeepSeek ']) {
+        const { reply } = await apply();
+        assert.ok(reply.error);
+        assert.equal(reply.proposalId, undefined);
+      }
+      upstream = 'DeepSeek';
+      const applied = await apply();
       assert.ok(applied.reply.proposalId, JSON.stringify(applied.reply));
       response = 'ok';
       for (upstream of ['Other', undefined]) {
@@ -447,6 +461,33 @@ test('private broker: uses only the OpenRouter slot and exact completion route',
   assert.deepEqual(receipts, [path]);
   assert.equal(await keys.getSecret('ai:openai'), null);
   assert.ok((await r.call({ op: 'get', provider: 'meta' })).error);
+});
+
+test('ordinary OpenRouter broker refuses missing or changed DeepSeek routing without transport', async t => {
+  let writes = 0;
+  const r = await rig(t, { openRouter: true, send: async () => { writes++; return { status: 200, bodyText: '{"provider":"DeepSeek"}' }; } });
+  r.store.set('openrouter', KEY);
+  const key = await T.profileKeys(r.file).getSecret('ai:openrouter');
+  const model = 'deepseek/deepseek-v4.1-flash-1214';
+  const bare = require('../ai-providers').WIRES.openrouter.request('Fixture', [], model, 'ask').body;
+  const route = '"provider":{"only":["deepseek"],"allow_fallbacks":false}';
+  const locked = `${bare.slice(0, -1)},${route}}`;
+  for (const body of [bare, locked.replace('"allow_fallbacks":false', '"allow_fallbacks":true'),
+    locked.replace('["deepseek"]', '["deepseek","other"]'), locked.replace(model, 'fixture/other'),
+    `${locked.slice(0, -1)},${route}}`, `${locked.slice(0, -1)},"models":["fixture/other"]}`]) {
+    const reply = await r.call({ op: 'send', provider: 'openrouter', path: '/api/v1/chat/completions', key, body });
+    assert.equal(reply.result?.error?.class, 'refused');
+  }
+  assert.equal(writes, 0);
+});
+
+test('only fixed DeepSeek routing metadata is exempt from excluded-name checks', () => {
+  const { checkRequestBody } = require('../ai-payload');
+  const body = JSON.stringify({ model: 'deepseek/deepseek-v4.1-flash-1214', provider: { only: ['deepseek'], allow_fallbacks: false } });
+  const denied = new Set(['deepseek']);
+  assert.equal(checkRequestBody(body, denied).payload, body);
+  assert.throws(() => checkRequestBody(body.replace('false', 'true'), denied), { code: 'EXCLUDED_NAME' });
+  assert.throws(() => checkRequestBody(body.replace(/}$/, ',"messages":[{"role":"user","content":"deepseek"}]}'), denied), { code: 'EXCLUDED_NAME' });
 });
 
 for (const [provider, path] of [['openai', '/v1/chat/completions'], ['openrouter', '/api/v1/chat/completions']]) {

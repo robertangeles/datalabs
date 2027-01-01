@@ -8,6 +8,7 @@ const { performance } = require('node:perf_hooks');
 const { execFile } = require('node:child_process');
 const { send, hostedModels, brokerCall } = require('./ai-transport.js');
 const { TARGETS } = require('./ai-providers.js');
+const { checkRequestBody, OPENAI_PROPOSAL_FORMAT, DEEPSEEK_MODEL, DEEPSEEK_ROUTING } = require('./ai-payload.js');
 const { redact } = require('./ai-redact.js');
 
 const APP = 'archos-datalabs-single-install';
@@ -15,8 +16,7 @@ const SECRET_TOOL = '/usr/bin/secret-tool', MAX_REQUEST = 2 * 1024 * 1024, TOOL_
 const FIELDS = { available: [], get: ['provider'], set: ['provider', 'key'], clear: ['provider'], send: ['provider', 'key', 'path', 'body'], catalog: ['provider', 'key'] };
 const FAIL = { error: 'failed' };
 const REFUSED = { result: { error: { class: 'refused', msg: 'HTTPS request refused' } } };
-const DEEPSEEK_MODEL = 'deepseek/deepseek-v4.1-flash-1214';
-const deepSeekOnly = body => `${body.slice(0, -1)},"provider":{"only":["deepseek"],"allow_fallbacks":false}}`;
+const deepSeekOnly = body => `${body.slice(0, -1)},"provider":${JSON.stringify(DEEPSEEK_ROUTING)}}`;
 const QA_CONSENT_MS = 30_000;
 
 // secret-tool, fixed binary, argument list only; the key travels on stdin and never in argv.
@@ -43,15 +43,14 @@ function parse(line, openRouter, scope) {
   return q;
 }
 
-function validCompletion(body, exactModel) {
-  const { checkRequestBody, OPENAI_PROPOSAL_FORMAT } = require('./ai-payload');
+function validCompletion(body, exactModel, routing) {
   const { model, stream, messages, response_format } = JSON.parse(checkRequestBody(body, new Set()).payload);
   if (exactModel && (model !== exactModel || response_format !== undefined)) return false;
   if (!require('./ai-providers').selectableModel(model) || stream !== false || !Array.isArray(messages) ||
       messages.length < 2 || messages.length % 2 || !messages.every(({ role, content }, i) =>
         role === (i === 0 ? 'system' : i % 2 ? 'user' : 'assistant') && typeof content === 'string' && content.length)) return false;
   return body === JSON.stringify({ model, stream, messages: messages.map(({ role, content }) => ({ role, content })),
-    response_format: response_format === undefined ? undefined : OPENAI_PROPOSAL_FORMAT });
+    response_format: response_format === undefined ? undefined : OPENAI_PROPOSAL_FORMAT, provider: routing });
 }
 
 // Screen both wire bytes and decoded strings (including a JSON proposal inside reply text).
@@ -122,11 +121,11 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
       const value = await lookup(provider, signal);
       if (value === undefined) return FAIL;
       if (signal.aborted || fingerprint(provider, value) !== key || !safeJson(body, value)) return REFUSED;
-      const locked = provider === 'openrouter' && JSON.parse(body)?.model === DEEPSEEK_MODEL;
-      if (locked) {
-        if (!validCompletion(body, DEEPSEEK_MODEL)) return REFUSED;
-        body = deepSeekOnly(body);
-        if (!safeJson(body, value)) return REFUSED;
+      let locked = false;
+      if (provider === 'openrouter') {
+        const data = JSON.parse(body);
+        locked = data?.model === DEEPSEEK_MODEL;
+        if (locked ? !validCompletion(body, DEEPSEEK_MODEL, DEEPSEEK_ROUTING) : data?.provider !== undefined) return REFUSED;
       }
       const result = await sendRequest(provider, { path, body, onSent }, { provider, host: TARGETS[provider].host, value }, signal);
       const { status, bodyText } = result;
