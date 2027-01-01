@@ -46,7 +46,7 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), review = page.locator('#ai-review');
       const press = name => chat.getByRole('button', { name, exact: true }).click();
-      await chat.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(chat, 'synthetic-model');
       await chat.getByLabel('Question').fill('Rename FixtureOrders to FixtureSales and add an integer fixture_quantity column.');
       await press('Send');
       const accept = review.getByRole('button', { name: 'Accept all (one undo step)', exact: true });

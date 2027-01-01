@@ -92,7 +92,65 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const provider = el('select', { id: 'ai-compose-provider', ariaLabel: 'Provider' }), model = el('input', { id: 'ai-compose-local', ariaLabel: 'Model name', placeholder: 'Model name' });
   const hosted = el('select', { id: 'ai-compose-hosted', ariaLabel: 'Model' }), search = el('input', { type: 'search', ariaLabel: 'Search models', placeholder: 'Search models' });
   const catalogStatus = el('p', { role: 'status' }), fixCatalog = button('Try again');
-  const picker = el('div', { className: 'ai-model-picker' }, provider, model, search, hosted, catalogStatus, fixCatalog);
+  provider.hidden = true; hosted.size = 8;
+  const providers = el('div', {}), fullName = el('p', {}), apply = button('Use model', () => choose());
+  const localPanel = el('div', {}, model, apply), cloudPanel = el('div', {}, search, hosted, fullName);
+  const picker = el('div', { className: 'ai-model-picker', hidden: true }, providers, localPanel, cloudPanel);
+  const modelLink = button('', () => toggle(modelLink)), providerLink = button('', () => toggle(providerLink));
+  const route = el('span', {}), fileNote = el('p', {});
+  let active, previous;
+  function dismiss(focus = true) {
+    if (!active) return;
+    const link = active;
+    if (link === modelLink) (cloud() ? hosted : model).value = previous;
+    active = null; picker.hidden = true; link.ariaExpanded = 'false';
+    if (focus) link.focus();
+  }
+  function choose() {
+    if (cloud() && (!hosted.value || hosted.selectedOptions[0].hidden)) return;
+    previous = (cloud() ? hosted : model).value;
+    if (cloud()) lastModel.set(provider.value, previous);
+    dismiss(); modelChanged();
+  }
+  function toggle(link) {
+    if (active === link) return dismiss();
+    dismiss(false);
+    active = link; link.ariaExpanded = 'true'; picker.hidden = false;
+    providers.hidden = link !== providerLink;
+    localPanel.hidden = link !== modelLink || cloud();
+    cloudPanel.hidden = link !== modelLink || !cloud();
+    if (link === providerLink) {
+      providers.replaceChildren(el('strong', { textContent: 'Provider' }));
+      for (const option of provider.options) {
+        if (!option.value) continue;
+        const item = button(option.value === 'local' ? 'Local' : option.text, () => {
+          dismiss();
+          if (!option.selected) { provider.value = option.value; provider.onchange(); }
+        });
+        item.value = option.value;
+        if (option.selected) { item.ariaCurrent = 'true'; item.append(' ✓'); }
+        providers.append(item);
+      }
+      (providers.querySelector('[aria-current]') || providers.querySelector('button')).focus();
+    } else {
+      previous = (cloud() ? hosted : model).value;
+      search.value = ''; search.oninput();
+      (cloud() ? search.hidden ? hosted : search : model).focus();
+    }
+  }
+  picker.onkeydown = e => {
+    if (e.isComposing) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); dismiss(); }
+    if (e.key === 'ArrowDown' && e.target === search) { e.preventDefault(); hosted.focus(); }
+    if (e.key === 'Enter' && [model, hosted].includes(e.target)) { e.preventDefault(); choose(); }
+  };
+  picker.addEventListener('focusout', e => { if (!picker.contains(e.relatedTarget)) dismiss(false); });
+  // Keep focus inside until click toggles the same link, rather than reopening it on blur.
+  for (const link of [providerLink, modelLink]) link.onmousedown = e => { if (active === link) e.preventDefault(); };
+  providers.onkeydown = e => {
+    if (e.key === 'ArrowDown') e.target.nextElementSibling?.focus();
+    if (e.key === 'ArrowUp') e.target.previousElementSibling?.focus();
+  };
   const keys = new Map(), lastModel = new Map();
   let catalogId, modelStep = 0;
   const cloud = () => !!provider.value && provider.value !== 'local';
@@ -112,7 +170,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     file.value = ''; reading = false;
     if (!spec) return;
     spec = filename = undefined; chip.hidden = details.hidden = technical.hidden = true;
-    label.title = label.textContent = documentText.textContent = remove.ariaLabel = destination.textContent = line.textContent = '';
+    label.title = label.textContent = documentText.textContent = remove.ariaLabel = destination.textContent = fileNote.textContent = '';
     technical.remove(); info.textContent = said.textContent = '';
     chats.set(doc, ordinary.chat); turns.replaceChildren(ordinary.chat);
     [question.value, starterMode, starter, seen, own] = ordinary.draft; ordinary = null;
@@ -150,6 +208,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     ask.disabled = reading || !provider.value || (cloud() && (!!spec || !hosted.value)); drawLine();
   }
   async function refreshModels() {
+    dismiss(false);
     const id = provider.value, mine = ++modelStep;
     catalogId = undefined; search.value = ''; search.hidden = fixCatalog.hidden = true;
     model.hidden = id !== 'local'; hosted.hidden = !cloud(); hosted.disabled = true;
@@ -158,7 +217,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     void call(() => api.ai.hostedModels(null));
     if (!cloud()) return;
     const name = AI_HOSTED[id];
-    catalogStatus.textContent = `Getting models from ${name}…`;
+    catalogStatus.textContent = `Getting models from ${name}…`; drawLine();
     const key = await call(() => api.ai.status(id));
     if (mine !== modelStep) return;
     keys.set(id, key); provider.selectedOptions[0].textContent = labelProvider(id);
@@ -170,7 +229,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
         auth: `${name} refused the saved key.`, offline: `Could not reach ${name}. Check your connection.`, dns: `Could not reach ${name}. Check your connection.` })[r.error]
         || (r.models ? `${name} listed no models that DataLabs can use.` : `${name} did not return its model list.`);
       fixCatalog.hidden = false; fixCatalog.textContent = missing ? 'Add key' : r.error === 'auth' ? 'Replace key' : 'Try again';
-      return;
+      drawLine(); return;
     }
     catalogId = r.catalogId; const catalogModels = r.models;
     options(hosted, 'Choose a model', catalogModels.map(m => el('option', { value: m.id, textContent: m.name })));
@@ -182,10 +241,12 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   fixCatalog.onclick = e => { if (e.isTrusted) fixCatalog.textContent === 'Try again' ? void refreshModels() : window.openAiKeySetup(provider.value); };
   search.oninput = () => {
     const text = search.value.trim().toLowerCase();
-    for (const option of hosted.options) option.hidden = !!option.value && !`${option.text} ${option.value}`.toLowerCase().includes(text);
+    for (const option of hosted.options) option.hidden = !option.value || !`${option.text} ${option.value}`.toLowerCase().includes(text);
+    if (hosted.selectedOptions[0]?.hidden) hosted.selectedIndex = -1;
+    hosted.oninput();
   };
-  hosted.onchange = () => { lastModel.set(provider.value, hosted.value); modelChanged(); };
-  model.oninput = () => drawLine();
+  hosted.oninput = () => { fullName.textContent = hosted.selectedOptions[0]?.text || ''; };
+  hosted.onclick = e => { if (e.target.tagName === 'OPTION') choose(); };
   provider.onchange = () => { review.hidden = true; said.textContent = ''; void refreshModels(); };
   api.ai.onKeyChanged(id => {
     keys.delete(id); lastModel.delete(id);
@@ -214,8 +275,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     e.preventDefault();
     if (!e.repeat) submit();
   };
-  const line = el('p', { id: 'ai-chat-line' });
-  line.style.cssText = 'margin:4px 0 0;font-size:12px';
+  const line = el('div', { id: 'ai-chat-line' }, modelLink, el('span', {}, route, providerLink));
   api.ai.onSent(id => { if (stream && stream.id === id && !stream.partial) said.textContent = stream.waiting; });
   ask.className = sendIt.className = 'primary'; sendIt.setAttribute('aria-describedby', destination.id);
   ask.setAttribute('aria-describedby', line.id);
@@ -238,13 +298,23 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (p.fromBox && !question.value) question.value = p.text;
   }
   function drawLine() {
-    const to = !provider.value ? '' : provider.value === 'local' ? 'On this computer' : `External · ${AI_HOSTED[provider.value]}`;
+    const setup = provider.options.length > 1;
+    modelLink.hidden = !setup;
+    modelLink.textContent = (provider.value && modelName()) || (cloud() && !catalogId && fixCatalog.hidden ? 'Getting models…' : 'Choose a model');
+    route.textContent = !setup ? '' : !provider.value ? ' · ' : cloud() ? ' · External · ' : ' · On this computer · ';
+    providerLink.textContent = provider.value === 'local' ? 'Local' : provider.selectedOptions[0]?.text || 'Choose a provider';
+    providerLink.disabled = provider.disabled || !setup;
+    modelLink.disabled = provider.disabled || !provider.value || (cloud() && !catalogId);
+    for (const [link, name] of [[modelLink, 'Model'], [providerLink, 'Provider']]) {
+      link.ariaLabel = link.disabled ? link.textContent : `${name}: ${link.textContent}. Change`;
+      link.ariaExpanded = String(active === link);
+    }
     attach.title = cloud() ? 'Attach works with the local model only.' : 'UTF-8 text or Markdown · up to 32 KB';
-    line.textContent = cloud() && spec ? 'The document stays on this computer. Choose the local model or remove the file.'
-      : to && [modelName(), to, spec && `with ${filename}`].filter(Boolean).join(' · ');
+    fileNote.textContent = !spec ? '' : cloud() ? 'The document stays on this computer. Choose the local model or remove the file.' : `with ${filename}`;
   }
   // idle: edit and send. review: the form is locked, so what the card shows is what Send sends. busy: waiting for main.
   function show(state, message = '') {
+    dismiss(false);
     if (state === 'idle') { asking = null; restore(); }
     ask.textContent = retries.get(doc)?.text === question.value ? 'Try again' : 'Send';
     for (const c of [provider, model, search, fixCatalog, ...turns.querySelectorAll('button')]) c.disabled = state !== 'idle';
@@ -252,7 +322,6 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     hosted.disabled = state !== 'idle' || !catalogId;
     question.readOnly = state !== 'idle'; // not disabled: focus stays, so a second Enter lands here and does nothing
     ask.hidden = state !== 'idle'; modelChanged();
-    picker.hidden = state === 'busy' && !!stream;
     review.hidden = state !== 'review';
     // Keep Send in place while waiting so a second click cannot land on Stop or Help.
     sendIt.hidden = state === 'idle'; sendIt.disabled = state !== 'review';
@@ -558,9 +627,9 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const dlg = el('dialog', { id: 'ai-chat', ariaLabel: 'AI Assistant', onkeydown: ev => {
     if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); collapse.click(); }
   } },
-    el('header', {}, el('h3', { textContent: 'AI Assistant' }), Object.assign(button('?', () => openDialogHelp('ai-chat')), { ariaLabel: 'Help' }), collapse), picker,
+    el('header', {}, el('h3', { textContent: 'AI Assistant' }), Object.assign(button('?', () => openDialogHelp('ai-chat')), { ariaLabel: 'Help' }), collapse),
     el('div', { className: 'ai-chat-content', role: 'region', tabIndex: 0, ariaLabel: 'Assistant conversation' }, notice, turns, review), said,
-    el('footer', {}, chip, question, line, el('menu', {}, file, attach, ask, sendIt, stop)));
+    el('footer', {}, chip, question, provider, picker, line, fileNote, catalogStatus, fixCatalog, el('menu', {}, file, attach, ask, sendIt, stop)));
   $('main').append(dlg, reopen); reopen.setAttribute('aria-controls', dlg.id);
   document.head.append(el('link', { rel: 'stylesheet', href: 'ai-review-dialog.css' }));
 
@@ -613,7 +682,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
 
   function showChat() {
     dlg.show();
-    (stop.hidden ? (!provider.value ? provider : provider.value === 'local' && !model.value ? model : question) : sendIt.disabled ? question : heading).focus();
+    (stop.hidden ? (!provider.value && !providerLink.disabled ? providerLink : provider.value === 'local' && !model.value ? modelLink : question) : sendIt.disabled ? question : heading).focus();
   }
 
   // start: Guide me's { mode, question, done }. It fills the form and never sends; done runs when the chat closes.

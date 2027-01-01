@@ -37,7 +37,7 @@ module.exports = test => {
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       const send = button('Send'), cancel = button('Cancel');
       const card = chat.getByRole('heading', { name: 'Check before sending' });
-      await chat.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(chat, 'synthetic-model');
       await previews({ descriptions: true });
       const preview = async () => {
         await chat.getByLabel('Question').fill('What tables are in the model?');
@@ -82,7 +82,7 @@ module.exports = test => {
       await cancelThenPreview(); await approve('Synthetic answer at minimum size.');
       console.log(`${small}: Cancel sent nothing; Send received a loopback answer for the exact preview bytes`);
       // The first model name is approved now; a new name legitimately needs the check card again.
-      await chat.getByLabel('Model name').fill('synthetic-model-2');
+      await require('../helpers').chooseLocal(chat, 'synthetic-model-2');
       await preview(); // Keep an active preview on screen during the resize.
       const expanded = await resize(true);
       await checkControls(expanded, 'expanded');

@@ -129,7 +129,7 @@ async function checkKeyringRefusal({ app, page, ud, fake, capture }) {
   await setup.getByText('Local model saved.', { exact: true }).waitFor();
   await press('Close'); await openHelp('ai-ask');
   const chat = page.locator('#ai-chat');
-  await chat.getByLabel('Provider', { exact: true }).selectOption('local');
+  await require('../helpers').chooseProvider(chat, 'local');
   assert.equal(await chat.getByLabel('Model name').inputValue(), 'synthetic-model');
   await chat.getByLabel('Question').fill('List the tables.');
   assertOnlyModelDiscovery(fake);
@@ -215,14 +215,14 @@ module.exports = test => {
         const chat = page.locator('#ai-chat');
         const checkLabels = !phy && toTarget; // Leave the current-model E17 turn-off case independent.
         const source = 'Assistant · synthetic-model';
-        const destination = /^synthetic-model · On this computer$/;
+        const destination = /^synthetic-model · On this computer · Local$/;
         const addressedSend = chat.getByRole('button', { name: 'Send', exact: true,
-          description: destination });
+          description: /^Model: synthetic-model\. Change · On this computer · Provider: Local\. Change$/ });
         const identifiesDestination = async turn => {
           assert.ok(await chat.getByText(destination).isVisible(), `DR-22: ${turn} preview displays its destination`);
           assert.ok(await addressedSend.isVisible(), `DR-22: ${turn} Send identifies its provider and model`);
         };
-        await chat.getByLabel('Model name').fill('synthetic-model'); await chat.getByLabel('Question').fill('Describe the model');
+        await require('../helpers').chooseLocal(chat, 'synthetic-model'); await chat.getByLabel('Question').fill('Describe the model');
         const send = chat.getByRole('button', { name: 'Send', exact: true });
         if (checkLabels) await identifiesDestination('first');
         assert.equal(fake.connections.length, 0, 'draft has not reached the provider');

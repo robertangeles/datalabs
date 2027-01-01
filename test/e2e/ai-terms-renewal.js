@@ -36,7 +36,7 @@ module.exports = test => {
         const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
         const question = chat.getByLabel('Question');
         const card = chat.getByRole('heading', { name: 'Check before sending' });
-        await chat.getByLabel('Model name').fill('synthetic-model');
+        await require('../helpers').chooseLocal(chat, 'synthetic-model');
         return { chat, button, question, card };
       };
       const expectTraffic = count => {

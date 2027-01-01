@@ -67,7 +67,7 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
-      await chat.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(chat, 'synthetic-model');
       const owners = [
         ['ZZ_I_UNCLASSIFIED_1', ['id', 'name', 'ZZ_I_COL_1', 'batch_id']],
         ['ZZ_I_UNCLASSIFIED_2', ['id', 'name', 'ZZ_I_COL_2', lineageColumn.n]],

@@ -61,8 +61,8 @@ if (process.type === 'browser') {
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('openrouter')), { ok: true });
       await page.evaluate(() => CMDS.askAssistant());
       const chat = page.locator('#ai-chat'), question = chat.getByLabel('Question'), review = page.locator('#ai-review');
-      await chat.getByLabel('Provider').selectOption('openrouter');
-      await chat.getByLabel('Model', { exact: true }).selectOption(model, { timeout: 4000 });
+      await require('../helpers').chooseProvider(chat, 'openrouter');
+      await require('../helpers').chooseHosted(chat, model);
       const snapshot = () => page.evaluate(() => snap()), before = await snapshot();
       const field = page.locator('#cv g[data-e="sales"]').getByText('recorded_on', { exact: true });
       const submit = async text => { await question.fill(text); await question.press('Enter'); };

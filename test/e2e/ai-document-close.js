@@ -31,7 +31,7 @@ module.exports = test => {
       const button = name => chat.getByRole('button', { name, exact: true });
       const question = chat.getByLabel('Question'), openChat = () => page.evaluate(() => CMDS.askAssistant());
       const preview = async text => {
-        await chat.getByLabel('Model name').fill('synthetic-model'); await question.fill(text);
+        await require('../helpers').chooseLocal(chat, 'synthetic-model'); await question.fill(text);
       };
       const snapshot = () => page.evaluate(() => ({ model: snap(), undo: hist, index: hi, dirty }));
       const oldPrompt = queued ? 'Rename FixtureOrders to FixtureRetired' : 'Describe the old fixture';

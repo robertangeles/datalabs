@@ -4,6 +4,21 @@ const fs = require('fs'), os = require('os'), path = require('path');
 const root = path.join(__dirname, '..');
 exports.tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'er-'));
 
+exports.chooseLocal = async (chat, name) => {
+  await chat.getByRole('button', { name: /^Model: / }).click();
+  const input = chat.getByLabel('Model name');
+  await input.fill(name); await input.press('Enter');
+};
+exports.chooseProvider = async (chat, id) => {
+  await chat.getByRole('button', { name: /^Provider: / }).click();
+  await chat.locator(`.ai-model-picker button[value="${id}"]`).click();
+};
+exports.chooseHosted = async (chat, id) => {
+  await chat.getByRole('button', { name: /^Model: / }).click();
+  const list = chat.getByRole('listbox', { name: 'Model' });
+  await list.selectOption(id); await list.press('Enter');
+};
+
 // opts.msgbox: queued answers for native message boxes (index of the pressed button).
 exports.launch = async (userData, opts = {}) => {
   const env = { ...process.env, ER_USER_DATA: userData, ER_TEST_MSGBOX: JSON.stringify(opts.msgbox || []), ...opts.env };

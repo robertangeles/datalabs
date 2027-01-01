@@ -42,7 +42,7 @@ module.exports = test => {
       const previewRequest = async () => {
         await page.keyboard.press('F1'); await page.click('#ai-ask');
         assert.equal(await chat.getByLabel('Send table and column descriptions typed in DataLabs').count(), 0);
-        await chat.getByLabel('Model name').fill('synthetic-model');
+        await require('../helpers').chooseLocal(chat, 'synthetic-model');
         await chat.getByLabel('Question').fill('List the tables in this model.');
         await require('./support/preview-local')(page);
         assert.equal(fake.connections.length, 0, 'preview opens no provider connection');

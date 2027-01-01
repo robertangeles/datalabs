@@ -101,7 +101,7 @@ test('E20 preview: the packaged ASAR sends only approved bytes and shows the off
   const dialog = page.locator('#ai-chat');
   const button = name => dialog.getByRole('button', { name, exact: true });
   const card = dialog.getByRole('heading', { name: 'Check before sending' });
-  await dialog.getByLabel('Model name').fill('synthetic-model');
+  await require('./helpers').chooseLocal(dialog, 'synthetic-model');
   await button('Send').click();
   await dialog.getByText('Type a question first.', { exact: true }).waitFor();
   await dialog.getByLabel('Question').fill(question);

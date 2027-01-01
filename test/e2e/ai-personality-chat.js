@@ -76,7 +76,7 @@ module.exports = test => {
       const reply = text => chat.getByText(text, { exact: true });
       await approve(await submit(q1, first, reply(a1)), reply(a1), 1);
       // Save a new preference while a separate description disclosure is pending.
-      await chat.getByLabel('Model name').fill('synthetic-model-2'); await question.fill(q2);
+      await require('../helpers').chooseLocal(chat, 'synthetic-model-2'); await question.fill(q2);
       const history = (q, a) => [{ role: 'user', content: q }, { role: 'assistant', content: a }];
       await capture({ descriptions: true });
       await submit(q2, first, card, history(q1, a1)); await capture({});

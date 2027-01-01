@@ -13,7 +13,7 @@ module.exports = test => {
       await until(page, () => !!document.getElementById('ai-ask'));
       await page.evaluate(async () => { await api.ai.enable(); await api.ai.acceptTerms('local'); CMDS.askAssistant(); });
       const dlg = page.locator('#ai-chat'), pick = dlg.locator('input[type=file]'), review = page.locator('#ai-review');
-      await dlg.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(dlg, 'synthetic-model');
       const before = await page.evaluate(() => snap()), text = 'Each Reef has a code. <b>Never auto-apply</b>';
       assert.equal(await pick.count(), 1);
       const load = (buffer, name = 'private.md') => pick.setInputFiles({ name, mimeType: 'text/plain', buffer });
@@ -98,7 +98,14 @@ module.exports = test => {
       await until(page, () => !!document.getElementById('ai-ask'));
       await page.evaluate(async () => { await api.ai.enable(); await api.ai.acceptTerms('local'); CMDS.askAssistant(); });
       const model = page.locator('#ai-chat').getByLabel('Model name'), database = page.locator('#docbar #target');
-      await model.waitFor();
+      const link = page.locator('#ai-chat-line button').first();
+      await page.locator('#ai-chat').waitFor();
+      assert.equal(await link.count(), 1, 'model chooser lives in the destination row');
+      await link.press('Enter');
+      await model.fill('discard'); await model.press('Escape');
+      assert.equal(await link.innerText(), 'Choose a model');
+      assert.ok(await link.evaluate(el => el === document.activeElement));
+      await link.press('Space'); await model.waitFor();
       for (const [width, height] of [[640, 480], [800, 600], [1024, 700], [1280, 800]]) {
         await app.evaluate(({ BrowserWindow }, [w, h]) => {
           const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setMinimumSize(w, h); win.setContentSize(w, h);
@@ -132,7 +139,7 @@ module.exports = test => {
       const before = await page.evaluate(() => snap());
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const dlg = page.locator('#ai-chat'), question = dlg.getByLabel('Question');
-      await dlg.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(dlg, 'synthetic-model');
       assert.equal(await question.getAttribute('placeholder'), 'Ask about your project');
       assert.equal(await dlg.getByText('Table sharing', { exact: true }).count(), 0);
       assert.equal(await dlg.getByLabel('Send table and column descriptions typed in DataLabs').count(), 0);
@@ -169,7 +176,7 @@ module.exports = test => {
       const card = dlg.getByRole('heading', { name: 'Check before sending' }), mine = text => dlg.getByText(`You: ${text}`, { exact: true });
       const preview = await trackAiPreviews(app);
       const arrived = async n => { for (let i = 0; i < 160 && fake.count < n; i++) await page.waitForTimeout(50); assert.strictEqual(fake.count, n); };
-      await dlg.getByLabel('Model name').fill('qwen4-35b');
+      await require('../helpers').chooseLocal(dlg, 'qwen4-35b');
       await question.fill('What is in'); await question.press('Shift+Enter'); await question.pressSequentially('the model?');
       assert.strictEqual(await question.inputValue(), 'What is in\nthe model?');
 
@@ -266,7 +273,7 @@ module.exports = test => {
       await preview({ descriptions: true });
       const dlg = page.locator('#ai-chat');
       await page.keyboard.press('F1'); await page.click('#ai-ask');
-      await dlg.getByLabel('Model name').fill('synthetic-model'); await dlg.getByLabel('Question').fill('Describe the model');
+      await require('../helpers').chooseLocal(dlg, 'synthetic-model'); await dlg.getByLabel('Question').fill('Describe the model');
       await dlg.getByRole('button', { name: 'Send', exact: true }).click(); await dlg.getByRole('heading', { name: 'Check before sending' }).waitFor();
       const sent = (await preview()).result.body;
       assert.match(sent, /Room/); assert.doesNotMatch(sent, /HealthRecord/);
@@ -274,7 +281,7 @@ module.exports = test => {
       await dlg.getByRole('button', { name: 'Cancel', exact: true }).click();
       await page.evaluate(() => { delete rootOf(M).physical.find(p => p.id === M.pm).aiOrigins; M.e.find(e => e.n === 'Room').a.push({ id: 'c1', n: 'HealthCopy', t: 'INT', sourceId: null }); });
       await page.keyboard.press('F1'); await page.click('#ai-ask');
-      await dlg.getByLabel('Model name').fill('synthetic-model'); await dlg.getByLabel('Question').fill('Describe the model');
+      await require('../helpers').chooseLocal(dlg, 'synthetic-model'); await dlg.getByLabel('Question').fill('Describe the model');
       await dlg.getByRole('button', { name: 'Send', exact: true }).click(); await dlg.getByRole('heading', { name: 'Check before sending' }).waitFor();
       assert.doesNotMatch((await preview()).result.body, /Room|HealthCopy/);
       assert.match(await dlg.locator('#ai-held').textContent(), /^1 table is held back, not sent: .*: Room$/);
@@ -302,7 +309,7 @@ module.exports = test => {
       await page.getByRole('button', { name: 'Ask about this step' }).click();
       await question.press('End'); await question.pressSequentially('keep my words');
       const typed = await question.inputValue();
-      await chat.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(chat, 'synthetic-model');
       await (await trackAiPreviews(app))({ descriptions: true });
       await chat.getByRole('button', { name: 'Send', exact: true }).click(); // a request waiting for Send goes too
       await chat.getByRole('heading', { name: 'Check before sending' }).waitFor();
@@ -357,7 +364,7 @@ module.exports = test => {
       });
       await open();
       await press('Send'); await says('Type the model name first.');
-      await dlg.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(dlg, 'synthetic-model');
       await press('Send'); await says('Type a question first.');
       assert.strictEqual(await dlg.getByLabel('Mode', { exact: true }).count(), 0);
       await preview({ descriptions: true }); // Exercise the disclosure card and Cancel without sending.
@@ -489,7 +496,7 @@ module.exports = test => {
         safeStorage.isAsyncEncryptionAvailable = async () => true;
         safeStorage.getSelectedStorageBackend = () => 'gnome_libsecret';
       });
-      await dlg.getByLabel('Provider').selectOption('openai');
+      await require('../helpers').chooseProvider(dlg, 'openai');
       await question.fill('Explain the relationships');
       await says('No OpenAI key saved.');
       assert.equal(await button('Send').isDisabled(), true);
@@ -514,7 +521,7 @@ module.exports = test => {
         await page.evaluate(() => { M.name = 'Endpoint test'; });
         await page.keyboard.press('F1'); await page.click('#ai-ask');
         const dlg = page.locator('#ai-chat'), button = name => dlg.getByRole('button', { name, exact: true });
-        await dlg.getByLabel('Model name').fill('synthetic-model');
+        await require('../helpers').chooseLocal(dlg, 'synthetic-model');
         await dlg.getByLabel('Question').fill('How do keys work?');
         const card = dlg.getByRole('heading', { name: 'Check before sending' });
         await preview({ descriptions: true });
@@ -573,7 +580,7 @@ module.exports = test => {
       });
       const before = await page.evaluate(() => snap());
       await page.keyboard.press('F1'); await page.click('#ai-ask');
-      await dlg.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(dlg, 'synthetic-model');
       assert.strictEqual(await dlg.getByRole('combobox', { name: 'Mode', exact: true }).count(), 0);
       const card = dlg.getByRole('heading', { name: 'Check before sending' });
       const proposalQuestion = 'Could you rename Orders to Sales without changing its columns?';
@@ -739,7 +746,7 @@ module.exports = test => {
       const dlg = page.locator('#ai-chat'), button = name => dlg.getByRole('button', { name, exact: true }), press = name => button(name).click();
       const question = dlg.getByLabel('Question'), timedOut = dlg.getByText('request timed out');
       const arrived = async () => { for (let i = 0; i < 160 && !fake.count; i++) await new Promise(r => setTimeout(r, 50)); assert.strictEqual(fake.count, 1); };
-      await dlg.getByLabel('Model name').fill('synthetic-model'); await question.fill('Describe the model');
+      await require('../helpers').chooseLocal(dlg, 'synthetic-model'); await question.fill('Describe the model');
 
       fake.script(hang());
       await press('Send'); await arrived();
@@ -792,7 +799,7 @@ module.exports = test => {
       const before = await snapshot();
       const apply = 'Apply this recommendation please';
       const typeApply = async () => { await question.fill(apply); await question.press('Enter'); };
-      await dlg.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(dlg, 'synthetic-model');
       await typeApply(); await dlg.getByText('Which recommendation should I apply?', { exact: false }).waitFor();
       assert.strictEqual(fake.count, 0);
       assert.strictEqual(await question.evaluate(e => e.getBoundingClientRect().height), 105);
@@ -920,7 +927,7 @@ module.exports = test => {
         await next.waitFor();
         await until(page, () => !document.querySelector('#ai-chat textarea').readOnly);
       };
-      await dlg.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(dlg, 'synthetic-model');
       fake.script(answer(JSON.stringify([{ clarify: 'Which attributes should a loan have?' }])));
       await question.fill('Build a model for library loans'); await question.press('Enter');
       await dlg.getByText('Which attributes should a loan have?').waitFor();
@@ -1210,7 +1217,7 @@ module.exports = test => {
       await page.click('#rtabs [data-tab=home]'); await page.click('#bar .rp.on [data-cmd=new]'); await page.click('#nm-ok');
       await until(page, () => docs.length === 2 && M.e.length === 0);
       await page.evaluate(() => CMDS.askAssistant());
-      await dlg.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(dlg, 'synthetic-model');
       await ask('Compare a single loan ledger with separate Book and Loan tables. Advice only.', 'Option A: Loan Ledger.\nOption B: Book and Loan.');
       await ask('I changed my mind from A. One copy per title. Build option B only. Every Loan must reference one Book. Use integer primary keys.',
         '- C1 Member: integer id primary key.\n- C2 Book: integer surrogate book_id primary key; ISBN as the natural alternate key, not null, unique.\n- C3 Loan: integer loan_id primary key; book_id integer foreign key to Book, not null; due_on DATE — I assume nullable.\nOne question: store borrowers as text?');
@@ -1396,7 +1403,7 @@ module.exports = test => {
       const before = await page.evaluate(() => snap()), steps = await page.evaluate(() => hi);
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const dlg = page.locator('#ai-chat'), press = name => dlg.getByRole('button', { name, exact: true }).click();
-      await dlg.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(dlg, 'synthetic-model');
       fake.script(answer(JSON.stringify([{ op: 'addEntity', ref: 'p', n: 'Product' },
         { op: 'addAttr', e: 'p', ref: 'id', n: 'product_id', t: 'INT', pk: true }])));
       await dlg.getByLabel('Question').fill('Add Product');

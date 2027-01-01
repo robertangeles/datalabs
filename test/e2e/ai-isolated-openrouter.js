@@ -53,8 +53,7 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => api.ai.status('openrouter')), { configured: true });
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), question = chat.getByLabel('Question'), review = page.locator('#ai-review');
-      const picker = chat.getByLabel('Provider'), models = chat.getByLabel('Model', { exact: true });
-      await picker.selectOption('openrouter'); await models.selectOption(model);
+      await require('../helpers').chooseProvider(chat, 'openrouter'); await require('../helpers').chooseHosted(chat, model);
       const snapshot = () => page.evaluate(() => [snap(), hi, hist.slice()]);
       const before = await snapshot();
       const submit = async (text, mode) => {

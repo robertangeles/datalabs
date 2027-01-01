@@ -32,7 +32,7 @@ module.exports = test => {
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), review = page.locator('#ai-review');
       const press = name => chat.getByRole('button', { name, exact: true }).click();
-      await chat.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(chat, 'synthetic-model');
       const change = 'Rename Orders to Sales';
       for (const [question, reply] of [['What tables are in the model?', answer('Late answer')], [change, rename]]) {
         fake.reset(); fake.pause(); fake.script(reply);

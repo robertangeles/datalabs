@@ -39,7 +39,7 @@ module.exports = test => {
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
       const review = page.locator('#ai-review');
       const state = () => page.evaluate(() => ({ bytes: snap(), undo: JSON.stringify({ hist, hi }) }));
-      await chat.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(chat, 'synthetic-model');
       const late = 'Obsolete fixture answer';
       const rename = 'Rename FixtureOrders to FixtureSales', proposal = JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'FixtureSales' }]);
       const sendPaused = async (question, reply) => {

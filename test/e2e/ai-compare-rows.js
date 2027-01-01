@@ -66,7 +66,7 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
-      await chat.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(chat, 'synthetic-model');
       let previous, sends = 0;
       for (const [optIn, question, reply] of [[false, 'List the tables.', 'Two tables.'], [false, 'Which columns?', 'Several columns.'],
         [true, 'Explain the model.', 'A model summary.'], [true, 'What are the keys?', 'A key summary.']]) {

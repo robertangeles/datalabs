@@ -61,7 +61,7 @@ function run(count, mixed = false) {
       fake.script(answer(JSON.stringify(ops)));
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), review = page.locator('#ai-review');
-      await chat.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(chat, 'synthetic-model');
       const request = `Delete these Orders columns: ${deleted.join(', ')}.`;
       await chat.getByLabel('Question').fill(mixed ? `${request} Rename legacy_2 to renamed_column and add new_column INT and second_column INT.` : request);
       await chat.getByRole('button', { name: 'Send', exact: true }).click();

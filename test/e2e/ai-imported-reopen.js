@@ -36,7 +36,7 @@ COMMENT ON COLUMN orchard.tree_id IS '${imported}';`);
       const card = chat.getByRole('heading', { name: 'Check before sending' });
       const openChat = async () => {
         await page.keyboard.press('F1'); await page.click('#ai-ask');
-        await chat.getByLabel('Model name').fill('synthetic-model');
+        await require('../helpers').chooseLocal(chat, 'synthetic-model');
         await chat.getByLabel('Question').fill('Describe this model.');
       };
       const preview = async expectedDescription => {

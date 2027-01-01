@@ -39,7 +39,7 @@ module.exports = test => {
         await page.locator('#doctabs [role=tab]').filter({ hasText: `${name}.erm` }).locator('.dtl').click();
         assert.deepEqual(await state(), before[name], `${name} unchanged on activation`);
         await page.evaluate(() => CMDS.askAssistant());
-        await chat.getByLabel('Model name').fill('synthetic-model');
+        await require('../helpers').chooseLocal(chat, 'synthetic-model');
         await chat.getByLabel('Question').fill(`Delete these Orders columns: ${columns.join(', ')}.`);
         await chat.getByRole('button', { name: 'Send', exact: true }).click();
         await accept.waitFor();

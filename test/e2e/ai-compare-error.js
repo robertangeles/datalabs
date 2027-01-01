@@ -59,8 +59,8 @@ module.exports = test => {
       fake.catalog('gpt-5-mini');
       await page.keyboard.press('F1'); await page.click('#ai-ask');
       const chat = page.locator('#ai-chat'), button = name => chat.getByRole('button', { name, exact: true });
-      await chat.getByLabel('Provider').selectOption('openai');
-      await chat.getByLabel('Model', { exact: true }).selectOption('gpt-5-mini');
+      await require('../helpers').chooseProvider(chat, 'openai');
+      await require('../helpers').chooseHosted(chat, 'gpt-5-mini');
       await chat.getByLabel('Question').fill('Describe the compared model');
       assert.equal(fake.count, 0, 'preview is offline');
       await button('Send').click();

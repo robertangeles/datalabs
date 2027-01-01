@@ -61,7 +61,7 @@ module.exports = test => {
       const finalQuestion = 'What tables are in the model?';
       const finalAnswer = 'Here is the shareable model summary.';
       fake.script(answer(firstAnswer), answer(nextAnswer), answer(finalAnswer));
-      await chat.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(chat, 'synthetic-model');
       const first = await send(firstQuestion, firstAnswer);
       assert.equal(fake.count, 1);
       assert.deepEqual(fake.requests[0].body, Buffer.from(first));

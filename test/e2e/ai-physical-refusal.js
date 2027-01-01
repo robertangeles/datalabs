@@ -26,7 +26,7 @@ module.exports = test => {
       await page.keyboard.press('F1');
       await page.click('#ai-ask');
       const chat = page.locator('#ai-chat');
-      await chat.getByLabel('Model name').fill('synthetic-model');
+      await require('../helpers').chooseLocal(chat, 'synthetic-model');
       await chat.getByLabel('Question').fill('Rename Room to Chamber');
       await chat.getByRole('button', { name: 'Send', exact: true }).click();
       await chat.getByText('Changes can be proposed only for the logical model.', { exact: true }).waitFor();
