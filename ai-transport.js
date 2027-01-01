@@ -183,6 +183,8 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
       if (qaOpenRouter) {
         // An absent isolated egress socket never becomes a connection to public DNS or an ordinary route.
         agent = new https.Agent({ keepAlive: false, maxCachedSessions: 0 });
+        // The disconnected QA worker may construct the HTTPS request but never open a socket.
+        if (binding.offlineRouter) agent.createConnection = () => { throw Error('Offline QA'); };
         return start({ servername: host, agent, socketPath: '/run/out/openrouter.sock', rejectUnauthorized: true, minVersion: 'TLSv1.2' });
       }
       const addresses = Object.hasOwn(binding, 'qaPin')
