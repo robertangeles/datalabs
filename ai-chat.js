@@ -11,7 +11,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     ...(noReview ? [el('p', { className: 'ai-no-review', textContent: 'DataLabs: this reply did not open Review or change your model.' })] : []), ...blocks);
   const omissionLines = text => (text?.split('\n') ?? []).map(line => el('p', { textContent: `Not included: ${line}` }));
   // shortcut: render basic answer markup only; unsupported Markdown stays literal.
-  function formatAnswer(text, source, asked = '') {
+  function formatAnswer(text, source, asked = '', adviceFooter) {
     const blocks = [];
     let list, kind, code;
     for (const line of text.split(/\r?\n/)) {
@@ -34,7 +34,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       if (line.trim()) blocks.push(el(heading ? 'h4' : 'p', {}, ...inline(heading ? heading[1] : line)));
     }
     if (code) blocks.push(el('pre', { textContent: code.join('\n') }));
-    return answerArticle(blocks, source, /\bC[1-9]\d*\b/i.test(`${asked}\n${text}`));
+    if (adviceFooter) blocks.push(el('p', { className: 'ai-no-review', textContent: adviceFooter }));
+    return answerArticle(blocks, source, !adviceFooter && /\bC[1-9]\d*\b/i.test(`${asked}\n${text}`));
   }
   // shortcut: recognize clear English requests locally; ask rather than guessing at the rest.
   function inferIntent(text) {
@@ -444,7 +445,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       retries.set(doc, pending);
     }
     if (typeof r.answer !== 'string') return show('idle', [r.error, r.warning].filter(Boolean).join(' '));
-    const { node: you, text: asked } = keep(), reply = formatAnswer(r.answer, chosen, asked);
+    const { node: you, text: asked } = keep(), reply = formatAnswer(r.answer, chosen, asked, r.advice);
     const pane = turns.parentElement, follow = !!partial && pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24;
     advice.delete(doc); // only the latest acknowledged reply can be acted on
     if (partial) partial.replaceWith(reply);

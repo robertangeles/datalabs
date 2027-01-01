@@ -49,7 +49,8 @@ module.exports = test => {
       });
       if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, 'advice-stream-800.png') });
       finish();
-      await answers.getByText('The recommendations could not be read. Your model has not changed. Ask again.', { exact: true }).waitFor();
+      await answers.getByText('Improvement suggestions are unavailable. DataLabs could not read this reply.', { exact: true }).waitFor();
+      await answers.getByText(/open Review My Model/).waitFor();
       assert.equal(await chat.getAttribute('data-raw-plan-seen'), 'false');
       assert.equal(fake.count, 1, 'an unreadable reply must not retry');
       assert.equal(await snapshot(), before);
@@ -62,6 +63,85 @@ module.exports = test => {
       assert.equal(await page.locator('#ai-review').isVisible(), false, 'unreadable advice cannot ground a follow-up review');
       assert.equal(await snapshot(), before);
       assert.ok(fake.count <= 2, 'only the user can send another request');
+    } finally {
+      try { await app?.close(); } finally { await fake.close(); }
+    }
+  });
+
+  for (const [width, height] of [[1280, 800], [800, 600]]) test(`ai chat: Sales improvement advice at ${width}x${height}`, async () => {
+    const ud = tmp(), fake = await createProvider();
+    let app;
+    try {
+      fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port, 'ai.localModel': 'synthetic-model' }));
+      const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
+      app = started.app; const { page } = started;
+      await app.evaluate(({ BrowserWindow }, [w, h]) => {
+        const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setMinimumSize(w, h); win.setContentSize(w, h);
+      }, [width, height]);
+      const preview = await trackAiPreviews(app);
+      await stub(app, 'showMessageBox', { response: 1 });
+      await page.selectOption('#viewmode', 'logical');
+      await page.evaluate(async () => {
+        await api.ai.enable(); await api.ai.acceptTerms('local');
+        M.e.push(...['Sales Order', 'Address', 'Customer', 'Ledger', 'Order Line'].map((n, i) => ({
+          id: `table${i}`, n, a: [{ id: `key${i}`, n: 'id', t: 'INT', pk: true }], x: i * 60, y: 40,
+        })));
+        commit();
+      });
+      await page.keyboard.press('F1'); await page.click('#ai-ask');
+      const chat = page.locator('#ai-chat'), question = chat.getByLabel('Question'), latest = chat.locator('.ai-answer').last();
+      const review = page.locator('#ai-review'), accept = review.getByRole('button', { name: 'Accept all (one undo step)' });
+      const snapshot = () => page.evaluate(() => [snap(), hi]);
+      const field = () => page.evaluate(() => M.e[0].a.find(a => a.n === 'order_date') ?? null);
+      const before = await snapshot(), recorded = 'C2: Add nullable order_date DATE to Sales Order';
+      const add = { op: 'addAttr', e: 'E1', ref: 'date', n: 'order_date', t: 'DATE', nn: false };
+      const good = { requires: [], operations: [add] }, invalid = { requires: [], operations: [{ op: 'PRIVATE_BAD_OP' }] };
+      const send = async (text, response, mode = 'ask') => {
+        const count = fake.count;
+        fake.script(answer(response)); await question.fill(text); await question.press('Enter');
+        await until(page, () => !document.querySelector('#ai-chat textarea').readOnly || !!document.querySelector('#ai-review[open]'));
+        const checked = await preview();
+        assert.equal(checked.request.mode, mode);
+        assert.equal(fake.count, count + 1);
+        assert.deepEqual(fake.requests.at(-1).body, Buffer.from(checked.result.body));
+        assert.deepEqual(await snapshot(), before, 'no change before Accept');
+      };
+      const improve = async (text, bad, reason) => {
+        await send(text, JSON.stringify({ recommendations: [bad, good] }));
+        await latest.getByText(recorded, { exact: true }).waitFor();
+        assert.match(await latest.innerText(), reason);
+        assert.doesNotMatch(await latest.innerText(), /PRIVATE_BAD_OP|did not open Review|"operations"/);
+        assert.deepEqual(await latest.locator('.ai-no-review').allTextContents(), ['Your model has not changed. To open Review, type “apply C2”.']);
+        assert.equal(await review.isVisible(), false);
+      };
+      await improve('How can we improve this model', { operations: [add] }, /C1: Not included.*missing change details/);
+      const countReply = 'Five entities: Address, Customer, Ledger, Order Line, Sales Order.';
+      await send('How many entites do we have in this model?', countReply);
+      assert.match(JSON.parse((await preview()).result.body).messages[0].content,
+        /For a factual question \(counts, names, what exists\), give only the fact: no advice, heading or trade-off\./);
+      assert.deepEqual(await latest.locator('p').allTextContents(), [countReply]);
+      for (const action of ['Reject', 'Accept']) {
+        await improve('How can we improve it', invalid, /C1: Not included.*not supported/);
+        if (process.env.AI_SHOTS && action === 'Reject') await latest.screenshot({ path: path.join(process.env.AI_SHOTS, `sales-advice-${width}.png`) });
+        await send('Apply C2.', JSON.stringify([{ apply: ['C2'] }]), 'propose');
+        assert.match(await review.getByRole('row', { name: /Add attribute order_date/ }).innerText(), /type: DATE\s+primary key: false\s+not null: false/);
+        assert.equal(await field(), null);
+        if (action === 'Reject') {
+          await review.getByRole('button', { name: 'Reject', exact: true }).click();
+          await chat.getByText('Proposed changes: rejected.').waitFor();
+          assert.deepEqual(await snapshot(), before);
+        } else {
+          await accept.click(); await chat.getByText('Proposed changes: applied.').waitFor();
+          const { id, ...column } = await field();
+          assert.deepEqual(column, { n: 'order_date', t: 'DATE', pk: false, nn: false });
+          const [accepted, step] = await snapshot(), expected = JSON.parse(before[0]);
+          expected.e[0].a.push({ id, ...column });
+          assert.deepEqual([JSON.parse(accepted), step], [expected, before[1] + 1]);
+          console.log(`Synthetic ${width}: Sales Order.order_date before Accept=null; after Accept=${JSON.stringify(column)}; 5 entities`);
+          await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+          assert.deepEqual(await snapshot(), before);
+        }
+      }
     } finally {
       try { await app?.close(); } finally { await fake.close(); }
     }

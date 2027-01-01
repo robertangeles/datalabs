@@ -1113,6 +1113,21 @@ function describeChange({ label, kind, name, entityName, path, before, after }) 
   return `Change ${target} ${field === 't' ? 'type' : field === 'nn' ? 'nullability' : field} to ${field === 'nn' ? after ? 'not null' : 'nullable' : JSON.stringify(after)}`;
 }
 
+const adviceReasons = {
+  [NO_KEY]: 'It links from a table with no primary key.',
+  [NO_COLUMNS]: 'It adds a table with no columns.',
+  [KEY_LOST]: 'It changes an existing primary key. Make that change yourself.',
+  [FK_RENAME]: 'It renames a foreign key column. Rename it yourself.',
+  'Proposal deletes a described object': 'It deletes something that has a description. Delete it yourself.',
+};
+function adviceReason(message) {
+  if (Object.hasOwn(adviceReasons, message)) return adviceReasons[message];
+  if (/^Invalid proposal op \d+: unknown operation$/.test(message)) return 'This kind of change is not supported.';
+  if (/^Invalid proposal op \d+: unknown or invalid reference$/.test(message)) return 'DataLabs could not identify the table, column or link to change.';
+  if (/^Invalid proposal op \d+: link description not allowed$/.test(message)) return 'A link description is not supported.';
+  return 'DataLabs could not check this change.';
+}
+
 function prepareAdvice(text, job) {
   const data = parseOps(unfence(text));
   const { recommendations } = data ?? {};
@@ -1122,15 +1137,23 @@ function prepareAdvice(text, job) {
   const targets = ops => ops.flatMap(op => [op.a ?? (op.op !== 'addAttr' ? op.e : undefined), op.p, op.c].filter(Boolean));
   for (const [i, entry] of recommendations.entries()) {
     const { operations, requires } = entry ?? {};
-    if (Object.keys(entry ?? {}).length !== 2 || !Array.isArray(operations) || !operations.length || (total += operations.length) > 30 ||
-      requires !== null && (!Array.isArray(requires) || requires.some(n => !Number.isInteger(n) || n < 1 || n > i) || new Set(requires).size !== requires.length)) throw new Error(NOT_JSON);
+    if (Array.isArray(operations) && (total += operations.length) > 30) throw new Error(NOT_JSON);
+    // Keep the label, but never carry a malformed item's operations into selection.
+    if (Object.keys(entry ?? {}).length !== 2 || !Array.isArray(operations) || !operations.length) {
+      entries.push({ note: 'The reply has missing change details or an unexpected format.' });
+      continue;
+    }
+    if (requires !== null && (!Array.isArray(requires) || requires.some(n => !Number.isInteger(n) || n < 1 || n > i) || new Set(requires).size !== requires.length)) {
+      entries.push({ note: 'The reply did not identify valid prerequisites for this change.' });
+      continue;
+    }
     let note, rows;
     try {
       const result = checkedCandidate(operations, job);
       note = result.descriptionOmissions(true).notes?.join(' ');
       if (note) for (const op of operations) if (/^set(?:Entity|Attr)Desc$/.test(op.op)) protectedTargets.add(op.a ?? op.e);
       rows = visibleRows(result.reply.groups);
-    } catch { note = 'This change could not be validated.'; }
+    } catch (error) { note = adviceReason(error?.message); }
     entries.push({ requires, operations, note, rows });
   }
   const answer = entries.map(({ requires, operations, note, rows }, i) => {
@@ -1140,7 +1163,7 @@ function prepareAdvice(text, job) {
       : targets(operations).some(ref => protectedTargets.has(ref)) ? 'This change shares a target with a protected description.'
       : !rows?.length ? 'This change does not alter the model.' : undefined;
     ready.push(note ? { note } : { requires, operations });
-    return `${label(i)}: ${note ?? rows.map(describeChange).join('; ')}${!note && requires.length ? ` (requires ${requires.map(n => label(n - 1)).join(', ')})` : ''}`;
+    return `${label(i)}: ${note ? `Not included. ${note}` : rows.map(describeChange).join('; ')}${!note && requires.length ? ` (requires ${requires.map(n => label(n - 1)).join(', ')})` : ''}`;
   }).join('\n');
   checkedCandidate(ready.flatMap(item => item.operations ?? []), job);
   return { answer, plan: ready };
