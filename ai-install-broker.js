@@ -69,7 +69,7 @@ function safeJson(text, value, suffix) {
 }
 
 function createBroker({ run = runTool, send: sendRequest = send, catalog = hostedModels, readMs = 10_000, maxConnections = 4, openRouter = false,
-  qaPin, qaSocket, approve, qaOpenRouter, qaOpenRouterSocket } = {}) {
+  qaPin, qaSocket, approve, qaOpenRouter, qaOpenRouterSocket, offlineRouter = false } = {}) {
   // Constructor-only bindings; the CLI never selects this route or supplies a downstream.
   const routerQA = qaOpenRouter !== undefined || qaOpenRouterSocket !== undefined;
   if (routerQA && (qaPin !== undefined || qaSocket !== undefined || (qaOpenRouter !== undefined && qaOpenRouterSocket !== undefined))) {
@@ -124,7 +124,7 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
   };
 
   // Only an opaque, per-process handle crosses into QA. Recheck the slot on each use.
-  async function isolated(q, signal, onSent) {
+  async function isolated(q, signal, onSent, previewOnly = false) {
     if (!['available', 'get', 'catalog', 'send'].includes(q.op) ||
         (q.provider !== undefined && q.provider !== qaProvider) ||
         (q.op === 'send' && (q.path !== TARGETS[qaProvider].path || !q.body))) return { error: 'invalid' };
@@ -140,13 +140,14 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
       if (body !== undefined && !safeJson(body, value)) return FAIL;
       const request = Object.freeze({ op: q.op, provider: qaProvider, model: QA_OPENROUTER_MODEL,
         path: q.path, body, preview: q.body, slot: handle });
+      if (offlineRouter && previewOnly) return request;
       const permit = Symbol(), expires = performance.now() + QA_CONSENT_MS;
       if (await routerApprove(request, permit, signal) !== permit || signal.aborted ||
           await routerLookup(signal) !== value || signal.aborted) return FAIL;
       if (performance.now() >= expires) return FAIL;
       if (q.op === 'catalog') return { result: { models: [{ id: QA_OPENROUTER_MODEL, name: QA_OPENROUTER_MODEL }] } };
       const result = await send(qaProvider, { path: q.path, body, onSent },
-        { provider: qaProvider, host: TARGETS[qaProvider].host, value, qaOpenRouter: true }, signal);
+        { provider: qaProvider, host: TARGETS[qaProvider].host, value, qaOpenRouter: true, offlineRouter }, signal);
       if (result.status !== 200) return Number.isInteger(result.status) ? { result: { status: result.status } } : FAIL;
       if (typeof result.bodyText !== 'string' || !safeJson(result.bodyText, value)) return FAIL;
       const reply = JSON.parse(result.bodyText);
@@ -178,6 +179,7 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
     return JSON.stringify(result).includes(value) ? FAIL : { result };
   }
 
+  if (offlineRouter && routerBound) return { isolated, preview: (q, signal) => isolated(q, signal, undefined, true) };
   const sockets = new Set();
   const server = net.createServer(socket => {
     if (sockets.size >= maxConnections) return socket.destroy();
@@ -214,7 +216,15 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
   };
 }
 
-if (require.main === module) {
+if (require.main === module && process.send && process.argv.length === 2) {
+  if (!process.permission || process.permission.has('fs.write') || process.permission.has('child')) process.exit(2);
+  process.on('disconnect', () => process.exit(1));
+  const timeout = setTimeout(() => process.exit(2), 2000);
+  process.once('message', config => {
+    clearTimeout(timeout);
+    try { require('./build/qa-openrouter').start(config, createBroker); } catch { process.exit(2); }
+  });
+} else if (require.main === module) {
   process.umask(0o077);
   const file = process.argv[2];
   if (process.argv.length !== 3 || typeof file !== 'string' || !file.startsWith('/')) process.exit(2);
