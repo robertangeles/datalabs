@@ -221,7 +221,7 @@ test('OpenRouter QA requires its own downstream, scope, binding and approval', a
   const sent = [];
   let now = 0;
   t.mock.method(require('node:perf_hooks').performance, 'now', () => now);
-  const deepSeekReply = '{"provider":"DeepSeek"}';
+  const deepSeekReply = '{"provider":"DeepSeek","choices":[{"message":{"content":"Synthetic answer"},"finish_reason":"stop"}]}';
   let slot = KEY, approve = () => false, status = 200, bodyText = deepSeekReply;
   t.after(require('./fake-openrouter-qa')((options, body) => {
     sent.push({ path: options.path, auth: options.headers.authorization, body });
@@ -274,9 +274,24 @@ test('OpenRouter QA requires its own downstream, scope, binding and approval', a
   }
   status = 200;
   for (bodyText of ['{}', '{"provider":"Unapproved"}']) assert.ok((await client.call(submit)).error);
+  const appSend = T.profileSend(client.file), wire = { path: target.path, body: exact };
+  const partial = { message: { content: 'Synthetic partial output' } };
+  const error = { message: 'Synthetic upstream diagnostic' };
+  const failures = [
+    { error, choices: [partial] },
+    { choices: [partial, { ...partial, error, finish_reason: 'error' }] },
+    { choices: [{ ...partial, error }] },
+    { choices: [{ ...partial, finish_reason: 'error' }] },
+  ];
+  const results = [];
+  for (const failure of failures) {
+    bodyText = JSON.stringify({ provider: 'DeepSeek', ...failure });
+    results.push(await appSend('openrouter', wire, { value: key }));
+  }
+  assert.deepEqual(results, failures.map(() => ({ error: { class: 'server', msg: 'HTTPS request failed' } })));
   bodyText = deepSeekReply;
-  assert.deepEqual(await client.call(submit), success);
-  assert.deepEqual(sent, Array(8).fill(outgoing));
+  assert.deepEqual(await appSend('openrouter', wire, { value: key }), success.result);
+  assert.deepEqual(sent, Array(8 + failures.length).fill(outgoing));
   const unapproved = await rig(t, { qaOpenRouter: { ...route, downstream: 'unknown' }, openRouter: true });
   assert.ok((await unapproved.call({ ...direct, scope: 'qa-openrouter' })).error);
   const gone = await rig(t, { qaOpenRouterSocket: `${host.file}-absent`, openRouter: true });

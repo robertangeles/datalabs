@@ -148,8 +148,12 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
       const result = await send(qaProvider, { path: q.path, body, onSent },
         { provider: qaProvider, host: TARGETS[qaProvider].host, value, qaOpenRouter: true }, signal);
       if (result.status !== 200) return Number.isInteger(result.status) ? { result: { status: result.status } } : FAIL;
-      return typeof result.bodyText === 'string' && safeJson(result.bodyText, value) &&
-        JSON.parse(result.bodyText)?.provider === 'DeepSeek' ? { result } : FAIL;
+      if (typeof result.bodyText !== 'string' || !safeJson(result.bodyText, value)) return FAIL;
+      const reply = JSON.parse(result.bodyText);
+      // OpenRouter can report generation errors with HTTP 200; withhold details and partial output.
+      if (reply?.provider !== 'DeepSeek' || reply.error != null ||
+          (Array.isArray(reply.choices) && reply.choices.some(choice => choice?.error != null || choice?.finish_reason === 'error'))) return FAIL;
+      return { result };
     }
     const value = await lookup('openai', signal);
     if (q.op === 'available') return { available: value !== undefined };
