@@ -152,10 +152,14 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
       const value = await routerLookup(signal), handle = fingerprint(qaProvider, value);
       if (q.op === 'available') return { available: handle !== undefined };
       if (q.op === 'get') return handle === undefined ? FAIL : { value: handle };
-      if (!handle || q.key !== handle || signal.aborted || (q.op === 'send' && !validCompletion(q.body, DEEPSEEK_MODEL))) return FAIL;
-      // Approve the final wire as well as the app preview. A permit belongs to this invocation only.
-      const body = q.op === 'send' ? deepSeekOnly(q.body) : undefined;
-      if (body !== undefined && !safeJson(body, value)) return FAIL;
+      if (!handle || q.key !== handle || signal.aborted) return FAIL;
+      let body;
+      if (q.op === 'send') {
+        // Standalone QA can supply a bare preview; its approval still binds the final wire.
+        body = JSON.parse(q.body)?.provider === undefined ? deepSeekOnly(q.body) : q.body;
+        if (!validCompletion(body, DEEPSEEK_MODEL, DEEPSEEK_ROUTING) || !safeJson(body, value)) return FAIL;
+      }
+      // A permit belongs to this invocation only.
       const request = Object.freeze({ op: q.op, provider: qaProvider, model: DEEPSEEK_MODEL,
         path: q.path, body, preview: q.body, slot: handle });
       if (offlineRouter && previewOnly) return request;

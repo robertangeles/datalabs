@@ -304,7 +304,8 @@ test('OpenRouter QA requires its own downstream, scope, binding and approval', a
   assert.notEqual(key, KEY);
   const submit = { op: 'send', provider: 'openrouter', path: target.path, body: exact, key };
   for (const denial of [{ key: KEY }, { provider: 'openai' }, { path: '/elsewhere' }, { body: exact.replace(model, 'fixture/other') },
-    { body: exact.replace('"stream":false', '"provider":{"allow_fallbacks":true},"stream":false') }, {}]) {
+    { body: body.replace('"allow_fallbacks":false', '"allow_fallbacks":true') },
+    { body: body.replace('["deepseek"]', '["deepseek","other"]') }, {}]) {
     assert.ok((await client.call({ ...submit, ...denial })).error);
   }
   assert.deepEqual(sent, []);
@@ -356,7 +357,13 @@ test('OpenRouter QA requires its own downstream, scope, binding and approval', a
   assert.deepEqual(results, failures.map(() => ({ error: { class: 'server', msg: 'HTTPS request failed' } })));
   bodyText = deepSeekReply;
   assert.deepEqual(await appSend('openrouter', wire, { value: key }), success.result);
-  assert.deepEqual(sent, Array(8 + failures.length).fill(outgoing));
+  approve = (request, permit) => {
+    assert.equal(request.preview, body);
+    assert.equal(request.body, body);
+    return permit;
+  };
+  assert.deepEqual(await appSend('openrouter', { ...wire, body }, { value: key }), success.result);
+  assert.deepEqual(sent, Array(9 + failures.length).fill(outgoing));
   const unapproved = await rig(t, { qaOpenRouter: { ...route, downstream: 'unknown' }, openRouter: true });
   assert.ok((await unapproved.call({ ...direct, scope: 'qa-openrouter' })).error);
   const gone = await rig(t, { qaOpenRouterSocket: `${host.file}-absent`, openRouter: true });
