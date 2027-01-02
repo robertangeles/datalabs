@@ -39,7 +39,7 @@ module.exports = test => {
       await until(page, () => !!document.getElementById('ai-ask'));
       assert.deepEqual(await page.evaluate(() => api.ai.enable()), { ok: true });
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
-      const chat = page.getByRole('dialog', { name: 'AI Assistant' });
+      const chat = page.getByRole('dialog', { name: 'Metis' });
       const question = chat.getByRole('textbox', { name: 'Question' });
       const button = name => chat.getByRole('button', { name, exact: true });
       const send = () => button('Send').click();
@@ -88,7 +88,7 @@ module.exports = test => {
         await marker.waitFor();
         assert.doesNotMatch(await chat.innerText(), /Maple/);
       }
-      const transcript = chat.getByLabel('Assistant conversation');
+      const transcript = chat.getByLabel('Metis conversation');
       assert.equal(await transcript.locator('article p').count(), lines.length + 1);
       const keyboard = width === 1024, press = key => page.keyboard.press(key);
       const tabTo = async (locator, key) => {

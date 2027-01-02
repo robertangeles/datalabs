@@ -132,7 +132,7 @@ module.exports = test => {
       await page.mouse.move(box.x + 58, box.y + 43, { steps: 5 }); await page.mouse.up();
       assert.notEqual((await state()).bytes, beforeMove.bytes, 'the drag committed a movement');
       await button('Collapse').click(); fake.resume();
-      const tab = page.getByRole('button', { name: 'AI Assistant · reply ready', exact: true });
+      const tab = page.getByRole('button', { name: 'Metis · reply ready', exact: true });
       await tab.click(); await chat.getByText(movedReply, { exact: true }).waitFor();
       await chat.getByText('The model changed after you asked.', { exact: true }).waitFor();
       const sent = fake.count, now = 'The diagram has two tables.';

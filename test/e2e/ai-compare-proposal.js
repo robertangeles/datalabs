@@ -51,7 +51,7 @@ module.exports = test => {
           assert.equal(fake.count, sent + 1, 'one request per question');
           // Nothing in the reply may become a control.
           assert.equal(await turn.locator('p *, a, img, button, [role="button"], [aria-label="Exact request"]').count(), 0);
-          assert.ok(await turn.getByText('Assistant · synthetic-model', { exact: true }).isVisible());
+          assert.equal(await turn.locator('header').innerText(), 'Metis');
           return appearance(turn);
         };
         const baseline = await ask('Orders');
@@ -70,7 +70,7 @@ module.exports = test => {
       if (reject) {
         assert.equal(await answers.count(), 2);
         assert.equal(await answers.locator('#ai-review, button, [role="button"]').count(), 0);
-        console.log('E7: literal HTML and Markdown, unchanged styles, no links or images; model identified in both answer headers, review controls separate.');
+        console.log('E7: literal HTML and Markdown, unchanged styles, no links or images; Metis identified in both answer headers, review controls separate.');
         assert.match(await review.textContent(), /Orders.*Sales/s);
         const rejectButton = review.getByRole('button', { name: rejectName, exact: true });
         assert.deepEqual([await accept.innerText(), await rejectButton.innerText()], [acceptName, rejectName],

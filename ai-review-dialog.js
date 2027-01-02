@@ -38,7 +38,7 @@ globalThis.openAiReviewDialog = function (host, { groups, provider, omitted, ass
   const total = rowsByRisk.reduce((n, g) => n + g.rows.length, 0), deletions = rowsByRisk[0].rows.length;
   const dialog = add(host, 'dialog', '', 'wide');
   dialog.id = 'ai-review';
-  add(dialog, 'h3', "Review the assistant's changes").id = 'ai-review-title';
+  add(dialog, 'h3', "Review Metis's changes").id = 'ai-review-title';
   const counts = add(dialog, 'p', rowsByRisk.map(({ risk, rows }) => `${rows.length} ${risk}${rows.length === 1 ? '' : 's'}`).join(' · '));
   counts.id = 'ai-review-counts';
   counts.tabIndex = -1;
@@ -51,7 +51,7 @@ globalThis.openAiReviewDialog = function (host, { groups, provider, omitted, ass
   add(diff, 'p', source);
   if (trace) diff.append(globalThis.openAiReviewDialog.reasons(trace, sourceText));
   if (omitted) for (const line of value(omitted, true).split('\n')) add(diff, 'p', `Not included: ${line}`, 'ai-omissions');
-  if (assistantNote) add(diff, 'p', `Assistant's note: ${value(assistantNote, true)}`, 'ai-note');
+  if (assistantNote) add(diff, 'p', `Metis's note: ${value(assistantNote, true)}`, 'ai-note');
   for (const [i, { risk, label, rows }] of rowsByRisk.entries()) {
     if (!rows.length) continue;
     const fold = button(add(diff, 'h4'), `${label} (${rows.length})`);

@@ -113,7 +113,7 @@ module.exports = test => {
         return [draft, await api.ai.send(request.docId, draft.previewId, 'direct')];
       }, await preview());
       assert.ok(draft.previewId && !draft.direct);
-      assert.equal(refused.error, 'Not sent. Use Send in the Assistant.');
+      assert.equal(refused.error, 'Not sent. Use Send in Metis.');
       assert.equal(hosted.count, 3);
       assert.deepEqual(await page.evaluate(() => api.ai.exclusions(curDoc.id, 't0')), { ids: ['t0'] });
       await question.fill('Tell me about Address'); await question.press('Enter');

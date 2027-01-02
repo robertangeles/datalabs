@@ -42,7 +42,7 @@ module.exports = test => {
         const asked = chat.getByText(`You: ${question}`, { exact: true });
         const checkPartial = async () => {
           assert.equal(await partial.getByText('[redacted]', { exact: true }).count(), 1);
-          assert.equal(await partial.locator('header').innerText(), 'Assistant · synthetic-model');
+          assert.equal(await partial.locator('header').innerText(), 'Metis');
           assert.deepEqual(await partial.locator('h4,strong,code').allTextContents(), ['Keys', 'Orchid', 'id']);
           assert.equal(await partial.evaluate(a => a.previousElementSibling?.textContent), `You: ${question}`);
         };

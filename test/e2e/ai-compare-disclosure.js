@@ -80,7 +80,7 @@ module.exports = test => {
       if (prior) {
         await page.keyboard.press('F1');
         await page.locator('#ai-open').waitFor();
-        assert.equal(await page.getByRole('button', { name: 'Ask AI Assistant', exact: true }).count(), 0);
+        assert.equal(await page.getByRole('button', { name: 'Ask Metis', exact: true }).count(), 0);
         await page.evaluate(() => CMDS.askAssistant());
         assert.equal(await chat.isVisible(), false, 'stale consent must not open chat');
         await page.keyboard.press('Escape');
