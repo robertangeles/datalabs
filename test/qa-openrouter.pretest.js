@@ -17,7 +17,7 @@ if (require.main !== module && path.basename(process.argv[1]) === 'qa-openrouter
     assert.ok(Object.hasOwn(options.agent, 'createConnection'));
     assert.throws(() => options.agent.createConnection(), /Offline QA/);
     assert.equal(options.path, '/api/v1/chat/completions');
-    return { bodyText: JSON.stringify({ provider: 'DeepSeek', body }) };
+    return { bodyText: JSON.stringify({ provider: 'Another inference provider', body }) };
   });
 } else test('staged OpenRouter broker requires pinned admission and one exact signed send', { timeout: 10000 }, async t => {
   const { OFFLINE_FILES, measureOfflineApp } = require('../build/qa-openai-owner');
@@ -56,7 +56,7 @@ if (require.main !== module && path.basename(process.argv[1]) === 'qa-openrouter
   assert.deepEqual(await ask({ ...preview, body: '' }), refused);
   const exact = await ask(preview);
   assert.equal(exact.preview, body);
-  assert.equal(exact.body, `${body.slice(0, -1)},"provider":{"only":["deepseek"],"allow_fallbacks":false}}`);
+  assert.equal(exact.body, body);
   const execute = changes => ask({ op: 'execute', proof: issue({ purpose: 'consent', ...exact, ...changes }) });
   for (const change of [{ subject: 'other' }, { body: exact.body + ' ' }, { preview: body + ' ' }, { provider: 'openai' },
     { slot: 'wrong' }, { model: 'other' }, { instance: 'other' }, { expiresAt: 1 }, { path: '/elsewhere' }])

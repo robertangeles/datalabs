@@ -253,7 +253,9 @@ async function hostedModels(provider, binding, signal) {
       if (provider === 'openrouter' && (!Array.isArray(m.architecture?.input_modalities) || !m.architecture.input_modalities.includes('text') ||
           !Array.isArray(m.architecture.output_modalities) || !m.architecture.output_modalities.includes('text'))) continue;
       const name = provider === 'openrouter' ? m.name : m.display_name ?? m.displayName;
-      result.set(id, { id, name: typeof name === 'string' && /^[^\p{C}]{1,100}$/u.test(name) && !name.includes(binding.value) && redactQuestion(name) === name ? name : id });
+      const canonical = provider === 'openrouter' && selectableModel(m.canonical_slug) && !m.canonical_slug.includes(binding.value) ? m.canonical_slug : undefined;
+      result.set(id, { id, name: typeof name === 'string' && /^[^\p{C}]{1,100}$/u.test(name) && !name.includes(binding.value) && redactQuestion(name) === name ? name : id,
+        ...(canonical && canonical !== id && { canonical }) });
     }
     return { models: [...result.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)) };
   } catch { return { error: 'server' }; }

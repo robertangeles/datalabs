@@ -37,7 +37,7 @@ async function createOpenRouterSend({ stage, appDigest, issuerKey, proof, subjec
       try {
         const exact = await ask({ op: 'preview', provider, body: request.body });
         if (exact.op !== 'send' || exact.provider !== provider || exact.slot !== value || exact.model !== model ||
-            exact.path !== path || exact.preview !== request.body) return refused;
+            exact.path !== path || exact.preview !== request.body || exact.body !== request.body) return refused;
         const consent = await issue('consent', exact);
         if (!consent) return refused;
         let reply = await ask({ op: 'execute', proof: consent });

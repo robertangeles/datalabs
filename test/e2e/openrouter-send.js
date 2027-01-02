@@ -33,7 +33,7 @@ if (process.type === 'browser') {
         posts.push([req.method, req.headers.host, req.url, Buffer.concat(chunks)]);
         const add = { op: 'addAttr', e: 'E1', ref: 'rec', n: 'recorded_on', t: 'DATE', nn: false };
         const content = JSON.stringify(posts.length === 1 ? { recommendations: [{ operations: [add], requires: [] }] } : [{ apply: ['C1'] }]);
-        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ provider: 'DeepSeek', choices: [{ message: { content } }] }));
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ provider: 'Another inference provider', choices: [{ message: { content } }] }));
       }).listen(path.join(home, 'router.sock'));
       await once(tls, 'listening');
       issuer = net.createServer({ allowHalfOpen: true }, socket => {
@@ -78,9 +78,8 @@ if (process.type === 'browser') {
       await accept.waitFor({ timeout: 7000 });
       const previews = [first, (await capture()).result.body];
       assert.deepEqual(approvals.slice(1).map(a => a.preview), previews);
-      const locked = previews.map(s => `${s.slice(0, -1)},"provider":{"only":["deepseek"],"allow_fallbacks":false}}`);
-      assert.deepEqual(approvals.slice(1).map(a => a.body), locked);
-      assert.deepEqual(posts, locked.map(s => ['POST', 'openrouter.ai', '/api/v1/chat/completions', Buffer.from(s)]));
+      assert.deepEqual(approvals.slice(1).map(a => a.body), previews);
+      assert.deepEqual(posts, previews.map(s => ['POST', 'openrouter.ai', '/api/v1/chat/completions', Buffer.from(s)]));
       assert.equal(await snapshot(), before);
       assert.equal(await field.count(), 0);
       await accept.click(); await chat.getByText('Changes applied. One Undo restores the model.').waitFor();
@@ -89,7 +88,7 @@ if (process.type === 'browser') {
       await chat.getByRole('button', { name: 'Collapse', exact: true }).click();
       await page.keyboard.press('Control+z'); await until(page, b => snap() === b, before);
       assert.equal(await field.count(), 0);
-      console.log('OpenRouter Sales: denied 0 POSTs, 2 exact DeepSeek-only TLS POSTs, Accept added recorded_on DATE, Undo restored baseline');
+      console.log('OpenRouter Sales: denied 0 POSTs, 2 exact TLS POSTs, Accept added recorded_on DATE, Undo restored baseline');
     } finally {
       await app?.close(); issuer?.close(); tls?.close(); fs.rmSync(home, { recursive: true });
     }

@@ -1,7 +1,7 @@
 // Per-document assistant sessions: compose the preview, keep in-memory history, one send at a time.
 // Main only; ai-main.js wires it for the preview launch. Closing the app forgets every conversation.
 const { createHash, randomUUID } = require('node:crypto');
-const { build, checkRequestBody, DEEPSEEK_MODEL, DEEPSEEK_ROUTING } = require('./ai-payload.js');
+const { build, checkRequestBody } = require('./ai-payload.js');
 const { TARGETS, WIRES, profileBlocked } = require('./ai-providers.js');
 const { redactQuestion } = require('./ai-redact.js');
 const { propose, numberedBuild, selectedItems, wholeUpdate, NOT_JSON, KEY_LOST, KEPT, FK_RENAME, NO_KEY, NO_COLUMNS, REVERSED, UNSELECTED, BUILD_CONFLICT, MISSING_FIELD, RENAME_CHOICE, TEXT_CHOICE, TEXT_MISMATCH } = require('./ai-worker.js');
@@ -61,7 +61,7 @@ const SW = { text: false, imported_text: false, literals_masked: true };
 
 // docPath(docId) is main's own absolute path for the document, or undefined when it was never saved.
 // Main still confirms nonordinary hosted disclosures and one-time exceptions.
-function createAiSessions({ admission, audit, app, docPath = () => undefined, confirmSend = async () => false, noKey = async () => false, brokeredOpenRouter = false }) {
+function createAiSessions({ admission, audit, app, docPath = () => undefined, confirmSend = async () => false, noKey = async () => false }) {
   const sessions = new Map();
   let asking = false; // one dialog at a time, across documents
   async function confirmed(turn) {
@@ -176,9 +176,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         const context = (plan || recommend) && hash([expectedState ?? model, [...aliasMap], [...sentText], modelName]);
         if (plan && advice.recommendations.context !== context) return { error: STALE };
         const request = wire.request(`${modelOmitted ? '' : `${payload}\n\n`}${personality ? `Model Personality:\n\n${personality}\n\n` : ''}${input}`, history, modelName, mode, question, modelOmitted ? undefined : model.target, !!spec, plan ? 'select' : recommend ? 'recommend' : undefined);
-        const outbound = brokeredOpenRouter && provider === 'openrouter' && modelName === DEEPSEEK_MODEL
-          ? JSON.stringify({ ...JSON.parse(request.body), provider: DEEPSEEK_ROUTING }) : request.body;
-        const { payload: body, bytes, estimatedTokens } = checkRequestBody(outbound, deniedNames);
+        const { payload: body, bytes, estimatedTokens } = checkRequestBody(request.body, deniedNames);
         const doc = docPath(docId);
         const { previewId, localEndpoint, error } = admission.preview(docId, { provider, model: modelName, path: request.path, body, catalogValid, parse: (status, bodyText, key) => wire.parse(status, bodyText, key, mode),
           meta: { ...(doc && { doc }), ...counts, turns: spec ? spec.thread.length : history.length, sw: { ...SW, text: !!spec || descriptions.sent > 0 } } });

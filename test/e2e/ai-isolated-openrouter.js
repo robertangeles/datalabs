@@ -23,7 +23,7 @@ module.exports = test => {
     } });
     const restoreProvider = fakeProvider(({ path }, body) => {
       writes.push({ path, body });
-      return { bodyText: JSON.stringify({ provider: 'DeepSeek', choices: [{ message: { content: replies.shift() } }] }) };
+      return { bodyText: JSON.stringify({ provider: 'Another inference provider', choices: [{ message: { content: replies.shift() } }] }) };
     });
     const hostFile = path.join(home, 'slot'), socket = path.join(home, 'app');
     const broker = createBroker({ run: forbidden, send: forbidden, catalog: forbidden, qaOpenRouterSocket: hostFile });
@@ -64,7 +64,9 @@ module.exports = test => {
         assert.deepEqual([preview.request.provider, preview.request.mode, request.provider, request.model], ['openrouter', mode, 'openrouter', model]);
         assert.deepEqual(Buffer.from(request.preview), Buffer.from(preview.result.body));
         assert.equal(request.body, request.preview);
-        assert.deepEqual(JSON.parse(request.body).provider, { only: ['deepseek'], allow_fallbacks: false });
+        const wire = JSON.parse(request.body);
+        assert.deepEqual(Object.keys(wire), ['model', 'stream', 'messages']);
+        assert.equal(wire.model, model);
         allow();
         return { path: '/api/v1/chat/completions', body: request.body };
       };

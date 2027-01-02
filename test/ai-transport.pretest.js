@@ -115,6 +115,15 @@ test('all hosted adapters use bound auth, pinned DNS and isolated TLS options', 
     assert.equal(f.req.body, wire.body); assert.ok(f.socket.destroyed);
   });
 });
+test('OpenRouter catalog preserves validated canonical model aliases only', async t => {
+  const architecture = { input_modalities: ['text'], output_modalities: ['text'] };
+  const data = ['fixture/canonical', `fixture/${key.value}`, 'invalid / slug'].map((canonical_slug, i) =>
+    ({ id: `fixture/model-${i}`, canonical_slug, architecture }));
+  fake(t, 200, 'application/json', [JSON.stringify({ data })]);
+  assert.deepEqual(await hostedModels('openrouter', { ...key, provider: 'openrouter', host: 'openrouter.ai' }), {
+    models: data.map(({ id }, i) => ({ id, name: id, ...(i === 0 && { canonical: 'fixture/canonical' }) })),
+  });
+});
 for (const status of [301, 302, 303, 307, 308]) test(`redirect ${status} returns no body or headers`, async t => {
   const f = fake(t, status); assert.equal((await send('openai', request, key)).error.class, 'redirect');
   assert.equal(f.call.mock.callCount(), 1); assert.ok(f.response.destroyed);

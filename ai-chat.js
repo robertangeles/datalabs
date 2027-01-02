@@ -154,6 +154,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const keys = new Map(), lastModel = new Map();
   let catalogId, modelStep = 0;
   const cloud = () => !!provider.value && provider.value !== 'local';
+  const termsChanged = id => window.AI_CARDS[id] && acceptedTerms[id]?.version !== window.AI_CARDS[id].version;
   const modelName = () => (cloud() ? hosted : model).value.trim();
   const options = (control, label, list) => control.replaceChildren(el('option', { value: '', textContent: label }), ...list);
   const labelProvider = id => `${AI_HOSTED[id] || 'the local model'}${keys.get(id)?.configured === false && !keys.get(id).unavailable && !keys.get(id).cloudUnavailable ? ' (no key)' : ''}`;
@@ -211,12 +212,18 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     dismiss(false);
     const id = provider.value, mine = ++modelStep;
     catalogId = undefined; search.value = ''; search.hidden = fixCatalog.hidden = true;
+    fixCatalog.disabled = provider.disabled;
     model.hidden = id !== 'local'; hosted.hidden = !cloud(); hosted.disabled = true;
     options(hosted, 'Choose a model', []);
     catalogStatus.textContent = ''; modelChanged();
     void call(() => api.ai.hostedModels(null));
     if (!cloud()) return;
     const name = AI_HOSTED[id];
+    if (termsChanged(id)) {
+      catalogStatus.textContent = `${name}’s data terms changed.`;
+      fixCatalog.textContent = 'Review terms'; fixCatalog.hidden = false;
+      drawLine(); return;
+    }
     catalogStatus.textContent = `Getting models from ${name}…`; drawLine();
     const key = await call(() => api.ai.status(id));
     if (mine !== modelStep) return;
@@ -238,7 +245,22 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     catalogStatus.textContent = '';
     modelChanged();
   }
-  fixCatalog.onclick = e => { if (e.isTrusted) fixCatalog.textContent === 'Try again' ? void refreshModels() : window.openAiKeySetup(provider.value); };
+  fixCatalog.onclick = async e => {
+    if (!e.isTrusted) return;
+    const id = provider.value;
+    if (!termsChanged(id)) return fixCatalog.textContent === 'Try again' ? refreshModels() : window.openAiKeySetup(id);
+    const mine = modelStep, turn = step, { version } = window.AI_CARDS[id];
+    fixCatalog.disabled = true; said.textContent = '';
+    const consent = await call(() => api.ai.acceptTerms(id));
+    if (mine !== modelStep || turn !== step) return;
+    fixCatalog.disabled = false;
+    if (!consent.ok) {
+      if (consent.error !== 'Not confirmed.') said.textContent = consent.error;
+      return;
+    }
+    acceptedTerms[id] = { version };
+    return refreshModels();
+  };
   search.oninput = () => {
     const text = search.value.trim().toLowerCase();
     for (const option of hosted.options) option.hidden = !option.value || !`${option.text} ${option.value}`.toLowerCase().includes(text);
@@ -711,6 +733,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     if (!chats.has(doc)) chats.set(doc, el('div', {}));
     turns.replaceChildren(chats.get(doc));
+    const priorTerms = acceptedTerms[was]?.version;
     acceptedTerms = { ...(saved['ai.on'] && saved['ai.terms']) };
     const ids = ['local', ...Object.keys(AI_HOSTED)].filter(id => acceptedTerms[id]);
     for (const id of ids) if (id !== 'local' && !keys.has(id)) keys.set(id, await call(() => api.ai.status(id)));
@@ -727,7 +750,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       ? 'Your earlier provider is no longer available. Choose a provider.'
       : 'Your earlier provider is no longer available. Set one up: Help, then AI Assistant setup.');
     else show('idle', ids.length ? '' : 'Set up a provider first: Help, then AI Assistant setup.');
-    if (provider.value !== was || !cloud() || !catalogId && !catalogStatus.textContent) void refreshModels();
+    if (provider.value !== was || !cloud() || acceptedTerms[was]?.version !== priorTerms || !catalogId && !catalogStatus.textContent) void refreshModels();
     showChat();
     if (start) { guideDone = start.done; question.focus(); }
     return true;

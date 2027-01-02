@@ -30,10 +30,10 @@ const completion = text => require('../ai-providers').WIRES.openai.request(text,
 test('installed app handlers use both saved slots without receiving or returning the stored key', async t => {
   t.mock.property(process, 'env', { ...process.env, ARCHOS_AI_SINGLE_INSTALL: '1', ARCHOS_AI_SINGLE_OPENROUTER: '1' });
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-30T00:00:00Z') });
-  const { TARGETS } = require('../ai-providers'), { createAiHandlers } = require('../ai-main');
-  const marker = 'synthetic"saved-fixture', calls = [], requests = [], replies = [], receipts = [];
+  const { TARGETS, OPENROUTER_ROUTING_NOTICE } = require('../ai-providers'), { createAiHandlers } = require('../ai-main');
+  const marker = 'synthetic"saved-fixture', calls = [], requests = [], replies = [], receipts = [], dialogs = [];
   const deepseek = 'deepseek/deepseek-v4.1-flash-1214';
-  let response = 'ok', upstream, incident;
+  let response = 'ok', upstream, incident, replyModel;
   const { EventEmitter } = require('node:events');
   t.mock.method(require('node:dns/promises'), 'lookup', async () => [{ address: '93.184.216.34', family: 4 }]);
   let metadataHeader;
@@ -45,9 +45,9 @@ test('installed app handlers use both saved slots without receiving or returning
       calls.push({ host: hostname, path, method, body });
       metadataHeader = headers['X-OpenRouter-Metadata'];
       req.emit('finish');
-      const answer = JSON.stringify({ provider: upstream, choices: [{ message: { content: response } }],
+      const answer = JSON.stringify({ model: replyModel, provider: upstream, choices: [{ message: { content: response } }],
         ...(metadataHeader && { openrouter_metadata: { summary: 'private-router-metadata' } }) });
-      reply.statusCode = incident ? 404 : response === 'refused' ? 401 : 200;
+      reply.statusCode = incident ? incident.status ?? 404 : response === 'refused' ? 401 : 200;
       reply.headers = { 'content-type': 'application/json', ...incident?.headers };
       req.emit('response', reply);
       const text = incident ? incident.body : response === 'refused' ? JSON.stringify({ error: { message: marker } })
@@ -61,7 +61,8 @@ test('installed app handlers use both saved slots without receiving or returning
   const r = await rig(t, { openRouter: true,
     catalog: async (id, { value }) => {
       assert.ok(value === marker);
-      return { models: (id === 'openrouter' ? [id, deepseek] : [id]).map(id => ({ id, name: id })) };
+      return { models: id === 'openrouter' ? [{ id, name: id, canonical: 'fixture/openrouter-canonical' }, { id: deepseek, name: deepseek }]
+        : [{ id, name: id }] };
     },
     send: T.send,
   });
@@ -74,7 +75,7 @@ test('installed app handlers use both saved slots without receiving or returning
     socket.on('data', chunk => replies.push(chunk));
     return socket;
   });
-  let opts = { 'ai.terms': {} };
+  let opts = { 'ai.terms': { openrouter: { version: 1 } } };
   const model = { name: 'Sales', target: 'postgres', e: [{ id: 'sales', n: 'Sales', x: 0, y: 0, a: [{ id: 'sid', n: 'sale_id', t: 'INT', pk: true }] }], r: [] }, docId = 'fixture';
   const { syncFks, syncConcepts, syncPhysical } = require('../model');
   syncFks(model); syncConcepts(model); syncPhysical(model);
@@ -84,13 +85,14 @@ test('installed app handlers use both saved slots without receiving or returning
     mainFrame: { executeJavaScript: async script => script.includes('aiView') ? `${editor.slice(0, -1)},${JSON.stringify(model)}]` : editor },
     send: (...args) => receipts.push(args),
   } };
-  const { handlers: h } = createAiHandlers({ app, dialog: { showMessageBox: async () => ({ response: 1 }) },
+  const { handlers: h } = createAiHandlers({ app, dialog: { showMessageBox: async (_win, options) => { dialogs.push(options); return { response: 1 }; } },
     window: () => win, userData: path.dirname(r.file), openDocs: new Map([[docId, {}]]), read: () => opts, write: next => { opts = next; } });
   assert.deepEqual(await h['ai:enable'](), { ok: true });
   for (const provider of ['openai', 'openrouter']) r.store.set(provider, marker);
   for (const provider of ['openai', 'openrouter']) {
     assert.deepEqual(await h['ai:hostedModels'](provider), { error: 'unavailable' });
     assert.deepEqual(await h['ai:acceptTerms'](provider), { ok: true });
+    assert.equal(dialogs.at(-1).detail.includes(OPENROUTER_ROUTING_NOTICE), provider === 'openrouter');
     const status = await h['ai:status']({ provider });
     const catalog = await h['ai:hostedModels'](provider);
     assert.ok(!Buffer.concat(replies).toString().includes(JSON.stringify(marker).slice(1, -1)), 'broker must not return the stored key');
@@ -101,7 +103,9 @@ test('installed app handlers use both saved slots without receiving or returning
     const submit = p => h['ai:send']({ docId, previewId: p.previewId, intent: 'direct' });
     const p = await preview('Describe the schema.'), count = calls.length;
     assert.equal(p.direct, true, p.error);
+    replyModel = provider === 'openrouter' ? 'fixture/openrouter-canonical' : undefined;
     assert.deepEqual(await submit(p), { answer: 'ok' });
+    replyModel = undefined;
     assert.equal(metadataHeader, undefined);
     assert.ok((await submit(p)).error);
     assert.deepEqual(calls.slice(count), [{ method: 'POST', host: TARGETS[provider].host, path: TARGETS[provider].path, body: p.body }]);
@@ -112,7 +116,7 @@ test('installed app handlers use both saved slots without receiving or returning
     assert.ok((await submit(await preview('What is a table?'))).error);
     response = 'ok';
     if (provider === 'openrouter') {
-      upstream = 'DeepSeek';
+      upstream = 'Another inference provider';
       const sendSales = async (question, mode) => {
         const before = calls.length, p = await preview(question, deepseek, mode);
         assert.ok(p.previewId, p.error);
@@ -124,7 +128,10 @@ test('installed app handlers use both saved slots without receiving or returning
         assert.deepEqual(route, { method: 'POST', host: 'openrouter.ai', path: '/api/v1/chat/completions' });
         assert.deepEqual(Buffer.from(body), Buffer.from(p.body), 'the approved preview must equal HTTPS bytes');
         assert.equal(p.bytes, Buffer.byteLength(body));
-        assert.deepEqual(JSON.parse(p.body).provider, { only: ['deepseek'], allow_fallbacks: false });
+        const wire = JSON.parse(p.body);
+        assert.equal(wire.model, deepseek);
+        assert.equal(wire.provider, undefined);
+        assert.equal(wire.models, undefined);
         const row = fs.readFileSync(path.join(path.dirname(r.file), 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
           .find(row => row.event === 'send' && row.req === p.previewId);
         assert.equal(row.bytes_out, p.bytes);
@@ -133,6 +140,20 @@ test('installed app handlers use both saved slots without receiving or returning
         assert.equal(calls.length, before + 1);
         return { p, reply };
       };
+      response = 'Sales has 1 entity.';
+      for (const model of [undefined, deepseek, 'deepseek/deepseek-v4.1-flash-20261214']) {
+        incident = { status: 200, body: JSON.stringify({ model, provider: upstream, choices: [{ message: { content: response } }] }) };
+        assert.equal((await sendSales('How many entities are in Sales?')).reply.answer, response);
+      }
+      for (const model of ['fixture/other', 'deepseek/deepseek-v4.1-flash-1017', `${deepseek}-other`, null]) {
+        incident = { status: 200, body: JSON.stringify({ model, provider: upstream, choices: [{ message: { content: response } }] }) };
+        const offset = replies.length;
+        const { reply } = await sendSales('How many entities are in Sales?');
+        assert.ok(reply.error, `conflicting model ${model} must be refused`);
+        assert.equal(reply.answer, undefined);
+        assert.doesNotMatch(Buffer.concat(replies.slice(offset)).toString(), /Sales has 1 entity/);
+      }
+      incident = undefined;
       const add = { op: 'addAttr', e: 'E1', ref: 'recorded', n: 'recorded_on', t: 'DATE', nn: false };
       response = JSON.stringify({ recommendations: [{ operations: [add], requires: [] }] });
       const advice = await sendSales('How can we improve this model?');
@@ -140,18 +161,21 @@ test('installed app handlers use both saved slots without receiving or returning
       assert.deepEqual(await h['ai:acknowledge']({ docId, previewId: advice.p.previewId }), { ok: true });
       response = '[{"apply":["C1"]}]';
       const apply = () => sendSales('Update the model as per your recommendations.', 'propose');
-      for (upstream of ['Other', undefined, null, '', 'deepseek', 'DeepSeek ']) {
-        const { reply } = await apply();
-        assert.ok(reply.error);
-        assert.equal(reply.proposalId, undefined);
-      }
-      upstream = 'DeepSeek';
       const applied = await apply();
       assert.ok(applied.reply.proposalId, JSON.stringify(applied.reply));
+      for (const status of [200, 202, 206]) {
+        incident = { status, body: JSON.stringify({ model: deepseek, choices: [{ finish_reason: 'error', message: { content: response } }] }) };
+        const offset = replies.length;
+        const failed = (await apply()).reply;
+        assert.ok(failed.error, `HTTP ${status} must refuse partial generation output`);
+        assert.equal(failed.proposalId, undefined);
+        assert.doesNotMatch(Buffer.concat(replies.slice(offset)).toString(), /finish_reason/);
+      }
       const generation = 'gen-1798849718-OfflineExample4242';
       const unknown = /without a recognised reason/;
       const prefix = 'No allowed providers are available for the selected model.';
-      const reported = /reported one routing attempt but did not confirm that it contacted DeepSeek/;
+      const reported = /reported one routing attempt but did not confirm that it contacted a provider/;
+      const attempted = /reported one provider attempt that did not return an answer/;
       const endpoint = { provider: 'DeepSeek', model: deepseek, selected: false };
       const metadata = (attempt, attempts) => ({ requested: deepseek, attempt, attempts,
         endpoints: { total: 1, available: [endpoint] }, summary: 'private-router-metadata' });
@@ -160,16 +184,17 @@ test('installed app handlers use both saved slots without receiving or returning
       for (const [msg, code, headers, category, evidence] of [
         [`${prefix} Providers serving ${deepseek}: ${marker}, but your request's provider.only preference permits only: deepseek.`,
           404, { 'x-generation-id': generation }, /no allowed provider/],
-        ['Route missing', 404, {}, /before calling DeepSeek/, metadata(0)],
-        ['Route missing', 404, {}, /DeepSeek was attempted/, metadata(1, [{ ...endpoint, status: 503 }])],
+        ['Route missing', 404, {}, /reported no provider attempts/, metadata(0)],
+        ['Route missing', 404, {}, attempted, metadata(1, [{ ...endpoint, status: 503 }])],
         ['Route missing', 404, {}, reported, metadata(1)],
         ['Route missing', 404, {}, reported, metadata(1, [])],
-        ['Route missing', 404, {}, unknown, metadata(1, [{ ...endpoint, provider: 'Other', status: 503 }])],
+        ['Route missing', 404, {}, attempted, metadata(1, [{ ...endpoint, provider: 'Other', status: 503 }])],
+        ['Route missing', 404, {}, unknown, metadata(1, [{ ...endpoint, model: 'fixture/other', status: 503 }])],
         ['Route missing', 404, {}, unknown, metadata(0, [{ ...endpoint, status: 503 }])],
         ['Route missing', 404, {}, unknown, { ...metadata(0), endpoints: { total: 1, available: [{ ...endpoint, selected: true }] } }],
         ['No endpoints found matching your data policy (Zero data retention). Configure: https://openrouter.ai/settings/privacy',
-          404, {}, /before calling DeepSeek.*current access and privacy rules/, metadata(0)],
-        [`No endpoints found for ${deepseek}`, 404, {}, /before calling DeepSeek.*no available endpoint/, metadata(0)],
+          404, {}, /no provider attempts.*current access and privacy rules/, metadata(0)],
+        [`No endpoints found for ${deepseek}`, 404, {}, /no provider attempts.*available on OpenRouter/, metadata(0)],
         [prefix, 404, {}, /reported one routing attempt.*no allowed provider/, metadata(1)],
         [prefix, '404', {}, unknown, metadata(0)],
         [marker, 404, { 'content-type': 'text/html' }, unknown, metadata(0)],
@@ -188,11 +213,8 @@ test('installed app handlers use both saved slots without receiving or returning
       assert.ok(!Buffer.concat(replies).toString().includes('private-router-metadata'));
       incident = undefined;
       response = 'ok';
-      for (upstream of ['Other', undefined]) {
-        const { reply } = await sendSales('Describe the Sales schema.');
-        assert.ok(reply.error);
-        assert.equal(reply.answer, undefined);
-      }
+      upstream = undefined;
+      assert.equal((await sendSales('Describe the Sales schema.')).reply.answer, 'ok');
     }
     const stale = await preview('Will a rotated key send?'), before = calls.length;
     r.store.set(provider, 'synthetic-rotated-fixture');
@@ -330,13 +352,13 @@ test('OpenRouter QA requires its own downstream, scope, binding and approval', a
   const sent = [];
   let now = 0;
   t.mock.method(require('node:perf_hooks').performance, 'now', () => now);
-  const deepSeekReply = '{"provider":"DeepSeek","choices":[{"message":{"content":"Synthetic answer"},"finish_reason":"stop"}]}';
-  let slot = KEY, approve = () => false, status = 200, bodyText = deepSeekReply;
+  const routedReply = '{"provider":"Another inference provider","choices":[{"message":{"content":"Synthetic answer"},"finish_reason":"stop"}]}';
+  let slot = KEY, approve = () => false, status = 200, bodyText = routedReply;
   t.after(require('./fake-openrouter-qa')((options, body) => {
     sent.push({ path: options.path, auth: options.headers.authorization, body });
     return { status, bodyText, type: status === 503 ? 'text/plain' : 'application/json' };
   }));
-  const body = `${exact.slice(0, -1)},"provider":{"only":["deepseek"],"allow_fallbacks":false}}`;
+  const body = exact;
   const route = { lookup: async () => slot, approve: (...args) => approve(...args) };
   const host = await rig(t, { qaOpenRouter: route });
   const client = await rig(t, { qaOpenRouterSocket: host.file });
@@ -348,8 +370,8 @@ test('OpenRouter QA requires its own downstream, scope, binding and approval', a
   assert.notEqual(key, KEY);
   const submit = { op: 'send', provider: 'openrouter', path: target.path, body: exact, key };
   for (const denial of [{ key: KEY }, { provider: 'openai' }, { path: '/elsewhere' }, { body: exact.replace(model, 'fixture/other') },
-    { body: body.replace('"allow_fallbacks":false', '"allow_fallbacks":true') },
-    { body: body.replace('["deepseek"]', '["deepseek","other"]') }, {}]) {
+    { body: `${body.slice(0, -1)},"provider":{"allow_fallbacks":false}}` },
+    { body: `${body.slice(0, -1)},"models":["fixture/other"]}` }, {}]) {
     assert.ok((await client.call({ ...submit, ...denial })).error);
   }
   assert.deepEqual(sent, []);
@@ -362,7 +384,7 @@ test('OpenRouter QA requires its own downstream, scope, binding and approval', a
     await both.promise;
     return reused;
   };
-  const success = { result: { status: 200, bodyText: deepSeekReply } };
+  const success = { result: { status: 200, bodyText: routedReply } };
   const replies = await Promise.all([client.call(submit), client.call(submit)]);
   assert.equal(replies.filter(r => r.result?.status === 200).length, 1);
   assert.equal(replies.filter(r => r.error).length, 1);
@@ -383,7 +405,7 @@ test('OpenRouter QA requires its own downstream, scope, binding and approval', a
     assert.deepEqual(await client.call(submit), { result: { status } });
   }
   status = 200;
-  for (bodyText of ['{}', '{"provider":"Unapproved"}']) assert.ok((await client.call(submit)).error);
+  for (bodyText of ['null', '[]']) assert.ok((await client.call(submit)).error);
   const appSend = T.profileSend(client.file), wire = { path: target.path, body: exact };
   const partial = { message: { content: 'Synthetic partial output' } };
   const error = { message: 'Synthetic upstream diagnostic' };
@@ -395,11 +417,11 @@ test('OpenRouter QA requires its own downstream, scope, binding and approval', a
   ];
   const results = [];
   for (const failure of failures) {
-    bodyText = JSON.stringify({ provider: 'DeepSeek', ...failure });
+    bodyText = JSON.stringify({ provider: 'Another inference provider', ...failure });
     results.push(await appSend('openrouter', wire, { value: key }));
   }
   assert.deepEqual(results, failures.map(() => ({ error: { class: 'server', msg: 'HTTPS request failed' } })));
-  bodyText = deepSeekReply;
+  bodyText = routedReply;
   assert.deepEqual(await appSend('openrouter', wire, { value: key }), success.result);
   approve = (request, permit) => {
     assert.equal(request.preview, body);
@@ -503,7 +525,7 @@ test('private broker: uses only the OpenRouter slot and exact completion route',
   assert.deepEqual(await keys.setSecret(slot, KEY), { ok: true });
   assert.deepEqual(r.calls[1][0].slice(-4), [...ATTR, 'provider', 'openrouter']);
   const binding = { provider: 'openrouter', host: 'openrouter.ai', value: await keys.getSecret(slot) };
-  const path = '/api/v1/chat/completions', body = '{"q":1}';
+  const path = '/api/v1/chat/completions', body = completion('Synthetic prompt');
   const submit = path => send('openrouter', { path, body, onSent: () => receipts.push(path) }, binding);
   assert.equal((await submit(`${path}?extra=1`)).error?.class, 'refused');
   assert.deepEqual([seen, receipts], [[], []]);
@@ -514,29 +536,26 @@ test('private broker: uses only the OpenRouter slot and exact completion route',
   assert.ok((await r.call({ op: 'get', provider: 'meta' })).error);
 });
 
-test('ordinary OpenRouter broker refuses missing or changed DeepSeek routing without transport', async t => {
+test('ordinary OpenRouter broker refuses provider overrides and model fallback without transport', async t => {
   let writes = 0;
   const r = await rig(t, { openRouter: true, send: async () => { writes++; return { status: 200, bodyText: '{"provider":"DeepSeek"}' }; } });
   r.store.set('openrouter', KEY);
   const key = await T.profileKeys(r.file).getSecret('ai:openrouter');
   const model = 'deepseek/deepseek-v4.1-flash-1214';
   const bare = require('../ai-providers').WIRES.openrouter.request('Fixture', [], model, 'ask').body;
-  const route = '"provider":{"only":["deepseek"],"allow_fallbacks":false}';
-  const locked = `${bare.slice(0, -1)},${route}}`;
-  for (const body of [bare, locked.replace('"allow_fallbacks":false', '"allow_fallbacks":true'),
-    locked.replace('["deepseek"]', '["deepseek","other"]'), locked.replace(model, 'fixture/other'),
-    `${locked.slice(0, -1)},${route}}`, `${locked.slice(0, -1)},"models":["fixture/other"]}`]) {
+  for (const extra of ['"provider":{"only":["deepseek"],"allow_fallbacks":false}', '"provider":{"data_collection":"allow"}',
+    '"models":["fixture/other"]', '"route":"fallback"', '"model":"fixture/other"']) {
+    const body = `${bare.slice(0, -1)},${extra}}`;
     const reply = await r.call({ op: 'send', provider: 'openrouter', path: '/api/v1/chat/completions', key, body });
     assert.equal(reply.result?.error?.class, 'refused');
   }
   assert.equal(writes, 0);
 });
 
-test('locked OpenRouter 404s expose only fixed diagnostics without resending', async t => {
+test('OpenRouter 404s expose only fixed diagnostics without resending', async t => {
   const { WIRES, TARGETS } = require('../ai-providers');
-  const { DEEPSEEK_MODEL, DEEPSEEK_ROUTING } = require('../ai-payload');
-  const bare = WIRES.openrouter.request('synthetic model prompt', [], DEEPSEEK_MODEL, 'ask').body;
-  const body = `${bare.slice(0, -1)},"provider":${JSON.stringify(DEEPSEEK_ROUTING)}}`;
+  const { DEEPSEEK_MODEL } = require('../ai-payload');
+  const body = WIRES.openrouter.request('synthetic model prompt', [], DEEPSEEK_MODEL, 'ask').body;
   const { path } = TARGETS.openrouter;
   const sent = [], logged = [];
   for (const method of ['log', 'warn', 'error']) t.mock.method(console, method, (...args) => logged.push(args));
@@ -553,7 +572,7 @@ test('locked OpenRouter 404s expose only fixed diagnostics without resending', a
   const unavailable = `No endpoints found for ${DEEPSEEK_MODEL}`;
   const envelope = (message, code = 404) => JSON.stringify({ error: { code, message, metadata: { raw: `${KEY}: synthetic model prompt`, id: 'private-request-id' } } });
   const policyCopy = 'OpenRouter found no route that meets the current access and privacy rules. Ask your OpenRouter administrator to check which routes are allowed.';
-  const unavailableCopy = 'OpenRouter found no available endpoint for this request. Check whether this model is currently available through DeepSeek.';
+  const unavailableCopy = 'OpenRouter found no available endpoint for this request. Check whether this model is currently available on OpenRouter.';
   const unknownCopy = 'OpenRouter returned an error without a recognised reason. Ask your OpenRouter administrator to check the failed request.';
   for (const [raw, expected] of [[envelope(policy), policyCopy], [envelope(retention), policyCopy],
     [envelope(unavailable), unavailableCopy], [envelope(`${unavailable}.`), unavailableCopy],
@@ -573,12 +592,12 @@ test('locked OpenRouter 404s expose only fixed diagnostics without resending', a
   assert.ok(r.calls.every(([args]) => args[0] === 'lookup' && args.at(-1) === 'openrouter'));
 });
 
-test('only fixed DeepSeek routing metadata is exempt from excluded-name checks', () => {
+test('only the selected model is exempt from excluded-name checks, not request text or routing fields', () => {
   const { checkRequestBody } = require('../ai-payload');
-  const body = JSON.stringify({ model: 'deepseek/deepseek-v4.1-flash-1214', provider: { only: ['deepseek'], allow_fallbacks: false } });
+  const body = JSON.stringify({ model: 'deepseek/deepseek-v4.1-flash-1214' });
   const denied = new Set(['deepseek']);
   assert.equal(checkRequestBody(body, denied).payload, body);
-  assert.throws(() => checkRequestBody(body.replace('false', 'true'), denied), { code: 'EXCLUDED_NAME' });
+  assert.throws(() => checkRequestBody(body.replace(/}$/, ',"provider":{"only":["deepseek"]}}'), denied), { code: 'EXCLUDED_NAME' });
   assert.throws(() => checkRequestBody(body.replace(/}$/, ',"messages":[{"role":"user","content":"deepseek"}]}'), denied), { code: 'EXCLUDED_NAME' });
 });
 
@@ -593,13 +612,13 @@ for (const [provider, path] of [['openai', '/v1/chat/completions'], ['openrouter
       catalog: async () => ({ models: [{ id: 'gpt-5-mini', name: catalogName }] }) });
     r.store.set(provider, marker);
     const key = await T.profileKeys(r.file).getSecret(`ai:${provider}`);
-    const submit = (body = '{}') => r.call({ op: 'send', provider, path, key, body });
+    const submit = (body = completion('Synthetic prompt')) => r.call({ op: 'send', provider, path, key, body });
     const getCatalog = () => r.call({ op: 'catalog', provider, key });
 
     const variants = [base64, base64.replace(/=+$/, ''), bytes.toString('base64url'), url, escaped(base64)];
     for (const encoded of variants) {
       const wire = json(encoded);
-      assert.equal((await submit(wire)).result?.error?.class, 'refused', 'credential echo must not be sent');
+      assert.equal((await submit(completion(encoded))).result?.error?.class, 'refused', 'credential echo must not be sent');
       response = { status: 200, bodyText: wire };
       assert.ok((await submit()).error === 'failed', 'credential echo in successful reply must be withheld');
       catalogName = encoded;
