@@ -84,10 +84,11 @@ function routing404(metadata) {
   if (metadata?.requested !== DEEPSEEK_MODEL || !Array.isArray(available) ||
       !available.every(endpoint => endpoint?.selected === false)) return;
   const { attempt, attempts } = metadata;
-  if (attempt === 0 && (attempts === undefined || (Array.isArray(attempts) && attempts.length === 0))) {
-    return 'OpenRouter stopped before calling DeepSeek. Ask your OpenRouter administrator to check which routes are allowed.';
+  if (attempts === undefined || (Array.isArray(attempts) && attempts.length === 0)) {
+    if (attempt === 0) return 'OpenRouter stopped before calling DeepSeek.';
+    // The counter alone isn't proof: a pre-provider guardrail can increment it.
+    if (attempt === 1) return 'OpenRouter reported one routing attempt but did not confirm that it contacted DeepSeek.';
   }
-  // The counter alone isn't proof: a pre-provider guardrail can increment it.
   if (attempt === 1 && Array.isArray(attempts) && attempts.length === 1) {
     const tried = attempts[0];
     if (tried?.provider === 'DeepSeek' && tried.model === DEEPSEEK_MODEL &&
@@ -104,25 +105,27 @@ function openRouter404({ bodyText }) {
   }
   const error = envelope?.error;
   // Keep only fixed categories from known messages; never relay their dynamic fields.
-  let message = 'OpenRouter returned an error without a recognised reason. Ask your OpenRouter administrator to check the failed request.';
+  let reason, routing;
   if (error?.code === 404) {
     switch (error.message) {
       case 'No endpoints available matching your guardrail restrictions and data policy. Configure: https://openrouter.ai/settings/privacy':
       case 'No endpoints found matching your data policy (Zero data retention). Configure: https://openrouter.ai/settings/privacy':
-        message = 'OpenRouter found no route that meets the current access and privacy rules. Ask your OpenRouter administrator to check which routes are allowed.';
+        reason = 'OpenRouter found no route that meets the current access and privacy rules. Ask your OpenRouter administrator to check which routes are allowed.';
         break;
       case `No endpoints found for ${DEEPSEEK_MODEL}`:
       case `No endpoints found for ${DEEPSEEK_MODEL}.`:
-        message = 'OpenRouter found no available endpoint for this request. Check whether this model is currently available through DeepSeek.';
+        reason = 'OpenRouter found no available endpoint for this request. Check whether this model is currently available through DeepSeek.';
         break;
       default:
         // OpenRouter documents this template in its Router Metadata 404 example.
         if (typeof error.message === 'string' && /^No allowed providers are available for the selected model\.(?:$| Providers serving )/.test(error.message)) {
-          message = 'OpenRouter found no allowed provider for this model. Ask your OpenRouter administrator to check which routes are allowed.';
+          reason = 'OpenRouter found no allowed provider for this model. Ask your OpenRouter administrator to check which routes are allowed.';
         }
     }
+    routing = routing404(envelope.openrouter_metadata);
   }
-  if (error?.code === 404) message = routing404(envelope.openrouter_metadata) ?? message;
+  const message = reason ? [routing, reason].filter(Boolean).join(' ') :
+    `${routing ?? 'OpenRouter returned an error without a recognised reason.'} Ask your OpenRouter administrator to check the failed request.`;
   return JSON.stringify({ error: { message } });
 }
 

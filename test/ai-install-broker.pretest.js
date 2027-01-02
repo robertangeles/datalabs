@@ -151,6 +151,7 @@ test('installed app handlers use both saved slots without receiving or returning
       const generation = 'gen-1798849718-OfflineExample4242';
       const unknown = /without a recognised reason/;
       const prefix = 'No allowed providers are available for the selected model.';
+      const reported = /reported one routing attempt but did not confirm that it contacted DeepSeek/;
       const endpoint = { provider: 'DeepSeek', model: deepseek, selected: false };
       const metadata = (attempt, attempts) => ({ requested: deepseek, attempt, attempts,
         endpoints: { total: 1, available: [endpoint] }, summary: 'private-router-metadata' });
@@ -161,10 +162,15 @@ test('installed app handlers use both saved slots without receiving or returning
           404, { 'x-generation-id': generation }, /no allowed provider/],
         ['Route missing', 404, {}, /before calling DeepSeek/, metadata(0)],
         ['Route missing', 404, {}, /DeepSeek was attempted/, metadata(1, [{ ...endpoint, status: 503 }])],
-        ['Route missing', 404, {}, unknown, metadata(1)],
+        ['Route missing', 404, {}, reported, metadata(1)],
+        ['Route missing', 404, {}, reported, metadata(1, [])],
         ['Route missing', 404, {}, unknown, metadata(1, [{ ...endpoint, provider: 'Other', status: 503 }])],
         ['Route missing', 404, {}, unknown, metadata(0, [{ ...endpoint, status: 503 }])],
         ['Route missing', 404, {}, unknown, { ...metadata(0), endpoints: { total: 1, available: [{ ...endpoint, selected: true }] } }],
+        ['No endpoints found matching your data policy (Zero data retention). Configure: https://openrouter.ai/settings/privacy',
+          404, {}, /before calling DeepSeek.*current access and privacy rules/, metadata(0)],
+        [`No endpoints found for ${deepseek}`, 404, {}, /before calling DeepSeek.*no available endpoint/, metadata(0)],
+        [prefix, 404, {}, /reported one routing attempt.*no allowed provider/, metadata(1)],
         [prefix, '404', {}, unknown, metadata(0)],
         [marker, 404, { 'content-type': 'text/html' }, unknown, metadata(0)],
       ]) {
