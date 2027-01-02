@@ -197,6 +197,14 @@ for (const [name, { answer, empty, refusal, blocked }] of Object.entries(replies
   });
 }
 
+test('OpenRouter does not parse non-200 2xx responses as completions or error details', () => {
+  const parse = wire('openrouter').parse;
+  for (const status of [201, 202, 204, 206, 299]) {
+    const body = JSON.stringify({ error: { message: 'private detail' }, choices: [{ message: { content: 'partial output' } }] });
+    assert.deepEqual(parse(status, body), { error: { class: 'server', msg: `HTTP ${status}` } });
+  }
+});
+
 test('a refused key is said in our words, for every shape a provider answers with', () => {
   const refused = status => ({ error: { class: 'auth', msg: `HTTP ${status}: the provider refused the API key. Check the key in AI Assistant setup.` } });
   const parse = (status, data) => wire('openai').parse(status, JSON.stringify(data), 'fixture-credential-WXYZ');

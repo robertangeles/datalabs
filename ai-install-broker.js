@@ -17,6 +17,8 @@ const FIELDS = { available: [], get: ['provider'], set: ['provider', 'key'], cle
 const FAIL = { error: 'failed' };
 const REFUSED = { result: { error: { class: 'refused', msg: 'HTTPS request refused' } } };
 const QA_CONSENT_MS = 30_000;
+// OpenRouter's catalog identifies these two slugs as the same 1214 checkpoint.
+const DEEPSEEK_CANONICAL = 'deepseek/deepseek-v4.1-flash-20261214';
 
 // secret-tool, fixed binary, argument list only; the key travels on stdin and never in argv.
 const runTool = (args, input, signal) => new Promise(resolve => {
@@ -67,12 +69,14 @@ function safeJson(text, value, suffix) {
   } catch { return false; }
 }
 
-function openRouterReply(bodyText, value) {
+function openRouterReply(bodyText, value, model, canonical) {
   if (typeof bodyText !== 'string' || !safeJson(bodyText, value)) return;
   const reply = JSON.parse(bodyText);
   // OpenRouter can report generation errors with HTTP 200; withhold details and partial output.
   if (!reply || typeof reply !== 'object' || Array.isArray(reply) || reply.error != null ||
     (Array.isArray(reply.choices) && reply.choices.some(choice => choice?.error != null || choice?.finish_reason === 'error'))) return;
+  const alias = model === DEEPSEEK_MODEL ? DEEPSEEK_CANONICAL : model === DEEPSEEK_CANONICAL ? DEEPSEEK_MODEL : canonical;
+  if (Object.hasOwn(reply, 'model') && reply.model !== model && reply.model !== alias) return;
   if (!Object.hasOwn(reply, 'openrouter_metadata')) return bodyText;
   delete reply.openrouter_metadata;
   return JSON.stringify(reply);
@@ -154,6 +158,7 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
     const r = await run(['lookup', ...attr(provider)], undefined, signal);
     return r.code === 0 && r.stdout ? r.stdout : miss(r) ? null : undefined;
   };
+  let routerCatalog;
   const handlers = {
     async available(_q, signal) { const r = await run(['lookup', ...attr('openai')], undefined, signal); return { available: r.code === 0 || miss(r) }; },
     async get({ provider }, signal) {
@@ -166,7 +171,11 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
       const value = await lookup(provider, signal);
       if (fingerprint(provider, value) !== key) return { result: { error: 'changed' } };
       const result = await catalog(provider, { provider, host: TARGETS[provider].host, value }, signal);
-      return safeJson(JSON.stringify(result), value) ? { result } : FAIL;
+      if (!safeJson(JSON.stringify(result), value)) return FAIL;
+      if (provider === 'openrouter' && Array.isArray(result.models)) {
+        routerCatalog = { key, aliases: new Map(result.models.map(({ id, canonical }) => [id, canonical])) };
+      }
+      return { result };
     },
     async send({ provider, key, path, body }, signal, onSent) {
       if (path !== TARGETS[provider].path) return REFUSED;
@@ -175,14 +184,16 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
       if (signal.aborted || fingerprint(provider, value) !== key || !safeJson(body, value)) return REFUSED;
       const openRouter = provider === 'openrouter';
       if (openRouter && !validCompletion(body, undefined, false)) return REFUSED;
-      const diagnostics = openRouter && JSON.parse(body).model === DEEPSEEK_MODEL;
+      const model = openRouter ? JSON.parse(body).model : undefined;
+      const canonical = routerCatalog?.key === key ? routerCatalog.aliases.get(model) : undefined;
+      const diagnostics = model === DEEPSEEK_MODEL;
       const result = await sendRequest(provider, { path, body, onSent, ...(diagnostics && { routingDiagnostics: true }) },
         { provider, host: TARGETS[provider].host, value }, signal);
       const { status, bodyText } = result;
       const httpFailure = Number.isInteger(status) && status >= 400 && status <= 599;
       if (diagnostics && httpFailure) return { result: { status, bodyText: status === 404 ? openRouter404(result, DEEPSEEK_MODEL) : '' } };
-      if (openRouter && status === 200) {
-        const reply = openRouterReply(bodyText, value);
+      if (openRouter && status !== undefined && !httpFailure) {
+        const reply = status === 200 && openRouterReply(bodyText, value, model, canonical);
         return reply ? { result: { status, bodyText: reply } } : FAIL;
       }
       if ((bodyText === undefined || safeJson(bodyText, value, httpFailure ? value.slice(-4) : undefined)) &&
@@ -218,7 +229,7 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
       const result = await send(qaProvider, { path: q.path, body, onSent },
         { provider: qaProvider, host: TARGETS[qaProvider].host, value, qaOpenRouter: true, offlineRouter }, signal);
       if (result.status !== 200) return Number.isInteger(result.status) ? { result: { status: result.status } } : FAIL;
-      const reply = openRouterReply(result.bodyText, value);
+      const reply = openRouterReply(result.bodyText, value, DEEPSEEK_MODEL);
       return reply ? { result: { status: result.status, bodyText: reply } } : FAIL;
     }
     const value = await lookup('openai', signal);

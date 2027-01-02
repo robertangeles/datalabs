@@ -33,7 +33,7 @@ test('installed app handlers use both saved slots without receiving or returning
   const { TARGETS, OPENROUTER_ROUTING_NOTICE } = require('../ai-providers'), { createAiHandlers } = require('../ai-main');
   const marker = 'synthetic"saved-fixture', calls = [], requests = [], replies = [], receipts = [], dialogs = [];
   const deepseek = 'deepseek/deepseek-v4.1-flash-1214';
-  let response = 'ok', upstream, incident;
+  let response = 'ok', upstream, incident, replyModel;
   const { EventEmitter } = require('node:events');
   t.mock.method(require('node:dns/promises'), 'lookup', async () => [{ address: '93.184.216.34', family: 4 }]);
   let metadataHeader;
@@ -45,7 +45,7 @@ test('installed app handlers use both saved slots without receiving or returning
       calls.push({ host: hostname, path, method, body });
       metadataHeader = headers['X-OpenRouter-Metadata'];
       req.emit('finish');
-      const answer = JSON.stringify({ provider: upstream, choices: [{ message: { content: response } }],
+      const answer = JSON.stringify({ model: replyModel, provider: upstream, choices: [{ message: { content: response } }],
         ...(metadataHeader && { openrouter_metadata: { summary: 'private-router-metadata' } }) });
       reply.statusCode = incident ? incident.status ?? 404 : response === 'refused' ? 401 : 200;
       reply.headers = { 'content-type': 'application/json', ...incident?.headers };
@@ -61,7 +61,8 @@ test('installed app handlers use both saved slots without receiving or returning
   const r = await rig(t, { openRouter: true,
     catalog: async (id, { value }) => {
       assert.ok(value === marker);
-      return { models: (id === 'openrouter' ? [id, deepseek] : [id]).map(id => ({ id, name: id })) };
+      return { models: id === 'openrouter' ? [{ id, name: id, canonical: 'fixture/openrouter-canonical' }, { id: deepseek, name: deepseek }]
+        : [{ id, name: id }] };
     },
     send: T.send,
   });
@@ -102,7 +103,9 @@ test('installed app handlers use both saved slots without receiving or returning
     const submit = p => h['ai:send']({ docId, previewId: p.previewId, intent: 'direct' });
     const p = await preview('Describe the schema.'), count = calls.length;
     assert.equal(p.direct, true, p.error);
+    replyModel = provider === 'openrouter' ? 'fixture/openrouter-canonical' : undefined;
     assert.deepEqual(await submit(p), { answer: 'ok' });
+    replyModel = undefined;
     assert.equal(metadataHeader, undefined);
     assert.ok((await submit(p)).error);
     assert.deepEqual(calls.slice(count), [{ method: 'POST', host: TARGETS[provider].host, path: TARGETS[provider].path, body: p.body }]);
@@ -138,7 +141,19 @@ test('installed app handlers use both saved slots without receiving or returning
         return { p, reply };
       };
       response = 'Sales has 1 entity.';
-      assert.equal((await sendSales('How many entities are in Sales?')).reply.answer, response);
+      for (const model of [undefined, deepseek, 'deepseek/deepseek-v4.1-flash-20261214']) {
+        incident = { status: 200, body: JSON.stringify({ model, provider: upstream, choices: [{ message: { content: response } }] }) };
+        assert.equal((await sendSales('How many entities are in Sales?')).reply.answer, response);
+      }
+      for (const model of ['fixture/other', 'deepseek/deepseek-v4.1-flash-1017', `${deepseek}-other`, null]) {
+        incident = { status: 200, body: JSON.stringify({ model, provider: upstream, choices: [{ message: { content: response } }] }) };
+        const offset = replies.length;
+        const { reply } = await sendSales('How many entities are in Sales?');
+        assert.ok(reply.error, `conflicting model ${model} must be refused`);
+        assert.equal(reply.answer, undefined);
+        assert.doesNotMatch(Buffer.concat(replies.slice(offset)).toString(), /Sales has 1 entity/);
+      }
+      incident = undefined;
       const add = { op: 'addAttr', e: 'E1', ref: 'recorded', n: 'recorded_on', t: 'DATE', nn: false };
       response = JSON.stringify({ recommendations: [{ operations: [add], requires: [] }] });
       const advice = await sendSales('How can we improve this model?');
@@ -148,10 +163,14 @@ test('installed app handlers use both saved slots without receiving or returning
       const apply = () => sendSales('Update the model as per your recommendations.', 'propose');
       const applied = await apply();
       assert.ok(applied.reply.proposalId, JSON.stringify(applied.reply));
-      incident = { status: 200, body: JSON.stringify({ choices: [{ finish_reason: 'error', message: { content: response } }] }) };
-      const failed = (await apply()).reply;
-      assert.ok(failed.error);
-      assert.equal(failed.proposalId, undefined);
+      for (const status of [200, 202, 206]) {
+        incident = { status, body: JSON.stringify({ model: deepseek, choices: [{ finish_reason: 'error', message: { content: response } }] }) };
+        const offset = replies.length;
+        const failed = (await apply()).reply;
+        assert.ok(failed.error, `HTTP ${status} must refuse partial generation output`);
+        assert.equal(failed.proposalId, undefined);
+        assert.doesNotMatch(Buffer.concat(replies.slice(offset)).toString(), /finish_reason/);
+      }
       const generation = 'gen-1798849718-OfflineExample4242';
       const unknown = /without a recognised reason/;
       const prefix = 'No allowed providers are available for the selected model.';

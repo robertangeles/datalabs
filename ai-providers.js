@@ -94,9 +94,11 @@ const WIRES = {
   },
 };
 
-for (const [id, path] of [['local', '/v1/chat/completions'], ['openrouter', '/api/v1/chat/completions']]) {
-  WIRES[id] = { request: completion(path, id === 'local'), parse: WIRES.chat.parse };
-}
+WIRES.local = { request: completion('/v1/chat/completions', true), parse: WIRES.chat.parse };
+WIRES.openrouter = {
+  request: completion('/api/v1/chat/completions', false),
+  parse: (status, ...args) => status > 200 && status < 300 ? failure('server', `HTTP ${status}`) : WIRES.chat.parse(status, ...args),
+};
 WIRES.openai = { parse: WIRES.chat.parse, request: requester((model, instruction, messages, mode, lane) => {
   // shortcut: only the documented model family; add capability data when more models need JSON mode.
   const proposalEnvelope = mode === 'propose' && /^gpt-4\.1-mini(?:-2025-04-14)?$/.test(model);
