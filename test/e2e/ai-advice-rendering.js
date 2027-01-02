@@ -73,7 +73,7 @@ module.exports = test => {
     let app;
     try {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port, 'ai.localModel': 'synthetic-model' }));
-      const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
+      const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud }, args: ['--force-device-scale-factor=1'] });
       app = started.app; const { page } = started;
       await app.evaluate(({ BrowserWindow }, [w, h]) => {
         const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setMinimumSize(w, h); win.setContentSize(w, h);
@@ -86,6 +86,7 @@ module.exports = test => {
         M.e.push(...['Sales Order', 'Address', 'Customer', 'Ledger', 'Order Line'].map((n, i) => ({
           id: `table${i}`, n, a: [{ id: `key${i}`, n: 'id', t: 'INT', pk: true }], x: i * 60, y: 40,
         })));
+        M.e[0].a.push({ id: 'receipt', n: 'receipt_number', t: 'TEXT' });
         commit();
       });
       await page.keyboard.press('F1'); await page.click('#ai-ask');
@@ -141,6 +142,45 @@ module.exports = test => {
           await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
           assert.deepEqual(await snapshot(), before);
         }
+      }
+      const command = 'Rename Sales Order to Orders without the key change in C1.';
+      const rename = { op: 'renameEntity', e: 'E1', n: 'Orders' };
+      const legacy = 'C1: Rename Sales Order to Orders.\nOnly rename if receipt_number is unique.';
+      await send('What changes do you recommend?', legacy);
+      await latest.getByText(/Only rename if receipt_number/).waitFor();
+      await send('Apply C1.', JSON.stringify([rename]), 'propose');
+      await latest.getByText(/Should the rename go ahead on its own/).waitFor();
+      assert.equal(await review.isVisible(), false);
+      assert.match(await latest.innerText(), /receipt_number/);
+      if (process.env.AI_SHOTS) await latest.screenshot({ path: path.join(process.env.AI_SHOTS, `key-clarification-${width}.png`) });
+      await send(command, JSON.stringify([rename]), 'propose');
+      await review.locator('.ai-omissions').getByText(/receipt_number/).waitFor();
+      await review.getByRole('button', { name: 'Reject', exact: true }).click();
+      assert.deepEqual(await snapshot(), before);
+
+      const key = { requires: [], operations: [{ op: 'addAlternateKey', e: 'E1', a: ['E1.2'] }] };
+      for (const requires of [[1], []]) {
+        await send('What changes do you recommend?', JSON.stringify({ recommendations: [key, { requires, operations: [rename] }] }));
+        await latest.getByText(/Cannot add alternate key on Sales Order.receipt_number/).waitFor();
+        await send('Apply C1 and C2.', JSON.stringify([{ apply: ['C1', 'C2'] }]), 'propose');
+        if (requires.length) {
+          await latest.getByText(/Requires C1/).waitFor();
+          assert.equal(await review.isVisible(), false);
+          continue;
+        }
+        await review.getByText(/Not included: C1: Cannot add alternate key on Sales Order.receipt_number/).waitFor();
+        await review.getByRole('button', { name: 'Renames (1)' }).waitFor();
+        assert.equal(await review.locator('.ai-omissions').count(), 1);
+        const viewport = await page.evaluate(() => [innerWidth, innerHeight]);
+        assert.deepEqual(viewport, [width, height]);
+        if (process.env.AI_SHOTS) await review.screenshot({ path: path.join(process.env.AI_SHOTS, `key-review-${width}.png`) });
+        await accept.click(); await chat.getByText('Proposed changes: applied.').last().waitFor();
+        const expected = JSON.parse(before[0]); Object.assign(expected.e[0], { n: 'Orders', pn: 'Sales Order' });
+        const [accepted, step] = await snapshot();
+        assert.deepEqual([JSON.parse(accepted), step], [expected, before[1] + 1]);
+        await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+        assert.deepEqual(await snapshot(), before);
+        console.log(`Synthetic ${viewport.join('x')}: key disclosed before Accept; dependent Review held; clarification, Reject and Undo verified`);
       }
     } finally {
       try { await app?.close(); } finally { await fake.close(); }

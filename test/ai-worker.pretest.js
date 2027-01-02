@@ -140,6 +140,60 @@ test('an alternate key in selected advice blocks a partial rename review', async
   assert.deepEqual(inlineContext.model.e[0].ak, baseModel.e[0].ak);
 });
 
+test('mixed legacy key advice needs independent user confirmation, not provider assurance', async () => {
+  const { baseModel } = preview();
+  baseModel.e = [{ ...baseModel.e[0], n: 'Sales', a: [
+    { id: 'sale', n: 'sale_id', t: 'INT', pk: true }, { id: 'receipt', n: 'receipt_number', t: 'TEXT' },
+  ] }];
+  const rename = { op: 'renameEntity', e: 'E1', n: 'Orders', item: 'C1' };
+  const run = (clause, question = 'Apply C1.', edit = rename) => propose({ baseModel, ...build(baseModel),
+    namespace: 'logical', allowNotes: true, latestAdvice: `C1: Rename Sales to Orders.\n${clause}`,
+    question, text: JSON.stringify([{ omitted: 'Definitely independent.' }, edit]) });
+  for (const clause of ['Enforce uniqueness on receipt_number.', 'Rename only if receipt_number is unique.']) {
+    const reply = await run(clause);
+    assert.equal(reply.model, undefined);
+    assert.match(reply.clarify, /receipt_number/);
+    const command = reply.clarify.split('Type: ')[1];
+    assert.ok(command);
+    const confirmed = await run(clause, command);
+    assert.equal(confirmed.model.e[0].n, 'Orders');
+    assert.match(confirmed.omitted, /receipt_number/);
+    assert.equal(confirmed.assistantNote, undefined);
+    assert.equal((await run(clause, command, { ...rename, n: 'Returns' })).model, undefined);
+  }
+  const unclassified = await run('Only rename after no two rows can share receipt_number.');
+  assert.equal(unclassified.model, undefined);
+  assert.match(unclassified.clarify, /no two rows can share receipt_number/);
+  baseModel.e[0].ak = [{ id: 'receipt-key', n: 'Receipt', cols: ['receipt'] }];
+  const kept = await run('Keep the current alternate key unchanged.');
+  assert.equal(kept.model.e[0].n, 'Orders');
+  assert.deepEqual(kept.model.e[0].ak, baseModel.e[0].ak);
+  assert.equal(kept.omitted, undefined);
+});
+
+test('structured key targets disclose exact omissions and hold dependent edits', async () => {
+  const job = preview();
+  const key = { op: 'addAlternateKey', e: 'E1', a: ['E1.1'] };
+  const run = async (requires, keyOp = key, picks = ['C1', 'C2']) => {
+    const { plan } = await propose({ ...job, recommend: true, text: JSON.stringify({ recommendations: [
+      { requires: [], operations: [keyOp] }, { requires, operations: [{ op: 'renameEntity', e: 'E1', n: 'Orders' }] },
+    ] }) });
+    return propose({ ...job, plan, question: `Apply ${picks.join(' and ')}.`, text: JSON.stringify([{ apply: picks }]) });
+  };
+  const independent = await run([]);
+  assert.equal(independent.model.e[0].n, 'Orders');
+  assert.match(independent.omitted, /alternate key on Source\.Key.*Attributes.*Keys/i);
+  const dependent = await run([1]);
+  assert.equal(dependent.model, undefined);
+  assert.match(dependent.omitted, /Source\.Key.*\nC2: Requires C1/);
+  const unselected = await run([], key, ['C2']);
+  assert.equal(unselected.model.e[0].n, 'Orders');
+  assert.equal(unselected.omitted, undefined);
+  const invalid = await run([], { ...key, a: ['E2.1'] });
+  assert.equal(invalid.model, undefined);
+  assert.doesNotMatch(invalid.clarify ?? invalid.omitted, /Private/);
+});
+
 test('legacy advice cannot silently tighten an existing column', async () => {
   const job = preview();
   job.baseModel.e[0].a.push({ id: 'received', n: 'received_on', t: 'DATE', nn: false });
