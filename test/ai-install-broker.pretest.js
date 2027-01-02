@@ -33,7 +33,7 @@ test('installed app handlers use both saved slots without receiving or returning
   const { TARGETS } = require('../ai-providers'), { createAiHandlers } = require('../ai-main');
   const marker = 'synthetic"saved-fixture', calls = [], requests = [], replies = [], receipts = [];
   const deepseek = 'deepseek/deepseek-v4.1-flash-1214';
-  let response = 'ok', upstream;
+  let response = 'ok', upstream, incident;
   const { EventEmitter } = require('node:events');
   t.mock.method(require('node:dns/promises'), 'lookup', async () => [{ address: '93.184.216.34', family: 4 }]);
   t.mock.method(require('node:https'), 'request', ({ hostname, path, method }) => {
@@ -44,10 +44,10 @@ test('installed app handlers use both saved slots without receiving or returning
       calls.push({ host: hostname, path, method, body });
       req.emit('finish');
       const answer = JSON.stringify({ provider: upstream, choices: [{ message: { content: response } }] });
-      reply.statusCode = response === 'refused' ? 401 : 200;
-      reply.headers = { 'content-type': 'application/json' };
+      reply.statusCode = incident ? 404 : response === 'refused' ? 401 : 200;
+      reply.headers = { 'content-type': 'application/json', ...incident?.headers };
       req.emit('response', reply);
-      const text = response === 'refused' ? JSON.stringify({ error: { message: marker } })
+      const text = incident ? incident.body : response === 'refused' ? JSON.stringify({ error: { message: marker } })
         : response === 'echo' ? answer.replace('echo', marker.replace('"', '\\u0022')) : answer;
       reply.emit('data', Buffer.from(text));
       reply.emit('end');
@@ -143,6 +143,33 @@ test('installed app handlers use both saved slots without receiving or returning
       upstream = 'DeepSeek';
       const applied = await apply();
       assert.ok(applied.reply.proposalId, JSON.stringify(applied.reply));
+      const generation = 'gen-1798849718-OfflineExample4242';
+      const unknown = /without a recognised reason/;
+      const prefix = 'No allowed providers are available for the selected model.';
+      const envelope = (message, code = 404) => JSON.stringify({ error: { code, message, metadata: { raw: marker } }, id: generation });
+      for (const [msg, code, headers, category, correlation] of [
+        [`${prefix} Providers serving ${deepseek}: ${marker}, but your request's provider.only preference permits only: deepseek.`,
+          404, { 'x-generation-id': generation }, /no allowed provider/, true],
+        [prefix, '404', { 'x-generation-id': generation }, unknown, true],
+        ['Route missing', 404, { 'x-request-id': generation }, unknown, false],
+        ['Route missing', 404, { 'x-generation-id': `${generation}, ${generation}` }, unknown, false],
+        ['Route missing', 404, { 'x-generation-id': `${generation}/private` }, unknown, false],
+        ['Route missing', 404, { 'x-generation-id': `${generation}\n` }, unknown, false],
+        ['Route missing', 404, { 'x-generation-id': `${generation}ture` }, unknown, false],
+        [marker, 404, { 'x-generation-id': generation, 'content-type': 'text/html' }, unknown, true],
+      ]) {
+        const offset = replies.length;
+        incident = { body: envelope(msg, code), headers: { ...headers, 'set-cookie': marker } };
+        const { reply } = await sendSales('Describe the Sales schema.');
+        assert.match(reply.error, category);
+        assert.equal(reply.error.includes(`OpenRouter generation ID: ${generation}`), correlation, reply.error);
+        assert.equal(reply.answer, undefined);
+        assert.equal(reply.proposalId, undefined);
+        const brokerBytes = Buffer.concat(replies.slice(offset)).toString();
+        assert.equal(brokerBytes.includes(generation), correlation);
+        assert.ok(!brokerBytes.includes('saved-fixture') && !brokerBytes.includes('Providers serving') && !brokerBytes.includes('set-cookie'));
+      }
+      incident = undefined;
       response = 'ok';
       for (upstream of ['Other', undefined]) {
         const { reply } = await sendSales('Describe the Sales schema.');
