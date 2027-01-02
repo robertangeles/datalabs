@@ -233,6 +233,16 @@ module.exports = test => {
       await ask(false, numberedRequest, JSON.stringify([{ ...addition, item: 'C1' }, { ...describe, item: 'C2' }]), clarify.nth(await clarify.count()));
       assert.equal(await review.isVisible(), false);
       assert.deepEqual(await state(), before);
+      const keyAdvice = `C1: Add an alternate key to ${orchard.n}.\nC2: Add nullable picked_on DATE to ${orchard.n}.`;
+      await ask(false, adviceRequest, keyAdvice, chat.getByText(keyAdvice.split('\n')[0], { exact: true }));
+      const picked = { ...addition, item: 'C2' };
+      await ask(false, numberedRequest, JSON.stringify([picked]), chat.getByText(/C2 was not opened for review\. Ask for it again without C1\. Describe the change directly\./));
+      assert.equal(await review.isVisible(), false);
+      assert.deepEqual(await state(), before);
+      await ask(false, `Add nullable picked_on DATE to ${orchard.n}.`, JSON.stringify([addition]), accept);
+      await review.getByRole('button', { name: 'Reject' }).click();
+      assert.deepEqual(await state(), before);
+
       const notices = chat.getByText(/Not included: (?:C2: )?Description of FixtureOrchard\.Orchard_key/);
       const legacyNotices = await notices.allTextContents();
       assert.equal(legacyNotices.length, 3);

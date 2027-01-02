@@ -92,6 +92,8 @@ function readChoice(text, unmarked = false) {
 const adviceHeading = /^\s*(?:#{1,6}\s+|[-+*]|\d+[.)])?\s*\**(C\d+)\b\**(?:\s*[.:)–—-]\s*|\s+)(.+)$/i;
 const adviceRange = /^\s*C\d+\s*[-–—]\s*C\d+(?:\s+\p{L}|[.!?]?\s*$)/iu;
 const adviceBoundary = line => adviceHeading.test(line) || adviceRange.test(line);
+const alternateKeyEdit = /\b(?:(?:declare|define|mark|set)\s+[^.!?;]{1,160}\s+as|add|create)\s+(?:(?:an?|the)\s+)?alternate key\b/i;
+const alternateKeyContinuation = new RegExp(`^(?:then\\s+)?${alternateKeyEdit.source}`, 'i');
 const followUpAction = '(?:ask about (?:indexes|relationships|descriptions)|(?:draft|write|review) descriptions|(?:explain|review) (?:indexes|relationships))';
 const separateFollowUp = new RegExp(`^(?:i can\\s+)?${followUpAction}(?:\\s+or\\s+${followUpAction})*[.!?]?$`, 'i');
 
@@ -146,6 +148,10 @@ function adviceItems(text) {
       if (/^\s*assumption\s*:/i.test(lines[detail] ?? '')) detail = nextDetail(detail);
       const rawTitle = line.trimStart().startsWith('**') ? heading[2].trim().replace(/\*\*$/, '') : heading[2].trim();
       const title = rawTitle.replace(/[*`]/g, '').trim();
+      let alternateKey = alternateKeyEdit.test(title);
+      for (let j = detail; !alternateKey && j < lines.length && !adviceBoundary(lines[j]); j = nextDetail(j)) {
+        alternateKey = alternateKeyContinuation.test(unbullet(lines[j]).replace(/[*`]/g, ''));
+      }
       const firstDetail = adviceBoundary(lines[detail] ?? '') ? '' : lines[detail]?.trim() ?? '';
       const inlineName = /\b(?:rename|name)\b/i.test(title) ? renameDestination(rawTitle) : undefined;
       let { destination, alternative } = inlineName ?? {};
@@ -190,7 +196,7 @@ function adviceItems(text) {
       const nextQuote = !destination && !renameHeading.test(title) && quotedName.exec(firstDetail)?.[1];
       const fields = /^v[pc]\s*:/i.test(firstDetail) ? [firstDetail] : [];
       const renameTarget = inlineName?.target?.replace(/[*`]/g, '').trim() ?? title;
-      current = items.has(label) || (conflictingName && alternative === undefined) ? null : { heading: title, renameTarget, destination, alternative, nextQuote, descriptions, fields };
+      current = items.has(label) || (conflictingName && alternative === undefined) ? null : { heading: title, renameTarget, destination, alternative, nextQuote, descriptions, fields, alternateKey };
       items.set(label, current); // duplicate labels are ambiguous, even when only one is selected
     } else if (current && /^\s*[-+*]\s+/.test(line)) {
       const entry = line.replace(/^\s*[-+*]\s+/, '');
@@ -1214,11 +1220,18 @@ else {
     let ops = proposalEnvelope ? parsed.operations : parsed;
     if (Array.isArray(ops) && jsonBytes(ops) > OPS_MAX) throw new Error('Proposal JSON exceeds 2 MB.');
     // A clarified business identifier does not make its alternate key editable. Never review just the column.
-    if (selected && !workerData.lines && !workerData.plan && workerData.baseModel.e.length &&
-      [...adviceItems(workerData.latestAdvice ?? '')].some(([label, item]) => selected(label) && item &&
-        /\b(?:(?:declare|define|mark|set)\s+[^.!?;]{1,160}\s+as|add|create)\s+(?:(?:an?|the)\s+)?alternate key\b/i.test(item.heading))) {
-      parentPort.postMessage({ ok: true, reply: { clarify: 'The Assistant cannot create alternate keys. Your model has not changed. In the Entity Editor, add the business identifier on the Attributes tab if needed. Check existing rows for duplicates and resolve them, then use Keys → Add to make it an alternate key.' } });
-      return;
+    if (selected && !workerData.lines && !workerData.plan && workerData.baseModel.e.length) {
+      const keys = [], other = [];
+      for (const [label, item] of adviceItems(workerData.latestAdvice ?? '')) {
+        if (!selected(label)) continue;
+        if (item?.alternateKey) keys.push(label);
+        else other.push(label);
+      }
+      if (keys.length) {
+        const retry = other.length ? ` ${other.join(', ')} ${other.length === 1 ? 'was not opened for review. Ask for it' : 'were not opened for review. Ask for them'} again without ${keys.join(', ')}. Describe the change directly.` : '';
+        parentPort.postMessage({ ok: true, reply: { clarify: 'The Assistant cannot create alternate keys. Your model has not changed. In the Entity Editor, add the business identifier on the Attributes tab if needed. Check existing rows for duplicates and resolve them, then use Keys → Add to make it an alternate key.' + retry } });
+        return;
+      }
     }
     const guidance = workerData.lines && explain(ops, workerData.lines);
     if (guidance && !ops.length) { parentPort.postMessage({ ok: true, reply: guidance }); return; }
