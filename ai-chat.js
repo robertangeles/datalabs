@@ -368,7 +368,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       const [a, b] = last.conflict;
       return show('idle', `The recommendation names both ${a} and ${b}. Which should I use? Describe the intended change.`);
     }
-    const requestMode = ((spec || followUp) && 'propose') || (text === handed?.text && handed.mode) ||
+    const renameReply = last?.renameConfirmation && /^\s*(?:yes|no)\b/i.test(text);
+    const requestMode = ((spec || followUp || renameReply) && 'propose') || (text === handed?.text && handed.mode) ||
       (starter && text.startsWith(starter) && starterMode) ||
       (last && /^\s*(?:please\s+)?(?:drop|remove|skip)\s+C\d+\b/i.test(text) ? 'ask' : inferIntent(text));
     const change = requestMode === 'propose';
@@ -468,7 +469,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     }
     const mine = ++step, id = previewId;
     const sentDoc = doc, sentView = VIEW, sentRevision = editorRevision, sentModel = snap();
-    const chosen = modelName(), waiting = spec ? `Analysing ${filename}…` : `Waiting for ${chosen}…`;
+    const chosen = modelName(), waiting = asking.r.localReply ? 'Checking your reply…' : spec ? `Analysing ${filename}…` : `Waiting for ${chosen}…`;
     const active = stream = { doc: sentDoc, id, step: mine, partial: null, waiting };
     const current = () => mine === step && doc === sentDoc && curDoc === sentDoc;
     const unchanged = () => curDoc === sentDoc && VIEW === sentView && editorRevision === sentRevision && snap() === sentModel;
@@ -520,11 +521,13 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       const reason = r.clarify?.replace(/^DataLabs: this reply did not open Review or change your model\.\n\n/, '');
       const reply = reason ? formatAnswer(reason) : answerArticle(notes);
       chats.get(doc).append(reply);
-      if (r.numberedClarification) {
+      if (r.numberedClarification || r.renameConfirmation) {
         const ack = await call(() => api.ai.acknowledge(sentDoc.id, id));
         if (!current()) return;
         if (!ack.ok || !unchanged()) advice.delete(doc);
-      } else advice.delete(doc);
+        else if (r.renameConfirmation) advice.set(doc, { view: sentView, revision: sentRevision, renameConfirmation: true });
+      } else if (r.retryRename) advice.set(doc, { view: sentView, revision: sentRevision });
+      else advice.delete(doc);
       show('idle', r.warning);
       if (dlg.open) { reply.scrollIntoView({ block: 'nearest' }); question.focus({ preventScroll: true }); }
       return;
@@ -695,6 +698,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   };
   window.hasAiChat = () => chats.has(curDoc);
   window.leaveAiChat = (replace = false) => {
+    if (advice.get(doc)?.renameConfirmation) void call(() => api.ai.cancel(doc.id));
     closeChat(false);
     if (replace) { chats.delete(curDoc); drafts.delete(curDoc); advice.delete(curDoc); }
     else if (doc === curDoc) drafts.set(doc, [question.value, starterMode, starter, seen, own]);

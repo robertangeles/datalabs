@@ -94,11 +94,14 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
   async function review(s, { previewId, provider, modelName, job, lines, modelHash, live, who = { provider, model: modelName } }, text, signal) {
     let result;
     try { result = await propose({ ...job, text, lines, allowNotes: !!provider }, signal); } catch (e) { return { error: signal.aborted ? 'Cancelled.' : why(e.message) }; }
+    return stageReview(s, { previewId, who, job, modelHash, live }, result, signal);
+  }
+  async function stageReview(s, { previewId, who, job, modelHash, live }, result, signal) {
     if (signal.aborted) return { error: 'Cancelled.' };
     const { model, groups, counts, clarify, omitted, assistantNote } = result;
     if (result.trace && !model) return { trace: result.trace };
     const notes = { ...(omitted && { omitted }), ...(assistantNote && { assistantNote }) };
-    if (clarify) return { clarify };
+    if (clarify) return { clarify, ...(result.renameConfirmation && { renameConfirmation: result.renameConfirmation }) };
     if (!model || (!result.trace && (omitted || assistantNote) && !groups.some(g => g.rows.length))) return notes;
     const proposalId = randomUUID();
     s.proposal = { proposalId, previewId, who, modelHash, model, live, job };
@@ -110,7 +113,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
   function cancel(docId) {
     admission.invalidate(docId);
     const s = sessions.get(docId);
-    if (s) { s.pending = s.proposal = s.unacknowledged = null; s.inflight?.abort(); }
+    if (s) { s.pending = s.proposal = s.unacknowledged = s.rename = null; s.inflight?.abort(); }
   }
 
   return {
@@ -118,7 +121,8 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
     async preview(docId, { personality = '', model, scope = null, excludedIds, provider, modelName, mode, namespace, question: typed, descriptions: share, shareOnce, readLive, catalogValid, spec, retry, composer, reviewFix }) {
       const s = session(docId);
       if (s.inflight) return { error: 'busy' };
-      s.pending = s.proposal = s.unacknowledged = null;
+      const rename = s.rename;
+      s.pending = s.proposal = s.unacknowledged = s.rename = null;
       admission.invalidate(docId);
       try {
         if (typeof typed !== 'string' || !typed.trim()) return { error: 'Type a question first.' };
@@ -147,6 +151,17 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
           }
           finally { s.inflight = null; }
           if (flight.signal.aborted) return { error: 'Cancelled.' };
+        }
+        const yes = /^yes(?:,?\s+please)?[.!]?$/i.test(typed.trim()), no = /^no(?:,?\s+thanks)?[.!]?$/i.test(typed.trim());
+        if (composer && !spec && (rename && /^\s*(?:yes|no)\b/i.test(typed) || proposing && (yes || no))) {
+          const same = rename && expectedState && namespace === 'logical' && rename.before === expectedState && rename.turn.provider === provider &&
+            rename.turn.modelName === modelName && rename.turn.modelHash === hash(model) && !scope && !share && !shareOnce;
+          const previewId = randomUUID();
+          const local = same && yes ? rename : { clarify: !same ? 'That rename is no longer pending. No changes were made.'
+            : no ? 'Rename cancelled. No changes were made.' : `Rename cancelled. No changes were made. Type “Apply ${rename.candidate.item}” to see the question again.`,
+            ...(same && !no && { retryRename: true }) };
+          s.pending = { previewId, direct: true, expectedState, local };
+          return { previewId, direct: true, localReply: true };
         }
         // The selection is applied first; the size limit then measures only what would be sent.
         const { payload, emptyCatalog, deniedNames, sentIds, disclosures, counts, aliasMap, sentText, unclassified, descriptions, unknown, overridden, mentionsExcluded } = build(model, scope, {
@@ -226,6 +241,13 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
       const flight = s.inflight = new AbortController();
       try {
         const before = await editorState?.();
+        if (turn.local) {
+          if (flight.signal.aborted || before === null || turn.expectedState !== before) return { error: STALE };
+          const { local } = turn;
+          if (local.clarify) return local;
+          const { previewId: original, job, modelHash, provider, modelName } = local.turn;
+          return await stageReview(s, { previewId: original, job, modelHash, who: { provider, model: modelName } }, local.candidate, flight.signal);
+        }
         if (await noKey(turn.provider)) return { error: 'Not sent. No API key is saved for this provider. Save one in AI Assistant setup.' };
         if ((Object.hasOwn(turn.shown, 'exception') || turn.provider !== 'local' && !turn.direct) && !await confirmed(turn)) return { error: 'Not sent. Nothing left this computer.' };
         if (turn.expectedState && turn.expectedState !== await editorState?.()) return { error: 'The model changed. Send it again.' };
@@ -247,7 +269,11 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         }
         // A proposal is not remembered as a turn: its aliases belong to this preview only.
         if (turn.job && typeof reply.answer === 'string') {
-          const reviewed = await review(s, turn, reply.answer, flight.signal);
+          const { renameConfirmation, ...reviewed } = await review(s, turn, reply.answer, flight.signal);
+          if (renameConfirmation && turn.expectedState && !flight.signal.aborted) {
+            s.unacknowledged = { previewId, before, rename: { turn, before, candidate: renameConfirmation } };
+            return { ...reviewed, renameConfirmation: true };
+          }
           const prior = s.history.at(-1);
           if (prior && turn.numbered && reviewed.clarify && turn.question.length <= 4000 && !flight.signal.aborted) {
             s.unacknowledged = { previewId, before, design: { hash: turn.modelHash, question: turn.question, answerText: reviewed.clarify } };
@@ -289,6 +315,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
       if (s.unacknowledged !== pending) return { ok: false }; // cancel, close, off, or a new preview won the race
       s.unacknowledged = null;
       if (current === null || current !== pending.before) return { ok: false };
+      if (pending.rename) { s.rename = pending.rename; return { ok: true }; }
       if (pending.design) { s.history.at(-1).design = pending.design; return { ok: true }; }
       const { question, answerText, provider, sentIds, recommendations } = pending;
       s.history.push({ question, answerText, recommendations });

@@ -73,7 +73,7 @@ module.exports = test => {
     let app;
     try {
       fs.writeFileSync(path.join(ud, 'options.json'), JSON.stringify({ 'ai.localPort': fake.port, 'ai.localModel': 'synthetic-model' }));
-      const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud } });
+      const started = await launch(ud, { env: { ARCHOS_AI_PREVIEW: '1', HOME: ud }, args: ['--force-device-scale-factor=1'] });
       app = started.app; const { page } = started;
       await app.evaluate(({ BrowserWindow }, [w, h]) => {
         const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setMinimumSize(w, h); win.setContentSize(w, h);
@@ -86,6 +86,7 @@ module.exports = test => {
         M.e.push(...['Sales Order', 'Address', 'Customer', 'Ledger', 'Order Line'].map((n, i) => ({
           id: `table${i}`, n, a: [{ id: `key${i}`, n: 'id', t: 'INT', pk: true }], x: i * 60, y: 40,
         })));
+        M.e[0].a.push({ id: 'receipt', n: 'receipt_number', t: 'TEXT' });
         commit();
       });
       await page.keyboard.press('F1'); await page.click('#ai-ask');
@@ -93,7 +94,8 @@ module.exports = test => {
       const review = page.locator('#ai-review'), accept = review.getByRole('button', { name: 'Accept all (one undo step)' });
       const snapshot = () => page.evaluate(() => [snap(), hi]);
       const field = () => page.evaluate(() => M.e[0].a.find(a => a.n === 'order_date') ?? null);
-      const before = await snapshot(), recorded = 'C2: Add nullable order_date DATE to Sales Order';
+      let before = await snapshot();
+      const recorded = 'C2: Add nullable order_date DATE to Sales Order';
       const add = { op: 'addAttr', e: 'E1', ref: 'date', n: 'order_date', t: 'DATE', nn: false };
       const good = { requires: [], operations: [add] }, invalid = { requires: [], operations: [{ op: 'PRIVATE_BAD_OP' }] };
       const send = async (text, response, mode = 'ask') => {
@@ -101,7 +103,7 @@ module.exports = test => {
         fake.script(answer(response)); await question.fill(text); await question.press('Enter');
         await until(page, () => !document.querySelector('#ai-chat textarea').readOnly || !!document.querySelector('#ai-review[open]'));
         const checked = await preview();
-        assert.equal(checked.request.mode, mode);
+        assert.deepEqual([checked.request.question, checked.request.mode], [text, mode]);
         assert.equal(fake.count, count + 1);
         assert.deepEqual(fake.requests.at(-1).body, Buffer.from(checked.result.body));
         assert.deepEqual(await snapshot(), before, 'no change before Accept');
@@ -142,8 +144,157 @@ module.exports = test => {
           assert.deepEqual(await snapshot(), before);
         }
       }
+      const rename = { op: 'renameEntity', e: 'E1', n: 'Orders' };
+      const legacy = 'C1: Rename Sales Order to Orders.\nOnly rename if receipt_number is unique.';
+      const replyLocally = async text => {
+        const count = fake.count;
+        await question.fill(text); await question.press('Enter');
+        await until(page, () => !document.querySelector('#ai-chat textarea').readOnly || !!document.querySelector('#ai-review[open]'));
+        assert.equal(fake.count, count, 'clarifying an exact rename must not send to the provider');
+        assert.deepEqual(await snapshot(), before, 'only Accept can change the model');
+      };
+      const reject = async () => {
+        const rejected = chat.getByText('Proposed changes: rejected.', { exact: true });
+        const next = await rejected.count();
+        await review.getByRole('button', { name: 'Reject', exact: true }).click();
+        await rejected.nth(next).waitFor();
+      };
+      await send('What changes do you recommend?', legacy);
+      await latest.getByText(/Only rename if receipt_number/).waitFor();
+      await send('Apply C1.', JSON.stringify([rename]), 'propose');
+      await latest.getByText(/Reply yes or no/).waitFor();
+      assert.equal(await review.isVisible(), false);
+      assert.match(await latest.innerText(), /receipt_number/);
+      if (process.env.AI_SHOTS) await latest.screenshot({ path: path.join(process.env.AI_SHOTS, `key-clarification-${width}.png`) });
+      await replyLocally('Yes.');
+      await review.locator('.ai-omissions').getByText(/receipt_number/).waitFor();
+      await reject();
+      assert.deepEqual(await snapshot(), before);
+
+      const key = { requires: [], operations: [{ op: 'addAlternateKey', e: 'E1', a: ['E1.2'] }] };
+      for (const requires of [[1], []]) {
+        await send('What changes do you recommend?', JSON.stringify({ recommendations: [key, { requires, operations: [rename] }] }));
+        await latest.getByText(/Cannot add alternate key on Sales Order.receipt_number/).waitFor();
+        await send('Apply C1 and C2.', JSON.stringify([{ apply: ['C1', 'C2'] }]), 'propose');
+        if (requires.length) {
+          await latest.getByText(/Requires C1/).waitFor();
+          assert.equal(await review.isVisible(), false);
+          continue;
+        }
+        await review.getByText(/Not included: C1: Cannot add alternate key on Sales Order.receipt_number/).waitFor();
+        await review.getByRole('button', { name: 'Renames (1)' }).waitFor();
+        assert.equal(await review.locator('.ai-omissions').count(), 1);
+        const viewport = await page.evaluate(() => [innerWidth, innerHeight]);
+        assert.deepEqual(viewport, [width, height]);
+        if (process.env.AI_SHOTS) await review.screenshot({ path: path.join(process.env.AI_SHOTS, `key-review-${width}.png`) });
+        await accept.click(); await chat.getByText('Proposed changes: applied.').last().waitFor();
+        const expected = JSON.parse(before[0]); Object.assign(expected.e[0], { n: 'Orders', pn: 'Sales Order' });
+        const [accepted, step] = await snapshot();
+        assert.deepEqual([JSON.parse(accepted), step], [expected, before[1] + 1]);
+        await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+        assert.deepEqual(await snapshot(), before);
+        console.log(`Synthetic ${viewport.join('x')}: key disclosed before Accept; dependent Review held; clarification, Reject and Undo verified`);
+      }
+
+      await page.evaluate(() => {
+        M.e[0].ak = [{ id: 'receipt-key', n: 'Receipt', cols: ['receipt'] }];
+        commit();
+      });
+      before = await snapshot();
+      const existing = JSON.parse(before[0]).e[0].ak;
+      assert.equal(existing[0].cols[0], 'receipt');
+      const selectLegacy = async (suffix, heading = 'Rename Sales Order to Orders') => {
+        await send('What changes do you recommend?', `C1: ${heading}${suffix}`);
+        await send('Apply C1.', JSON.stringify([rename]), 'propose');
+      };
+      const clear = ['', '.\nThe existing alternate key on receipt_number is preserved.', '.\nThe alternate key on receipt_number stays the same.',
+        '.\nDo not change the existing alternate key.', '.\nThe existing alternate key on receipt_number is unaffected.'];
+      for (const suffix of clear) {
+        await selectLegacy(suffix);
+        await review.getByRole('button', { name: 'Renames (1)' }).waitFor();
+        assert.equal(await review.locator('.ai-omissions').count(), 0);
+        await reject();
+        assert.deepEqual(await snapshot(), before);
+      }
+      await send('Rename Sales Order to Orders.', JSON.stringify([rename]), 'propose');
+      await reject();
+      for (const [heading, yes] of [
+        ['Rename "Sales Order" to "Orders"', 'Yes please.'],
+        ['Rename the Sales Order table to Orders', 'Yes, please.'],
+        ['Rename the table Sales Order to Orders', 'Yes.'],
+      ]) {
+        await selectLegacy('.', heading);
+        assert.equal(await review.isVisible(), true, `${heading} should open Review without asking`);
+        assert.equal(await review.locator('.ai-omissions').count(), 0);
+        if (process.env.AI_SHOTS && yes === 'Yes.') await review.screenshot({ path: path.join(process.env.AI_SHOTS, `bare-table-review-${width}.png`) });
+        await reject();
+        await selectLegacy('.\nDo not rename until duplicates are removed.', heading);
+        await latest.getByText(/Reply yes or no/).waitFor();
+        assert.equal(await review.isVisible(), false);
+        if (process.env.AI_SHOTS && yes === 'Yes please.') await latest.screenshot({ path: path.join(process.env.AI_SHOTS, `quoted-hold-${width}.png`) });
+        await replyLocally(yes);
+        await review.locator('.ai-omissions').getByText(/Do not rename until duplicates are removed/).waitFor();
+        await reject();
+      }
+      const uncertain = [
+        ...['Plural table names match the rest of your model.', 'This makes the name clearer.', 'This helps when reading reports.',
+          'Orders is what users call it when they search.', 'Make receipt_number unique.', 'receipt_number should uniquely identify a sale.',
+          'Add an alternate key on receipt_number.', 'Also create an alternate key on receipt_number.', 'Next, create an alternate key on receipt_number.',
+          'Only rename after duplicates are removed.', 'Do not rename until duplicates are removed.', 'Proceed only if receipt_number contains no duplicates.',
+          'First make receipt_number mandatory.', 'Prevent duplicate values in receipt_number.', 'This requires receipt_number to be free of duplicates.',
+          'First delete the Legacy table.', 'Before renaming, remove receipt_number.', 'Do this only once receipt_number is filled in.',
+          'Make receipt_number required.', 'Also add a created_at column.', 'Then add a created_at column.', 'receipt_number must identify each sale.'].map(line => `.\n${line}`),
+        '\nThis makes the name clearer.', ' to match your naming standard.', ' after you delete the Legacy table.', ', provided receipt_number has no duplicates.',
+      ];
+      for (const suffix of uncertain) {
+        await selectLegacy(suffix);
+        await latest.getByText(/Reply yes or no/).waitFor();
+        assert.equal(await review.isVisible(), false);
+        await replyLocally('Yes.');
+        assert.equal(await review.locator('.ai-omissions').count(), 1);
+        await reject();
+        assert.deepEqual(await snapshot(), before);
+      }
+      for (const [text, cancelled] of [['No thanks.', /Rename cancelled/], ['Yes, but only if it is unique.', /Type “Apply C1”/], ['Yes.', /no longer pending/]]) {
+        await selectLegacy(uncertain[0]);
+        await latest.getByText(/Reply yes or no/).waitFor();
+        if (text === 'Yes.') {
+          await page.evaluate(() => { M.e[1].n = 'Updated Address'; commit(); });
+          await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+        }
+        await replyLocally(text);
+        await latest.getByText(cancelled).waitFor();
+        assert.equal(await review.isVisible(), false);
+        if (text.startsWith('Yes,')) {
+          await send('Apply C1.', JSON.stringify([rename]), 'propose');
+          await latest.getByText(/Reply yes or no/).waitFor();
+          await replyLocally('No.');
+        }
+      }
+      for (const [text, result, mode] of [['How many entities are there?', countReply, 'ask'], ['Rename Sales Order to Orders.', JSON.stringify([rename]), 'propose']]) {
+        await selectLegacy(uncertain[0]);
+        await latest.getByText(/Reply yes or no/).waitFor();
+        await send(text, result, mode);
+        if (mode === 'propose') await reject();
+        else await latest.getByText(countReply, { exact: true }).waitFor();
+      }
+      await selectLegacy('.\n- Why: the table holds many orders.\nThe alternate key on receipt_number stays the same.');
+      await latest.getByText(/Reply yes or no/).waitFor();
+      await replyLocally('Yes.');
+      await review.getByRole('button', { name: 'Renames (1)' }).waitFor();
+      await review.locator('.ai-omissions').getByText(/the table holds many orders/).waitFor();
+      assert.deepEqual(await page.evaluate(() => [innerWidth, innerHeight]), [width, height]);
+      if (process.env.AI_SHOTS) await review.screenshot({ path: path.join(process.env.AI_SHOTS, `rename-review-${width}.png`) });
+      await accept.click();
+      await until(page, () => M.e[0].n === 'Orders');
+      const expected = JSON.parse(before[0]); Object.assign(expected.e[0], { n: 'Orders', pn: 'Sales Order' });
+      const [accepted, step] = await snapshot();
+      assert.deepEqual([JSON.parse(accepted), step], [expected, before[1] + 1]);
+      await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+      assert.deepEqual(await snapshot(), before);
+      console.log(`Synthetic ${width}x${height}: ${clear.length + 3} clear controls and ${uncertain.length + 3} holds; polite replies, retry, new intents, stale reply, Reject, Accept and Undo verified`);
     } finally {
       try { await app?.close(); } finally { await fake.close(); }
     }
-  });
+  }, 120_000);
 };
