@@ -172,7 +172,7 @@ module.exports = test => {
       const replacement = 'Seasonal picking calendar', question = `Update the description of ${orchard.n} to ${replacement}.`;
       const proposal = JSON.stringify([{ op: 'setEntityDesc', e: 'E2', d: replacement }]);
       await ask(false, question, proposal, chat.getByText(/Not included: Description of FixtureOrchard: its current text was not sent/));
-      await chat.getByText('DataLabs: this reply did not open Review or change your model.').waitFor();
+      assert.doesNotMatch(await chat.innerText(), /did not open Review/);
       assert.equal(await chat.getByLabel('Question').inputValue(), question);
       assert.equal(await review.isVisible(), false);
       assert.deepEqual(await state(), before);
@@ -193,6 +193,7 @@ module.exports = test => {
       await ask(false, 'What edits do you recommend?', mixed, chat.getByText(`C2: ${direct}`, { exact: true }));
       const clarify = chat.getByText(/These recommendations may depend on each other/);
       await ask(false, 'Apply C2 only.', add, clarify);
+      assert.doesNotMatch(await chat.innerText(), /did not open Review/);
       assert.equal(await review.isVisible(), false);
       assert.deepEqual(await state(), before);
       const example = (await clarify.innerText()).split('for example: ')[1];

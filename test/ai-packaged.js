@@ -119,9 +119,9 @@ test('E20 preview: the packaged ASAR sends only approved bytes and shows the off
   assert.equal(fake.connections.length, 0, 'no connection before approval');
   await button('Send').click();
   await dialog.getByText(reply, { exact: true }).waitFor();
-  await dialog.getByText('Assistant · synthetic-model', { exact: true }).waitFor();
+  assert.equal(await dialog.locator('.ai-answer header').innerText(), 'Metis');
   assert.deepEqual(fake.requests.map(r => r.body), [Buffer.from(approved)]);
   const audit = fs.readFileSync(path.join(profile, 'ai-audit.jsonl'), 'utf8').trim().split('\n').map(row => JSON.parse(row));
   assert.deepEqual(audit.filter(row => row.event === 'send' || row.event === 'answer').map(row => row.event), ['send', 'answer']);
-  console.log(`Private ASAR preview: worker present; exactly one request matches all ${Buffer.byteLength(approved)} preview bytes; answer and source visible.`);
+  console.log(`Private ASAR preview: worker present; exactly one request matches all ${Buffer.byteLength(approved)} preview bytes; answer and speaker visible.`);
 });

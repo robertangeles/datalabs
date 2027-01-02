@@ -41,7 +41,7 @@ module.exports = test => {
       await page.keyboard.press('F1');
       await page.locator('#ai-open').waitFor(); // setup is still reachable; the preview is not simply missing
       if (process.env.AI_SHOTS) await page.screenshot({ path: `${process.env.AI_SHOTS}/ai-off-restart.png` });
-      assert.equal(await page.getByRole('button', { name: 'Ask AI Assistant', exact: true }).count(), 0, 'Help exposes a chat entry after restart');
+      assert.equal(await page.getByRole('button', { name: 'Ask Metis', exact: true }).count(), 0, 'Help exposes a chat entry after restart');
       await page.click('#ai-guide');
       assert.equal(await page.getByRole('button', { name: 'Ask about this step' }).count(), 0, 'Guide me exposes a chat entry');
       await page.getByRole('button', { name: 'Stop', exact: true }).click();

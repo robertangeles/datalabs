@@ -214,7 +214,7 @@ module.exports = test => {
         await page.keyboard.press('F1'); await page.click('#ai-ask');
         const chat = page.locator('#ai-chat');
         const checkLabels = !phy && toTarget; // Leave the current-model E17 turn-off case independent.
-        const source = 'Assistant · synthetic-model';
+        const source = 'Metis';
         const destination = /^synthetic-model · Local$/;
         const addressedSend = chat.getByRole('button', { name: 'Send', exact: true,
           description: /^Model: synthetic-model\. Change Provider: Local\. Change$/ });
@@ -229,7 +229,7 @@ module.exports = test => {
         fake.script(answer('The compared model describes a ward.'));
         await send.click();
         await chat.locator('.ai-answer').getByText('The compared model describes a ward.', { exact: true }).waitFor();
-        await chat.getByText(source, { exact: true }).waitFor();
+        assert.equal(await chat.locator('.ai-answer header').innerText(), source);
         const preview = (await capture()).result.body;
         assert.equal(fake.count, 1); assert.deepEqual(fake.requests[0].body, Buffer.from(preview));
         for (const output of [preview, mcp]) {
@@ -254,7 +254,7 @@ module.exports = test => {
           for (const [i, reply] of ['The compared model describes a ward.', 'The ward and room tables have primary keys.'].entries()) {
             const turn = answers.nth(i);
             assert.ok(await turn.getByText(reply, { exact: true }).isVisible());
-            assert.ok(await turn.locator('header').getByText(source, { exact: true }).isVisible(), `DR-22: answer ${i + 1} identifies its model in its header`);
+            assert.equal(await turn.locator('header').innerText(), source, `DR-22: answer ${i + 1} identifies Metis in its header`);
           }
           console.log(`DR-22: the first Send named synthetic-model on this computer; both answer headers read “${source}”; 2 loopback requests.`);
         }

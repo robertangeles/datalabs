@@ -100,6 +100,8 @@ module.exports = test => {
       const model = page.locator('#ai-chat').getByLabel('Model name'), database = page.locator('#docbar #target');
       const link = page.locator('#ai-chat-line button').first();
       await page.locator('#ai-chat').waitFor();
+      assert.equal(await page.locator('#ai-chat h3').innerText(), 'Metis');
+      assert.ok(await page.getByRole('dialog', { name: 'Metis', exact: true }).isVisible());
       assert.equal(await link.count(), 1, 'model chooser lives in the destination row');
       await link.press('Enter');
       await model.fill('discard'); await model.press('Escape');
@@ -377,7 +379,7 @@ module.exports = test => {
       const [canvas, dock] = await Promise.all([page.locator('#cv').boundingBox(), dlg.boundingBox()]);
       assert.ok(canvas.width >= 200 && canvas.x + canvas.width <= dock.x && dock.width === (width <= 1100 ? 320 : 360), 'chat fits beside, not over, the usable canvas');
       await page.locator('#cv').click({ position: { x: 10, y: 10 } });
-      const tab = page.getByRole('button', { name: /^AI Assistant(?: ·|$)/ });
+      const tab = page.getByRole('button', { name: /^Metis(?: ·|$)/ });
       await button('Collapse').press('Enter');
       assert.ok(await tab.evaluate(el => el === document.activeElement), 'Collapse focuses the tab');
       await page.keyboard.press('Enter'); await dlg.waitFor();
@@ -443,7 +445,7 @@ module.exports = test => {
       assert.deepStrictEqual(await dlg.locator('ol li').allTextContents(), ['Check keys', 'Check relationships']);
       assert.strictEqual(await dlg.locator('strong').textContent(), 'Orders');
       assert.strictEqual(await page.evaluate(() => snap()), beforeAnswer);
-      await dlg.getByText('Assistant · synthetic-model', { exact: true }).waitFor();
+      assert.equal(await dlg.locator('.ai-answer header').innerText(), 'Metis');
       assert.strictEqual(await button('What was sent').count(), 0);
       assert.doesNotMatch(await dlg.innerText(), /last sent|AI-generated, unverified/);
       assert.strictEqual(await page.locator('#bad').count(), 0);
@@ -850,7 +852,7 @@ module.exports = test => {
         { op: 'addAttr', e: 'ghost', ref: 'id', n: 'ghost_id', t: 'BIGINT', pk: true }, { op: 'addRel', p: 'ghost', c: 'E1', opt: true }])));
       await typeApply();
       const accept = review.getByRole('button', { name: 'Accept all (one undo step)' });
-      await accept.waitFor(); await review.getByText(`Assistant's note: ${omitted}`).waitFor();
+      await accept.waitFor(); await review.getByText(`Metis's note: ${omitted}`).waitFor();
       assert.equal(await review.getByText(/^Not included:/).count(), 0);
       const proposal = await preview();
       assert.ok(proposal.result.body.includes(coherent));
@@ -957,14 +959,14 @@ module.exports = test => {
         assert.ok(await review.isHidden());
         assert.deepStrictEqual(await snapshot(), before);
         if (process.env.AI_SHOTS) await reply.screenshot({ path: `${process.env.AI_SHOTS}/${text.replaceAll(' ', '-')}-${width}.png` });
-        return reply.locator('p:not(.ai-no-review)').allInnerTexts();
+        return reply.locator('p').allInnerTexts();
       };
       const noteParagraphs = await noChangeParagraphs('Apply C5', noteOnly);
       await ask('What changes do you recommend?', advice.replace('Which glossary definition should we use?', 'Add a glossary definition.'));
       const mixedParagraphs = await noChangeParagraphs('Apply C4 and C5', mixedNote, [{ op: 'addEntity', n: 'Glossary', item: 'C5' }]);
       assert.deepStrictEqual([noteParagraphs, mixedParagraphs], [
-        [`Assistant's note: ${noteOnly}`],
-        [`Assistant's note: ${mixedNote}`, 'Not included: C4 verb phrases for R3. Chat cannot edit verb phrases; use the relationship editor.',
+        [`Metis's note: ${noteOnly}`],
+        [`Metis's note: ${mixedNote}`, 'Not included: C4 verb phrases for R3. Chat cannot edit verb phrases; use the relationship editor.',
           'Not included: C5: name the structural change directly to review it.'],
       ]);
       await ask();
@@ -976,7 +978,7 @@ module.exports = test => {
       await submit('Apply C1 to C4. Keep physical names and keys unchanged.', [{ omitted: assistantNote }, ...selected]);
       await accept.waitFor();
       if (process.env.AI_SHOTS) await review.screenshot({ path: `${process.env.AI_SHOTS}/review-note-${width}.png` });
-      await review.getByText(`Assistant's note: ${assistantNote}`, { exact: true }).waitFor({ timeout: 3000 });
+      await review.getByText(`Metis's note: ${assistantNote}`, { exact: true }).waitFor({ timeout: 3000 });
       await review.getByText('Not included: C4 verb phrases for R3. Chat cannot edit verb phrases; use the relationship editor.', { exact: true }).waitFor({ timeout: 3000 });
       assert.equal(await review.getByText(`Not included: ${assistantNote}`, { exact: false }).count(), 0);
       assert.deepStrictEqual(await snapshot(), before);
@@ -1004,8 +1006,8 @@ module.exports = test => {
       const held = (await review.locator('.ai-omissions').allTextContents()).join('\n');
       assert.match(held, /Not included: C4 verb phrases for R3[^\n]*\nNot included: C2 offers more than one name.*Legacy Order Id/);
       assert.ok(!held.includes(assistantNote));
-      const note = review.locator('p').filter({ hasText: /^Assistant's note:/ });
-      assert.equal(await note.innerText({ timeout: 3000 }), `Assistant's note: ${multilineNote}`);
+      const note = review.locator('p').filter({ hasText: /^Metis's note:/ });
+      assert.equal(await note.innerText({ timeout: 3000 }), `Metis's note: ${multilineNote}`);
       if (process.env.AI_SHOTS) await review.screenshot({ path: `${process.env.AI_SHOTS}/sales-review-${width}.png` });
       assert.deepStrictEqual(await snapshot(), before);
       await review.getByRole('button', { name: 'Reject', exact: true }).click();
@@ -1098,7 +1100,7 @@ module.exports = test => {
         await submit('Apply C1 and C4', [selected[0]]);
         await accept.waitFor();
         await review.getByText('Not included: C4 verb phrases for R3. Chat cannot edit verb phrases; use the relationship editor.', { exact: true }).waitFor({ timeout: 3000 });
-        assert.equal(await review.getByText(/^Assistant's note:/).count(), 0);
+        assert.equal(await review.getByText(/^Metis's note:/).count(), 0);
         assert.deepStrictEqual(await snapshot(), before);
         await accept.click(); await review.waitFor({ state: 'detached' });
         await until(page, () => M.e[0].d === 'A submitted sale.');
@@ -1152,7 +1154,7 @@ module.exports = test => {
       await ask();
       const unresolved = `${omitted} C5: glossary definition is undecided. C2 or a new Ghost entity: choose one.`;
       await submit('Apply this recommendation please', [{ omitted: unresolved }, ...descs]);
-      await accept.waitFor(); await review.getByText(`Assistant's note: ${unresolved}`).waitFor();
+      await accept.waitFor(); await review.getByText(`Metis's note: ${unresolved}`).waitFor();
       await page.keyboard.press('Escape'); await dlg.getByText('Proposed changes: rejected.').last().waitFor();
       assert.deepStrictEqual(await snapshot(), before);
       await ask('What designs could work?', 'Option A: keep the marker. Option B: create a separate Ghost entity.');
@@ -1246,7 +1248,7 @@ module.exports = test => {
       await typeRefusal.waitFor(); assert.ok(await review.isHidden()); assert.deepStrictEqual(await snapshot(), blank);
       await submit(buildRequest, [...buildProposal, date], 'C1 Member');
       await accept.waitFor(); assert.deepStrictEqual(await snapshot(), blank);
-      await review.getByText("Assistant's note: The alternate key is not editable here.").waitFor();
+      await review.getByText("Metis's note: The alternate key is not editable here.").waitFor();
       await accept.click(); await dlg.getByText('Proposed changes: applied.').waitFor();
       const built = await page.evaluate(() => [M.e.map(e => e.n), M.r.map(r => [r.p === M.e[0].id, r.c === M.e[1].id, r.card, r.opt]),
         M.e[1].a.map(a => [a.n, type(M, a), a.fk?.ref === M.e[0].a[0].id]), hi]);
@@ -1262,7 +1264,7 @@ module.exports = test => {
       await page.evaluate(() => CMDS.askAssistant());
       await ask('Compare the library designs. Advice only.', `Review open — changes pending.\n${library}`);
       const prose = dlg.locator('.ai-answer').filter({ hasText: 'Review open — changes pending.' }).last();
-      assert.match(await prose.innerText(), /DataLabs: this reply did not open Review or change your model\.\s+Review open/);
+      assert.match(await prose.innerText(), /^Metis\s+Review open/);
       if (process.env.AI_SHOTS) await prose.screenshot({ path: `${process.env.AI_SHOTS}/library-prose-${width}.png` });
       assert.ok(await review.isHidden());
       const clarification = 'Name only. Build C1 and C2 only now. No MEMBER table. Use borrower_name text on Loan. Include ISBN, Title and Author, all three dates, integer primary keys and the mandatory Loan to Book foreign key.';
