@@ -150,12 +150,15 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
         response.on('aborted', () => finish(failed()));
         if (qaOpenRouter && status !== 200) return finish({ status });
         if (status >= 300 && status < 400) return finish(failure('redirect', `HTTP ${status} redirect refused`));
+        // Only the pinned broker send reads this documented OpenRouter correlation field.
+        const routingFailure = targetId === 'openrouter' && !discovery && wireRequest.routingDiagnostics === true && status === 404;
+        const result = routingFailure ? { status, generationId: response.headers['x-generation-id'] } : { status };
         if (local && !discovery && status === 200 && wireRequest.partial &&
           /^text\/event-stream(?:\s*;[^\r\n]*)?$/i.test(response.headers['content-type'] || '')) {
           stream = localStream(text => { try { wireRequest.partial(text); } catch { finish(failed()); } });
         }
         if ((!stream && !/^application\/json(?:\s*;[^\r\n]*)?$/i.test(response.headers['content-type'] || ''))
-          || (response.headers['content-encoding'] && response.headers['content-encoding'] !== 'identity')) return finish(failed());
+          || (response.headers['content-encoding'] && response.headers['content-encoding'] !== 'identity')) return finish(routingFailure ? result : failed());
         let size = 0; const chunks = [];
         response.on('data', chunk => {
           if (done) return;
@@ -166,7 +169,7 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
           else try { stream.push(chunk); } catch { finish(failed()); }
         });
         response.on('end', () => {
-          if (!stream) return finish({ status, bodyText: Buffer.concat(chunks).toString('utf8') });
+          if (!stream) return finish({ ...result, bodyText: Buffer.concat(chunks).toString('utf8') });
           try { finish({ status, bodyText: stream.result(), streamBytes: size }); } catch { finish(failed()); }
         });
         response.on('close', () => { if (!done) finish(failed()); });

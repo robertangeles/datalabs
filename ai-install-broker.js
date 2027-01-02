@@ -76,12 +76,12 @@ function deepSeekReply(bodyText, value) {
     !(Array.isArray(reply.choices) && reply.choices.some(choice => choice?.error != null || choice?.finish_reason === 'error'));
 }
 
-function openRouter404(bodyText) {
+function openRouter404({ bodyText, generationId }, value) {
   let error;
   if (typeof bodyText === 'string' && Buffer.byteLength(bodyText) <= 2048) {
     try { error = JSON.parse(bodyText)?.error; } catch { /* Unknown response shape. */ }
   }
-  // OpenRouter has no stable routing subtype for 404. Match whole known messages; never relay the input.
+  // Keep only fixed categories from known messages; never relay their dynamic fields.
   let message = 'OpenRouter returned an error without a recognised reason. Ask your OpenRouter administrator to check the failed request.';
   if (error?.code === 404) {
     switch (error.message) {
@@ -93,8 +93,16 @@ function openRouter404(bodyText) {
       case `No endpoints found for ${DEEPSEEK_MODEL}.`:
         message = 'OpenRouter found no available endpoint for this request. Check whether this model is currently available through DeepSeek.';
         break;
+      default:
+        // OpenRouter documents this template in its Router Metadata 404 example.
+        if (typeof error.message === 'string' && /^No allowed providers are available for the selected model\.(?:$| Providers serving )/.test(error.message)) {
+          message = 'OpenRouter found no allowed provider for this model. Ask your OpenRouter administrator to check which routes are allowed.';
+        }
     }
   }
+  // X-Generation-Id is a lookup reference, not an arbitrary request ID or body field.
+  if (typeof generationId === 'string' && /^gen-[0-9]{10}-[A-Za-z0-9]{1,64}$/.test(generationId) &&
+      safeJson(JSON.stringify(generationId), value, value.slice(-4))) message += ` OpenRouter generation ID: ${generationId}`;
   return JSON.stringify({ error: { message } });
 }
 
@@ -149,11 +157,12 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
         locked = data?.model === DEEPSEEK_MODEL;
         if (locked ? !validCompletion(body, DEEPSEEK_MODEL, DEEPSEEK_ROUTING) : data?.provider !== undefined) return REFUSED;
       }
-      const result = await sendRequest(provider, { path, body, onSent }, { provider, host: TARGETS[provider].host, value }, signal);
+      const result = await sendRequest(provider, { path, body, onSent, ...(locked && { routingDiagnostics: true }) },
+        { provider, host: TARGETS[provider].host, value }, signal);
       const { status, bodyText } = result;
       const httpFailure = Number.isInteger(status) && status >= 400 && status <= 599;
       if (locked && status !== undefined) {
-        if (httpFailure) return { result: { status, bodyText: status === 404 ? openRouter404(bodyText) : '' } };
+        if (httpFailure) return { result: { status, bodyText: status === 404 ? openRouter404(result, value) : '' } };
         return status === 200 && deepSeekReply(bodyText, value) ? { result } : FAIL;
       }
       if ((bodyText === undefined || safeJson(bodyText, value, httpFailure ? value.slice(-4) : undefined)) &&
