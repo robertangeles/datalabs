@@ -626,7 +626,7 @@ module.exports = test => {
         const latest = dlg.locator('.ai-answer').last();
         await latest.getByText(expected, { exact: true }).waitFor();
         assert.deepStrictEqual(await latest.locator('p').allTextContents(), expected !== unreadable ? [expected]
-          : [expected, 'Your model has not changed. For checks that do not use the assistant, open Review My Model.']);
+          : [expected, 'Your model has not changed. For checks that do not use Metis, open Review My Model.']);
         assert.ok(!(await dlg.textContent()).includes(rename), 'Ask never shows the raw proposal');
         assert.strictEqual((await preview()).request.mode, 'ask');
         assert.strictEqual(await review.isVisible(), false);
@@ -642,6 +642,7 @@ module.exports = test => {
         const unchanged = await page.evaluate(() => snap());
         await press('Send');
         await accept.waitFor();
+        assert.strictEqual(await review.locator('#ai-review-title').textContent(), "Review Metis's changes");
         assert.strictEqual((await preview()).request.mode, 'propose');
         assert.ok(await card.isHidden());
         assert.strictEqual(fake.count, count + 1);

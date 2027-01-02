@@ -94,7 +94,7 @@ else (() => {
     // The words are only a start: the user edits them, and the title picks the assistant's topic guide.
     const help = (mode, wish) => {
       if (doc !== curDoc) return show();
-      if (mode === 'propose' && VIEW !== 'logical') { said.textContent = 'The assistant can change only the logical model. Change Model level to Logical first.'; return; }
+      if (mode === 'propose' && VIEW !== 'logical') { said.textContent = 'Metis can change only the logical model. Change Model level to Logical first.'; return; }
       CMDS.askAssistant({ mode, question: `I am on the step "${s.title}". ${wish}\nIn my own words: `, done: show });
     };
     const back = button('Back', () => go(at - 1)); back.disabled = !at;
@@ -102,7 +102,7 @@ else (() => {
       el('h4', { textContent: 'Why' }), el('p', { textContent: s.why }),
       el('h4', { textContent: 'Where to click' }), el('ul', {}, ...s.click.map(([, text]) => el('li', {}, ...rich(text)))),
       el('h4', { textContent: 'Check' }), el('p', { textContent: s.ask }), said,
-      el('div', { id: 'ai-guide-ask' }, el('h4', { textContent: 'Help from the assistant' }), el('p', { textContent: 'Add your question or what the business needs. You send it, and you review every change before it is made.' }),
+      el('div', { id: 'ai-guide-ask' }, el('h4', { textContent: 'Help from Metis' }), el('p', { textContent: 'Add your question or what the business needs. You send it, and you review every change before it is made.' }),
         el('p', {}, button('Ask about this step', () => help('ask', 'Look at my model and tell me what to do next.')), ' ',
           button('Suggest changes', () => help('propose', 'Propose the changes this step needs, following any advice you already gave.')))),
       el('p', {}, back, ' ', button('Next', next), ' ', button('Skip', () => go(at + 1)), ' ', button('Stop', closeHelp)));

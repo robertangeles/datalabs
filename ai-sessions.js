@@ -17,8 +17,8 @@ const WHY = {
   [NO_KEY]: 'The change was refused: it links from a table that has no primary key, so no link column would be made. Your model has not changed. Ask again and say the new table needs a key.',
   [NO_COLUMNS]: 'The change was refused: it adds a table with no columns. Your model has not changed. Ask again and name the columns.',
   [REVERSED]: 'The change was refused: it moves a column into a new child table, so existing rows would lose their link to it. Your model has not changed. Ask again and say the new table is the parent, or has a date column if it keeps history.',
-  [FK_RENAME]: 'The change was refused: it renames a foreign key column, which the assistant cannot do. Your model has not changed. Rename it yourself.',
-  [HAS_DESCRIPTION]: 'The assistant cannot delete something that has a description. Your model has not changed. Delete it yourself.',
+  [FK_RENAME]: 'The change was refused: it renames a foreign key column, which Metis cannot do. Your model has not changed. Rename it yourself.',
+  [HAS_DESCRIPTION]: 'Metis cannot delete something that has a description. Your model has not changed. Delete it yourself.',
   [NOT_JSON]: 'The reply was not usable as a change. Your model has not changed. Ask again.',
   [UNSELECTED]: 'The reply changed more than you selected, so it was not opened for review. Your model has not changed. Ask again.',
   [BUILD_CONFLICT]: 'You selected a table you also asked to leave out. Your model has not changed. Use the latest advice labels or name the tables to build.',
@@ -46,8 +46,8 @@ function why(message) {
   if (unmatched) return `Could not match ${unmatched} to the advice, so nothing was opened for review. Your model has not changed. Say which table or column to change, and how.`;
   const field = forbiddenField(/^Invalid proposal op \d+: unexpected field: (\w+)$/.exec(message)?.[1]);
   if (field) return `The proposed change was refused: ${field} is not allowed. Your model has not changed.`;
-  if (/^Proposal cannot change .*\/d$/.test(message)) return 'The assistant tried to replace a description that was not sent to it. Your model has not changed. Ask again.';
-  if (/^Invalid proposal op \d+: link description not allowed$/.test(message)) return 'The assistant tried to put a description on a link, which is not allowed. Your model has not changed. Ask again.';
+  if (/^Proposal cannot change .*\/d$/.test(message)) return 'Metis tried to replace a description that was not sent to it. Your model has not changed. Ask again.';
+  if (/^Invalid proposal op \d+: link description not allowed$/.test(message)) return 'Metis tried to put a description on a link, which is not allowed. Your model has not changed. Ask again.';
   return REFUSED;
 }
 const STALE = 'This proposal can no longer be used. Ask again.';
@@ -221,7 +221,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
       if (s?.inflight) return { error: 'busy' };
       const turn = s?.pending;
       if (!turn || turn.previewId !== previewId || intent && (intent === 'direct') !== turn.direct) return { error: 'Not sent. Send it again.' };
-      if (intent === null) return { error: 'Not sent. Use Send in the Assistant.' };
+      if (intent === null) return { error: 'Not sent. Use Send in Metis.' };
       s.pending = null;
       const flight = s.inflight = new AbortController();
       try {
@@ -270,7 +270,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
             reply.answer = !result ? 'Improvement suggestions are unavailable. DataLabs could not read this reply.'
               : labels.length ? result.answer : `No suggested change can be applied.\n${result.answer}`;
             reply.advice = 'Your model has not changed. ' + (labels.length ? `To open Review, type “apply ${labels.join(', ')}”.`
-              : 'For checks that do not use the assistant, open Review My Model.');
+              : 'For checks that do not use Metis, open Review My Model.');
             recommendations = { context: turn.context, plan };
           }
           s.unacknowledged = { previewId, before, answerText: reply.answer, question: turn.question, provider: turn.provider, sentIds: turn.sentIds, recommendations };

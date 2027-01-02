@@ -82,7 +82,7 @@ function invariant({ baseModel, aliasMap, sentText, scope = null, switches, allo
       // Operations on the same object may describe one change in meaning, not two independent edits.
       coupled ||= [...(ops[k].get(id) ?? [])].some(op => op !== `set${title[k]}Desc`);
       const label = [k === 'a' ? entry.entity.n : undefined, entry.o.n].filter(Boolean).join('.').slice(0, 160);
-      notes.push(`Description of ${label}: its current text was not sent to the assistant, so it stays as it is. Edit it yourself if needed.`);
+      notes.push(`Description of ${label}: its current text was not sent to Metis, so it stays as it is. Edit it yourself if needed.`);
       for (const value of text) for (const line of value.split(/\r\n?|\n/)) if (line.trim()) heldText.add(line.trim());
     }
     if (coupled) notes.push('The other changes could not be separated safely. Ask for the independent edits on their own.');
