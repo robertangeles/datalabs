@@ -517,7 +517,9 @@ module.exports = test => {
     await send.click(); await chat.getByRole('heading', { name: 'Check before sending' }).waitFor(); await send.click();
     await chat.getByText('Not sent. Nothing left this computer.').waitFor(); await capture({});
     assert.equal(fake.count, 0);
-    assert.match(await s.app.evaluate(() => process.disclosure.detail), /This leaves your computer:[\s\S]+1 description/);
+    const disclosure = await s.app.evaluate(() => process.disclosure.detail);
+    assert.match(disclosure, /This leaves your computer:[\s\S]+1 description/);
+    assert.ok(disclosure.includes(require('../../ai-providers').OPENROUTER_ROUTING_NOTICE));
     fake.script(echoKeyInBody()); fake.pause();
     await send.click();
     await arrived(fake);

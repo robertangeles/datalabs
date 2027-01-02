@@ -12,7 +12,7 @@ const { createAiSessions } = require('./ai-sessions.js');
 const { createAudit } = require('./ai-audit.js');
 const { createAiMcp } = require('./ai-mcp.js');
 const transport = require('./ai-transport.js'), { localModels, testLocalModel } = transport;
-const { PROVIDER_TERMS, TARGETS, selectableModel, singleInstall, profileBlocked, pageCards, pageOptions } = require('./ai-providers.js');
+const { PROVIDER_TERMS, OPENROUTER_ROUTING_NOTICE, TARGETS, selectableModel, singleInstall, profileBlocked, pageCards, pageOptions } = require('./ai-providers.js');
 // Preview Live's pinned relay and Ollama's default API. Never enumerate ports.
 const LOCAL_DISCOVERY_PORTS = [8888, 11434];
 
@@ -90,6 +90,7 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
   const confirmSend = ({ provider, model, proposing, localEndpoint, bytes, objects, modelOmitted, descriptions, turns, exception, personality }) => {
     const local = provider === 'local';
     const extra = exception ? `\n\nInclude the excluded table “${exception}” for this request only (structure only).` : '';
+    const routing = provider === 'openrouter' ? `\n\n${OPENROUTER_ROUTING_NOTICE}` : '';
     const lines = ['your question', 'DataLabs’ instructions to the model',
       modelOmitted ? 'nothing from your model: it is empty' : 'project details, such as the model name and database type',
       objects && `names and structure of ${objects} model ${objects === 1 ? 'object' : 'objects'}`,
@@ -98,12 +99,12 @@ function createAiHandlers({ app, dialog, window, safeStorage, userData, read, wr
     return confirm({
       message: `Send this request to ${local ? localEndpoint : TARGETS[provider].host}?${local ? '' : `\nModel: ${model}. ${proposing ? 'You review changes before anything is applied.' : 'Your model will not change.'}`}`,
       detail: (local ? `${bytes} bytes go to the local server on this computer: your question, names and structure of ${objects} model objects, ${descriptions ? `${descriptions} ${descriptions === 1 ? 'description' : 'descriptions'}, ` : ''}${personality ? `your Model Personality (${personality} characters), ` : ''}and ${turns} earlier turns.`
-        : `This leaves your computer:\n• ${lines.filter(Boolean).join('\n• ')}`) + extra, button: 'Send',
+        : `This leaves your computer:\n• ${lines.filter(Boolean).join('\n• ')}`) + extra + routing, button: 'Send',
     });
   };
   const onSent = id => { const win = window(); if (win && !win.isDestroyed()) win.webContents.send('ai:sent', id); };
   const sessions = createAiSessions({ confirmSend, noKey: credentials.noKey, admission: createAiAdmission({ binding: credentials.binding, localServer, audit, send, app: version, onSent }), audit, app: version,
-    brokeredOpenRouter: profile && !openAi, docPath: id => openDocs.get(id)?.path ?? openDocs.get(id)?.dir ?? undefined });
+    docPath: id => openDocs.get(id)?.path ?? openDocs.get(id)?.dir ?? undefined });
   const mcp = createAiMcp({ on: () => current()['ai.on'], confirm, window, openDocs, propose: sessions.offer,
     audit: async row => (await audit.append({ v: 1, ts: new Date().toISOString(), app: version, event: 'mcp_call', ...row }))?.ok === true });
   for (const event of ['will-quit', 'render-process-gone']) app.on(event, () => { void mcp.stop(); }); // closing removes the socket before stop returns

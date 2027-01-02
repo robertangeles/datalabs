@@ -120,13 +120,14 @@ const terms = (provider, training, retention, sourceUrl, details = {}) => Object
   provider, version: 1, text: `${training}\n${retention}`, sourceUrl, checked: '2026-12-21', verified: true, ...details,
 });
 
+const OPENROUTER_ROUTING_NOTICE = 'OpenRouter picks which company runs this model. If one fails, it may try another, so more than one may receive this request. Their data policies differ. Your OpenRouter privacy settings apply.';
 const PROVIDER_TERMS = Object.freeze({
   __proto__: null,
   openai: terms('openai', 'OpenAI does not train on API inputs or outputs unless you opt in.',
     'Abuse monitoring logs are normally retained for up to 30 days.', 'https://developers.openai.com/api/docs/guides/your-data'),
   openrouter: terms('openrouter', 'OpenRouter routes requests to model providers. Their training and retention policies vary by endpoint.',
-    'OpenRouter may retain prompts if you opt in or for safety or legal reasons. Check OpenRouter’s privacy settings and the model provider’s terms before sending.',
-    'https://openrouter.ai/docs/guides/privacy/data-collection', { checked: '2026-12-26', retentionSourceUrl: 'https://openrouter.ai/privacy' }),
+    `OpenRouter may retain prompts if you opt in or for safety or legal reasons. Check OpenRouter’s privacy settings and the model provider’s terms before sending.\n${OPENROUTER_ROUTING_NOTICE}`,
+    'https://openrouter.ai/docs/guides/privacy/data-collection', { version: 2, checked: '2026-12-26', retentionSourceUrl: 'https://openrouter.ai/privacy' }),
   local: terms('local', 'DataLabs sends requests only to the server on this computer.',
     'That local server may log them or forward them elsewhere. Check its settings.', 'https://docs.ollama.com/faq', { version: 2 }),
 });
@@ -157,4 +158,4 @@ function isTermsDateCurrent(checked, nowMs) {
   return age >= 0 && age <= 90;
 }
 
-module.exports = { WIRES, TARGETS, PROVIDER_TERMS, singleInstall, profileBlocked, pageCards, pageOptions, isProviderSelectable, isTermsDateCurrent, selectableModel };
+module.exports = { WIRES, TARGETS, PROVIDER_TERMS, OPENROUTER_ROUTING_NOTICE, singleInstall, profileBlocked, pageCards, pageOptions, isProviderSelectable, isTermsDateCurrent, selectableModel };
