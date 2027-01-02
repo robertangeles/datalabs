@@ -92,7 +92,33 @@ function readChoice(text, unmarked = false) {
 const adviceHeading = /^\s*(?:#{1,6}\s+|[-+*]|\d+[.)])?\s*\**(C\d+)\b\**(?:\s*[.:)–—-]\s*|\s+)(.+)$/i;
 const adviceRange = /^\s*C\d+\s*[-–—]\s*C\d+(?:\s+\p{L}|[.!?]?\s*$)/iu;
 const adviceBoundary = line => adviceHeading.test(line) || adviceRange.test(line);
-const alternateKeyEdit = /\b(?:(?:declare|define|mark|set|make)\s+(?:[^.!?;]|\.(?=\w)){1,160}\s+(?:as\s+)?|(?:add|create)\s+)(?:(?:an?|the)\s+)?alternate\s+key\b/i;
+const alternateKey = /\b(?:alternate keys?|unique (?:keys?|constraints?))\b/i;
+const keyName = '[\\p{L}\\p{N}_]+';
+const keyColumn = `${keyName}(?:\\.${keyName})?`;
+const existingKey = `(?:the )?(?:existing )?alternate keys?(?: on ${keyColumn})?`;
+const unchangedKey = new RegExp(`^(?:${existingKey} (?:stays?|remains?|is|are) unchanged|(?:keep|keeping|leave|leaving) ${existingKey} unchanged)$`, 'iu');
+const keyFact = new RegExp(`^(?:(?<subject>${keyColumn}) is (?:already )?(?:an?|the) (?:existing )?alternate key|(?:(?:the )?(?:existing )?alternate key is|(?<table>${keyName}) (?:already )?has (?:an?|the) (?:existing )?alternate key) on (?<column>${keyColumn}))$`, 'iu');
+
+// Only a complete read-only clause can account for a key without an operation.
+function needsAlternateKey(recommendation, model) {
+  return recommendation.replace(/[*`]/g, '').replace(/alternate[-‐‑–]key/gi, 'alternate key').replace(/\s+/g, ' ')
+    .split(/[.!?](?= |$)|;|,(?= *(?:keeping|leaving|because)\b)/i).some(part => {
+      const clause = part.trim().replace(/^because /i, '');
+      if (!alternateKey.test(clause) || unchangedKey.test(clause)) return false;
+      const fact = keyFact.exec(clause)?.groups;
+      if (!fact) return true;
+      const name = (fact.subject ?? fact.column).toLowerCase();
+      const matches = model.e.flatMap(e => {
+        const tables = [e.n, tableNameFor(e)].map(table => table.toLowerCase());
+        if (fact.table && !tables.includes(fact.table.toLowerCase())) return [];
+        return e.a.filter(a => [a.n, colNameFor(a)].some(column => {
+          column = column.toLowerCase();
+          return name === column || tables.some(table => `${table}.${column}` === name);
+        })).map(a => e.ak?.some(key => key.cols.length === 1 && key.cols[0] === a.id));
+      });
+      return matches.length !== 1 || !matches[0];
+    });
+}
 const followUpAction = '(?:ask about (?:indexes|relationships|descriptions)|(?:draft|write|review) descriptions|(?:explain|review) (?:indexes|relationships))';
 const separateFollowUp = new RegExp(`^(?:i can\\s+)?${followUpAction}(?:\\s+or\\s+${followUpAction})*[.!?]?$`, 'i');
 
@@ -151,7 +177,6 @@ function adviceItems(text) {
       for (let j = nextDetail(i); j < lines.length && !adviceBoundary(lines[j]); j = nextDetail(j)) {
         recommendation.push(unbullet(lines[j]));
       }
-      const alternateKey = alternateKeyEdit.test(recommendation.join(' ').replace(/[*`]/g, ''));
       const firstDetail = adviceBoundary(lines[detail] ?? '') ? '' : lines[detail]?.trim() ?? '';
       const inlineName = /\b(?:rename|name)\b/i.test(title) ? renameDestination(rawTitle) : undefined;
       let { destination, alternative } = inlineName ?? {};
@@ -196,7 +221,7 @@ function adviceItems(text) {
       const nextQuote = !destination && !renameHeading.test(title) && quotedName.exec(firstDetail)?.[1];
       const fields = /^v[pc]\s*:/i.test(firstDetail) ? [firstDetail] : [];
       const renameTarget = inlineName?.target?.replace(/[*`]/g, '').trim() ?? title;
-      current = items.has(label) || (conflictingName && alternative === undefined) ? null : { heading: title, renameTarget, destination, alternative, nextQuote, descriptions, fields, alternateKey };
+      current = items.has(label) || (conflictingName && alternative === undefined) ? null : { heading: title, renameTarget, destination, alternative, nextQuote, descriptions, fields, recommendation: recommendation.join(' ') };
       items.set(label, current); // duplicate labels are ambiguous, even when only one is selected
     } else if (current && /^\s*[-+*]\s+/.test(line)) {
       const entry = line.replace(/^\s*[-+*]\s+/, '');
@@ -1224,7 +1249,7 @@ else {
       const keys = [], other = [];
       for (const [label, item] of adviceItems(workerData.latestAdvice ?? '')) {
         if (!selected(label)) continue;
-        if (item?.alternateKey) keys.push(label);
+        if (item && needsAlternateKey(item.recommendation, workerData.baseModel)) keys.push(label);
         else other.push(label);
       }
       if (keys.length) {

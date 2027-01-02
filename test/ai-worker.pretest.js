@@ -95,6 +95,19 @@ test('an alternate key in selected advice blocks a partial rename review', async
     '.\nAlso create an alternate key on receipt_number.',
     '.\nNext, create an alternate key on receipt_number.',
     '.\n- For uniqueness, mark `Sales.receipt_number`\n  as an alternate key.',
+    '.\nAdd a new alternate key on receipt_number.',
+    '.\nCreate a composite alternate key on receipt_number and sale_id.',
+    '.\nDesignate receipt_number as an alternate key.',
+    '.\nPromote receipt_number to an alternate key.',
+    '.\nreceipt_number should be an alternate key.',
+    '.\nAlso add receipt_number as an alternate key.',
+    '.\nCreate an alternate-key constraint on receipt_number.',
+    '.\nAdd a unique alternate key on receipt_number.',
+    '.\nUse receipt_number as an alternate key.',
+    '.\nThe existing alternate key stays unchanged, but use sale_id as a second alternate key.',
+    '.\nThe existing alternate key should cover receipt_number and sale_id.',
+    '.\nThe alternate key is on receipt_number.',
+    '.\nIndependently enforce a unique constraint on receipt_number.',
   ]) {
     await t.test(continuation.trim(), async () => {
       const result = await run(rename + continuation, 'Apply C1.', 'C1');
@@ -106,6 +119,25 @@ test('an alternate key in selected advice blocks a partial rename review', async
   const separate = `${rename}.\nC2: Create an alternate key on receipt_number.`;
   assert.equal((await run(separate, 'Apply C1.', 'C1')).model.e[0].n, 'Orders');
   assert.equal((await run(separate, 'Rename Sales to Orders.')).model.e[0].n, 'Orders');
+  baseModel.e[0].ak = [{ id: 'receipt-key', n: 'Receipt', cols: ['receipt'] }];
+  for (const context of [
+    'The existing alternate key stays unchanged.',
+    'Sales.receipt_number is already an alternate key.',
+    'The alternate key is on receipt_number.',
+    'Sales already has an alternate key on receipt_number.',
+    'The existing alternate key on receipt_number remains unchanged.',
+    'Keep the existing alternate key unchanged.',
+  ]) {
+    await t.test(context, async () => {
+      const result = await run(`${rename}.\n${context}`, 'Apply C1.', 'C1');
+      assert.equal(result.model?.e[0].n, 'Orders');
+      assert.deepEqual(result.model.e[0].ak, baseModel.e[0].ak);
+      assert.equal(result.counts.Renames, 1);
+    });
+  }
+  const inlineContext = await run(`${rename}, because Sales already has an alternate key on receipt_number.`, 'Apply C1.', 'C1');
+  assert.equal(inlineContext.model?.e[0].n, 'Orders');
+  assert.deepEqual(inlineContext.model.e[0].ak, baseModel.e[0].ak);
 });
 
 test('legacy advice cannot silently tighten an existing column', async () => {
