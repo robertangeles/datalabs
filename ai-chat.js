@@ -6,12 +6,11 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   const button = (textContent, onclick) => el('button', { type: 'button', textContent, onclick });
   const inline = text => text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__)/).map((s, i) => i % 2
     ? s.startsWith('`') ? el('code', { textContent: s.slice(1, -1) }) : el('strong', {}, ...inline(s.slice(2, -2))) : s);
-  const answerArticle = (blocks, source, noReview) => el('article', { className: 'ai-answer' },
-    el('header', {}, el('b', { textContent: 'Assistant' }), el('small', { textContent: ` · ${source}` })),
-    ...(noReview ? [el('p', { className: 'ai-no-review', textContent: 'DataLabs: this reply did not open Review or change your model.' })] : []), ...blocks);
+  const answerArticle = blocks => el('article', { className: 'ai-answer' },
+    el('header', {}, el('b', { textContent: 'Metis' })), ...blocks);
   const omissionLines = text => (text?.split('\n') ?? []).map(line => el('p', { textContent: `Not included: ${line}` }));
   // shortcut: render basic answer markup only; unsupported Markdown stays literal.
-  function formatAnswer(text, source, asked = '', adviceFooter) {
+  function formatAnswer(text, adviceFooter) {
     const blocks = [];
     let list, kind, code;
     for (const line of text.split(/\r?\n/)) {
@@ -34,8 +33,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       if (line.trim()) blocks.push(el(heading ? 'h4' : 'p', {}, ...inline(heading ? heading[1] : line)));
     }
     if (code) blocks.push(el('pre', { textContent: code.join('\n') }));
-    if (adviceFooter) blocks.push(el('p', { className: 'ai-no-review', textContent: adviceFooter }));
-    return answerArticle(blocks, source, !adviceFooter && /\bC[1-9]\d*\b/i.test(`${asked}\n${text}`));
+    if (adviceFooter) blocks.push(el('p', { className: 'ai-advice', textContent: adviceFooter }));
+    return answerArticle(blocks);
   }
   // shortcut: recognize clear English requests locally; ask rather than guessing at the rest.
   function inferIntent(text) {
@@ -301,7 +300,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
   api.ai.onSent(id => { if (stream && stream.id === id && !stream.partial) said.textContent = stream.waiting; });
   ask.className = sendIt.className = 'primary'; sendIt.setAttribute('aria-describedby', destination.id);
   ask.setAttribute('aria-describedby', line.id);
-  const reopen = Object.assign(button('AI Assistant', () => open()), { id: 'ai-chat-reopen' });
+  const reopen = Object.assign(button('Metis', () => open()), { id: 'ai-chat-reopen' });
   const collapse = Object.assign(button('»', () => { dlg.close(); reopen.focus(); }), { ariaLabel: 'Collapse' });
 
   // The message shows in the thread at once and leaves the box; anything that ends without an answer puts it back.
@@ -350,7 +349,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     line.hidden = state === 'review'; // the card says it
     stop.hidden = state === 'idle'; stop.textContent = state === 'busy' ? 'Stop' : 'Cancel';
     drawLine();
-    reopen.textContent = `AI Assistant${state === 'busy' ? ' · waiting' : state === 'review' || deferred ? ' · review' : ''}`;
+    reopen.textContent = `Metis${state === 'busy' ? ' · waiting' : state === 'review' || deferred ? ' · review' : ''}`;
     said.textContent = message;
   }
   const call = async run => { try { return await run() || {}; } catch { return { error: 'The request failed.' }; } };
@@ -450,7 +449,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (!stream || stream.doc !== doc || doc !== curDoc || doc.id !== docId || stream.id !== id || stream.step !== step || !text.trim()) return;
     const { partial } = stream;
     const pane = turns.parentElement, follow = !partial || pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24;
-    const article = formatAnswer(text, modelName());
+    const article = formatAnswer(text);
     if (partial) partial.replaceWith(article);
     else {
       review.hidden = true;
@@ -516,9 +515,11 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (r.clarify || r.omitted || r.assistantNote) {
       const posted = keep(); retries.delete(doc);
       if (r.omitted) restore(posted);
-      const notes = r.assistantNote ? [el('p', { className: 'ai-note', textContent: `Assistant's note: ${r.assistantNote}` })] : [];
+      const notes = r.assistantNote ? [el('p', { className: 'ai-note', textContent: `Metis's note: ${r.assistantNote}` })] : [];
       notes.push(...omissionLines(r.omitted));
-      const reply = r.clarify ? formatAnswer(r.clarify, chosen, posted.text) : answerArticle(notes, chosen, true);
+      // Hide only the worker's status prefix; keep the reason and stored clarification intact.
+      const reason = r.clarify?.replace(/^DataLabs: this reply did not open Review or change your model\.\n\n/, '');
+      const reply = reason ? formatAnswer(reason) : answerArticle(notes);
       chats.get(doc).append(reply);
       if (r.numberedClarification || r.renameConfirmation) {
         const ack = await call(() => api.ai.acknowledge(sentDoc.id, id));
@@ -539,7 +540,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       retries.set(doc, pending);
     }
     if (typeof r.answer !== 'string') return show('idle', [r.error, r.warning].filter(Boolean).join(' '));
-    const { node: you, text: asked } = keep(), reply = formatAnswer(r.answer, chosen, asked, r.advice);
+    const { node: you, text: asked } = keep(), reply = formatAnswer(r.answer, r.advice);
     const pane = turns.parentElement, follow = !!partial && pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24;
     advice.delete(doc); // only the latest acknowledged reply can be acted on
     if (partial) partial.replaceWith(reply);
@@ -558,7 +559,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     if (!current()) return;
     const focused = dlg.contains(document.activeElement);
     show('idle', r.warning);
-    if (!dlg.open) reopen.textContent = 'AI Assistant · reply ready';
+    if (!dlg.open) reopen.textContent = 'Metis · reply ready';
     if (answered) {
       const to = answered;
       const deliver = () => { closeChat(); to(r.answer, source); };
@@ -577,11 +578,11 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     const focused = dlg.contains(document.activeElement);
     show('idle', warning);
     if (focused) question.focus();
-    if (!groups.some(g => g.rows.length)) { restore(posted); return show('idle', [assistantNote, omitted].filter(Boolean).join(' ') || 'The assistant proposed no changes. Treat that fix as advice only.'); }
+    if (!groups.some(g => g.rows.length)) { restore(posted); return show('idle', [assistantNote, omitted].filter(Boolean).join(' ') || 'Metis proposed no changes. Treat that fix as advice only.'); }
     // The request and what became of it stay readable in the conversation.
     const outcome = el('p', { textContent: 'Proposed changes: waiting for your review.' }), chat = chats.get(doc);
     chat.append(outcome, ...omissionLines(omitted));
-    if (assistantNote) chat.append(el('p', { className: 'ai-note', textContent: `Assistant's note: ${assistantNote}` }));
+    if (assistantNote) chat.append(el('p', { className: 'ai-note', textContent: `Metis's note: ${assistantNote}` }));
     posted.node.scrollIntoView({ block: 'start' });
     const before = base;
     openReview({ target: doc, before, model: () => JSON.parse(before), proposalId, groups, omitted, assistantNote, trace, provider: provider.selectedOptions[0].textContent },
@@ -649,11 +650,11 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     answered = handed = null;
     const done = guideDone; guideDone = null; if (restoreGuide) done?.();
   }
-  const dlg = el('dialog', { id: 'ai-chat', ariaLabel: 'AI Assistant', onkeydown: ev => {
+  const dlg = el('dialog', { id: 'ai-chat', ariaLabel: 'Metis', onkeydown: ev => {
     if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); collapse.click(); }
   } },
-    el('header', {}, el('h3', { textContent: 'AI Assistant' }), Object.assign(button('?', () => openDialogHelp('ai-chat')), { ariaLabel: 'Help' }), collapse),
-    el('div', { className: 'ai-chat-content', role: 'region', tabIndex: 0, ariaLabel: 'Assistant conversation' }, notice, turns, review), said,
+    el('header', {}, el('h3', { textContent: 'Metis' }), Object.assign(button('?', () => openDialogHelp('ai-chat')), { ariaLabel: 'Help' }), collapse),
+    el('div', { className: 'ai-chat-content', role: 'region', tabIndex: 0, ariaLabel: 'Metis conversation' }, notice, turns, review), said,
     el('footer', {}, chip, question, provider, picker, line, fileNote, catalogStatus, fixCatalog, el('menu', {}, file, attach, ask, sendIt, stop)));
   $('main').append(dlg, reopen); reopen.setAttribute('aria-controls', dlg.id);
   document.head.append(el('link', { rel: 'stylesheet', href: 'ai-review-dialog.css' }));
@@ -703,7 +704,7 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     else if (doc === curDoc) drafts.set(doc, [question.value, starterMode, starter, seen, own]);
     doc = undefined;
     turns.replaceChildren();
-    reopen.textContent = 'AI Assistant';
+    reopen.textContent = 'Metis';
   };
 
   function showChat() {
@@ -760,5 +761,5 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
     return true;
   }
   CMDS.askAssistant = open;
-  $('ai-open').after(Object.assign(button('Ask AI Assistant', () => open()), { id: 'ai-ask' }));
+  $('ai-open').after(Object.assign(button('Ask Metis', () => open()), { id: 'ai-ask' }));
 })();

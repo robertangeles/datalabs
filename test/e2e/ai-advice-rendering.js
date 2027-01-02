@@ -113,7 +113,7 @@ module.exports = test => {
         await latest.getByText(recorded, { exact: true }).waitFor();
         assert.match(await latest.innerText(), reason);
         assert.doesNotMatch(await latest.innerText(), /PRIVATE_BAD_OP|did not open Review|"operations"/);
-        assert.deepEqual(await latest.locator('.ai-no-review').allTextContents(), ['Your model has not changed. To open Review, type “apply C2”.']);
+        assert.deepEqual(await latest.locator('.ai-advice').allTextContents(), ['Your model has not changed. To open Review, type “apply C2”.']);
         assert.equal(await review.isVisible(), false);
       };
       await improve('How can we improve this model', { operations: [add] }, /C1: Not included.*missing change details/);

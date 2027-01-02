@@ -105,7 +105,7 @@ module.exports = test => {
       assert.deepEqual(await page.evaluate(() => api.ai.acceptTerms('local')), { ok: true });
       await page.evaluate(() => { M.e.push({ id: 't1', n: 'ThemeInventory', x: 0, y: 0, a: [] }); });
       await page.keyboard.press('F1'); await page.click('#ai-ask');
-      const chat = page.getByRole('dialog', { name: 'AI Assistant' });
+      const chat = page.getByRole('dialog', { name: 'Metis' });
       const card = chat.getByRole('heading', { name: 'Check before sending' });
       const exact = text => chat.getByText(text, { exact: true });
       const button = name => chat.getByRole('button', { name, exact: true });
@@ -159,7 +159,7 @@ module.exports = test => {
       if (process.env.AI_SHOTS) await chat.screenshot({ path: path.join(process.env.AI_SHOTS, `waiting-${theme}.png`) });
       fake.resume();
       await exact('Synthetic control reply.').waitFor();
-      await exact('Assistant · synthetic-model').waitFor();
+      assert.equal(await chat.locator('.ai-answer header').innerText(), 'Metis');
       assert.equal(fake.count, 1, 'only the explicitly sent control reached the provider');
       assert.deepEqual(fake.requests[0].body, Buffer.from(shown));
       assert.ok(!fake.requests[0].body.includes(cancelledQuestion));

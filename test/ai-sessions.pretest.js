@@ -731,7 +731,7 @@ test('a description on a new link is refused with a reason', async () => {
   const { api } = rig({ send: async () => ({ status: 200, bodyText: answer('[{"op":"addRel","p":"E1","c":"E1","d":"Each order line"}]') }) });
   const shown = await api.preview('doc', ask({ mode: 'propose', namespace: 'logical' }));
   assert.equal((await api.send('doc', shown.previewId)).error,
-    'The assistant tried to put a description on a link, which is not allowed. Your model has not changed. Ask again.');
+    'Metis tried to put a description on a link, which is not allowed. Your model has not changed. Ask again.');
 });
 
 test('a removed key: Send says the key is missing, before asking to send', async () => {
