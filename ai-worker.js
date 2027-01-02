@@ -92,6 +92,7 @@ function readChoice(text, unmarked = false) {
 const adviceHeading = /^\s*(?:#{1,6}\s+|[-+*]|\d+[.)])?\s*\**(C\d+)\b\**(?:\s*[.:)–—-]\s*|\s+)(.+)$/i;
 const adviceRange = /^\s*C\d+\s*[-–—]\s*C\d+(?:\s+\p{L}|[.!?]?\s*$)/iu;
 const adviceBoundary = line => adviceHeading.test(line) || adviceRange.test(line);
+const adviceLead = /^(?:(?:Here are (?:(?:my|the|some) )?)?(?:recommendations|suggestions)|Here is what I suggest)[:.]?$/i;
 const alternateKey = /\b(?:alternate keys?|unique(?:ness|ly)?)\b/i;
 const keyName = '[\\p{L}\\p{N}_]+';
 const keyColumn = `${keyName}(?:\\.${keyName})?`;
@@ -180,12 +181,18 @@ function adviceItems(text) {
       if (/^\s*assumption\s*:/i.test(lines[detail] ?? '')) detail = nextDetail(detail);
       const rawTitle = line.trimStart().startsWith('**') ? heading[2].trim().replace(/\*\*$/, '') : heading[2].trim();
       const title = rawTitle.replace(/[*`]/g, '').trim();
-      const recommendation = [title];
+      const parts = [rawTitle];
       for (let j = nextDetail(i); j < lines.length && !adviceBoundary(lines[j]); j = nextDetail(j)) {
-        recommendation.push(unbullet(lines[j]));
+        const followUp = unbullet(lines[j]);
+        if (unrelatedChoice(followUp, lines, j)) {
+          if (/^[*_]*choose one\b/i.test(followUp)) break; // The whole remaining list is verified.
+          continue;
+        }
+        parts.push(unbullet(lines[j]));
       }
       const firstDetail = adviceBoundary(lines[detail] ?? '') ? '' : lines[detail]?.trim() ?? '';
       const inlineName = /\b(?:rename|name)\b/i.test(title) ? renameDestination(rawTitle) : undefined;
+      let renameValue = inlineName && { value: inlineName.value, part: 0 };
       let { destination, alternative } = inlineName ?? {};
       let conflictingName = inlineName === null, adjacent = detail;
       const listedNames = new Set();
@@ -199,6 +206,7 @@ function adviceItems(text) {
           if (!candidate?.destination) conflictingName = true;
           alternative ??= candidate?.alternative;
           if (destination && candidate?.destination !== destination) alternative ??= secondName(value);
+          if (!destination && candidate?.destination) renameValue = { value, part: parts.indexOf(raw), before: raw.slice(0, raw.length - line.length) };
           destination ??= candidate?.destination;
           adjacent = nextDetail(j);
         } else {
@@ -228,7 +236,8 @@ function adviceItems(text) {
       const nextQuote = !destination && !renameHeading.test(title) && quotedName.exec(firstDetail)?.[1];
       const fields = /^v[pc]\s*:/i.test(firstDetail) ? [firstDetail] : [];
       const renameTarget = inlineName?.target?.replace(/[*`]/g, '').trim() ?? title;
-      current = items.has(label) || (conflictingName && alternative === undefined) ? null : { heading: title, renameTarget, destination, alternative, nextQuote, descriptions, fields, recommendation: recommendation.join(' ') };
+      current = items.has(label) || (conflictingName && alternative === undefined) ? null : { heading: title, renameTarget, destination, alternative, nextQuote, descriptions, fields,
+        parts, renameValue, recommendation: [title, ...parts.slice(1)].join(' ') };
       items.set(label, current); // duplicate labels are ambiguous, even when only one is selected
     } else if (current && /^\s*[-+*]\s+/.test(line)) {
       const entry = line.replace(/^\s*[-+*]\s+/, '');
@@ -247,8 +256,10 @@ function renameDestination(heading) {
   const to = marker ? null : renameTo.exec(heading);
   if (!marker && !to) return;
   const start = marker ? marker.index + marker[0].length : to[0].length;
-  const destination = readDestination(heading.slice(start).replace(logicalName, ''));
-  return destination && { ...destination, target: marker ? heading.slice(0, marker.index) : to[1] };
+  const prefix = marker ? heading.slice(0, marker.index) : to[1];
+  const value = heading.slice(start).replace(logicalName, '');
+  const destination = readDestination(value);
+  return destination && { ...destination, target: prefix, value };
 }
 
 function readDestination(text) {
@@ -512,7 +523,7 @@ function standaloneRecommendations(ops, { question = '', latestAdvice = '', base
   let complete = true;
   const lines = latestAdvice.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   // A heading may introduce the list, but no trailing explanation is discarded.
-  if (/^(?:(?:Here are (?:(?:my|the|some) )?)?(?:recommendations|suggestions)|Here is what I suggest)[:.]?$/i.test(lines[0])) lines.shift();
+  if (adviceLead.test(lines[0])) lines.shift();
   for (const line of lines) {
     const declaration = /^(C[1-9]\d*):\s*(.+)$/i.exec(unbullet(line).replace(/^\*\*(C[1-9]\d*:)\*\*(?=\s)/i, '$1'));
     if (!declaration) { complete = false; continue; }
@@ -547,6 +558,26 @@ function standaloneRecommendations(ops, { question = '', latestAdvice = '', base
   return { followsAdvice, independent: followsAdvice && complete && pending.size === 0 };
 }
 
+function selectionTargets(baseModel) {
+  const names = new Map(), counts = new Map();
+  const register = (id, kind, aliases) => {
+    const distinct = [...new Set(aliases.map(name => name.toLowerCase()))];
+    names.set(id, distinct);
+    for (const name of distinct) counts.set(kind + name, (counts.get(kind + name) ?? 0) + 1);
+  };
+  for (const e of baseModel.e) {
+    const tables = [e.n, tableNameFor(e)];
+    register(e.id, 'e', tables);
+    for (const a of e.a) {
+      const columns = [a.n, colNameFor(a)];
+      register(a.id, 'a', [...columns, ...tables.flatMap(table => columns.map(column => `${table}.${column}`))]);
+    }
+  }
+  return { names, unique: (id, kind) => names.get(id)?.filter(name => counts.get(kind + name) === 1) ?? [] };
+}
+
+const namesRename = (source, names) => source && source.alternative === undefined && names.some(name => namesTarget(source.renameTarget, name));
+
 function checkSelection(ops, selected, { latestAdvice = '', clarifiedAdvice = '', baseModel, aliasMap, question, earlierQuestion = '' }, omitted, assistantNote) {
   const items = adviceItems(latestAdvice);
   const held = new Map();
@@ -567,20 +598,7 @@ function checkSelection(ops, selected, { latestAdvice = '', clarifiedAdvice = ''
       omitted.add(`${label} verb phrases for ${rel.toUpperCase()}. Chat cannot edit verb phrases; use the relationship editor.`);
     }
   }
-  const targets = new Map(), counts = new Map(), addedColumns = new Set(), covered = new Set();
-  const register = (id, kind, names) => {
-    const distinct = [...new Set(names.map(name => name.toLowerCase()))];
-    targets.set(id, distinct);
-    for (const name of distinct) counts.set(kind + name, (counts.get(kind + name) ?? 0) + 1);
-  };
-  for (const e of baseModel.e) {
-    const tables = [e.n, tableNameFor(e)];
-    register(e.id, 'e', tables);
-    for (const a of e.a) {
-      const columns = [a.n, colNameFor(a)];
-      register(a.id, 'a', [...columns, ...tables.flatMap(table => columns.map(column => `${table}.${column}`))]);
-    }
-  }
+  const { names: targets, unique } = selectionTargets(baseModel), addedColumns = new Set(), covered = new Set();
   const accepted = ops.filter(op => {
     const offender = op?.op === 'addEntity' && typeof op.n === 'string' && exampleName.test(op.n) &&
       [...items.values()].some(item => item && tableHeading(item).toLowerCase() === op.n.toLowerCase()) ? `\t${op.n}` : '';
@@ -589,7 +607,7 @@ function checkSelection(ops, selected, { latestAdvice = '', clarifiedAdvice = ''
     const source = items.get(label)?.heading;
     if (label && !source) throw new Error(`Unmatched recommendation ${label}`);
     const kind = op.a ? 'a' : 'e';
-    const names = targets.get(aliasMap.get(op.a ?? op.e))?.filter(name => counts.get(kind + name) === 1) ?? [];
+    const names = unique(aliasMap.get(op.a ?? op.e), kind);
     if (/^rename(?:Entity|Attr)$/.test(op.op)) {
       const matches = [...held.keys()].filter(key => {
         const item = items.get(key);
@@ -618,7 +636,7 @@ function checkSelection(ops, selected, { latestAdvice = '', clarifiedAdvice = ''
         if (!item || !verb || item.alternative !== undefined) return false;
         const quoted = /:\s*["“]([^"”]+)["”]/.exec(item.heading);
         const heading = quoted ? item.heading.slice(0, quoted.index) : item.heading;
-        if (op.op.startsWith('rename')) return !!item.destination && op.n === item.destination && names.some(name => namesTarget(item.renameTarget, name));
+        if (op.op.startsWith('rename')) return !!item.destination && op.n === item.destination && namesRename(item, names);
         if (!names.some(name => namesTarget(heading, name))) return false;
         if (item.descriptions.size) return item.descriptions.size === 1 && item.descriptions.has(op.d);
         const wording = quoted?.[1] ?? item.nextQuote;
@@ -1243,42 +1261,75 @@ function selectAdvice(ops, job) {
   return { ...(result?.reply ?? {}), ...(omitted.length && { omitted: omitted.join('\n') }) };
 }
 
+function renameContext(source, name, names, physical) {
+  const { value, part, before } = source.renameValue ?? {};
+  const marked = value && nameValue.exec(value);
+  const end = marked ? markedName(marked) === name && marked[0].length : value?.startsWith(name) &&
+    /^(?:$|[\s.!?,;:(–—])/u.test(value.slice(name.length)) && name.length;
+  if (!end || part < 0) return source.destination === name ? source.recommendation : undefined;
+  // The destination parser owns the span. Only a verified subject and known no-op context may be discarded.
+  const subject = source.renameTarget.replace(/["“”]/g, '').replace(/[:,\s]+$/, '').trimStart();
+  const cleanSubject = subject.replace(/^(?:logical )?rename (?:of\s+)?|,?\s+(?:logical rename|logical name)$/gi, '')
+    .replace(/^the\s+|\s+(?:table|entity|column)$/gi, '').trim();
+  const parts = source.parts.toSpliced(part, 1, before, value.slice(end));
+  if (part && names.some(n => n.toLowerCase() === cleanSubject.toLowerCase())) parts.shift();
+  else if (!part && !names.some(n => n.toLowerCase() === cleanSubject.toLowerCase())) parts.unshift(source.heading);
+  return parts.map(text => {
+    const context = (text ?? '').replace(/^[\s.!?,;:–—]+/u, '').trim();
+    const fact = context.replace(/^[\s([]+|[\s.!?)\]]+$/g, '').replace(/[*`]/g, '');
+    if (/^(?:physical name (?:unchanged|kept)|recommended)$/i.test(fact) ||
+      /^physical name:\s*/i.test(fact) && fact.replace(/^physical name:\s*/i, '') === physical) return '';
+    return context;
+  }).filter(Boolean).join(' ');
+}
+
 function legacyRenameConfirmation(ops, job, selected) {
+  if (!Array.isArray(ops) || !ops.some(op => /^rename(?:Entity|Attr)$/.test(op?.op))) return;
+  if (ops.length > 500) throw new Error('Expected a list of at most 500 proposal operations');
   const { latestAdvice = '', question, baseModel, aliasMap } = job;
-  const picks = [...adviceItems(latestAdvice)].filter(([item]) => selected(item));
-  const edits = Array.isArray(ops) && ops.filter(op => !(Object.keys(op ?? {}).length === 1 && typeof op.omitted === 'string'));
-  const edit = edits?.[0];
-  if (picks.length !== 1 || edits?.length !== 1 || !/^rename(?:Entity|Attr)$/.test(edit?.op)) return;
-  const [item, source] = picks[0];
-  if (!source || source.alternative !== undefined || typeof edit.n !== 'string' || !exampleName.test(edit.n) ||
-    edit.item !== undefined && (typeof edit.item !== 'string' || edit.item.toUpperCase() !== item)) return;
-  const owner = baseModel.e.find(e => aliasMap.get(edit.e) === e.id);
-  const target = edit.op === 'renameAttr' ? owner?.a.find(a => aliasMap.get(edit.a) === a.id) : owner;
-  if (!target) return;
-  const name = target === owner ? target.n : `${owner.n}.${target.n}`;
-  if (baseModel.e.filter(e => [e.n, tableNameFor(e)].some(n => n.toLowerCase() === owner.n.toLowerCase())).length !== 1 ||
-    target !== owner && owner.a.filter(a => [a.n, colNameFor(a)].some(n => n.toLowerCase() === target.n.toLowerCase())).length !== 1) return;
-  const destination = RegExp.escape(edit.n);
-  const title = new RegExp(`^(?:(?:logical )?rename\\s+${RegExp.escape(name)}\\s+to\\s+|${RegExp.escape(name)}\\s*(?:→|->)\\s*)(?:[“"](${destination})[”"]|(${destination}))(?=$|[\\s.!?,;:(–—])`, 'iu').exec(source.recommendation);
-  if (!title || (title[1] ?? title[2]) !== edit.n) return;
-  const rest = source.recommendation.slice(title[0].length);
-  const extra = rest.replace(/^[\s.!?,;:–—]+/u, '').trim();
-  if (!extra) return;
-  const clauses = extra.split(/[.!?](?=\s|$)|;/).map(clause => clause.trim().replace(/^because /i, '')).filter(Boolean);
-  if (clauses.length && clauses.every(clause => unchangedKey.test(clause) || keyFact.test(clause)) && !keyClauses(extra, { e: [owner] }).length) return;
-  // Treat the entire unverified remainder as unreviewed, not as a satisfied prerequisite.
-  if (!job.wholeAdvice && !new RegExp(`^(?:apply|implement|build)\\s+(?:only\\s+)?${item}(?:\\s+only)?$`, 'i').test(adviceCommand(question))) {
-    return { clarify: NO_REVIEW + UNVERIFIED_PREREQUISITES + '.' };
+  const picks = [...adviceItems(latestAdvice)];
+  if (!selected && (!job.wholeAdvice || picks.length !== 1)) return;
+  selected ||= () => true;
+  const lines = adviceLines(latestAdvice);
+  const first = lines.findIndex(line => adviceHeading.test(line) && !adviceRange.test(line));
+  const preamble = lines.slice(0, first).map(unbullet).filter(line => line && !adviceLead.test(line));
+  const { unique } = selectionTargets(baseModel);
+  const generic = { clarify: NO_REVIEW + UNVERIFIED_PREREQUISITES + '.' };
+  for (const edit of ops) {
+    if (!/^rename(?:Entity|Attr)$/.test(edit?.op) || typeof edit.n !== 'string' || Object.hasOwn(edit, 'item') && typeof edit.item !== 'string') continue;
+    const column = edit.op === 'renameAttr', id = aliasMap.get(column ? edit.a : edit.e);
+    const owner = baseModel.e.find(e => column ? e.a.some(a => a.id === id) : e.id === id);
+    if (!owner) continue;
+    const attr = column && owner.a.find(a => a.id === id), names = unique(id, column ? 'a' : 'e');
+    const matches = picks.flatMap(([item, source]) => {
+      if (!namesRename(source, names)) return [];
+      const extra = renameContext(source, edit.n, names, attr ? colNameFor(attr) : tableNameFor(owner));
+      return extra === undefined ? [] : [[item, extra, source.destination === edit.n]];
+    });
+    const exact = matches.filter(([, , bound]) => bound);
+    const eligible = exact.length ? exact : matches;
+    const tagged = typeof edit.item === 'string' && edit.item.toUpperCase();
+    const match = tagged ? matches.find(([item]) => item === tagged) : eligible.length === 1 && eligible[0];
+    if (!match || !selected(match[0])) continue;
+    const [item, context] = match;
+    const extra = [...preamble, context].filter(Boolean).join(' ');
+    if (!extra) continue;
+    const clauses = extra.split(/[.!?](?=\s|$)|;/).map(clause => clause.trim().replace(/^because /i, '')).filter(Boolean);
+    if (clauses.length && clauses.every(clause => unchangedKey.test(clause) || keyFact.test(clause)) && !keyClauses(extra, { e: [owner] }).length) continue;
+    // Only a single, explicitly selected rename has an exact local confirmation path.
+    if (ops.length !== 1 || picks.filter(([label]) => selected(label)).length !== 1 || !exampleName.test(edit.n) ||
+      !job.wholeAdvice && !new RegExp(`^(?:apply|implement|build)\\s+(?:only\\s+)?${item}(?:\\s+only)?$`, 'i').test(adviceCommand(question))) return generic;
+    const { item: _, ...rename } = edit;
+    const { reply } = checkedCandidate([rename], job);
+    if (!reply.counts.Renames) return generic;
+    const name = attr ? `${owner.n}.${attr.n}` : owner.n;
+    const key = keyClauses(extra, { e: [owner] }).some(clause => alternateKey.test(clause));
+    const omitted = `${item}: “${extra}” was not checked or applied.${key ? ` ${manualKey}` : ''}`;
+    return {
+      clarify: `${key ? 'The Assistant cannot create alternate keys. ' : ''}${item} also says: “${extra}”\n\nReview only the rename from ${name} to ${edit.n}, without checking or applying the rest of ${item}? Reply yes or no.`,
+      renameConfirmation: { ...reply, omitted, item },
+    };
   }
-  const { item: _, ...rename } = edit;
-  const { reply } = checkedCandidate([rename], job);
-  if (!reply.counts.Renames) return;
-  const key = keyClauses(extra, { e: [owner] }).some(clause => alternateKey.test(clause));
-  const omitted = `${item}: “${extra}” was not checked or applied.${key ? ` ${manualKey}` : ''}`;
-  return {
-    clarify: `${key ? 'The Assistant cannot create alternate keys. ' : ''}${item} also says: “${extra}”\n\nReview only the rename from ${name} to ${edit.n}, without checking or applying the rest of ${item}? Reply yes or no.`,
-    renameConfirmation: { ...reply, omitted },
-  };
 }
 
 function legacyKeyReview({ baseModel, aliasMap, latestAdvice = '', wholeAdvice }, selected) {
@@ -1323,13 +1374,6 @@ else {
     if (proposalEnvelope && (!Array.isArray(parsed?.operations) || Object.keys(parsed).length !== 1)) throw new Error(NOT_JSON);
     let ops = proposalEnvelope ? parsed.operations : parsed;
     if (Array.isArray(ops) && jsonBytes(ops) > OPS_MAX) throw new Error('Proposal JSON exceeds 2 MB.');
-    if (workerData.allowNotes && !workerData.lines && !workerData.plan && workerData.baseModel.e.length) {
-      const picked = selected || workerData.wholeAdvice && (() => true);
-      const clarification = picked && legacyRenameConfirmation(ops, workerData, picked);
-      if (clarification) { parentPort.postMessage({ ok: true, reply: clarification }); return; }
-      const keyReview = legacyKeyReview(workerData, selected);
-      if (keyReview) { parentPort.postMessage({ ok: true, reply: keyReview }); return; }
-    }
     const guidance = workerData.lines && explain(ops, workerData.lines);
     if (guidance && !ops.length) { parentPort.postMessage({ ok: true, reply: guidance }); return; }
     const first = workerData.allowNotes && text !== undefined && Array.isArray(ops) ? ops[0] : undefined;
@@ -1340,7 +1384,18 @@ else {
     // A bounded standalone omission is prose, not an operation, even when returned last or in operation form.
     const omission = entry => note(keys(entry) === 1 ? entry.omitted
       : selected && keys(entry) === 2 && entry.op === 'omitted' ? entry.d : undefined);
-    let assistantNote = omission(first);
+    let assistantNote = omission(first), renameHold;
+    if (workerData.allowNotes && !workerData.lines && !workerData.plan && workerData.baseModel.e.length) {
+      const edits = Array.isArray(ops) && ops.filter((op, i) => !(i === 0 || i === ops.length - 1) || !omission(op)).map((op, i) => {
+        if (i || typeof op?.op !== 'string' || !note(op.omitted)) return op;
+        const { omitted: _, ...edit } = op;
+        return edit;
+      });
+      const clarification = legacyRenameConfirmation(edits, workerData, selected);
+      const hold = clarification?.renameConfirmation ? clarification : legacyKeyReview(workerData, selected);
+      if (hold) { parentPort.postMessage({ ok: true, reply: hold }); return; }
+      renameHold = clarification;
+    }
     if (clarify || assistantNote && ops.length === 1) {
       parentPort.postMessage({ ok: true, reply: clarify ? { clarify } : { assistantNote } });
       return;
@@ -1381,6 +1436,7 @@ else {
       ? standaloneRecommendations(ops, workerData, holdDescription, assistantNote ?? attachedNote) : {};
     const hasChanges = reply.groups.some(g => g.rows.length);
     const held = descriptionOmissions(!hasChanges || independent, followsAdvice && !selected && assistantNote);
+    if (renameHold && !held.coupled) { parentPort.postMessage({ ok: true, reply: renameHold }); return; }
     if (held.notes?.length) {
       omitted = [omitted, ...held.notes].filter(Boolean).join('\n');
       const heldText = [...held.heldText];

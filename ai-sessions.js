@@ -152,13 +152,14 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
           finally { s.inflight = null; }
           if (flight.signal.aborted) return { error: 'Cancelled.' };
         }
-        if (composer && !spec && (rename || proposing && /^(?:yes|no)[.!]?$/i.test(typed.trim()))) {
+        const yes = /^yes(?:,?\s+please)?[.!]?$/i.test(typed.trim()), no = /^no(?:,?\s+thanks)?[.!]?$/i.test(typed.trim());
+        if (composer && !spec && (rename && /^\s*(?:yes|no)\b/i.test(typed) || proposing && (yes || no))) {
           const same = rename && expectedState && namespace === 'logical' && rename.before === expectedState && rename.turn.provider === provider &&
             rename.turn.modelName === modelName && rename.turn.modelHash === hash(model) && !scope && !share && !shareOnce;
-          const yes = /^yes[.!]?$/i.test(typed.trim()), no = /^no[.!]?$/i.test(typed.trim());
           const previewId = randomUUID();
           const local = same && yes ? rename : { clarify: !same ? 'That rename is no longer pending. No changes were made.'
-            : no ? 'Rename cancelled. No changes were made.' : 'Rename cancelled: the reply was not a clear yes or no. No changes were made.' };
+            : no ? 'Rename cancelled. No changes were made.' : `Rename cancelled. No changes were made. Type “Apply ${rename.candidate.item}” to see the question again.`,
+            ...(same && !no && { retryRename: true }) };
           s.pending = { previewId, direct: true, expectedState, local };
           return { previewId, direct: true, localReply: true };
         }
@@ -243,7 +244,7 @@ function createAiSessions({ admission, audit, app, docPath = () => undefined, co
         if (turn.local) {
           if (flight.signal.aborted || before === null || turn.expectedState !== before) return { error: STALE };
           const { local } = turn;
-          if (local.clarify) return { clarify: local.clarify };
+          if (local.clarify) return local;
           const { previewId: original, job, modelHash, provider, modelName } = local.turn;
           return await stageReview(s, { previewId: original, job, modelHash, who: { provider, model: modelName } }, local.candidate, flight.signal);
         }

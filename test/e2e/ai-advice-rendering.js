@@ -203,8 +203,8 @@ module.exports = test => {
       before = await snapshot();
       const existing = JSON.parse(before[0]).e[0].ak;
       assert.equal(existing[0].cols[0], 'receipt');
-      const selectLegacy = async suffix => {
-        await send('What changes do you recommend?', `C1: Rename Sales Order to Orders${suffix}`);
+      const selectLegacy = async (suffix, heading = 'Rename Sales Order to Orders') => {
+        await send('What changes do you recommend?', `C1: ${heading}${suffix}`);
         await send('Apply C1.', JSON.stringify([rename]), 'propose');
       };
       const clear = ['', '.\nThe existing alternate key on receipt_number is preserved.', '.\nThe alternate key on receipt_number stays the same.',
@@ -218,6 +218,17 @@ module.exports = test => {
       }
       await send('Rename Sales Order to Orders.', JSON.stringify([rename]), 'propose');
       await reject();
+      for (const [heading, yes] of [['Rename "Sales Order" to "Orders"', 'Yes please.'], ['Rename the Sales Order table to Orders', 'Yes, please.']]) {
+        await selectLegacy('.', heading);
+        await reject();
+        await selectLegacy('.\nDo not rename until duplicates are removed.', heading);
+        await latest.getByText(/Reply yes or no/).waitFor();
+        assert.equal(await review.isVisible(), false);
+        if (process.env.AI_SHOTS && yes === 'Yes please.') await latest.screenshot({ path: path.join(process.env.AI_SHOTS, `quoted-hold-${width}.png`) });
+        await replyLocally(yes);
+        await review.locator('.ai-omissions').getByText(/Do not rename until duplicates are removed/).waitFor();
+        await reject();
+      }
       const uncertain = [
         ...['Plural table names match the rest of your model.', 'This makes the name clearer.', 'This helps when reading reports.',
           'Orders is what users call it when they search.', 'Make receipt_number unique.', 'receipt_number should uniquely identify a sale.',
@@ -237,7 +248,7 @@ module.exports = test => {
         await reject();
         assert.deepEqual(await snapshot(), before);
       }
-      for (const [text, cancelled] of [['No.', /Rename cancelled/], ['Yes, but only if it is unique.', /not a clear yes or no/], ['Yes.', /no longer pending/]]) {
+      for (const [text, cancelled] of [['No thanks.', /Rename cancelled/], ['Yes, but only if it is unique.', /Type “Apply C1”/], ['Yes.', /no longer pending/]]) {
         await selectLegacy(uncertain[0]);
         await latest.getByText(/Reply yes or no/).waitFor();
         if (text === 'Yes.') {
@@ -247,6 +258,18 @@ module.exports = test => {
         await replyLocally(text);
         await latest.getByText(cancelled).waitFor();
         assert.equal(await review.isVisible(), false);
+        if (text.startsWith('Yes,')) {
+          await send('Apply C1.', JSON.stringify([rename]), 'propose');
+          await latest.getByText(/Reply yes or no/).waitFor();
+          await replyLocally('No.');
+        }
+      }
+      for (const [text, result, mode] of [['How many entities are there?', countReply, 'ask'], ['Rename Sales Order to Orders.', JSON.stringify([rename]), 'propose']]) {
+        await selectLegacy(uncertain[0]);
+        await latest.getByText(/Reply yes or no/).waitFor();
+        await send(text, result, mode);
+        if (mode === 'propose') await reject();
+        else await latest.getByText(countReply, { exact: true }).waitFor();
       }
       await selectLegacy('.\n- Why: the table holds many orders.\nThe alternate key on receipt_number stays the same.');
       await latest.getByText(/Reply yes or no/).waitFor();
@@ -262,7 +285,7 @@ module.exports = test => {
       assert.deepEqual([JSON.parse(accepted), step], [expected, before[1] + 1]);
       await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
       assert.deepEqual(await snapshot(), before);
-      console.log(`Synthetic ${width}x${height}: ${clear.length} bare/verified controls and ${uncertain.length} legacy cases passed; direct rename, No, ambiguous and stale replies, Reject, Accept, and Undo verified`);
+      console.log(`Synthetic ${width}x${height}: ${clear.length + 2} clear controls and ${uncertain.length + 2} holds; polite replies, retry, new intents, stale reply, Reject, Accept and Undo verified`);
     } finally {
       try { await app?.close(); } finally { await fake.close(); }
     }

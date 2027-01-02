@@ -192,6 +192,31 @@ test('mixed legacy key advice needs independent user confirmation, not provider 
   assert.equal(kept.omitted, undefined);
 });
 
+test('every selected rename spelling checks its remaining advice', async () => {
+  const { baseModel } = preview();
+  baseModel.e[0].n = 'Sales Order';
+  const condition = 'Do not rename until duplicates are removed.';
+  const rename = { op: 'renameEntity', e: 'E1', n: 'Orders' };
+  const job = { ...build(baseModel), baseModel, namespace: 'logical', allowNotes: true, question: 'Apply C1.' };
+  for (const heading of ['Rename Sales Order to Orders.', 'Rename "Sales Order" to "Orders".',
+    'Rename the Sales Order table to Orders.', 'Sales Order, logical rename → Proposed logical name: *Orders*.',
+    'Logical rename of Sales Order\nSuggested logical name: `Orders`.']) {
+    const run = (tail, operations = [rename]) => propose({ ...job,
+      latestAdvice: `C1: ${heading}${tail}`, text: JSON.stringify(operations) });
+    assert.equal((await run('')).model?.e[0].n, 'Orders', heading);
+    for (const ops of [[rename], [rename, { op: 'omitted', d: 'Done.' }], [{ ...rename, omitted: 'Done.' }]]) {
+      const held = await run(`\n${condition}`, ops);
+      assert.equal(held.model, undefined, heading);
+      assert.match(held.clarify, /Reply yes or no/, heading);
+      assert.equal(held.renameConfirmation?.model.e[0].n, 'Orders', heading);
+      assert.ok(held.renameConfirmation.omitted.includes(condition), heading);
+    }
+  }
+  const held = await propose({ ...job, latestAdvice: `${condition}\nC1: Rename Sales Order to Orders.`, text: JSON.stringify([rename]) });
+  assert.equal(held.model, undefined);
+  assert.ok(held.renameConfirmation.omitted.includes(condition));
+});
+
 test('structured key targets disclose exact omissions and hold dependent edits', async () => {
   const job = preview();
   const key = { op: 'addAlternateKey', e: 'E1', a: ['E1.1'] };
@@ -399,7 +424,12 @@ for (const [format, marker] of [
       const result = propose({ ...build(baseModel), baseModel, namespace: 'logical', allowNotes: true, question: 'Apply C2',
         latestAdvice: `${marker}${tail}\n**C3: Describe Source.**`, text });
       if (ambiguous) await assert.rejects(result, { message: 'Ambiguous rename C2\tCode\tExternal Code' });
-      else {
+      else if (placement !== 'single') {
+        const held = await result;
+        assert.equal(held.model, undefined);
+        assert.match(held.clarify, /Reply yes or no/);
+        assert.equal(held.renameConfirmation.model.e[0].a[1].n, 'Legacy Code');
+      } else {
         const { model } = await result;
         assert.deepStrictEqual(model.e[0].a[1], { ...baseModel.e[0].a[1], n: 'Legacy Code', pn: 'Code' });
         assert.deepStrictEqual(model.e[0].ak, baseModel.e[0].ak);
@@ -533,7 +563,7 @@ test('plain destinations are checked for choices before prose is trimmed', async
   const run = (advice, n) => propose({ ...job, allowNotes: true, question: 'Apply C2 only',
     latestAdvice: `C2: Source.Key\nSuggested logical name: ${advice}`,
     text: JSON.stringify([{ op: 'renameAttr', a: 'E1.1', n }]) });
-  assert.equal((await run('Intake Token, the upstream identifier.', 'Intake Token')).model.e[0].a[0].n, 'Intake Token');
+  assert.match((await run('Intake Token, the upstream identifier.', 'Intake Token')).renameConfirmation.omitted, /the upstream identifier/);
   assert.equal((await run('Intake Token (physical name unchanged).', 'Intake Token')).model.e[0].a[0].n, 'Intake Token');
   for (const choice of ['Intake Token, **or** “Legacy Token”.', 'Intake Token — and/or *Legacy Token*.',
     'Intake Token (recommended, or “Legacy Token”).']) {
@@ -564,9 +594,9 @@ test('rename choices are scoped to the whole numbered recommendation', async () 
     '“Cargo Ref”, or keep the current name.', '“Cargo Ref” (or leave it as is).']) {
     for (const n of ['Cargo Ref', 'Parcel Ref']) await assert.rejects(run(advice, n), { message: 'Ambiguous rename C2' });
   }
-  const control = `${single}\n- Physical name: \`Key\`\n- Field d: “Source identifier.”\nC3: Rename Source\n- Alternative name: “Parcel Ref”.`;
+  const control = `${single}\n- Physical name: \`Key\`\nC3: Rename Source\n- Alternative name: “Parcel Ref”.`;
   assert.deepStrictEqual((await run(control)).model.e[0].a[0], { ...job.baseModel.e[0].a[0], n: 'Cargo Ref', pn: 'Key' });
-  assert.equal((await run(`- **Physical name:** \`Key\`\n${single}\n- **Reason:** It is an external identifier.`)).model.e[0].a[0].n, 'Cargo Ref');
+  assert.match((await run(`- **Physical name:** \`Key\`\n${single}\n- **Reason:** It is an external identifier.`)).renameConfirmation.omitted, /external identifier/);
   assert.equal((await run('**Logical name**: “Cargo Ref”.')).model.e[0].a[0].n, 'Cargo Ref');
   assert.equal((await run('Logical name:**Cargo Ref**.')).model.e[0].a[0].n, 'Cargo Ref');
 });
@@ -603,14 +633,13 @@ test('numbered edits bind physical aliases, Markdown destinations and exact labe
   const stage = { op: 'setAttrDesc', a: 'E1.3', d: 'Current state.', item: 'C3' };
   const advice = '**C1 — table description (source_table)**\n"One row per intake."\n\n**C2 — legacy_id (physical name kept)**\nLogical name: *Intake Code*.\nField d: "Upstream identifier."\n\n**C3 — Stage Name**\nConsider a domain.\nd: "Current state."';
   const run = (latestAdvice, ops) => propose({ ...job, ...build(job.baseModel), allowNotes: true,
-    question: 'Apply C1 to C3', latestAdvice, text: JSON.stringify(ops) });
-  const control = advice.replace('table description (source_table)', 'Source description')
-    .replace('legacy_id (physical name kept)', 'legacy_id logical rename and description')
-    .replace('*Intake Code*', '"Intake Code"').replace('C3 — Stage Name', 'C3 — Stage Name definition');
-  for (const op of [edit, rename, column, stage]) {
-    assert.equal((await run(control, [op])).counts[op === rename ? 'Renames' : 'Descriptions'], 1);
-  }
-  const { model } = await run(advice, [edit, rename, column, stage]);
+    question: 'Apply C1 to C4', latestAdvice, text: JSON.stringify(ops) });
+  const clean = advice.replace('legacy_id (physical name kept)', 'legacy_id')
+    .replace('Field d: "Upstream identifier."', 'C4: Describe legacy_id.\nd: "Upstream identifier."');
+  const control = advice.replace('C3 — Stage Name', 'C3 — Stage Name definition');
+  for (const op of [edit, column, stage]) assert.equal((await run(control, [op])).counts.Descriptions, 1);
+  assert.match((await run(advice, [edit, rename, column, stage])).clarify, /may depend on each other/);
+  const { model } = await run(clean, [edit, rename, { ...column, item: 'C4' }, stage]);
   assert.equal(model.e[0].d, edit.d);
   assert.deepStrictEqual(model.e[0].a.slice(1).map(a => [a.n, a.pn, a.d]), [[rename.n, 'legacy_id', column.d], ['Stage Name', undefined, stage.d]]);
   for (const op of [edit, column, stage]) await assert.rejects(run(advice, [{ ...op, d: 'Not in the advice.' }]), /unselected/);
@@ -622,7 +651,7 @@ test('numbered edits bind physical aliases, Markdown destinations and exact labe
 test('numbered advice accepts a separate logical name and only the exact trailing question echo', async () => {
   const question = 'Apply C1 to C4. Keep physical names and keys unchanged.';
   const latestAdvice = ['C1: Description on Source', '"Inventory."', 'C2: Logical rename of Key',
-    'Logical name: "Legacy Code" — source identifier.', 'If external, use "External Code" instead.',
+    'Logical name: "Legacy Code".',
     'C3: Key definition', '"Source identifier."', 'C4: Verb phrases for R3',
     'Gap: no lines. C1–C4 are metadata or logical only.'].join('\n');
   const ops = [{ op: 'setEntityDesc', e: 'E1', d: 'Inventory.', item: 'C1' },
@@ -630,8 +659,8 @@ test('numbered advice accepts a separate logical name and only the exact trailin
     { op: 'setAttrDesc', a: 'E1.1', d: 'Source identifier.', item: 'C3' }];
   const run = (text, overrides) => propose({ ...preview(), allowNotes: true, question, latestAdvice, text, ...overrides });
   const json = JSON.stringify(ops);
-  const sales = latestAdvice.replace('C2: Logical rename of Key\nLogical name: "Legacy Code" — source identifier.',
-    '**C2 — Logical rename of Key:** logical name "Legacy Code", physical name unchanged, so no key or query breaks.');
+  const sales = latestAdvice.replace('C2: Logical rename of Key\nLogical name: "Legacy Code".',
+    '**C2 — Logical rename of Key:** logical name "Legacy Code" (physical name unchanged).');
   assert.equal((await run(json, { latestAdvice: sales })).model.e[0].a[0].n, 'Legacy Code');
   await assert.rejects(run(JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'Legacy Code', item: 'C2' }]),
     { latestAdvice: sales.replace('physical name unchanged', 'physical name unchanged on Source') }), /unselected/);
@@ -640,15 +669,19 @@ test('numbered advice accepts a separate logical name and only the exact trailin
   assert.equal(result.model.e[0].a[0].pn, 'Key');
   assert.equal(result.model.e[0].a[0].pk, true);
   assert.match(result.omitted, /C4 verb phrases for R3/);
-  const proposed = latestAdvice.replace('Logical name:', 'Assumption: a key from another system.\nProposed logical name:');
+  const proposed = latestAdvice.replace('Logical name:', 'Proposed logical name:');
   assert.equal((await run(json, { latestAdvice: proposed })).model.e[0].a[0].n, 'Legacy Code');
-  const bare = latestAdvice.replace('Logical name: "Legacy Code" — source identifier.',
-    '“Legacy Code” (physical name unchanged). If it is external, use “External Code” instead.');
+  const bare = latestAdvice.replace('Logical name: "Legacy Code".', '“Legacy Code” (physical name unchanged).');
   assert.equal((await run(json, { latestAdvice: bare })).model.e[0].a[0].n, 'Legacy Code');
-  const reflowed = latestAdvice.replace('Logical name: "Legacy Code"', 'Assumed a source identifier. Logical name: "Legacy Code"')
+  const reflowed = latestAdvice
     .replace('C3: Key definition', '### C3: Key (integer primary key)')
     .replace('C4: Verb phrases for R3', 'C4: R3 (Source → Target)\nvp: "owns"; vc: "is owned by".');
   assert.match((await run(json, { latestAdvice: reflowed })).omitted, /C4 verb phrases for R3/);
+  for (const tail of [' — source identifier.', '. If external, use "External Code" instead.']) {
+    const held = await run(json, { latestAdvice: latestAdvice.replace('"Legacy Code".', `"Legacy Code"${tail}`) });
+    assert.equal(held.model, undefined);
+    assert.match(held.clarify, /may depend on each other/);
+  }
   await assert.rejects(run(JSON.stringify(ops.map(op => op.item === 'C3' ? { ...op, d: 'Unrelated text.' } : op)),
     { latestAdvice: reflowed }), /unselected/);
   const note = { omitted: 'C4: R3 verb phrases must be set in the relationship editor.' };
@@ -669,7 +702,7 @@ test('numbered advice accepts a separate logical name and only the exact trailin
   await assert.rejects(run(json, { latestAdvice: `${latestAdvice}\nC1: Describe Source again.` }), /Unmatched recommendation C1/);
   await assert.rejects(run(json, { latestAdvice: `${latestAdvice}\nC4: Document another relationship.` }), /Unmatched recommendation C4/);
   await assert.rejects(run(JSON.stringify(ops.map(op => op.item === 'C2' ? { ...op, n: 'External Code' } : op))), /unselected/);
-  const conditional = latestAdvice.replace('of Key', 'of Key to "External Code"');
+  const conditional = latestAdvice.replace('Logical rename of Key', 'Rename Key to "External Code"');
   const mixed = await run(json, { latestAdvice: conditional });
   assert.equal(mixed.model.e[0].a[0].n, 'Key');
   assert.match(mixed.omitted, /C2 offers more than one name/);

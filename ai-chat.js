@@ -369,7 +369,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
       const [a, b] = last.conflict;
       return show('idle', `The recommendation names both ${a} and ${b}. Which should I use? Describe the intended change.`);
     }
-    const requestMode = ((spec || followUp || last?.renameConfirmation) && 'propose') || (text === handed?.text && handed.mode) ||
+    const renameReply = last?.renameConfirmation && /^\s*(?:yes|no)\b/i.test(text);
+    const requestMode = ((spec || followUp || renameReply) && 'propose') || (text === handed?.text && handed.mode) ||
       (starter && text.startsWith(starter) && starterMode) ||
       (last && /^\s*(?:please\s+)?(?:drop|remove|skip)\s+C\d+\b/i.test(text) ? 'ask' : inferIntent(text));
     const change = requestMode === 'propose';
@@ -524,7 +525,8 @@ let openAiChat, closeAiChat; // set below, used by model-review.js and ai-ui.js
         if (!current()) return;
         if (!ack.ok || !unchanged()) advice.delete(doc);
         else if (r.renameConfirmation) advice.set(doc, { view: sentView, revision: sentRevision, renameConfirmation: true });
-      } else advice.delete(doc);
+      } else if (r.retryRename) advice.set(doc, { view: sentView, revision: sentRevision });
+      else advice.delete(doc);
       show('idle', r.warning);
       if (dlg.open) { reply.scrollIntoView({ block: 'nearest' }); question.focus({ preventScroll: true }); }
       return;
