@@ -114,9 +114,10 @@ test('an alternate key in selected advice blocks a partial rename review', async
   ]) {
     await t.test(continuation.trim(), async () => {
       const result = await run(rename + continuation, 'Apply C1.', 'C1');
-      assert.deepEqual(Object.keys(result), ['clarify']);
+      assert.equal(result.model, undefined);
       assert.match(result.clarify, /cannot create alternate keys/);
-      assert.doesNotMatch(result.clarify, /not opened for review/);
+      assert.match(result.clarify, /Reply yes or no/);
+      assert.equal(result.renameConfirmation.model.e[0].n, 'Orders');
     });
   }
   const separate = `${rename}.\nC2: Create an alternate key on receipt_number.`;
@@ -129,10 +130,9 @@ test('an alternate key in selected advice blocks a partial rename review', async
   ]) {
     await t.test(advice, async () => {
       const result = await run(advice, 'Apply C1.', 'C1');
-      assert.equal(result.model?.e[0].n, 'Orders');
-      assert.equal(result.counts.Renames, 1);
-      assert.equal(result.omitted, undefined);
-      assert.equal(result.assistantNote, undefined);
+      assert.equal(result.model, undefined);
+      assert.match(result.clarify, /Reply yes or no/);
+      assert.equal(result.renameConfirmation.model.e[0].n, 'Orders');
     });
   }
   baseModel.e[0].ak = [{ id: 'receipt-key', n: 'Receipt', cols: ['receipt'] }];
@@ -174,13 +174,13 @@ test('mixed legacy key advice needs independent user confirmation, not provider 
     const reply = await run(clause);
     assert.equal(reply.model, undefined);
     assert.match(reply.clarify, /receipt_number/);
-    const command = reply.clarify.split('Type: ')[1];
-    assert.ok(command);
-    const confirmed = await run(clause, command);
-    assert.equal(confirmed.model.e[0].n, 'Orders');
-    assert.match(confirmed.omitted, /receipt_number/);
-    assert.equal(confirmed.assistantNote, undefined);
-    assert.equal((await run(clause, command, { ...rename, n: 'Returns' })).model, undefined);
+    assert.match(reply.clarify, /Reply yes or no/);
+    assert.equal(reply.renameConfirmation.model.e[0].n, 'Orders');
+    assert.match(reply.renameConfirmation.omitted, /receipt_number.*not checked or applied/);
+    assert.equal(reply.renameConfirmation.assistantNote, undefined);
+    const wrong = await run(clause, 'Apply C1.', { ...rename, n: 'Returns' });
+    assert.equal(wrong.model, undefined);
+    assert.equal(wrong.renameConfirmation, undefined);
   }
   const unclassified = await run('Only rename after no two rows can share receipt_number.');
   assert.equal(unclassified.model, undefined);

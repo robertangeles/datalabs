@@ -1243,41 +1243,61 @@ function selectAdvice(ops, job) {
   return { ...(result?.reply ?? {}), ...(omitted.length && { omitted: omitted.join('\n') }) };
 }
 
-function legacyKeyReview(ops, { baseModel, aliasMap, latestAdvice = '', question = '', wholeAdvice }, selected) {
-  const confirm = / without the key change in (C[1-9]\d*)\.$/i.exec(question.trim());
-  if (!selected && !confirm && !wholeAdvice) return;
+function legacyRenameConfirmation(ops, job, selected) {
+  const { latestAdvice = '', question, baseModel, aliasMap } = job;
+  const picks = [...adviceItems(latestAdvice)].filter(([item]) => selected(item));
+  const edits = Array.isArray(ops) && ops.filter(op => !(Object.keys(op ?? {}).length === 1 && typeof op.omitted === 'string'));
+  const edit = edits?.[0];
+  if (picks.length !== 1 || edits?.length !== 1 || !/^rename(?:Entity|Attr)$/.test(edit?.op)) return;
+  const [item, source] = picks[0];
+  if (!source || source.alternative !== undefined || typeof edit.n !== 'string' || !exampleName.test(edit.n) ||
+    edit.item !== undefined && (typeof edit.item !== 'string' || edit.item.toUpperCase() !== item)) return;
+  const owner = baseModel.e.find(e => aliasMap.get(edit.e) === e.id);
+  const target = edit.op === 'renameAttr' ? owner?.a.find(a => aliasMap.get(edit.a) === a.id) : owner;
+  if (!target) return;
+  const name = target === owner ? target.n : `${owner.n}.${target.n}`;
+  if (baseModel.e.filter(e => [e.n, tableNameFor(e)].some(n => n.toLowerCase() === owner.n.toLowerCase())).length !== 1 ||
+    target !== owner && owner.a.filter(a => [a.n, colNameFor(a)].some(n => n.toLowerCase() === target.n.toLowerCase())).length !== 1) return;
+  const destination = RegExp.escape(edit.n);
+  const title = new RegExp(`^(?:(?:logical )?rename\\s+${RegExp.escape(name)}\\s+to\\s+|${RegExp.escape(name)}\\s*(?:→|->)\\s*)(?:[“"](${destination})[”"]|(${destination}))(?=$|[\\s.!?,;:(–—])`, 'iu').exec(source.recommendation);
+  if (!title || (title[1] ?? title[2]) !== edit.n) return;
+  const rest = source.recommendation.slice(title[0].length);
+  const extra = rest.replace(/^[\s.!?,;:–—]+/u, '').trim();
+  if (!extra) return;
+  const clauses = extra.split(/[.!?](?=\s|$)|;/).map(clause => clause.trim().replace(/^because /i, '')).filter(Boolean);
+  if (clauses.length && clauses.every(clause => unchangedKey.test(clause) || keyFact.test(clause)) && !keyClauses(extra, { e: [owner] }).length) return;
+  // Treat the entire unverified remainder as unreviewed, not as a satisfied prerequisite.
+  if (!job.wholeAdvice && !new RegExp(`^(?:apply|implement|build)\\s+(?:only\\s+)?${item}(?:\\s+only)?$`, 'i').test(adviceCommand(question))) {
+    return { clarify: NO_REVIEW + UNVERIFIED_PREREQUISITES + '.' };
+  }
+  const { item: _, ...rename } = edit;
+  const { reply } = checkedCandidate([rename], job);
+  if (!reply.counts.Renames) return;
+  const key = keyClauses(extra, { e: [owner] }).some(clause => alternateKey.test(clause));
+  const omitted = `${item}: “${extra}” was not checked or applied.${key ? ` ${manualKey}` : ''}`;
+  return {
+    clarify: `${key ? 'The Assistant cannot create alternate keys. ' : ''}${item} also says: “${extra}”\n\nReview only the rename from ${name} to ${edit.n}, without checking or applying the rest of ${item}? Reply yes or no.`,
+    renameConfirmation: { ...reply, omitted },
+  };
+}
+
+function legacyKeyReview({ baseModel, aliasMap, latestAdvice = '', wholeAdvice }, selected) {
+  if (!selected && !wholeAdvice) return;
   const visible = new Set(aliasMap.values());
   const catalog = { e: baseModel.e.filter(e => visible.has(e.id)) };
-  const sources = [...adviceItems(latestAdvice)].filter(([item]) => confirm ? item === confirm[1].toUpperCase() : !selected || selected(item));
+  const sources = [...adviceItems(latestAdvice)].filter(([item]) => !selected || selected(item));
   const keys = sources.flatMap(([item, source]) => {
     if (!source) return [];
     const owner = catalog.e.find(e => e.n.toLowerCase() === source.renameTarget.toLowerCase());
     const rename = owner && source.destination && `Rename ${owner.n} to ${source.destination}`;
-    const simple = (selected || confirm) && rename && source.recommendation.toLowerCase().startsWith(rename.toLowerCase());
+    const simple = selected && rename && source.recommendation.toLowerCase().startsWith(rename.toLowerCase());
     const rest = keyClauses(source.recommendation, owner ? { e: [owner] } : catalog, simple ? rename : undefined);
     return rest.length ? [[item, rest]] : [];
   });
-  if (!keys.length) return confirm ? { clarify: 'Name the independent change directly. No changes were made.' } : undefined;
+  if (!keys.length) return;
   const exact = keys.map(([item, clauses]) => `${item}: ${clauses.map(clause => `“${clause}”`).join('; ')}`).join('\n');
   if (!keys.every(([, clauses]) => clauses.every(clause => alternateKey.test(clause)))) {
     return { clarify: `${exact}. I could not verify whether these instructions are independent. Which change should I make on its own? Describe it directly.` };
-  }
-  const [item, source] = sources[0];
-  const matches = sources.length === 1 && source?.destination && source.alternative === undefined &&
-    catalog.e.filter(e => exampleName.test(e.n) && e.n.toLowerCase() === source.renameTarget.toLowerCase());
-  if (matches?.length === 1 && exampleName.test(source.destination)) {
-    const target = matches[0];
-    const command = `Rename ${target.n} to ${source.destination} without the key change in ${item}.`;
-    if (question.trim() === command) {
-      const edits = Array.isArray(ops) && ops.filter(op => !(op && Object.keys(op).length === 1 && typeof op.omitted === 'string'));
-      const edit = edits?.[0];
-      if (edits?.length === 1 && edit?.op === 'renameEntity' && aliasMap.get(edit.e) === target.id &&
-        edit.n === source.destination && (edit.item === undefined || edit.item === item)) {
-        const { item: _, ...rename } = edit;
-        return { rename, omitted: `${exact}. ${manualKey}` };
-      }
-    }
-    return { clarify: `The Assistant cannot create alternate keys. ${exact}. Should the rename go ahead on its own? Type: ${command}` };
   }
   const others = sources.filter(([id]) => !keys.some(([key]) => key === id)).map(([id]) => id);
   const retry = others.length ? ` ${others.join(', ')} ${others.length === 1 ? 'was not opened for review. Ask for it' : 'were not opened for review. Ask for them'} again without ${keys.map(([id]) => id).join(', ')}. Describe the change directly.` : '';
@@ -1304,13 +1324,11 @@ else {
     let ops = proposalEnvelope ? parsed.operations : parsed;
     if (Array.isArray(ops) && jsonBytes(ops) > OPS_MAX) throw new Error('Proposal JSON exceeds 2 MB.');
     if (workerData.allowNotes && !workerData.lines && !workerData.plan && workerData.baseModel.e.length) {
-      const keyReview = legacyKeyReview(ops, workerData, selected);
-      if (keyReview) {
-        const { rename, omitted, clarify } = keyReview;
-        const reply = rename ? { ...checkedCandidate([rename], workerData).reply, omitted } : { clarify };
-        parentPort.postMessage({ ok: true, reply });
-        return;
-      }
+      const picked = selected || workerData.wholeAdvice && (() => true);
+      const clarification = picked && legacyRenameConfirmation(ops, workerData, picked);
+      if (clarification) { parentPort.postMessage({ ok: true, reply: clarification }); return; }
+      const keyReview = legacyKeyReview(workerData, selected);
+      if (keyReview) { parentPort.postMessage({ ok: true, reply: keyReview }); return; }
     }
     const guidance = workerData.lines && explain(ops, workerData.lines);
     if (guidance && !ops.length) { parentPort.postMessage({ ok: true, reply: guidance }); return; }
