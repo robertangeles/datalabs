@@ -70,6 +70,9 @@ function readChoice(text, unmarked = false) {
   while (tail) {
     const joiner = directChoice.exec(tail);
     if (joiner) return secondName(tail.slice(joiner[0].length));
+    const replacement = /^if\b[^.!?\n]{1,400},\s*(?:then\s+)?use\s+(.+)$/i.exec(tail)?.[1];
+    const marked = replacement && nameValue.exec(replacement);
+    if (marked && /^\s+instead[.!]?$/i.test(replacement.slice(marked[0].length))) return markedName(marked);
     const note = annotation.exec(tail);
     if (note) {
       const inside = note[1] ?? note[2];
@@ -611,10 +614,10 @@ function checkSelection(ops, selected, { latestAdvice = '', clarifiedAdvice = ''
     if (/^rename(?:Entity|Attr)$/.test(op.op)) {
       const matches = [...held.keys()].filter(key => {
         const item = items.get(key);
-        return [item.destination, item.alternative].includes(op.n) && names.some(name => namesTarget(item.renameTarget, name));
+        return (item.alternative === '' || [item.destination, item.alternative].includes(op.n)) &&
+          names.some(name => namesTarget(item.renameTarget, name));
       });
       if (matches.length === 1 && (!label || label === matches[0])) return false;
-      if (label && held.has(label) && ops.length === 1) throw new Error(held.get(label));
     }
     const verb = /^set(?:Entity|Attr)Desc$/.test(op.op) ? /\b(?:describe|description|define|definition|document)\b/i
       : /^rename(?:Entity|Attr)$/.test(op.op) ? /\b(?:rename|name)\b/i : null;

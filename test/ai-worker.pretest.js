@@ -400,7 +400,7 @@ for (const [format, marker] of [
   for (const [placement, tail, ambiguous] of [
     ['single', ' (physical name unchanged).', false],
     ['single with a two-part rationale', ' (used on open or closed records).', false],
-    ['conditional', ' (physical name unchanged).\nIf external, use “External Code” instead.', false],
+    ['conditional alternative', ' (physical name unchanged).\nIf external, use “External Code” instead.', true],
     ['adjacent choice', ' or “External Code”.', true],
     ['choice after annotation', ' (physical name unchanged) or “External Code”.', true],
     ['choice on continuation line', '\n\nor “External Code”.', true],
@@ -677,11 +677,16 @@ test('numbered advice accepts a separate logical name and only the exact trailin
     .replace('C3: Key definition', '### C3: Key (integer primary key)')
     .replace('C4: Verb phrases for R3', 'C4: R3 (Source → Target)\nvp: "owns"; vc: "is owned by".');
   assert.match((await run(json, { latestAdvice: reflowed })).omitted, /C4 verb phrases for R3/);
-  for (const tail of [' — source identifier.', '. If external, use "External Code" instead.']) {
+  for (const tail of [' — source identifier.', '. Rename only if duplicates have been removed.']) {
     const held = await run(json, { latestAdvice: latestAdvice.replace('"Legacy Code".', `"Legacy Code"${tail}`) });
     assert.equal(held.model, undefined);
     assert.match(held.clarify, /may depend on each other/);
   }
+  const offeredAlternative = latestAdvice.replace('"Legacy Code".', '"Legacy Code". If external, use "External Code" instead.');
+  const partial = await run(json, { latestAdvice: offeredAlternative });
+  assert.equal(partial.model.e[0].d, ops[0].d);
+  assert.deepEqual(partial.model.e[0].a[0], { ...preview().baseModel.e[0].a[0], d: ops[2].d });
+  assert.equal(partial.omitted, 'C4 verb phrases for R3. Chat cannot edit verb phrases; use the relationship editor.\nC2 offers more than one name. Say which name to use, for example: Rename Key to External Code.');
   await assert.rejects(run(JSON.stringify(ops.map(op => op.item === 'C3' ? { ...op, d: 'Unrelated text.' } : op)),
     { latestAdvice: reflowed }), /unselected/);
   const note = { omitted: 'C4: R3 verb phrases must be set in the relationship editor.' };

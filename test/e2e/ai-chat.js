@@ -973,14 +973,33 @@ module.exports = test => {
       const omitted = 'C4: R3 verb phrases (use the relationship editor).';
       const assistantNote = 'The Sales Order description is included.';
       const selected = [{ ...descs[0], item: 'C1' }, { ...descs[1], item: 'C3' }, { op: 'renameAttr', a: 'E1.2', n: 'Ghost Order Marker', item: 'C2' }];
-      await submit('Apply C1 to C4. Keep physical names and keys unchanged.', [{ omitted: assistantNote }, ...selected]);
+      const applySelected = 'Apply C1 to C4. Keep physical names and keys unchanged.';
+      const applied = dlg.getByText('Proposed changes: applied.', { exact: true });
+      const acceptNext = async () => {
+        const next = applied.nth(await applied.count());
+        await accept.click(); await next.waitFor();
+      };
+      await submit(applySelected, [{ omitted: assistantNote }, ...selected]);
+      await accept.waitFor();
+      await review.getByText('Not included: C2 offers more than one name. Say which name to use, for example: Rename ghost_id to External Marker.', { exact: true }).waitFor();
+      if (process.env.AI_SHOTS) await review.screenshot({ path: `${process.env.AI_SHOTS}/selected-ambiguous-${width}.png` });
+      assert.deepStrictEqual(await snapshot(), before);
+      await acceptNext();
+      const descriptionsOnly = JSON.parse(before[0]);
+      descriptionsOnly.e[0].d = descs[0].d; descriptionsOnly.e[1].d = descs[1].d;
+      assert.deepStrictEqual(await snapshot(), [JSON.stringify(descriptionsOnly), before[1] + 1]);
+      await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+      assert.deepStrictEqual(await snapshot(), before);
+
+      await ask('What changes do you recommend?', advice.replace(' If this is external, use “External Marker” instead.', ''));
+      await submit(applySelected, [{ omitted: assistantNote }, ...selected]);
       await accept.waitFor();
       if (process.env.AI_SHOTS) await review.screenshot({ path: `${process.env.AI_SHOTS}/review-note-${width}.png` });
       await review.getByText(`Assistant's note: ${assistantNote}`, { exact: true }).waitFor({ timeout: 3000 });
       await review.getByText('Not included: C4 verb phrases for R3. Chat cannot edit verb phrases; use the relationship editor.', { exact: true }).waitFor({ timeout: 3000 });
       assert.equal(await review.getByText(`Not included: ${assistantNote}`, { exact: false }).count(), 0);
       assert.deepStrictEqual(await snapshot(), before);
-      await accept.click(); await dlg.getByText('Proposed changes: applied.').waitFor();
+      await acceptNext();
       const [after, history] = await snapshot(), expected = JSON.parse(before[0]);
       expected.e[0].d = descs[0].d; expected.e[1].d = descs[1].d;
       Object.assign(expected.e[0].a[1], { n: 'Ghost Order Marker', pn: 'ghost_id' });
@@ -1011,6 +1030,7 @@ module.exports = test => {
       await review.getByRole('button', { name: 'Reject', exact: true }).click();
       assert.deepStrictEqual(await saveSales(), savedBefore);
       const choices = [
+        `${heading}\n“Ghost Order Marker” (physical name unchanged). If this is external, use “${alternative}” instead.`,
         `${heading}\n“Ghost Order Marker” (physical name unchanged) or “${alternative}”.`,
         `${heading}\n“Ghost Order Marker”\nor “${alternative}”.`,
         `${heading}\n“Ghost Order Marker” (or “${alternative}”).`,
