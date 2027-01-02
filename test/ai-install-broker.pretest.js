@@ -36,14 +36,17 @@ test('installed app handlers use both saved slots without receiving or returning
   let response = 'ok', upstream, incident;
   const { EventEmitter } = require('node:events');
   t.mock.method(require('node:dns/promises'), 'lookup', async () => [{ address: '93.184.216.34', family: 4 }]);
-  t.mock.method(require('node:https'), 'request', ({ hostname, path, method }) => {
+  let metadataHeader;
+  t.mock.method(require('node:https'), 'request', ({ hostname, path, method, headers }) => {
     const req = new EventEmitter(), socket = new EventEmitter(), reply = new EventEmitter();
     req.destroy = socket.destroy = reply.destroy = () => {};
     socket.authorized = true;
     req.end = body => {
       calls.push({ host: hostname, path, method, body });
+      metadataHeader = headers['X-OpenRouter-Metadata'];
       req.emit('finish');
-      const answer = JSON.stringify({ provider: upstream, choices: [{ message: { content: response } }] });
+      const answer = JSON.stringify({ provider: upstream, choices: [{ message: { content: response } }],
+        ...(metadataHeader && { openrouter_metadata: { summary: 'private-router-metadata' } }) });
       reply.statusCode = incident ? 404 : response === 'refused' ? 401 : 200;
       reply.headers = { 'content-type': 'application/json', ...incident?.headers };
       req.emit('response', reply);
@@ -99,6 +102,7 @@ test('installed app handlers use both saved slots without receiving or returning
     const p = await preview('Describe the schema.'), count = calls.length;
     assert.equal(p.direct, true, p.error);
     assert.deepEqual(await submit(p), { answer: 'ok' });
+    assert.equal(metadataHeader, undefined);
     assert.ok((await submit(p)).error);
     assert.deepEqual(calls.slice(count), [{ method: 'POST', host: TARGETS[provider].host, path: TARGETS[provider].path, body: p.body }]);
     assert.deepEqual(receipts.at(-1), ['ai:sent', p.previewId]);
@@ -114,6 +118,7 @@ test('installed app handlers use both saved slots without receiving or returning
         assert.ok(p.previewId, p.error);
         assert.equal(calls.length, before, 'preview must not send');
         const reply = await submit(p);
+        assert.equal(metadataHeader, 'enabled');
         assert.equal(calls.length, before + 1);
         const { body, ...route } = calls.at(-1);
         assert.deepEqual(route, { method: 'POST', host: 'openrouter.ai', path: '/api/v1/chat/completions' });
@@ -146,29 +151,35 @@ test('installed app handlers use both saved slots without receiving or returning
       const generation = 'gen-1798849718-OfflineExample4242';
       const unknown = /without a recognised reason/;
       const prefix = 'No allowed providers are available for the selected model.';
-      const envelope = (message, code = 404) => JSON.stringify({ error: { code, message, metadata: { raw: marker } }, id: generation });
-      for (const [msg, code, headers, category, correlation] of [
+      const endpoint = { provider: 'DeepSeek', model: deepseek, selected: false };
+      const metadata = (attempt, attempts) => ({ requested: deepseek, attempt, attempts,
+        endpoints: { total: 1, available: [endpoint] }, summary: 'private-router-metadata' });
+      const envelope = (message, code, evidence) => JSON.stringify({ error: { code, message, metadata: { raw: marker } },
+        id: generation, openrouter_metadata: evidence });
+      for (const [msg, code, headers, category, evidence] of [
         [`${prefix} Providers serving ${deepseek}: ${marker}, but your request's provider.only preference permits only: deepseek.`,
-          404, { 'x-generation-id': generation }, /no allowed provider/, true],
-        [prefix, '404', { 'x-generation-id': generation }, unknown, true],
-        ['Route missing', 404, { 'x-request-id': generation }, unknown, false],
-        ['Route missing', 404, { 'x-generation-id': `${generation}, ${generation}` }, unknown, false],
-        ['Route missing', 404, { 'x-generation-id': `${generation}/private` }, unknown, false],
-        ['Route missing', 404, { 'x-generation-id': `${generation}\n` }, unknown, false],
-        ['Route missing', 404, { 'x-generation-id': `${generation}ture` }, unknown, false],
-        [marker, 404, { 'x-generation-id': generation, 'content-type': 'text/html' }, unknown, true],
+          404, { 'x-generation-id': generation }, /no allowed provider/],
+        ['Route missing', 404, {}, /before calling DeepSeek/, metadata(0)],
+        ['Route missing', 404, {}, /DeepSeek was attempted/, metadata(1, [{ ...endpoint, status: 503 }])],
+        ['Route missing', 404, {}, unknown, metadata(1)],
+        ['Route missing', 404, {}, unknown, metadata(1, [{ ...endpoint, provider: 'Other', status: 503 }])],
+        ['Route missing', 404, {}, unknown, metadata(0, [{ ...endpoint, status: 503 }])],
+        ['Route missing', 404, {}, unknown, { ...metadata(0), endpoints: { total: 1, available: [{ ...endpoint, selected: true }] } }],
+        [prefix, '404', {}, unknown, metadata(0)],
+        [marker, 404, { 'content-type': 'text/html' }, unknown, metadata(0)],
       ]) {
         const offset = replies.length;
-        incident = { body: envelope(msg, code), headers: { ...headers, 'set-cookie': marker } };
+        incident = { body: envelope(msg, code, evidence), headers: { ...headers, 'set-cookie': marker } };
         const { reply } = await sendSales('Describe the Sales schema.');
         assert.match(reply.error, category);
-        assert.equal(reply.error.includes(`OpenRouter generation ID: ${generation}`), correlation, reply.error);
+        assert.ok(!reply.error.includes(generation));
         assert.equal(reply.answer, undefined);
         assert.equal(reply.proposalId, undefined);
         const brokerBytes = Buffer.concat(replies.slice(offset)).toString();
-        assert.equal(brokerBytes.includes(generation), correlation);
+        assert.ok(!brokerBytes.includes(generation) && !brokerBytes.includes('private-router-metadata'));
         assert.ok(!brokerBytes.includes('saved-fixture') && !brokerBytes.includes('Providers serving') && !brokerBytes.includes('set-cookie'));
       }
+      assert.ok(!Buffer.concat(replies).toString().includes('private-router-metadata'));
       incident = undefined;
       response = 'ok';
       for (upstream of ['Other', undefined]) {
@@ -542,7 +553,7 @@ test('locked OpenRouter 404s expose only fixed diagnostics without resending', a
     [envelope(unavailable), unavailableCopy], [envelope(`${unavailable}.`), unavailableCopy],
     [envelope(`${policy} ${KEY}`), unknownCopy], [envelope('not found'), unknownCopy],
     [envelope(unavailable, '404'), unknownCopy], [policy, unknownCopy], [undefined, unknownCopy],
-    [`${envelope(policy)}${' '.repeat(2048)}`, unknownCopy]]) {
+    [`${envelope(policy)}${' '.repeat(64 * 1024)}`, unknownCopy]]) {
     bodyText = raw;
     const writes = sent.length;
     const { result } = await submit();
