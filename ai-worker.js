@@ -92,8 +92,7 @@ function readChoice(text, unmarked = false) {
 const adviceHeading = /^\s*(?:#{1,6}\s+|[-+*]|\d+[.)])?\s*\**(C\d+)\b\**(?:\s*[.:)–—-]\s*|\s+)(.+)$/i;
 const adviceRange = /^\s*C\d+\s*[-–—]\s*C\d+(?:\s+\p{L}|[.!?]?\s*$)/iu;
 const adviceBoundary = line => adviceHeading.test(line) || adviceRange.test(line);
-const alternateKeyEdit = /\b(?:(?:declare|define|mark|set)\s+[^.!?;]{1,160}\s+as|add|create)\s+(?:(?:an?|the)\s+)?alternate key\b/i;
-const alternateKeyContinuation = new RegExp(`^(?:then\\s+)?${alternateKeyEdit.source}`, 'i');
+const alternateKeyEdit = /\b(?:(?:declare|define|mark|set|make)\s+(?:[^.!?;]|\.(?=\w)){1,160}\s+(?:as\s+)?|(?:add|create)\s+)(?:(?:an?|the)\s+)?alternate\s+key\b/i;
 const followUpAction = '(?:ask about (?:indexes|relationships|descriptions)|(?:draft|write|review) descriptions|(?:explain|review) (?:indexes|relationships))';
 const separateFollowUp = new RegExp(`^(?:i can\\s+)?${followUpAction}(?:\\s+or\\s+${followUpAction})*[.!?]?$`, 'i');
 
@@ -148,10 +147,11 @@ function adviceItems(text) {
       if (/^\s*assumption\s*:/i.test(lines[detail] ?? '')) detail = nextDetail(detail);
       const rawTitle = line.trimStart().startsWith('**') ? heading[2].trim().replace(/\*\*$/, '') : heading[2].trim();
       const title = rawTitle.replace(/[*`]/g, '').trim();
-      let alternateKey = alternateKeyEdit.test(title);
-      for (let j = detail; !alternateKey && j < lines.length && !adviceBoundary(lines[j]); j = nextDetail(j)) {
-        alternateKey = alternateKeyContinuation.test(unbullet(lines[j]).replace(/[*`]/g, ''));
+      const recommendation = [title];
+      for (let j = nextDetail(i); j < lines.length && !adviceBoundary(lines[j]); j = nextDetail(j)) {
+        recommendation.push(unbullet(lines[j]));
       }
+      const alternateKey = alternateKeyEdit.test(recommendation.join(' ').replace(/[*`]/g, ''));
       const firstDetail = adviceBoundary(lines[detail] ?? '') ? '' : lines[detail]?.trim() ?? '';
       const inlineName = /\b(?:rename|name)\b/i.test(title) ? renameDestination(rawTitle) : undefined;
       let { destination, alternative } = inlineName ?? {};

@@ -78,19 +78,34 @@ test('a clarified alternate key on an existing entity never opens a column-only 
   await assert.rejects(run([add, rename], 'Apply C2 only.'), /unselected/);
 });
 
-test('an alternate key on a continuation line blocks a partial rename review', async () => {
+test('an alternate key in selected advice blocks a partial rename review', async t => {
   const { baseModel } = preview();
   baseModel.e = [{ ...baseModel.e[0], n: 'Sales', a: [
     { id: 'sale', n: 'sale_id', t: 'INT', pk: true }, { id: 'receipt', n: 'receipt_number', t: 'TEXT' },
   ] }];
-  const latestAdvice = 'C1: Rename Sales to Orders.\nCreate an alternate key on receipt_number.';
-  const run = (question, item) => propose({ baseModel, ...build(baseModel), namespace: 'logical', allowNotes: true,
+  const run = (latestAdvice, question, item) => propose({ baseModel, ...build(baseModel), namespace: 'logical', allowNotes: true,
     latestAdvice, question, text: JSON.stringify([{ op: 'renameEntity', e: 'E1', n: 'Orders', ...(item && { item }) }]) });
-  const result = await run('Apply C1.', 'C1');
-  assert.deepEqual(Object.keys(result), ['clarify']);
-  assert.match(result.clarify, /cannot create alternate keys/);
-  assert.doesNotMatch(result.clarify, /not opened for review/);
-  assert.equal((await run('Rename Sales to Orders.')).model.e[0].n, 'Orders');
+  const rename = 'C1: Rename Sales to Orders';
+  for (const continuation of [
+    '.\nCreate an alternate key on receipt_number.',
+    ', then declare Sales.receipt_number as an alternate key.',
+    '.\nDeclare Sales.receipt_number as an alternate key.',
+    '.\nAlso add an alternate key on receipt_number.',
+    '.\nMake receipt_number an alternate key.',
+    '.\nAlso create an alternate key on receipt_number.',
+    '.\nNext, create an alternate key on receipt_number.',
+    '.\n- For uniqueness, mark `Sales.receipt_number`\n  as an alternate key.',
+  ]) {
+    await t.test(continuation.trim(), async () => {
+      const result = await run(rename + continuation, 'Apply C1.', 'C1');
+      assert.deepEqual(Object.keys(result), ['clarify']);
+      assert.match(result.clarify, /cannot create alternate keys/);
+      assert.doesNotMatch(result.clarify, /not opened for review/);
+    });
+  }
+  const separate = `${rename}.\nC2: Create an alternate key on receipt_number.`;
+  assert.equal((await run(separate, 'Apply C1.', 'C1')).model.e[0].n, 'Orders');
+  assert.equal((await run(separate, 'Rename Sales to Orders.')).model.e[0].n, 'Orders');
 });
 
 test('legacy advice cannot silently tighten an existing column', async () => {
