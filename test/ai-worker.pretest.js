@@ -108,6 +108,9 @@ test('an alternate key in selected advice blocks a partial rename review', async
     '.\nThe existing alternate key should cover receipt_number and sale_id.',
     '.\nThe alternate key is on receipt_number.',
     '.\nIndependently enforce a unique constraint on receipt_number.',
+    '.\nMake receipt_number unique.',
+    '.\nOnly rename if receipt_number is unique.',
+    '.\nreceipt_number should uniquely identify a sale.',
   ]) {
     await t.test(continuation.trim(), async () => {
       const result = await run(rename + continuation, 'Apply C1.', 'C1');
@@ -119,9 +122,25 @@ test('an alternate key in selected advice blocks a partial rename review', async
   const separate = `${rename}.\nC2: Create an alternate key on receipt_number.`;
   assert.equal((await run(separate, 'Apply C1.', 'C1')).model.e[0].n, 'Orders');
   assert.equal((await run(separate, 'Rename Sales to Orders.')).model.e[0].n, 'Orders');
+  for (const advice of [
+    `${rename}.\nPlural table names match the rest of your model.`,
+    `${rename}.\nThis makes the name clearer.`,
+    `**${rename}**\n- Why: the table holds many orders.`,
+  ]) {
+    await t.test(advice, async () => {
+      const result = await run(advice, 'Apply C1.', 'C1');
+      assert.equal(result.model?.e[0].n, 'Orders');
+      assert.equal(result.counts.Renames, 1);
+      assert.equal(result.omitted, undefined);
+      assert.equal(result.assistantNote, undefined);
+    });
+  }
   baseModel.e[0].ak = [{ id: 'receipt-key', n: 'Receipt', cols: ['receipt'] }];
   for (const context of [
     'The existing alternate key stays unchanged.',
+    'The alternate key on receipt_number stays the same.',
+    'Do not change the existing alternate key.',
+    'The existing alternate key on receipt_number is unaffected.',
     'Sales.receipt_number is already an alternate key.',
     'The alternate key is on receipt_number.',
     'Sales already has an alternate key on receipt_number.',
@@ -133,6 +152,8 @@ test('an alternate key in selected advice blocks a partial rename review', async
       assert.equal(result.model?.e[0].n, 'Orders');
       assert.deepEqual(result.model.e[0].ak, baseModel.e[0].ak);
       assert.equal(result.counts.Renames, 1);
+      assert.equal(result.omitted, undefined);
+      assert.equal(result.assistantNote, undefined);
     });
   }
   const inlineContext = await run(`${rename}, because Sales already has an alternate key on receipt_number.`, 'Apply C1.', 'C1');

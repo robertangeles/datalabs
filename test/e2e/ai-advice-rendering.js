@@ -94,7 +94,8 @@ module.exports = test => {
       const review = page.locator('#ai-review'), accept = review.getByRole('button', { name: 'Accept all (one undo step)' });
       const snapshot = () => page.evaluate(() => [snap(), hi]);
       const field = () => page.evaluate(() => M.e[0].a.find(a => a.n === 'order_date') ?? null);
-      const before = await snapshot(), recorded = 'C2: Add nullable order_date DATE to Sales Order';
+      let before = await snapshot();
+      const recorded = 'C2: Add nullable order_date DATE to Sales Order';
       const add = { op: 'addAttr', e: 'E1', ref: 'date', n: 'order_date', t: 'DATE', nn: false };
       const good = { requires: [], operations: [add] }, invalid = { requires: [], operations: [{ op: 'PRIVATE_BAD_OP' }] };
       const send = async (text, response, mode = 'ask') => {
@@ -182,6 +183,29 @@ module.exports = test => {
         assert.deepEqual(await snapshot(), before);
         console.log(`Synthetic ${viewport.join('x')}: key disclosed before Accept; dependent Review held; clarification, Reject and Undo verified`);
       }
+
+      await page.evaluate(() => {
+        M.e[0].ak = [{ id: 'receipt-key', n: 'Receipt', cols: ['receipt'] }];
+        commit();
+      });
+      before = await snapshot();
+      const existing = JSON.parse(before[0]).e[0].ak;
+      assert.equal(existing[0].cols[0], 'receipt');
+      await send('What changes do you recommend?', '**C1: Rename Sales Order to Orders**\n- Why: the table holds many orders.\nThe alternate key on receipt_number stays the same.');
+      await latest.getByText(/the table holds many orders/).waitFor();
+      await send('Apply C1.', JSON.stringify([rename]), 'propose');
+      await review.getByRole('button', { name: 'Renames (1)' }).waitFor();
+      assert.equal(await review.locator('.ai-omissions').count(), 0);
+      assert.deepEqual(await page.evaluate(() => [innerWidth, innerHeight]), [width, height]);
+      if (process.env.AI_SHOTS) await review.screenshot({ path: path.join(process.env.AI_SHOTS, `rename-review-${width}.png`) });
+      await accept.click();
+      await until(page, () => M.e[0].n === 'Orders');
+      const expected = JSON.parse(before[0]); Object.assign(expected.e[0], { n: 'Orders', pn: 'Sales Order' });
+      const [accepted, step] = await snapshot();
+      assert.deepEqual([JSON.parse(accepted), step], [expected, before[1] + 1]);
+      await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
+      assert.deepEqual(await snapshot(), before);
+      console.log(`Synthetic ${width}x${height}: rationale and unchanged key opened a clean Review; Accept and Undo preserved the key`);
     } finally {
       try { await app?.close(); } finally { await fake.close(); }
     }

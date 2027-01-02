@@ -92,21 +92,26 @@ function readChoice(text, unmarked = false) {
 const adviceHeading = /^\s*(?:#{1,6}\s+|[-+*]|\d+[.)])?\s*\**(C\d+)\b\**(?:\s*[.:)–—-]\s*|\s+)(.+)$/i;
 const adviceRange = /^\s*C\d+\s*[-–—]\s*C\d+(?:\s+\p{L}|[.!?]?\s*$)/iu;
 const adviceBoundary = line => adviceHeading.test(line) || adviceRange.test(line);
-const alternateKey = /\b(?:alternate keys?|uniqueness|unique)\b/i;
+const alternateKey = /\b(?:alternate keys?|unique(?:ness|ly)?)\b/i;
 const keyName = '[\\p{L}\\p{N}_]+';
 const keyColumn = `${keyName}(?:\\.${keyName})?`;
 const existingKey = `(?:the )?(?:(?:current|existing) )?alternate keys?(?: on (${keyColumn}))?`;
-const unchangedKey = new RegExp(`^(?:${existingKey} (?:(?:stays?|remains?) unchanged|(?:is|are) (?:unchanged|preserved))|(?:keep|keeping|leave|leaving) ${existingKey} unchanged)$`, 'iu');
+const unchangedKey = new RegExp(`^(?:${existingKey} (?:(?:stays?|remains?) (?:unchanged|the same)|(?:is|are) (?:unchanged|preserved|unaffected))|(?:keep|keeping|leave|leaving) ${existingKey} unchanged|do not change ${existingKey})$`, 'iu');
 const keyFact = new RegExp(`^(?:(?<subject>${keyColumn}) is (?:already )?(?:an?|the) (?:existing )?alternate key|(?:(?:the )?(?:existing )?alternate key is|(?<table>${keyName}) (?:already )?has (?:an?|the) (?:existing )?alternate key) on (?<column>${keyColumn}))$`, 'iu');
 const manualKey = 'In the Entity Editor, add the business identifier on the Attributes tab if needed. Check existing rows for duplicates and resolve them, then use Keys → Add to make it an alternate key.';
 
-// Recognize read-only statements against the visible catalog. Quote other key clauses; do not infer dependencies from them.
+// Rationale is not an omitted edit. Hold explicit extra instructions or prerequisites, and verify unchanged keys against the catalog.
 function keyClauses(recommendation, model, rename) {
   return recommendation.replace(/[*`]/g, '').replace(/alternate[-‐‑–]key/gi, 'alternate key').replace(/\s+/g, ' ')
     .split(/[.!?](?= |$)|;|,(?= *(?:keeping|leaving|because)\b)/i).map(part => part.trim().replace(/^because /i, '')).filter(clause => {
-      if (!clause || (rename ? clause.toLowerCase() === rename.toLowerCase() : !alternateKey.test(clause))) return false;
+      const tail = rename && clause.toLowerCase().startsWith(rename.toLowerCase())
+        ? clause.slice(rename.length).trimStart() : clause;
+      if (!alternateKey.test(tail) && !(rename && (
+        /\bonly(?:\s+rename)?\s+(?:if|after|once|when)\b|\bunless\b/i.test(tail) ||
+        /^(?:[,–—-]\s*)?(?:and |then |also )?(?:add|create|delete|drop|remove|set|change|rename|requires?|if)\s/i.test(tail)
+      ))) return false;
       const unchanged = unchangedKey.exec(clause);
-      const fact = unchanged ? { column: unchanged[1] ?? unchanged[2] } : keyFact.exec(clause)?.groups;
+      const fact = unchanged ? { column: unchanged[1] ?? unchanged[2] ?? unchanged[3] } : keyFact.exec(clause)?.groups;
       if (!fact) return true;
       const name = (fact.subject ?? fact.column)?.toLowerCase();
       if (!name) return !model.e.some(e => e.ak?.length);
