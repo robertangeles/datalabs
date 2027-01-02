@@ -1270,10 +1270,11 @@ function renameContext(source, name, names, physical) {
   // The destination parser owns the span. Only a verified subject and known no-op context may be discarded.
   const subject = source.renameTarget.replace(/["“”]/g, '').replace(/[:,\s]+$/, '').trimStart();
   const cleanSubject = subject.replace(/^(?:logical )?rename (?:of\s+)?|,?\s+(?:logical rename|logical name)$/gi, '')
-    .replace(/^the\s+|\s+(?:table|entity|column)$/gi, '').trim();
+    .replace(/^the\s+|\s+(?:table|entity|column)$/gi, '').trim().toLowerCase();
+  const matchesSubject = names.includes(cleanSubject) || names.includes(cleanSubject.replace(/^(?:this\s+)?(?:table|entity)\s+/, ''));
   const parts = source.parts.toSpliced(part, 1, before, value.slice(end));
-  if (part && names.some(n => n.toLowerCase() === cleanSubject.toLowerCase())) parts.shift();
-  else if (!part && !names.some(n => n.toLowerCase() === cleanSubject.toLowerCase())) parts.unshift(source.heading);
+  if (part && matchesSubject) parts.shift();
+  else if (!part && !matchesSubject) parts.unshift(source.heading);
   return parts.map(text => {
     const context = (text ?? '').replace(/^[\s.!?,;:–—]+/u, '').trim();
     const fact = context.replace(/^[\s([]+|[\s.!?)\]]+$/g, '').replace(/[*`]/g, '');

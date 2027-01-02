@@ -218,8 +218,15 @@ module.exports = test => {
       }
       await send('Rename Sales Order to Orders.', JSON.stringify([rename]), 'propose');
       await reject();
-      for (const [heading, yes] of [['Rename "Sales Order" to "Orders"', 'Yes please.'], ['Rename the Sales Order table to Orders', 'Yes, please.']]) {
+      for (const [heading, yes] of [
+        ['Rename "Sales Order" to "Orders"', 'Yes please.'],
+        ['Rename the Sales Order table to Orders', 'Yes, please.'],
+        ['Rename the table Sales Order to Orders', 'Yes.'],
+      ]) {
         await selectLegacy('.', heading);
+        assert.equal(await review.isVisible(), true, `${heading} should open Review without asking`);
+        assert.equal(await review.locator('.ai-omissions').count(), 0);
+        if (process.env.AI_SHOTS && yes === 'Yes.') await review.screenshot({ path: path.join(process.env.AI_SHOTS, `bare-table-review-${width}.png`) });
         await reject();
         await selectLegacy('.\nDo not rename until duplicates are removed.', heading);
         await latest.getByText(/Reply yes or no/).waitFor();
@@ -285,7 +292,7 @@ module.exports = test => {
       assert.deepEqual([JSON.parse(accepted), step], [expected, before[1] + 1]);
       await page.locator('#qat').getByRole('button', { name: 'Undo' }).click();
       assert.deepEqual(await snapshot(), before);
-      console.log(`Synthetic ${width}x${height}: ${clear.length + 2} clear controls and ${uncertain.length + 2} holds; polite replies, retry, new intents, stale reply, Reject, Accept and Undo verified`);
+      console.log(`Synthetic ${width}x${height}: ${clear.length + 3} clear controls and ${uncertain.length + 3} holds; polite replies, retry, new intents, stale reply, Reject, Accept and Undo verified`);
     } finally {
       try { await app?.close(); } finally { await fake.close(); }
     }
