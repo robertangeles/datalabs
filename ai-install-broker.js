@@ -69,40 +69,63 @@ function safeJson(text, value, suffix) {
 }
 
 function deepSeekReply(bodyText, value) {
-  if (typeof bodyText !== 'string' || !safeJson(bodyText, value)) return false;
+  if (typeof bodyText !== 'string' || !safeJson(bodyText, value)) return;
   const reply = JSON.parse(bodyText);
   // OpenRouter can report generation errors with HTTP 200; withhold details and partial output.
-  return reply?.provider === 'DeepSeek' && reply.error == null &&
-    !(Array.isArray(reply.choices) && reply.choices.some(choice => choice?.error != null || choice?.finish_reason === 'error'));
+  if (reply?.provider !== 'DeepSeek' || reply.error != null ||
+    (Array.isArray(reply.choices) && reply.choices.some(choice => choice?.error != null || choice?.finish_reason === 'error'))) return;
+  if (!Object.hasOwn(reply, 'openrouter_metadata')) return bodyText;
+  delete reply.openrouter_metadata;
+  return JSON.stringify(reply);
 }
 
-function openRouter404({ bodyText, generationId }, value) {
-  let error;
-  if (typeof bodyText === 'string' && Buffer.byteLength(bodyText) <= 2048) {
-    try { error = JSON.parse(bodyText)?.error; } catch { /* Unknown response shape. */ }
+function routing404(metadata) {
+  const available = metadata?.endpoints?.available;
+  if (metadata?.requested !== DEEPSEEK_MODEL || !Array.isArray(available) ||
+      !available.every(endpoint => endpoint?.selected === false)) return;
+  const { attempt, attempts } = metadata;
+  if (attempts === undefined || (Array.isArray(attempts) && attempts.length === 0)) {
+    if (attempt === 0) return 'OpenRouter stopped before calling DeepSeek.';
+    // The counter alone isn't proof: a pre-provider guardrail can increment it.
+    if (attempt === 1) return 'OpenRouter reported one routing attempt but did not confirm that it contacted DeepSeek.';
   }
+  if (attempt === 1 && Array.isArray(attempts) && attempts.length === 1) {
+    const tried = attempts[0];
+    if (tried?.provider === 'DeepSeek' && tried.model === DEEPSEEK_MODEL &&
+        Number.isInteger(tried.status) && tried.status >= 400 && tried.status < 600) {
+      return 'DeepSeek was attempted but did not return an answer.';
+    }
+  }
+}
+
+function openRouter404({ bodyText }) {
+  let envelope;
+  if (typeof bodyText === 'string' && Buffer.byteLength(bodyText) <= 64 * 1024) {
+    try { envelope = JSON.parse(bodyText); } catch { /* Unknown response shape. */ }
+  }
+  const error = envelope?.error;
   // Keep only fixed categories from known messages; never relay their dynamic fields.
-  let message = 'OpenRouter returned an error without a recognised reason. Ask your OpenRouter administrator to check the failed request.';
+  let reason, routing;
   if (error?.code === 404) {
     switch (error.message) {
       case 'No endpoints available matching your guardrail restrictions and data policy. Configure: https://openrouter.ai/settings/privacy':
       case 'No endpoints found matching your data policy (Zero data retention). Configure: https://openrouter.ai/settings/privacy':
-        message = 'OpenRouter found no route that meets the current access and privacy rules. Ask your OpenRouter administrator to check which routes are allowed.';
+        reason = 'OpenRouter found no route that meets the current access and privacy rules. Ask your OpenRouter administrator to check which routes are allowed.';
         break;
       case `No endpoints found for ${DEEPSEEK_MODEL}`:
       case `No endpoints found for ${DEEPSEEK_MODEL}.`:
-        message = 'OpenRouter found no available endpoint for this request. Check whether this model is currently available through DeepSeek.';
+        reason = 'OpenRouter found no available endpoint for this request. Check whether this model is currently available through DeepSeek.';
         break;
       default:
         // OpenRouter documents this template in its Router Metadata 404 example.
         if (typeof error.message === 'string' && /^No allowed providers are available for the selected model\.(?:$| Providers serving )/.test(error.message)) {
-          message = 'OpenRouter found no allowed provider for this model. Ask your OpenRouter administrator to check which routes are allowed.';
+          reason = 'OpenRouter found no allowed provider for this model. Ask your OpenRouter administrator to check which routes are allowed.';
         }
     }
+    routing = routing404(envelope.openrouter_metadata);
   }
-  // X-Generation-Id is a lookup reference, not an arbitrary request ID or body field.
-  if (typeof generationId === 'string' && /^gen-[0-9]{10}-[A-Za-z0-9]{1,64}$/.test(generationId) &&
-      safeJson(JSON.stringify(generationId), value, value.slice(-4))) message += ` OpenRouter generation ID: ${generationId}`;
+  const message = reason ? [routing, reason].filter(Boolean).join(' ') :
+    `${routing ?? 'OpenRouter returned an error without a recognised reason.'} Ask your OpenRouter administrator to check the failed request.`;
   return JSON.stringify({ error: { message } });
 }
 
@@ -162,8 +185,9 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
       const { status, bodyText } = result;
       const httpFailure = Number.isInteger(status) && status >= 400 && status <= 599;
       if (locked && status !== undefined) {
-        if (httpFailure) return { result: { status, bodyText: status === 404 ? openRouter404(result, value) : '' } };
-        return status === 200 && deepSeekReply(bodyText, value) ? { result } : FAIL;
+        if (httpFailure) return { result: { status, bodyText: status === 404 ? openRouter404(result) : '' } };
+        const reply = status === 200 && deepSeekReply(bodyText, value);
+        return reply ? { result: { status, bodyText: reply } } : FAIL;
       }
       if ((bodyText === undefined || safeJson(bodyText, value, httpFailure ? value.slice(-4) : undefined)) &&
           safeJson(JSON.stringify(result), value)) return { result };
@@ -202,7 +226,8 @@ function createBroker({ run = runTool, send: sendRequest = send, catalog = hoste
       const result = await send(qaProvider, { path: q.path, body, onSent },
         { provider: qaProvider, host: TARGETS[qaProvider].host, value, qaOpenRouter: true, offlineRouter }, signal);
       if (result.status !== 200) return Number.isInteger(result.status) ? { result: { status: result.status } } : FAIL;
-      return deepSeekReply(result.bodyText, value) ? { result } : FAIL;
+      const reply = deepSeekReply(result.bodyText, value);
+      return reply ? { result: { status: result.status, bodyText: reply } } : FAIL;
     }
     const value = await lookup('openai', signal);
     if (q.op === 'available') return { available: value !== undefined };

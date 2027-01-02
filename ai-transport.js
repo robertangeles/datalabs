@@ -85,6 +85,7 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
   const failed = () => failure('server', `${protocol} request failed`);
   const timedOut = () => failure('timeout', `${protocol} request timed out. Preview and send again.`);
   let target, body, headers, path, host, port;
+  const routingDiagnostics = targetId === 'openrouter' && !discovery && wireRequest?.routingDiagnostics === true;
   try {
     path = wireRequest?.path; body = wireRequest?.body;
     target = typeof targetId === 'string' && TARGETS[targetId];
@@ -108,6 +109,7 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
     const bytes = Buffer.byteLength(body);
     if (bytes > REQUEST_MAX) return failure('toolarge', `Request is ${bytes} bytes (${Math.ceil(bytes / 3.5)} tokens [estimated]); limit is 600 KiB`);
     headers = discovery ? { accept: 'application/json', ...auth } : { 'content-type': 'application/json', 'content-length': bytes, ...auth };
+    if (routingDiagnostics) headers['X-OpenRouter-Metadata'] = 'enabled';
   } catch { return refused(); }
   return new Promise(resolve => {
     let done = false, req, socket, response, agent, connectTimer, totalTimer, abortListener, stream;
@@ -150,9 +152,8 @@ async function send(targetId, wireRequest, binding, signal, localConfig, discove
         response.on('aborted', () => finish(failed()));
         if (qaOpenRouter && status !== 200) return finish({ status });
         if (status >= 300 && status < 400) return finish(failure('redirect', `HTTP ${status} redirect refused`));
-        // Only the pinned broker send reads this documented OpenRouter correlation field.
-        const routingFailure = targetId === 'openrouter' && !discovery && wireRequest.routingDiagnostics === true && status === 404;
-        const result = routingFailure ? { status, generationId: response.headers['x-generation-id'] } : { status };
+        const routingFailure = routingDiagnostics && status === 404;
+        const result = { status };
         if (local && !discovery && status === 200 && wireRequest.partial &&
           /^text\/event-stream(?:\s*;[^\r\n]*)?$/i.test(response.headers['content-type'] || '')) {
           stream = localStream(text => { try { wireRequest.partial(text); } catch { finish(failed()); } });
