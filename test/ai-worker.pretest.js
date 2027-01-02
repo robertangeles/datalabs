@@ -53,6 +53,27 @@ test('provider clarification never builds a candidate or mixes with operations',
   assert.equal(proposal.model.e[0].n, 'Changed');
 });
 
+test('a clarified alternate key on an existing entity never opens a column-only review', async () => {
+  const { baseModel } = preview();
+  baseModel.e = [{ ...baseModel.e[0], n: 'Sales', a: [{ id: 'sale', n: 'sale_id', t: 'INT', pk: true }] }];
+  const before = structuredClone(baseModel);
+  const latestAdvice = 'C1: Do not add columns by guess. Decide first what a sale is in your business, then declare the business key as an alternate key, and check existing rows for duplicate values and resolve them before declaring it unique.\nOne question: what natural business identifier does a sale carry, and is it unique per sale?\nC2: Rename Sales to Orders.';
+  const question = 'For this demo each sale has a unique receipt number. Apply C1 using receipt_number.';
+  const add = { op: 'addAttr', e: 'E1', ref: 'receipt', n: 'receipt_number', t: 'TEXT', item: 'C1' };
+  const rename = { op: 'renameEntity', e: 'E1', n: 'Orders', item: 'C2' };
+  const run = (ops, request = question) => propose({ baseModel, ...build(baseModel), namespace: 'logical',
+    allowNotes: true, latestAdvice, question: request, text: JSON.stringify(ops) });
+  for (const ops of [[add], [add, { op: 'addAlternateKey', e: 'E1' }], [add, rename], [{ omitted: 'The key was omitted.' }]]) {
+    const result = await run(ops);
+    assert.equal(result.model, undefined);
+    assert.equal(result.groups, undefined);
+    assert.match(result.clarify, /cannot create alternate keys.*not changed.*Attributes.*duplicates.*Keys/);
+  }
+  assert.deepEqual(baseModel, before);
+  assert.equal((await run([rename], 'Apply C2 only.')).model.e[0].n, 'Orders');
+  await assert.rejects(run([add, rename], 'Apply C2 only.'), /unselected/);
+});
+
 test('legacy advice cannot silently tighten an existing column', async () => {
   const job = preview();
   job.baseModel.e[0].a.push({ id: 'received', n: 'received_on', t: 'DATE', nn: false });

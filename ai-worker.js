@@ -1213,6 +1213,13 @@ else {
     if (proposalEnvelope && (!Array.isArray(parsed?.operations) || Object.keys(parsed).length !== 1)) throw new Error(NOT_JSON);
     let ops = proposalEnvelope ? parsed.operations : parsed;
     if (Array.isArray(ops) && jsonBytes(ops) > OPS_MAX) throw new Error('Proposal JSON exceeds 2 MB.');
+    // A clarified business identifier does not make its alternate key editable. Never review just the column.
+    if (selected && !workerData.lines && !workerData.plan && workerData.baseModel.e.length &&
+      [...adviceItems(workerData.latestAdvice ?? '')].some(([label, item]) => selected(label) && item &&
+        /\b(?:(?:declare|define|mark|set)\s+[^.!?;]{1,160}\s+as|add|create)\s+(?:(?:an?|the)\s+)?alternate key\b/i.test(item.heading))) {
+      parentPort.postMessage({ ok: true, reply: { clarify: 'The Assistant cannot create alternate keys. Your model has not changed. In the Entity Editor, add the business identifier on the Attributes tab if needed. Check existing rows for duplicates and resolve them, then use Keys → Add to make it an alternate key.' } });
+      return;
+    }
     const guidance = workerData.lines && explain(ops, workerData.lines);
     if (guidance && !ops.length) { parentPort.postMessage({ ok: true, reply: guidance }); return; }
     const first = workerData.allowNotes && text !== undefined && Array.isArray(ops) ? ops[0] : undefined;
